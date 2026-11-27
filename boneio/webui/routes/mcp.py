@@ -287,13 +287,20 @@ async def _wait_for_press(request: Request, args: dict) -> Any:
     if not isinstance(timeout, int | float) or not 1 <= timeout <= 55:
         raise _ToolError("'timeout' is a number of seconds from 1 to 55.")
     key = request.state.api_key.id
-    if key in _waiting:
-        raise _ToolError("This key is already waiting for a press; one wait at a time.")
-    _waiting.add(key)
+    # One wait per key, and the newest wins: an agent whose connection
+    # dropped mid-wait must not be locked out until the old wait times out.
+    if (previous := _waiting.pop(key, None)) is not None:
+        previous.cancel()
+    wait = _waiting[key] = asyncio.ensure_future(learn.wait_for_press(since=since, timeout=float(timeout)))
     try:
-        return await learn.wait_for_press(since=since, timeout=float(timeout))
+        return await wait
+    except asyncio.CancelledError:
+        if wait.cancelled() and not asyncio.current_task().cancelling():
+            raise _ToolError("A newer boneio_wait_for_press from this key replaced this one.") from None
+        raise
     finally:
-        _waiting.discard(key)
+        if _waiting.get(key) is wait:
+            del _waiting[key]
 
 
 async def _identify_output(request: Request, args: dict) -> Any:
@@ -429,9 +436,9 @@ _BY_NAME = {tool.name: tool for tool in TOOLS}
 #: One call at a time per key: a model looping on validate would otherwise
 #: queue a BeagleBone's worth of Pydantic runs in parallel.
 _busy: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
-#: Keys waiting for a press. A wait holds no lock: it does not load the
+#: The press wait of each key. A wait holds no lock: it does not load the
 #: device, and an identify called meanwhile must not queue behind it.
-_waiting: set[str] = set()
+_waiting: dict[str, asyncio.Future] = {}
 _UNLOCKED = frozenset({"boneio_wait_for_press"})
 
 

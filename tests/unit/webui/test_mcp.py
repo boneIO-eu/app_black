@@ -7,8 +7,10 @@ and without the ``initialize`` handshake - get answers they recognise.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -433,3 +435,18 @@ def test_an_output_that_may_not_be_switched_is_refused_with_the_reason(device):
     reply = _call(device, _key(device, KeyScope.WRITE), "boneio_identify_output", output_id="roleta")
     assert reply["result"]["isError"] is True and "'cover'" in _text(reply)
     cover.async_turn_on.assert_not_called()
+
+
+async def test_a_new_press_wait_replaces_the_one_a_dropped_agent_left(monkeypatch):
+    async def wait(since, timeout):
+        await asyncio.sleep(timeout)
+        return {"pressed": False}
+
+    monkeypatch.setattr(mcp_routes.learn, "wait_for_press", wait)
+    request = SimpleNamespace(state=SimpleNamespace(api_key=SimpleNamespace(id="k")))
+    old = asyncio.ensure_future(mcp_routes._wait_for_press(request, {"timeout": 50}))
+    await asyncio.sleep(0)
+    assert await mcp_routes._wait_for_press(request, {"timeout": 1}) == {"pressed": False}
+    with pytest.raises(mcp_routes._ToolError, match="replaced"):
+        await old
+    assert mcp_routes._waiting == {}
