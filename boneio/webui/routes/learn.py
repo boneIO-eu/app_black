@@ -11,6 +11,9 @@ Two halves:
   point in time plus the outputs that switched right after them - which is
   also how a saved change is checked: press again, see the right output move.
   Nothing is stored on disk.
+- Muting an input: a press of a button that already does something (opens a
+  gate, rings a bell) can be learned without doing it. Its actions are skipped
+  for at most a minute; it still reports to Home Assistant.
 - Showing an output: switched to the other state for a few seconds and back.
   Only where that is harmless: a light, or a switch the person said may be
   switched; never a cover, valve, interlocked output or a pulse-driven switch
@@ -62,6 +65,7 @@ def _record(event: Any) -> None:
             "id": event.entity_id, "name": s.name, "click": event.click_type,
             "pin": s.pin, "boneio_input": s.boneio_input or None, "area": s.area,
             "section": _input_section(s.type, s.remote),
+            "muted": bool(_manager().inputs.muted_for(event.entity_id)),
         }))
     elif event.event_type == "output":
         s = event.state
@@ -202,6 +206,22 @@ async def list_inputs():
         }
         for i in _manager().inputs.get_inputs_list()
     ], "note": "An input that is not in the event or binary_sensor section does not report presses."}
+
+
+class Mute(BaseModel):
+    seconds: float = Field(30.0, ge=0.0, le=60.0, description="How long its presses run nothing; 0 ends it.")
+
+
+@router.post("/inputs/{input_id}/mute")
+async def mute_input(input_id: str, body: Mute | None = None):
+    """Let an input's presses run none of its actions for a while, to learn it without doing them."""
+    body = body or Mute()
+    inputs = _manager().inputs
+    if inputs.get_input(input_id) is None:
+        raise HTTPException(status_code=404, detail=f"No input '{input_id}'.")
+    inputs.mute(input_id, body.seconds)
+    return {"input": input_id, "muted_seconds": round(inputs.muted_for(input_id), 1),
+            "detail": "Presses still reach Home Assistant, so its automations on this button still run."}
 
 
 class Identify(BaseModel):

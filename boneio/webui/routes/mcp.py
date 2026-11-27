@@ -62,7 +62,10 @@ INSTRUCTIONS = (
     "again with since=cursor until it answers; it tells which input it was and which outputs "
     "switched right after, i.e. what the button does today. To find which output is a lamp, "
     "boneio_identify_output switches one candidate for a few seconds - start with outputs in "
-    "the matching area, one at a time, and ask the person whether it was the one. Then change "
+    "the matching area, one at a time, and ask the person whether it was the one. If the "
+    "button already does something that should not happen now (its section entry has actions "
+    "- a gate, a bell, a lamp the person does not want switched), boneio_mute_input it before "
+    "the press, and let the mute end before the check press after saving. Then change "
     "the input's actions in its section (event, binary_sensor or remote_inputs, as the tools "
     "report), boneio_validate, boneio_save or boneio_propose, and ask the person to press "
     "again: boneio_wait_for_press shows whether the right output now switches."
@@ -304,6 +307,17 @@ async def _identify_output(request: Request, args: dict) -> Any:
     return await learn.identify_output(output_id, body)
 
 
+async def _mute_input(request: Request, args: dict) -> Any:
+    input_id = args.get("input_id")
+    if not isinstance(input_id, str) or not input_id:
+        raise _ToolError("Give input_id, an id from boneio_list_inputs.")
+    try:
+        body = learn.Mute(**{k: v for k, v in args.items() if k in learn.Mute.model_fields})
+    except ValueError as err:
+        raise _ToolError(str(err)) from err
+    return await learn.mute_input(input_id, body)
+
+
 async def _save(request: Request, args: dict) -> Any:
     section, data = _section(args), _data(args)
     result = await config_core.update_section_content(section, data, request)
@@ -380,6 +394,15 @@ TOOLS = (
           "allow_switch": {"type": "boolean",
                            "description": "Only when the person said this switch output may be switched for a moment."}},
          ("output_id",), "POST", "/api/learn/outputs/x/identify", _identify_output),
+    Tool("boneio_mute_input",
+         "Let one input's presses run none of its actions (no output, gate or alarm) for up to "
+         "60 s, so a button that already does something can be learned without doing it. Presses "
+         "still reach boneio_wait_for_press, marked muted, and Home Assistant, whose automations "
+         "on the button still run. seconds=0 ends it early. Not during the check press after a "
+         "save: that press has to run the new actions.",
+         {"input_id": {"type": "string", "description": "An id from boneio_list_inputs."},
+          "seconds": {"type": "number", "minimum": 0, "maximum": 60, "description": "Default 30."}},
+         ("input_id",), "POST", "/api/learn/inputs/x/mute", _mute_input),
     Tool("boneio_validate",
          "Check a whole section as a save would, including that the outputs, covers and devices "
          "it names exist. Writes nothing. Returns valid and every error.",

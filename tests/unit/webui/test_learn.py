@@ -47,6 +47,7 @@ def outputs(monkeypatch):
     state = MagicMock()
     state.manager.outputs.get_output = found.get
     state.manager.outputs.get_all_outputs = lambda: found
+    state.manager.inputs.muted_for = lambda input_id: 0.0
     config_core.set_app_state(state)
     learn._recent.clear()
     monkeypatch.setattr(learn, "SETTLE_SECONDS", 0.2)
@@ -95,6 +96,25 @@ async def test_no_press_ends_with_a_cursor_to_continue_from(outputs):
     since = time.time()
     reply = await learn.wait_for_press(since=since, timeout=1)
     assert reply["pressed"] is False and reply["cursor"] >= since
+
+
+async def test_a_muted_press_is_still_answered_and_says_so(outputs):
+    learn._manager().inputs.muted_for = lambda input_id: 20.0 if input_id == "gate" else 0.0
+    learn._record(_press("gate"))
+    reply = await learn.wait_for_press(since=None, timeout=1)
+    assert reply["inputs"][0]["muted"] is True
+
+
+async def test_muting_an_unknown_input_is_refused(outputs):
+    learn._manager().inputs.get_input = lambda input_id: None
+    with pytest.raises(HTTPException) as err:
+        await learn.mute_input("nope", learn.Mute(seconds=10))
+    assert err.value.status_code == 404
+
+
+def test_a_mute_is_at_most_a_minute():
+    with pytest.raises(ValueError):
+        learn.Mute(seconds=61)
 
 
 # ------------------------------------------------------- showing an output
@@ -154,6 +174,8 @@ async def test_a_refused_output_is_not_touched(outputs):
     (KeyScope.PROPOSE, "GET", "/api/learn/press", True),
     (KeyScope.PROPOSE, "POST", "/api/learn/outputs/x/identify", False),
     (KeyScope.WRITE, "POST", "/api/learn/outputs/x/identify", True),
+    (KeyScope.PROPOSE, "POST", "/api/learn/inputs/x/mute", False),  # changes what a button does
+    (KeyScope.WRITE, "POST", "/api/learn/inputs/x/mute", True),
     (KeyScope.WRITE, "POST", "/api/outputs/x/turn_on", False),  # still no general switching
 ])
 def test_keys_reach_learning_by_scope(scope, method, path, allowed):

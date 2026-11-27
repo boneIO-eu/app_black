@@ -318,6 +318,9 @@ _KEY_WRITE = _KEY_PROPOSE + (
     # on for a few seconds and back, so the person sees which one it is. The
     # route refuses covers, valves, interlocked and pulse-driven outputs.
     ("POST", re.compile(r"^/api/learn/outputs/[^/]+/identify$")),
+    # A button's actions skipped for at most a minute while it is learned:
+    # it changes what the house does, so not for a key that only proposes.
+    ("POST", re.compile(r"^/api/learn/inputs/[^/]+/mute$")),
 )
 _KEY_ROUTES = {
     KeyScope.READ: _KEY_READ,

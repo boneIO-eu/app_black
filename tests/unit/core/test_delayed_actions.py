@@ -352,6 +352,7 @@ class TestCancelDelayedIfMatching:
                 im._event_pins = []
                 im._binary_pins = []
                 im._long_press_mqtt_last_ts = {}
+                im._muted_until = {}
                 return im
 
     def test_no_pending_tasks_does_nothing(self, input_manager, mock_manager):
@@ -436,6 +437,7 @@ class TestHandleInputEventDelayIntegration:
                 im._event_pins = []
                 im._binary_pins = []
                 im._long_press_mqtt_last_ts = {}
+                im._muted_until = {}
                 return im
 
     @pytest.mark.asyncio

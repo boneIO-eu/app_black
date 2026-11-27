@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -81,6 +82,10 @@ class InputManager:
         # Track inputs that already had first long press published to MQTT (for single mode)
         # Maps input_id -> timestamp of last long press MQTT publish
         self._long_press_mqtt_last_ts: dict[str, float] = {}
+
+        # Inputs whose presses run nothing for a while (learning mode), by id
+        # -> monotonic deadline. Kept apart from _inputs so a reload keeps it.
+        self._muted_until: dict[str, float] = {}
 
         # Configure inputs
         self._configure_inputs()
@@ -818,6 +823,21 @@ class InputManager:
             )
             _LOGGER.debug("Published binary sensor state to MQTT: topic=%s, payload=%s", topic, payload)
 
+    def mute(self, input_id: str, seconds: float) -> None:
+        """Run no actions for this input's presses for ``seconds``; 0 ends it."""
+        if seconds > 0:
+            self._muted_until[input_id] = time.monotonic() + seconds
+        else:
+            self._muted_until.pop(input_id, None)
+
+    def muted_for(self, input_id: str) -> float:
+        """Seconds this input stays muted, 0 when it is not."""
+        left = self._muted_until.get(input_id, 0.0) - time.monotonic()
+        if left <= 0:
+            self._muted_until.pop(input_id, None)
+            return 0.0
+        return left
+
     async def handle_input_event(self, event: InputEvent) -> None:
         """Handle input event from EventBus.
 
@@ -865,6 +885,11 @@ class InputManager:
         # Gate covers read sensor state silently during their own start().
         if event.publish_only:
             _LOGGER.debug("Skipping actions and template routing for %s (publish_only=True)", event.entity_id)
+            return
+        # Muted while someone learns which button this is: still published
+        # (Home Assistant keeps the right state), but no action, gate or alarm.
+        if self.muted_for(event.entity_id):
+            _LOGGER.info("Input %s is muted for learning, %s runs nothing", event.entity_id, event.click_type)
             return
 
         # Route to template entities (gate covers, alarm panels)

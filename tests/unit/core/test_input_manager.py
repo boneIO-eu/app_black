@@ -93,6 +93,7 @@ class TestInputManagerMQTTPublish:
                 im._event_pins = []
                 im._binary_pins = []
                 im._long_press_mqtt_last_ts = {}
+                im._muted_until = {}
                 return im
 
     def test_binary_sensor_publishes_pressed_state(self, input_manager, mock_manager):
@@ -337,6 +338,7 @@ class TestInputManagerHandleEvent:
                 im._event_pins = []
                 im._binary_pins = []
                 im._long_press_mqtt_last_ts = {}
+                im._muted_until = {}
                 return im
 
     @pytest.mark.asyncio
@@ -460,6 +462,33 @@ class TestInputManagerHandleEvent:
         
         # Verify - no MQTT publish
         mock_manager.send_message.assert_not_called()
+
+
+    @pytest.mark.asyncio
+    async def test_a_muted_input_publishes_but_runs_nothing_until_the_mute_ends(
+        self, input_manager, mock_manager, monkeypatch
+    ):
+        """Learning mode: a gate button pressed to learn it must not open the gate."""
+        from boneio.core.manager import inputs as inputs_module
+
+        button = MockInput(id="in_01", name="Gate", input_type=INPUT)
+        button._actions = {"single": [{"action": "gate"}]}
+        input_manager._inputs["in_01"] = button
+        now = [100.0]
+        monkeypatch.setattr(inputs_module.time, "monotonic", lambda: now[0])
+        event = InputEvent(entity_id="in_01", click_type="single", state=InputState(
+            name="Gate", pin="P8_30", state="single", type=INPUT, timestamp=1.0, boneio_input="in_01"))
+
+        input_manager.mute("in_01", 30)
+        await input_manager.handle_input_event(event)
+        mock_manager.send_message.assert_called_once()
+        mock_manager.execute_actions.assert_not_called()
+        mock_manager.templates.on_input_event.assert_not_called()
+
+        now[0] += 31
+        await input_manager.handle_input_event(event)
+        mock_manager.execute_actions.assert_called_once()
+        mock_manager.templates.on_input_event.assert_called_once()
 
 
 class TestResendBinarySensorStates:
