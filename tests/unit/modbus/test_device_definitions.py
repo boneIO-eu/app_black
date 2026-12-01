@@ -63,9 +63,7 @@ def _key(name):
     return name.replace("_", "").lower()
 
 
-# thessla: "Operation mode" is declared twice (coil + holding) and three additional
-# entities point at registers that do not exist; needs hardware knowledge to fix.
-_KNOWN_BAD = {"thessla"}
+_KNOWN_BAD: set[str] = set()
 
 
 @pytest.mark.parametrize(
