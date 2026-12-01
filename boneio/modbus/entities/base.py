@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
+import unicodedata
 from typing import Any
 
 from boneio.const import ID, MODEL, NAME, SENSOR
@@ -16,6 +17,17 @@ from boneio.core.utils import Filter
 from boneio.integration.homeassistant import modbus_sensor_availabilty_message
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def ascii_entity_id(text: str) -> str:
+    """Fold an entity ID to ASCII (ń→n, ą→a, ł→l).
+
+    The ID is the object_id of the HA discovery topic, which HA accepts only
+    as [a-zA-Z0-9_-]; "temperaturazewnętrzna" makes it drop the entity.
+    """
+    text = text.replace("ł", "l").replace("Ł", "L")
+    nfkd = unicodedata.normalize("NFKD", text)
+    return nfkd.encode("ascii", "ignore").decode("ascii")
 
 
 class BaseEntity(Filter):
@@ -58,7 +70,7 @@ class BaseEntity(Filter):
         self._value_type = value_type
         self._ha_filter = ha_filter
         self._timestamp = time.time()
-        self._id = f"{self._parent[ID]}_{self._decoded_name_low.replace('_', '')}"
+        self._id = ascii_entity_id(f"{self._parent[ID]}_{self._decoded_name_low.replace('_', '')}")
         self._topic = (
             f"{self._config_helper.ha_discovery_prefix}/{self._entity_type}/{self._config_helper.serial_number}"
             f"/{self._id}/config"
