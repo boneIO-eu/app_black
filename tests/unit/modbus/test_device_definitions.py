@@ -28,9 +28,8 @@ def _key(name: str) -> str:
     return name.replace(" ", "").replace("_", "").lower()
 
 
-# sdm630: two duplicated register names; socomec_e23: Active_Power_Phase2 lies past
-# its block; wanas415: an additional entity reuses a register name ("Dzień tygodnia").
-_KNOWN_BAD = {"sdm630", "socomec_e23", "wanas415"}
+# wanas415: its selects reuse the names of the registers they write.
+_KNOWN_BAD = {"wanas415"}
 
 
 @pytest.mark.parametrize(
