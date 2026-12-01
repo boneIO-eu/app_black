@@ -28,8 +28,7 @@ def _key(name: str) -> str:
     return name.replace(" ", "").replace("_", "").lower()
 
 
-# wanas415: its selects reuse the names of the registers they write.
-_KNOWN_BAD = {"wanas415"}
+_KNOWN_BAD: set[str] = set()
 
 
 @pytest.mark.parametrize(

@@ -29,7 +29,7 @@ def test_addresses_are_manual_number_minus_4001():
     assert regs["Temperatura wyrzutowa"]["address"] == 5
     assert regs["Temperatura nawiewu"]["address"] == 6
     assert regs["Temperatura pomieszczenia"]["address"] == 7
-    assert regs["Bieg strefy 1"]["address"] == 14
+    assert regs["Bieg strefy 1 nr"]["address"] == 14
     assert regs["Temperatura strefy 5"]["address"] == 23
     for r in regs.values():
         assert r.get("write_address", r["address"]) == r["address"]
