@@ -6,6 +6,56 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+## v1.6.7 (2026-12-01) — 1.6.x security series
+
+Modbus device definitions are corrected (Thessla AirPack4 gets real control
+from Home Assistant, Wanas 415 selects write again), and the CAN routes in
+the panel answer instead of failing. See RELEASE_NOTES.md before updating.
+
+### 🌬️ Thessla AirPack4
+
+- **The AirPack4 can be controlled from Home Assistant.** The definition is
+  rebuilt from the manufacturer's register table. None of the four additional
+  entities were ever created before. Now there are the special mode
+  (fireplace, airing, open windows, empty house), the operating mode,
+  summer/winter, EKO/KOMFORT and bypass selects, an ON/OFF switch, bypass and
+  comfort status, the stop alarm code and the supply/exhaust intensity.
+- **The default Modbus address is now 10.**
+- Temperatures that were read unsigned now show negative values, "no sensor"
+  readings (0x8000) are filtered out, and binary sensors report correctly.
+  Existing register names are kept, so existing entity IDs do not change.
+  Temporary mode (one three-register write) is not included.
+
+### 🔁 Wanas 415 — visible change for Home Assistant
+
+- **The raw registers "Dzień tygodnia" and "Bieg strefy 1–5" are now named
+  "Dzień tygodnia nr" and "Bieg strefy 1–5 nr".** Their sensors in Home
+  Assistant get new entity IDs: automations, dashboards and history that use
+  the old sensors need to be pointed at the new ones.
+- **The weekday and zone selects keep their names and entity IDs, and writing
+  from them works.** It used to fail, because the select shared a name with
+  the register it writes and its label overwrote the register value.
+- **"Temperatura zewnętrzna" and the weekday entities finally appear in Home
+  Assistant.** Entity IDs containing Polish letters were dropped as illegal
+  discovery topics. IDs are now folded to ASCII (ń→n, ę→e, ł→l); display
+  names and MQTT payload keys keep the diacritics. This applies to every
+  Modbus device with Polish letters in a name.
+
+### 📟 Other Modbus definitions
+
+- **sdm630:** the second `Power_VA_Phase2` is now Phase3, and the duplicated
+  `Sum_Current` is gone.
+- **socomec_e23:** the register block now covers `Active_Power_Phase2/3`
+  (50546–50549).
+
+### 🛠️ Panel
+
+- **The CAN pages no longer answer with a bare 500 error.** /api/can/nodes
+  and the node assign/config routes now return the node list, or "CANopen is
+  disabled" when it is off. Present since 1.3.0.
+- **The first-run wizard says what the password does to SSH before it is
+  sent**, and no longer claims the login stays closed after a failure.
+
 ## v1.6.6 (2026-11-25) — 1.6.x security series
 
 A backup from another controller version restores without breaking the

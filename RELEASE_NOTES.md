@@ -1,38 +1,32 @@
-# boneIO Black 1.6.6
+# boneIO Black 1.6.7
 
-A small fix release after 1.6.5, for restoring backups and system updates. On a controller already
-running 1.6.0 to 1.6.5 it brings the fixes below. Coming from 1.5.x, this is
-your update to the 1.6 series: read "Before you update" first.
+A small fix release after 1.6.6, mostly for Modbus devices. On a controller
+already running 1.6.0 to 1.6.6 it brings the fixes below. Coming from 1.5.x,
+this is your update to the 1.6 series: read "Before you update" first.
 
-## What 1.6.6 fixes
+## What 1.6.7 fixes
 
-- **A backup from a boneIO Black 0.8 restores onto a 1.0 or 1.1 controller
-  without breaking it.** Restoring used to write the old configuration back
-  whole, so a 1.1 controller came up with the 0.8 revision, the old power
-  sensor and the 0.8 ADC pins, and its relays could be driven inverted. Now
-  the controller keeps its own hardware: revision, power and temperature
-  sensor, Modbus UART, ADC pins and expander polarity. The restore dialog
-  shows the difference in versions and has a "keep this controller's hardware
-  settings" checkbox, ticked by default; onboarding and the recovery page
-  always do it. One thing is left to you: the ADC voltage range is 0-1.8 V on
-  0.8 and 0-13.8 V from 1.0, so check the scaling of your analogue sensors
-  after restoring. The panel reminds you.
-- **The MQTT TLS recipe works with OpenSSL 4.** The commands in the panel now
-  give the CA the key identifier that Home Assistant requires. If you made
-  your CA and certificates with the earlier recipe under OpenSSL 4, make them
-  again.
-- **"Apply pending migrations" works again.** Once the system migrations have
-  retired the old helper, the button in the panel answered "helper not
-  installed. Complete bootstrap first." on every controller, although nothing
-  was missing. It now checks for the current helper, so pending migrations can
-  be applied from the panel again.
-- **A controller with an outdated helper repairs itself.** Controllers that
-  once ran 1.6.0.dev2 keep an older copy of the system helper. A migration
-  that needs a newer operation was rejected at every start, and the migrations
-  that would replace the helper waited behind it in the queue, so the update
-  never finished. Migrations that install the helper now run first, right
-  after 1.6.5 and 1.6.6, so such a controller fixes itself after the update,
-  without SSH.
+- **Thessla AirPack4 can be controlled from Home Assistant.** The definition
+  now follows the official register table. Before, none of its extra entities
+  were created. Now you get the special mode (fireplace, airing, open
+  windows, empty house), operating mode, summer/winter, EKO/KOMFORT and
+  bypass, an ON/OFF switch, and status and alarm readings. The default Modbus
+  address is now 10. Existing entities keep their IDs.
+- **Wanas 415: a change you will see in Home Assistant.** The raw registers
+  "Dzień tygodnia" and "Bieg strefy 1-5" are now named "... nr", so their
+  sensors get new entity IDs; fix automations and dashboards that use the old
+  ones. The selects keep their names and IDs, and writing from them works
+  now (it used to fail).
+- **Entities with Polish letters in the name now reach Home Assistant.** Wanas
+  415 "Temperatura zewnętrzna" and the weekday entities never appeared,
+  because Home Assistant rejects such IDs. The ID is now plain ASCII; the
+  displayed name keeps its Polish letters.
+- **sdm630 and socomec_e23 meters:** a duplicated and a mislabelled register
+  are corrected, and the Socomec read block covers all phases.
+- **The CAN pages in the panel work.** They used to fail with an internal
+  error instead of listing nodes or saying CANopen is disabled.
+- **The first-run wizard tells you honestly what will happen to the SSH
+  password** before you send it.
 
 ## Before you update
 
