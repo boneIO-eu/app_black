@@ -84,6 +84,8 @@ def test_names_sources_and_addresses_are_consistent(model):
             assert b.base <= r.address < b.base + b.length
     keys = {_key(n) for n in names}
     for a in d.additional_entities:
+        # A shared name is a shared MQTT key and a command that finds the register.
+        assert a.name.replace(" ", "").lower() not in keys, a.name
         for src in [a.source] if isinstance(a.source, str) else a.source:
             assert _key(src) in keys
 
