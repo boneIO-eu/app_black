@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, Depends, Query
 
 from boneio.const import ONLINE, STATE
+from boneio.modbus.entities.base import ascii_entity_id
 from boneio.version import __version__
 from boneio.webui.dashboard_cards import cards_to_yaml
 from boneio.webui.modbus_card_templates import generate_cards_for_device
@@ -138,22 +139,6 @@ def _ha_entity_type_for(entity_type: str) -> str:
     return "sensor"
 
 
-def _ascii_entity_id(text: str) -> str:
-    """Normalize text to ASCII for use in MQTT discovery topics.
-
-    HA rejects discovery topics with non-ASCII characters.
-    Uses NFKD decomposition (ń→n, ą→a, ó→o) plus manual ł→l.
-
-    Args:
-        text: Raw entity ID text (may contain Polish characters).
-
-    Returns:
-        ASCII-safe entity ID string.
-    """
-    text = text.replace("ł", "l").replace("Ł", "L")
-    nfkd = unicodedata.normalize("NFKD", text)
-    return nfkd.encode("ascii", "ignore").decode("ascii")
-
 def _build_fake_discovery(
     definition: DeviceDefinition,
     device_id: str,
@@ -204,7 +189,7 @@ def _build_fake_discovery(
             entity_type = reg.entity_type
             device_class = reg.device_class
             decoded_name = reg.decoded_name
-            entity_id = _ascii_entity_id(f"{device_id}_{decoded_name.replace('_', '')}")
+            entity_id = ascii_entity_id(f"{device_id}_{decoded_name.replace('_', '')}")
             ha_type = _ha_entity_type_for(entity_type)
 
             # Discovery topic — same as BaseEntity._topic
@@ -313,7 +298,7 @@ def _build_fake_discovery(
         # Derived entity reads from source's state_topic using source's decoded_name
         ha_type = _ha_entity_type_for(add_type)
         decoded_name = add_name.replace(" ", "").lower()
-        entity_id = _ascii_entity_id(f"{device_id}_{decoded_name.replace('_', '')}")
+        entity_id = ascii_entity_id(f"{device_id}_{decoded_name.replace('_', '')}")
         default_eid = f"{ha_type}.{serial_no}_{entity_id}"
 
         discovery_topic = f"{ha_discovery_prefix}/{ha_type}/{serial_no}/{entity_id}/config"
