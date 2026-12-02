@@ -327,3 +327,18 @@ def test_node_without_heartbeat_does_not_time_out(caplog):
     mgr._check_node_timeouts(200.0)
     assert not node.timed_out
     assert "timed out" not in caplog.text
+
+
+async def test_sweep_leaves_no_answer_in_a_nodes_sdo_queue(rig, channel, caplog):
+    """The module answers the sweep; that answer greeted its next SDO with a warning."""
+    fake = FakeEdgeInput4(channel, serial=SERIAL, node_id=3).start()
+    try:
+        fake.send_heartbeat()
+        await wait_for(lambda: rig.device.node_id == 3)
+        caplog.clear()
+        caplog.set_level(logging.WARNING)
+        await rig.mgr.sweep_sdo()
+        assert await rig.mgr._client.sdo_upload(3, 0x1018, 4) == SERIAL.to_bytes(4, "little")
+        assert "unexpected messages" not in caplog.text
+    finally:
+        fake.stop()

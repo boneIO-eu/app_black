@@ -1039,6 +1039,8 @@ class CANopenManager:
                     network.send_message(0x600 + n, b"\x40\x00\x10\x00\x00\x00\x00\x00")
                     await asyncio.sleep(0.002)
             await asyncio.sleep(self.SWEEP_LISTEN_SECONDS)
+            if self._client is not None:  # stopped meanwhile
+                self._client.discard_sdo_responses()
 
     def _assign_blocking(self, occupied: set[int]) -> list[tuple[str, str | None, int | None]]:
         """Give every waiting known module a free node-id (runs in a thread)."""

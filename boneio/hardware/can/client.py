@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import queue
 from collections.abc import Callable
 from types import ModuleType
 from typing import TYPE_CHECKING
@@ -461,6 +462,15 @@ class CANopenClient:
             raise
         except canopen.SdoCommunicationError as err:
             raise TimeoutError(f"No SDO answer from node {node_id}: {err}") from err
+
+    def discard_sdo_responses(self) -> None:
+        """Drop answers no request waits for (a node answering a raw SDO sweep).
+
+        Left in a client's queue they would greet its next request with a
+        warning.
+        """
+        for sdo in self._sdo_clients.values():
+            sdo.responses = queue.Queue()
 
     def _sdo_client(self, network: Network, node_id: int, timeout: float):
         sdo = self._sdo_clients.get(node_id)
