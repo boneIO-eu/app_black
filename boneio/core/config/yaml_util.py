@@ -1457,6 +1457,10 @@ def update_config_section(config_file: str, section: str, data: dict | list) -> 
             return include_obj
 
         IncludeLoader.add_constructor("!include", include_constructor)
+        # Only read to find the sections; config.yaml is rewritten as text, so
+        # a !secret (migration v7 leaves one in an inline mqtt section) stays
+        # as it was. Without this every save failed on such a file.
+        IncludeLoader.add_constructor("!secret", lambda loader, node: f"!secret {loader.construct_scalar(node)}")
 
         try:
             # Read current config.yaml with custom loader
