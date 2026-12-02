@@ -515,18 +515,6 @@ class TestCANMQTTBridge:
         bridge._on_can_output_state(node_id=5, output_index=0, state=1)
         mock_bus.send_message.assert_not_called()
 
-    @pytest.mark.asyncio
-    async def test_send_command_to_slave(self):
-        """Test MQTT→CAN command forwarding."""
-        bridge, mock_canopen, _ = self._make_bridge()
-        bridge.start()
-
-        result = await bridge.send_command_to_slave(
-            node_id=5, output_index=0, state=1,
-        )
-        assert result is True
-        mock_canopen.send_output_state.assert_called_once_with(0, 1, 0)
-
     def test_to_dict(self):
         """Test bridge status serialization."""
         bridge, _, _ = self._make_bridge()

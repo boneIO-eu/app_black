@@ -5,7 +5,7 @@ Relays data between CAN bus and MQTT broker, enabling slave devices
 
 Master mode:
   - Receives output state PDOs from CAN slaves → publishes to MQTT
-  - Receives MQTT commands for slaves → sends CAN PDOs to slaves
+  (commands to a slave go out from actions, via CANRemoteDevice → RPDO)
 
 Slave mode:
   - Sends local output state changes as CAN PDOs → master relays to MQTT
@@ -117,34 +117,6 @@ class CANMQTTBridge:
             )
         except Exception as e:
             _LOGGER.error("Failed to relay CAN state to MQTT: %s", e)
-
-    async def send_command_to_slave(
-        self,
-        node_id: int,
-        output_index: int,
-        state: int,
-        brightness: int = 0,
-    ) -> bool:
-        """Send a command from MQTT to a CAN slave via PDO.
-
-        Called when master receives an MQTT command targeting a slave device.
-
-        Args:
-            node_id: Target CAN node ID.
-            output_index: Output index on the slave.
-            state: Desired state (0=OFF, 1=ON).
-            brightness: Brightness for dimmers (0-255).
-
-        Returns:
-            True if command was sent successfully.
-        """
-        _LOGGER.debug(
-            "MQTT→CAN: node=%d output=%d state=%d",
-            node_id, output_index, state,
-        )
-        return await self._canopen.send_output_state(
-            output_index, state, brightness
-        )
 
     def to_dict(self) -> dict[str, Any]:
         """Get bridge status as dictionary.

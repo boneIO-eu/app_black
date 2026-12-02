@@ -206,6 +206,11 @@ fields:
     All devices on the same bus must use the same bitrate.
   Can.channel: |
     CAN interface name (e.g., 'can0', 'can1', 'vcan0' for testing).
+  Can.master_node_id: |
+    Slave mode only. The node ID of the master whose output commands this slave
+    runs; commands naming any other sender are refused. Without it the slave
+    runs no commands at all. CAN has no authentication: this guards against a
+    mistaken sender, not an attacker - keep the bus inside the cabinet.
   Can.mode: |
     master: Device has LAN/MQTT, relays slave data to Home Assistant.
     slave: Device has no LAN, sends data only via CAN bus.

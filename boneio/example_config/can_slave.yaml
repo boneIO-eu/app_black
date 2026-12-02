@@ -16,6 +16,7 @@ can:
   bitrate: 125000
   node_id: auto       # auto-generowany z MAC, persystowany w /var/lib/boneio/can_node_id
   mode: slave
+  master_node_id: 1   # wykonuje komendy wyjść tylko od mastera o tym numerze; bez tego - żadnych
   auto_setup: true
   restart_on_error: true
 

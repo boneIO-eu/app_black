@@ -157,6 +157,8 @@ class CANopenManager:
         self._bitrate = self._config.get("bitrate", 125000)
         self._node_id: int | str = self._config.get("node_id", 1)
         self._mode = self._config.get("mode", "master")
+        self._master_node_id: int | None = self._config.get("master_node_id")
+        self._last_rpdo_warning = float("-inf")
         self._auto_setup = self._config.get("auto_setup", True)
         self._restart_on_error = self._config.get("restart_on_error", True)
         self._bus_off_restarts = 0
@@ -297,6 +299,12 @@ class CANopenManager:
             self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
             self._monitor_task = asyncio.create_task(self._monitor_loop())
 
+            if self._mode == "slave" and self._manager is not None:
+                self._manager.event_bus.add_event_listener(
+                    event_type="output", entity_id="", listener_id="can_output_state", target=self._on_output_event
+                )
+                await self._send_all_output_states()
+
             # Start CAN-MQTT bridge in master mode
             if self._mode == "master" and self._manager is not None:
                 from boneio.hardware.can.bridge import CANMQTTBridge
@@ -420,6 +428,9 @@ class CANopenManager:
             return
 
         self._running = False
+
+        if self._mode == "slave" and self._manager is not None:
+            self._manager.event_bus.remove_event_listener(listener_id="can_output_state")
 
         # Stop bridge
         if self._bridge is not None:
@@ -835,6 +846,8 @@ class CANopenManager:
             output_index = data[0]
             state = data[1] & 0x01
             sender_id = data[3] if len(data) > 3 else 0
+            if not self._command_allowed(sender_id):
+                return
             _LOGGER.info(
                 "Received command from node %d: output=%d, state=%d",
                 sender_id,
@@ -885,6 +898,56 @@ class CANopenManager:
 
             except Exception as e:
                 _LOGGER.error("Failed to parse PDO data: %s", e)
+
+    def _command_allowed(self, sender_id: int) -> bool:
+        """Whether to run an output command naming ``sender_id`` as its sender.
+
+        Only the configured master's; none without ``master_node_id``. The
+        sender byte can be forged by anything on the bus - this stops a
+        mistaken sender, not an attacker (docs/CAN.md).
+        """
+        if self._master_node_id is not None and sender_id == self._master_node_id:
+            return True
+        now = time.monotonic()
+        if now - self._last_rpdo_warning >= 60.0:
+            self._last_rpdo_warning = now
+            if self._master_node_id is None:
+                _LOGGER.warning(
+                    "Refused an output command over CAN from node %d: this slave runs commands only from its "
+                    "master, and none is set. To accept this one, add to config.yaml:  can: master_node_id: %d",
+                    sender_id,
+                    sender_id,
+                )
+            else:
+                _LOGGER.warning(
+                    "Refused an output command over CAN from node %d: this slave takes commands only from "
+                    "master_node_id %d",
+                    sender_id,
+                    self._master_node_id,
+                )
+        return False
+
+    async def _send_all_output_states(self) -> None:
+        """Slave: tell the master the state of every output, once."""
+        for index, output in enumerate(self._output_list()):
+            await self.send_output_state(index, 1 if getattr(output, "state", None) == "ON" else 0)
+
+    def _output_list(self) -> list:
+        if self._manager is None:
+            return []
+        return list(self._manager.outputs.get_all_outputs().values())
+
+    def _on_output_event(self, event: Any) -> None:
+        """Slave: an output changed - send its state in TPDO1 (same index as RPDO)."""
+        if self._manager is None:
+            return
+        ids = list(self._manager.outputs.get_all_outputs())
+        if event.entity_id not in ids:
+            return
+        state = 1 if event.state.state == "ON" else 0
+        task = asyncio.create_task(self.send_output_state(ids.index(event.entity_id), state))
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
 
     def _module_frame(self, node: BoneIOCANNode, cob_id: int, data: bytes) -> None:
         """TPDO1 (input states) or TPDO2 (click event) of an Edge Input 4."""

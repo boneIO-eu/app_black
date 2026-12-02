@@ -1,0 +1,178 @@
+"""Black to Black over CAN: a slave runs output commands only from its master.
+
+CAN has no authentication; anything on the bus can send RPDO 0x200+id with
+any sender byte. ``master_node_id`` keeps a slave from acting on a mistaken
+sender (a second master, a misconfigured node), not from an attack - see
+docs/CAN.md. Without it a slave runs no commands at all: closed by default.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import can
+import pytest
+from pydantic import ValidationError
+
+from boneio.core.config.models.sensors import Can
+from boneio.core.manager import canopen as canopen_module
+from boneio.core.manager.canopen import CANopenManager
+from boneio.hardware.can.node import NodeKind, OutputStateMessage
+
+
+def make_slave(master_node_id: int | None = None, node_id: int = 11) -> CANopenManager:
+    config = {"enabled": True, "channel": "vcan0", "node_id": node_id, "mode": "slave"}
+    if master_node_id is not None:
+        config["master_node_id"] = master_node_id
+    mgr = CANopenManager(manager=MagicMock(), config=config)
+    mgr._execute_local_output_command = AsyncMock()
+    return mgr
+
+
+def rpdo(output: int, state: int, sender: int) -> bytes:
+    return bytes([output, state, 0, sender, 0, 0, 0, 0])
+
+
+async def settle() -> None:
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+
+async def test_rpdo_ignored_without_master_node_id(caplog):
+    caplog.set_level(logging.WARNING)
+    mgr = make_slave()
+    mgr._on_pdo(0x20B, rpdo(0, 1, sender=10))
+    mgr._on_pdo(0x20B, rpdo(1, 1, sender=10))
+    await settle()
+    mgr._execute_local_output_command.assert_not_called()
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1  # at most one a minute
+    assert "master_node_id: 10" in warnings[0]
+
+
+async def test_rpdo_warning_repeats_after_a_minute(caplog, monkeypatch):
+    caplog.set_level(logging.WARNING)
+    now = [1000.0]
+    monkeypatch.setattr(canopen_module.time, "monotonic", lambda: now[0])
+    mgr = make_slave()
+    mgr._on_pdo(0x20B, rpdo(0, 1, sender=10))
+    now[0] += 61
+    mgr._on_pdo(0x20B, rpdo(0, 1, sender=10))
+    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 2
+
+
+async def test_rpdo_from_master_runs():
+    mgr = make_slave(master_node_id=10)
+    mgr._on_pdo(0x20B, rpdo(2, 1, sender=10))
+    await settle()
+    mgr._execute_local_output_command.assert_awaited_once_with(2, 1)
+
+
+async def test_rpdo_from_other_sender_refused(caplog):
+    caplog.set_level(logging.WARNING)
+    mgr = make_slave(master_node_id=10)
+    mgr._on_pdo(0x20B, rpdo(2, 1, sender=12))
+    await settle()
+    mgr._execute_local_output_command.assert_not_called()
+    assert "12" in caplog.text
+
+
+def test_can_model_master_node_id_range():
+    assert Can(enabled=True, mode="slave", master_node_id=10).master_node_id == 10
+    for bad in (0, 128):
+        with pytest.raises(ValidationError):
+            Can(enabled=True, mode="slave", master_node_id=bad)
+
+
+def test_master_bridge_publishes_black_tpdo():
+    from boneio.hardware.can.bridge import CANMQTTBridge
+
+    manager = MagicMock()
+    mgr = CANopenManager(manager=manager, config={"enabled": True, "node_id": 1, "mode": "master"})
+    bus = MagicMock()
+    CANMQTTBridge(manager=manager, canopen_manager=mgr, message_bus=bus).start()
+    mgr._on_heartbeat(7, "OPERATIONAL")
+    mgr._nodes[7].kind = NodeKind.BLACK
+    mgr._on_pdo(0x187, OutputStateMessage(output_index=0, state=1).to_bytes())
+    bus.send_message.assert_called_once_with(topic="boneio/can_7/state/output/0", payload="ON", retain=True)
+
+
+# ---------------------------------------------------------------- slave TPDO
+
+
+@pytest.fixture
+def channel() -> str:
+    return f"test-{uuid.uuid4().hex}"
+
+
+class Listener:
+    def __init__(self, channel: str) -> None:
+        self.bus = can.Bus(interface="virtual", channel=channel)
+        self.frames: list[tuple[int, bytes]] = []
+        self.notifier = can.Notifier(self.bus, [lambda m: self.frames.append((m.arbitration_id, bytes(m.data)))],
+                                     timeout=0.05)
+
+    def tpdo(self, node_id: int) -> list[bytes]:
+        return [d for cob, d in self.frames if cob == 0x180 + node_id]
+
+    def close(self) -> None:
+        self.notifier.stop()
+        self.bus.shutdown()
+
+
+def slave_with_outputs(channel: str) -> CANopenManager:
+    manager = MagicMock()
+    manager.config_helper.network_info = {"mac": ""}
+    manager.outputs.get_all_outputs.return_value = {
+        "out_a": SimpleNamespace(state="OFF"),
+        "out_b": SimpleNamespace(state="ON"),
+    }
+    return CANopenManager(
+        manager=manager,
+        config={"enabled": True, "channel": channel, "node_id": 11, "mode": "slave", "auto_setup": False,
+                "restart_on_error": False, "master_node_id": 10},
+    )
+
+
+@pytest.fixture(autouse=True)
+def _virtual_bus(monkeypatch):
+    monkeypatch.setattr(CANopenManager, "CLIENT_INTERFACE", "virtual")
+    monkeypatch.setattr(CANopenManager, "COLLISION_LISTEN_SECONDS", 0.05)
+
+
+async def test_slave_sends_all_states_on_start(channel):
+    listener = Listener(channel)
+    mgr = slave_with_outputs(channel)
+    try:
+        assert await mgr.start()
+        await asyncio.sleep(0.2)
+        assert listener.tpdo(11) == [
+            OutputStateMessage(output_index=0, state=0).to_bytes(),
+            OutputStateMessage(output_index=1, state=1).to_bytes(),
+        ]
+    finally:
+        await mgr.stop()
+        listener.close()
+
+
+async def test_slave_sends_tpdo_on_output_event(channel):
+    mgr = slave_with_outputs(channel)
+    try:
+        assert await mgr.start()
+        listener = Listener(channel)
+        call = mgr._manager.event_bus.add_event_listener.call_args
+        assert call.kwargs["event_type"] == "output"
+        target = call.kwargs["target"]
+        result = target(SimpleNamespace(event_type="output", entity_id="out_b", state=SimpleNamespace(state="OFF")))
+        if asyncio.iscoroutine(result):
+            await result
+        await asyncio.sleep(0.2)
+        assert listener.tpdo(11) == [OutputStateMessage(output_index=1, state=0).to_bytes()]
+        listener.close()
+    finally:
+        await mgr.stop()
+    mgr._manager.event_bus.remove_event_listener.assert_called_with(listener_id="can_output_state")

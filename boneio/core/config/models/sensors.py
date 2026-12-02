@@ -252,6 +252,9 @@ class Can(Model):
     )
     node_id: Address = Field("auto", description="CANopen node ID (1-127 or 'auto')")
     mode: Literal["master", "slave"] = Field("master", description="CAN bus mode")
+    master_node_id: int | None = Field(
+        None, ge=1, le=127, description="Node ID of the master whose output commands this slave runs"
+    )
     auto_setup: bool = Field(True, description="Auto-setup CAN interface")
     restart_on_error: bool = Field(True, description="Restart CAN interface on bus-off error")
 

@@ -74,6 +74,17 @@
           "type": "string",
           "title": "Mode"
         },
+        "master_node_id": {
+          "maximum": 127,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Node ID of the master whose output commands this slave runs",
+          "markdownDescription": "Node ID of the master whose output commands this slave runs\n\nSlave mode only. The node ID of the master whose output commands this slave\nruns; commands naming any other sender are refused. Without it the slave\nruns no commands at all. CAN has no authentication: this guards against a\nmistaken sender, not an attacker - keep the bus inside the cabinet.",
+          "title": "Master node id"
+        },
         "auto_setup": {
           "oneOf": [
             {
