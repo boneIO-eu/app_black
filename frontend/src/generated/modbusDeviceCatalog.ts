@@ -160,7 +160,7 @@ export const MODBUS_DEVICE_CATALOG: Record<string, ModbusDeviceInfo> = {
     "manufacturer": "Thessla Green",
     "description": "Thessla Green heat recovery ventilation unit",
     "category": "hvac",
-    "defaultAddress": 1,
+    "defaultAddress": 10,
     "defaultUpdateInterval": "30s",
     "hasSetBase": false
   },
