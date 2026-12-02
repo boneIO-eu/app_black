@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from enum import IntEnum
+from enum import IntEnum, StrEnum
 from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
@@ -21,6 +21,25 @@ class NMTState(IntEnum):
     STOPPED = 0x04
     OPERATIONAL = 0x05
     PRE_OPERATIONAL = 0x7F
+
+
+# 0x1018:2 product codes. Vendor 0 means "no CiA vendor-ID" - see
+# .ai-plans/DESIGN_edge_input4_canopen.md; when boneIO gets one, add the pair.
+EDGE_INPUT4_PRODUCT = 0x45494E34  # "EIN4"
+BLACK_PRODUCT = 0x424C4B31  # "BLK1"
+
+# (vendor, product) of the modules this controller looks after: identifies
+# them when they answer SDO, and is what the LSS master gives node-ids to.
+KNOWN_MODULES: tuple[tuple[int, int], ...] = ((0, EDGE_INPUT4_PRODUCT),)
+
+
+class NodeKind(StrEnum):
+    """What a node on the bus turned out to be (from its 0x1018)."""
+
+    UNKNOWN = "unknown"  # not asked yet, or did not answer
+    BLACK = "black"
+    EDGE_INPUT4 = "edge_input4"
+    FOREIGN = "foreign"  # anything else: its frames are not interpreted
 
 
 class DeviceType(IntEnum):
@@ -151,6 +170,14 @@ class BoneIOCANNode:
     last_heartbeat: float | None = None
     nmt_state: NMTState = NMTState.PRE_OPERATIONAL
     outputs: dict[int, int] = field(default_factory=dict)
+    kind: NodeKind = NodeKind.UNKNOWN
+    vendor: int | None = None
+    fw_version: str | None = None
+    heartbeat_ms: int | None = None
+    input_states: list[int] | None = None
+    # Classification retry: not asked again before this (monotonic) time.
+    next_classify_at: float = 0.0
+    classify_failures: int = 0
     
     def __post_init__(self) -> None:
         """Validate node configuration."""
@@ -219,6 +246,11 @@ class BoneIOCANNode:
             "name": self.name,
             "device_type": self.device_type.name,
             "serial": self.serial,
+            "kind": self.kind.value,
+            "vendor": self.vendor,
+            "fw_version": self.fw_version,
+            "heartbeat_ms": self.heartbeat_ms,
+            "last_heartbeat": self.last_heartbeat,
             "is_online": self.is_online,
             "nmt_state": self.nmt_state.name,
             "outputs": self.outputs,

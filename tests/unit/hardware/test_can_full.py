@@ -34,10 +34,10 @@ sys.modules.setdefault("gpiod.line_request", _gpiod_mock)
 from boneio.hardware.can.node import (
     BoneIOCANNode,
     NMTState,
+    NodeKind,
     OutputStateMessage,
 )
 from tests.mocks.can import MockCANopenClient, SentCANMessage
-
 
 # ============================================================================
 # MockCANopenClient tests
@@ -282,11 +282,20 @@ class TestCANopenManagerAutodiscovery:
         assert canopen_mgr._nodes[5].node_id == 5
         assert canopen_mgr._nodes[5].nmt_state == NMTState.OPERATIONAL
 
-    def test_heartbeat_registers_remote_device(self):
-        """Test that heartbeat auto-registers CANRemoteDevice in Manager."""
+    def test_heartbeat_alone_registers_nothing(self):
+        """A heartbeat does not say what the node is: no remote device yet."""
         canopen_mgr, mock_manager = self._make_manager()
 
         canopen_mgr._on_heartbeat(5, "OPERATIONAL")
+
+        mock_manager.remote_devices.add_device.assert_not_called()
+
+    def test_recognised_black_registers_remote_device(self):
+        """A node recognised as a Black becomes a CANRemoteDevice."""
+        canopen_mgr, mock_manager = self._make_manager()
+
+        canopen_mgr._on_heartbeat(5, "OPERATIONAL")
+        canopen_mgr._set_kind(canopen_mgr._nodes[5], NodeKind.BLACK)
 
         mock_manager.remote_devices.add_device.assert_called_once()
         device = mock_manager.remote_devices.add_device.call_args[0][0]
@@ -307,7 +316,9 @@ class TestCANopenManagerAutodiscovery:
         canopen_mgr, mock_manager = self._make_manager()
 
         canopen_mgr._on_heartbeat(5, "PRE-OPERATIONAL")
+        canopen_mgr._set_kind(canopen_mgr._nodes[5], NodeKind.BLACK)
         canopen_mgr._on_heartbeat(5, "OPERATIONAL")
+        canopen_mgr._set_kind(canopen_mgr._nodes[5], NodeKind.BLACK)
 
         # Should only register once
         assert mock_manager.remote_devices.add_device.call_count == 1
@@ -318,9 +329,9 @@ class TestCANopenManagerAutodiscovery:
         """Test discovering multiple nodes."""
         canopen_mgr, mock_manager = self._make_manager()
 
-        canopen_mgr._on_heartbeat(5, "OPERATIONAL")
-        canopen_mgr._on_heartbeat(10, "OPERATIONAL")
-        canopen_mgr._on_heartbeat(20, "OPERATIONAL")
+        for node_id in (5, 10, 20):
+            canopen_mgr._on_heartbeat(node_id, "OPERATIONAL")
+            canopen_mgr._set_kind(canopen_mgr._nodes[node_id], NodeKind.BLACK)
 
         assert len(canopen_mgr._nodes) == 3
         assert mock_manager.remote_devices.add_device.call_count == 3
@@ -356,8 +367,9 @@ class TestCANopenManagerPDO:
         """Test TPDO1 from another node updates its output state."""
         canopen_mgr, _ = self._make_manager(node_id=1)
 
-        # First discover node 5
+        # First discover node 5, recognised as a Black
         canopen_mgr._on_heartbeat(5, "OPERATIONAL")
+        canopen_mgr._nodes[5].kind = NodeKind.BLACK
 
         # Simulate TPDO1 from node 5: output=0, state=1
         data = OutputStateMessage(output_index=0, state=1, brightness=0).to_bytes()
@@ -369,6 +381,7 @@ class TestCANopenManagerPDO:
         """Test TPDO1 triggers registered output state callbacks."""
         canopen_mgr, _ = self._make_manager(node_id=1)
         canopen_mgr._on_heartbeat(5, "OPERATIONAL")
+        canopen_mgr._nodes[5].kind = NodeKind.BLACK
 
         received = []
         canopen_mgr.add_output_state_callback(

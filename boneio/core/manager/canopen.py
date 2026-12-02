@@ -18,10 +18,13 @@ from typing import TYPE_CHECKING, Any
 
 from boneio.core.atomic_file import write_atomically
 from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
-from boneio.hardware.can.client import CANOPEN_AVAILABLE, CANopenClient
+from boneio.hardware.can.client import CANOPEN_AVAILABLE, CANopenClient, canopen
 from boneio.hardware.can.node import (
+    BLACK_PRODUCT,
+    KNOWN_MODULES,
     BoneIOCANNode,
     NMTState,
+    NodeKind,
     OutputStateMessage,
 )
 
@@ -41,6 +44,20 @@ NODE_TIMEOUT = 5.0
 # count resets once the bus has stayed out of bus-off this long after one.
 BUS_OFF_RESTART_MAX_DELAY = 300.0
 BUS_OFF_HEALTHY_RESET = 60.0
+
+# A node that does not answer the identity read is asked again after 2, 4, ...
+# seconds, never less often than this.
+CLASSIFY_RETRY_MAX_DELAY = 60.0
+
+# Edge Input 4 objects read when a module is recognised: input 1-4 state.
+EDGE_INPUT4_STATE_OBJECTS = (0x2011, 0x2021, 0x2031, 0x2041)
+
+_STATE_MAP = {
+    "BOOT-UP": NMTState.BOOT_UP,
+    "STOPPED": NMTState.STOPPED,
+    "OPERATIONAL": NMTState.OPERATIONAL,
+    "PRE-OPERATIONAL": NMTState.PRE_OPERATIONAL,
+}
 
 
 def _store_sdo_config(config_path: str, config_str: str) -> bool:
@@ -110,6 +127,13 @@ class CANopenManager:
         config: CANopen configuration dictionary
     """
 
+    # python-can interface of the client; tests run on "virtual".
+    CLIENT_INTERFACE = "socketcan"
+    # How long start() listens for another node on our own node-id.
+    COLLISION_LISTEN_SECONDS = 3.0
+    # SDO timeout of each read while recognising a node.
+    CLASSIFY_SDO_TIMEOUT = 1.0
+
     def __init__(
         self,
         manager: Manager | None = None,
@@ -150,6 +174,14 @@ class CANopenManager:
 
         # Callbacks for external handlers
         self._output_state_callbacks: list[Callable[[int, int, int], None]] = []
+        # Called with the node each time an Edge Input 4 module is recognised.
+        self.on_module_identified: list[Callable[[BoneIOCANNode], None]] = []
+
+        # SDO and LSS traffic of this controller go one at a time: the bus
+        # queue is short and a module has a single SDO server.
+        self._bus_lock = asyncio.Lock()
+        self._classifying: set[int] = set()
+        self._registered_blacks: set[int] = set()
 
     @property
     def is_enabled(self) -> bool:
@@ -160,6 +192,17 @@ class CANopenManager:
     def is_connected(self) -> bool:
         """Check if connected to CAN bus."""
         return self._client is not None and self._client.is_connected
+
+    @property
+    def handles_modules(self) -> bool:
+        """Whether this controller looks after Edge Input 4 modules.
+
+        Only the master does: it recognises nodes over SDO, gives modules
+        node-ids and takes their inputs. Two controllers asking one module at
+        once would get each other's SDO answers. The one place to change if
+        slaves get modules too.
+        """
+        return self._mode == "master"
 
     @property
     def node_id(self) -> int | str:
@@ -224,6 +267,8 @@ class CANopenManager:
                 channel=self._channel,
                 bitrate=self._bitrate,
                 node_id=int(self._node_id),
+                interface=self.CLIENT_INTERFACE,
+                identity_serial=self._identity_serial(),
             )
 
             if not await self._client.connect():
@@ -237,7 +282,7 @@ class CANopenManager:
             self._client.add_sdo_config_callback(self._on_sdo_config_write)
 
             # Check for node_id collision (listen 3s for heartbeats)
-            collision = await self._check_node_id_collision()
+            collision = await self._check_node_id_collision(self.COLLISION_LISTEN_SECONDS)
             if collision:
                 _LOGGER.warning(
                     "Node ID %d collision detected, cannot start CANopen",
@@ -628,8 +673,19 @@ class CANopenManager:
         await asyncio.sleep(1.0)
         await self.start()
 
+    def _identity_serial(self) -> int:
+        """0x1018:4 of this controller: the low 32 bits of its MAC."""
+        try:
+            mac = self._manager.config_helper.network_info.get("mac", "") if self._manager else ""
+            return int(str(mac).replace(":", "").replace("-", ""), 16) & 0xFFFFFFFF
+        except (AttributeError, TypeError, ValueError):
+            return 0
+
     def _on_heartbeat(self, node_id: int, state: str) -> None:
         """Handle received heartbeat message.
+
+        A node is only taken for what it is once its 0x1018 says so: see
+        :meth:`_classify`.
 
         Args:
             node_id: Node ID of sender
@@ -638,31 +694,109 @@ class CANopenManager:
         if node_id == self._node_id:
             return  # Ignore own heartbeat
 
-        # Map state string to NMTState
-        state_map = {
-            "BOOT-UP": NMTState.BOOT_UP,
-            "STOPPED": NMTState.STOPPED,
-            "OPERATIONAL": NMTState.OPERATIONAL,
-            "PRE-OPERATIONAL": NMTState.PRE_OPERATIONAL,
-        }
-        nmt_state = state_map.get(state, NMTState.OPERATIONAL)
+        nmt_state = _STATE_MAP.get(state, NMTState.OPERATIONAL)
 
-        # Create or update node
-        if node_id not in self._nodes:
-            self._nodes[node_id] = BoneIOCANNode(node_id=node_id)
+        node = self._nodes.get(node_id)
+        if node is None:
+            node = self._nodes[node_id] = BoneIOCANNode(node_id=node_id)
             _LOGGER.info("Discovered new CANopen node: %d", node_id)
 
-            # Auto-register as CANRemoteDevice in Manager
-            if self._manager is not None:
-                from boneio.core.remote.can import CANRemoteDevice
+        node.update_heartbeat(time.time(), nmt_state)
 
-                can_device = CANRemoteDevice(
-                    node=self._nodes[node_id],
-                    canopen_manager=self,
-                )
-                self._manager.remote_devices.add_device(can_device)
+        if not self.handles_modules or self._client is None:
+            return
+        if nmt_state is NMTState.BOOT_UP:
+            # Started again - possibly a different device on this node-id now.
+            node.kind = NodeKind.UNKNOWN
+            node.next_classify_at = 0.0
+            node.classify_failures = 0
+        if (
+            node.kind is NodeKind.UNKNOWN
+            and node_id not in self._classifying
+            and time.monotonic() >= node.next_classify_at
+        ):
+            self._classifying.add(node_id)
+            task = asyncio.create_task(self._classify(node))
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
 
-        self._nodes[node_id].update_heartbeat(time.time(), nmt_state)
+    async def _read_u32(self, node_id: int, index: int, subindex: int) -> int:
+        assert self._client is not None
+        data = await self._client.sdo_upload(node_id, index, subindex, timeout=self.CLASSIFY_SDO_TIMEOUT)
+        return int.from_bytes(data[:4], "little")
+
+    async def _classify(self, node: BoneIOCANNode) -> None:
+        """Find out what a node is from its 0x1018 (product, then vendor).
+
+        A Edge Input 4 module also gives its serial, firmware version,
+        heartbeat period and current input states: TPDO1 only comes on a
+        change, and this controller may have started after the module.
+        """
+        node_id = node.node_id
+        try:
+            async with self._bus_lock:
+                if self._client is None:
+                    return
+                try:
+                    product = await self._read_u32(node_id, 0x1018, 2)
+                    vendor = await self._read_u32(node_id, 0x1018, 1)
+                except canopen.SdoAbortedError:
+                    self._set_kind(node, NodeKind.FOREIGN)
+                    return
+                if product == BLACK_PRODUCT and vendor == 0:
+                    self._set_kind(node, NodeKind.BLACK)
+                    return
+                if (vendor, product) not in KNOWN_MODULES:
+                    node.vendor = vendor
+                    self._set_kind(node, NodeKind.FOREIGN)
+                    return
+                serial = await self._read_u32(node_id, 0x1018, 4)
+                fw = await self._client.sdo_upload(node_id, 0x100A, 0, timeout=self.CLASSIFY_SDO_TIMEOUT)
+                hb = await self._read_u32(node_id, 0x1017, 0)
+                states = [await self._read_u32(node_id, index, 1) & 0xFF for index in EDGE_INPUT4_STATE_OBJECTS]
+            node.vendor = vendor
+            node.serial = f"{serial:08x}"
+            node.fw_version = fw.rstrip(b"\0").decode("ascii", "replace")
+            node.heartbeat_ms = hb & 0xFFFF
+            node.input_states = states
+            self._set_kind(node, NodeKind.EDGE_INPUT4)
+        except (TimeoutError, canopen.SdoAbortedError, canopen.SdoCommunicationError, ConnectionError) as err:
+            node.classify_failures += 1
+            delay = min(2.0**node.classify_failures, CLASSIFY_RETRY_MAX_DELAY)
+            node.next_classify_at = time.monotonic() + delay
+            _LOGGER.debug("Node %d did not say what it is (%s); asking again in %.0fs", node_id, err, delay)
+        finally:
+            self._classifying.discard(node_id)
+
+    def _set_kind(self, node: BoneIOCANNode, kind: NodeKind) -> None:
+        """Record what a node is and act on it."""
+        node.kind = kind
+        node.classify_failures = 0
+        _LOGGER.info(
+            "CANopen node %d is %s%s",
+            node.node_id,
+            kind.value,
+            f" (serial {node.serial}, firmware {node.fw_version})" if kind is NodeKind.EDGE_INPUT4 else "",
+        )
+        if kind is NodeKind.BLACK:
+            self._register_black(node)
+        elif kind is NodeKind.EDGE_INPUT4:
+            for callback in self.on_module_identified:
+                try:
+                    callback(node)
+                except Exception as e:
+                    _LOGGER.error("Error in module identified callback: %s", e)
+
+    def _register_black(self, node: BoneIOCANNode) -> None:
+        """Make another Black controllable from actions (``can_<node-id>``)."""
+        if self._manager is None:
+            return
+        if node.node_id in self._registered_blacks:
+            return
+        from boneio.core.remote.can import CANRemoteDevice
+
+        self._manager.remote_devices.add_device(CANRemoteDevice(node=node, canopen_manager=self))
+        self._registered_blacks.add(node.node_id)
 
     def _on_pdo(self, cob_id: int, data: bytes) -> None:
         """Handle received PDO message.
@@ -691,13 +825,23 @@ class CANopenManager:
                 asyncio.get_event_loop().create_task(self._execute_local_output_command(output_index, state))
             return
 
-        # TPDO1: 0x180 + node_id — output state broadcast from other nodes
-        if 0x181 <= cob_id <= 0x1FF:
-            node_id = cob_id - 0x180
+        if not (0x181 <= cob_id <= 0x1FF or 0x281 <= cob_id <= 0x2FF):
+            return
+        node_id = cob_id & 0x7F
+        node = self._nodes.get(node_id)
+        if node_id == self._node_id or node is None:
+            return
+        if node.kind is NodeKind.EDGE_INPUT4:
+            self._module_frame(node, cob_id, data)
+            return
+        if node.kind is not NodeKind.BLACK:
+            # Not interpreted until 0x1018 says what sent it: an Edge Input 4
+            # sends its input states on this same COB-ID.
+            _LOGGER.debug("PDO 0x%03X from unrecognised node %d ignored", cob_id, node_id)
+            return
 
-            if node_id == self._node_id:
-                return  # Ignore own PDO
-
+        # TPDO1: 0x180 + node_id — output state broadcast from another Black
+        if cob_id <= 0x1FF:
             try:
                 msg = OutputStateMessage.from_bytes(data)
                 _LOGGER.debug(
@@ -720,6 +864,9 @@ class CANopenManager:
 
             except Exception as e:
                 _LOGGER.error("Failed to parse PDO data: %s", e)
+
+    def _module_frame(self, node: BoneIOCANNode, cob_id: int, data: bytes) -> None:
+        """TPDO1 (input states) or TPDO2 (click event) of an Edge Input 4."""
 
     async def _execute_local_output_command(self, output_index: int, state: int) -> None:
         """Execute output command locally (slave receiving RPDO from master).
