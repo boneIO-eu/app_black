@@ -188,6 +188,8 @@ class BoneIOCANNode:
     lost_events: int = 0
     # Edge Input 4 availability last published (None: not yet).
     reported_online: bool | None = None
+    # No heartbeat for longer than the manager's NODE_TIMEOUT; cleared by the next one.
+    timed_out: bool = False
     
     def __post_init__(self) -> None:
         """Validate node configuration."""
@@ -202,9 +204,9 @@ class BoneIOCANNode:
         """Check if node is online (received heartbeat recently).
         
         Returns:
-            True if node has sent a heartbeat.
+            True if node has sent a heartbeat and has not gone silent since.
         """
-        return self.last_heartbeat is not None
+        return self.last_heartbeat is not None and not self.timed_out
     
     @property
     def is_operational(self) -> bool:
@@ -224,6 +226,7 @@ class BoneIOCANNode:
         """
         self.last_heartbeat = timestamp
         self.nmt_state = state
+        self.timed_out = False
         _LOGGER.debug(
             "Node %d heartbeat: state=%s",
             self.node_id,

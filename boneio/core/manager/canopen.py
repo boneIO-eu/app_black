@@ -652,20 +652,7 @@ class CANopenManager:
 
         while self._running:
             try:
-                current_time = time.time()
-
-                # Check node timeouts
-                for node in list(self._nodes.values()):
-                    if node.last_heartbeat is not None:
-                        elapsed = current_time - node.last_heartbeat
-                        if elapsed > NODE_TIMEOUT and node.is_online:
-                            _LOGGER.warning(
-                                "Node %d timed out (no heartbeat for %.1fs)",
-                                node.node_id,
-                                elapsed,
-                            )
-                            node.nmt_state = NMTState.PRE_OPERATIONAL
-
+                self._check_node_timeouts(self._now())
                 self._check_module_availability(self._now())
 
                 # Check for bus-off and auto-restart
@@ -683,6 +670,22 @@ class CANopenManager:
                 await asyncio.sleep(1.0)
 
         _LOGGER.debug("Monitor loop stopped")
+
+    def _check_node_timeouts(self, now: float) -> None:
+        """A node whose heartbeat stopped for NODE_TIMEOUT is offline - said once, not every second.
+
+        ``now`` is monotonic (:meth:`_now`). A module is reported by
+        :meth:`_check_module_availability` ("went silent") instead.
+        """
+        for node in self._nodes.values():
+            if node.last_heartbeat is None:
+                continue  # found by the SDO sweep, sends no heartbeat to miss
+            if node.last_seen is None or node.timed_out or now - node.last_seen <= NODE_TIMEOUT:
+                continue
+            node.timed_out = True
+            node.nmt_state = NMTState.PRE_OPERATIONAL
+            if node.kind is not NodeKind.EDGE_INPUT4:
+                _LOGGER.warning("Node %d timed out (no heartbeat for %.1fs)", node.node_id, now - node.last_seen)
 
     def _on_sdo_node_id_write(self, new_node_id: int) -> None:
         """Handle SDO request to change Node ID.

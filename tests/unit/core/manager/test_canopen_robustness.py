@@ -297,3 +297,33 @@ async def test_lss_answers_do_not_pile_up(channel):
         scanner.close()
         fake.stop()
         await client.disconnect()
+
+
+def test_silent_node_is_warned_once_and_offline(caplog):
+    """A node gone from the bus logged a warning every second for good, and stayed online."""
+    caplog.set_level(logging.WARNING)
+    mgr = CANopenManager(manager=None, config={"enabled": True, "node_id": 1, "mode": "master"})
+    node = mgr._ensure_node(2)
+    node.update_heartbeat(1000.0, canopen_module.NMTState.OPERATIONAL)
+    node.last_seen = 100.0
+    for second in range(106, 130):
+        mgr._check_node_timeouts(float(second))
+    assert caplog.text.count("Node 2 timed out") == 1
+    assert not node.is_online
+    assert mgr.nodes_view()[0]["online"] is False
+    node.update_heartbeat(1030.0, canopen_module.NMTState.OPERATIONAL)  # back
+    node.last_seen = 130.0
+    assert node.is_online
+    mgr._check_node_timeouts(140.0)
+    assert caplog.text.count("Node 2 timed out") == 2
+
+
+def test_node_without_heartbeat_does_not_time_out(caplog):
+    """A node found by the SDO sweep sends no heartbeat; it has none to stop."""
+    caplog.set_level(logging.WARNING)
+    mgr = CANopenManager(manager=None, config={"enabled": True, "node_id": 1, "mode": "master"})
+    node = mgr._ensure_node(5)
+    node.last_seen = 100.0
+    mgr._check_node_timeouts(200.0)
+    assert not node.timed_out
+    assert "timed out" not in caplog.text
