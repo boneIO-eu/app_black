@@ -1188,22 +1188,40 @@ class CANopenManager:
                 other.kind = NodeKind.UNKNOWN
                 other.serial = ""
         self._publish_module_online(node, True)
-        device = self._module_device(node)
-        if device is None:
+        if not self._attach(node):
             _LOGGER.info(
-                "Edge Input 4 %s on node %d is not in remote_devices; add it to use its inputs",
+                "Edge Input 4 %s on node %d is not in remote_devices (yet); add it to use its inputs",
                 node.serial,
                 node.node_id,
             )
             return
-        device.bind(node.node_id)
-        device.set_online(True)
-        if node.input_states is not None:
-            device.feed_states(node.input_states, publish_only=True)
         if self._client is not None:
             task = asyncio.create_task(self.sync_module_modes())
             self._background_tasks.add(task)
             task.add_done_callback(self._background_tasks.discard)
+
+    def _attach(self, node: BoneIOCANNode) -> bool:
+        """Bind the module's device to this node-id and publish its input states, no actions run."""
+        device = self._module_device(node)
+        if device is None:
+            return False
+        device.bind(node.node_id)
+        device.set_online(True)
+        if node.input_states is not None:
+            device.feed_states(node.input_states, publish_only=True)
+        return True
+
+    def attach_configured_modules(self) -> None:
+        """Bind recognised modules to devices configured after they were recognised.
+
+        At start the bus recognises a module before remote_devices exist; a
+        device added later, or an input switched to a sensor, would otherwise
+        have no state until the input changes. Called once remote inputs are
+        registered.
+        """
+        for node in self._nodes.values():
+            if node.kind is NodeKind.EDGE_INPUT4 and node.reported_online:
+                self._attach(node)
 
     async def sync_module_modes(self) -> None:
         """Tell each module which inputs are buttons and which are sensors.

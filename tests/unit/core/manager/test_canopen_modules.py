@@ -122,6 +122,27 @@ async def test_initial_states_published_without_actions(setup, channel):
         fake.stop()
 
 
+async def test_device_configured_after_recognition_gets_states(setup, channel):
+    """At start the bus recognises a module before remote_devices exist (seen on a BeagleBone)."""
+    devices = setup.mgr._manager.remote_devices.get_all_devices
+    devices.return_value = {}
+    fake = FakeEdgeInput4(channel, serial=SERIAL, node_id=3).start()
+    fake.set_input(3, 1)
+    try:
+        fake.send_heartbeat()
+        await wait_for(lambda: 3 in setup.mgr.nodes and setup.mgr.nodes[3].kind is NodeKind.EDGE_INPUT4)
+        await asyncio.sleep(0.05)
+        assert setup.events == []
+        devices.return_value = {"ein4_hall": setup.device}
+        setup.mgr.attach_configured_modules()
+        assert setup.device.node_id == 3
+        assert setup.device.is_online
+        await wait_for(lambda: setup.events)
+        assert setup.clicks() == [("hall_sensor_3", "pressed", True)]
+    finally:
+        fake.stop()
+
+
 async def test_seq_gap_counted(setup, channel, caplog):
     caplog.set_level(logging.WARNING)
     fake = FakeEdgeInput4(channel, serial=SERIAL, node_id=3).start()

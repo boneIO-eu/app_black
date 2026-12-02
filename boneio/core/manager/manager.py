@@ -1544,6 +1544,9 @@ class Manager:
         remote_inputs_config = config.get("remote_inputs", [])
         self.inputs.register_remote_inputs(self.remote_devices, remote_inputs_config)
         if self.canopen is not None:
+            # A module recognised before its device existed (always at start)
+            # gets bound now and its input states published.
+            self.canopen.attach_configured_modules()
             # Inputs on Edge Input 4 modules may have changed between button and
             # sensor: tell the modules (a no-op for any not recognised yet).
             await self.canopen.sync_module_modes()
