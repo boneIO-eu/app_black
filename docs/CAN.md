@@ -1,0 +1,114 @@
+# CAN bus (CANopen)
+
+boneIO Black talks CANopen at 125 kbit/s on `can0`. On one bus there is one
+**master** — a Black connected to the network and Home Assistant — and any
+number of:
+
+- **slave** Blacks, which have no network and take output commands from the
+  master,
+- **boneIO Edge Input 4** modules: four isolated inputs that detect clicks
+  themselves,
+- other CANopen devices, which the master sees but leaves alone.
+
+```yaml
+can:
+  enabled: true
+  mode: master          # or slave
+  node_id: 1            # 1-127, or auto (from the MAC)
+```
+
+## What the master knows about each node
+
+Every node that sends a heartbeat is asked for its identity (object 0x1018)
+before anything it sends is interpreted:
+
+| Identity (vendor / product) | Is       | What the master does                                  |
+| --------------------------- | -------- | ----------------------------------------------------- |
+| 0 / `BLK1`                  | Black    | available in actions as `can_<node-id>`               |
+| 0 / `EIN4`                  | Edge Input 4 | inputs, availability, node-id assignment          |
+| anything else, or no 0x1018 | other device | listed in Diagnostics, its frames ignored         |
+
+The CAN panel in **Diagnostics** lists the nodes, what each is, and the
+history of node-ids the master gave out. **Scan bus** asks every node-id who is
+there and numbers waiting modules at once.
+
+## Edge Input 4
+
+A new module has no node-id and stays silent. The master looks for modules
+waiting for one every 10 s (LSS fastscan, CiA 305) and gives each the lowest
+free node-id from 2 up; node-ids of Blacks and other devices are never handed
+out. The scan only answers to boneIO modules — it compares vendor and product
+in whole — so a device of someone else waiting for a node-id gets none from
+here (it shows up once in the history). A scan takes about 15 s per module.
+
+A module is known by its **serial** (0x1018:4), not by its node-id. Moved to
+another bus, it gives up a node-id that is taken there and gets a new one; its
+configuration follows the serial.
+
+Add it in **Settings → Remote devices → Scan CAN → Add**: this writes the
+device and its four inputs (click events, shown in Home Assistant). By hand:
+
+```yaml
+remote_devices:
+  - id: ein4_hall
+    name: Edge Input 4 hall
+    protocol: can
+    device_type: edge_input4
+    can:
+      serial: a83c6b64
+
+remote_inputs:
+  - id: hall_button_1
+    remote_source: can
+    device_id: ein4_hall
+    input_id: "1"        # 1-4
+    mode: event          # or binary_sensor
+    show_in_ha: true
+```
+
+Inputs work like Black's own: actions, Home Assistant entities, conditions.
+What differs, because the module detects clicks itself:
+
+- fixed timings: 220 ms between clicks, 400 ms for a long press;
+- one long-press event, no periodic long press;
+- no sequences (`double_then_long` …);
+- three clicks are `triple` with `enable_triple_click`, otherwise `double`
+  then `single`, as on Black.
+
+A module is unavailable in Home Assistant while its heartbeat is missing (three
+heartbeat periods, at least 5 s). Lost click frames are counted in Diagnostics.
+
+Only the master looks after modules; a slave with an Edge Input 4 input skips
+it with a warning.
+
+## Slaves and output commands
+
+A slave runs an output command (RPDO) only when it names the slave's master as
+sender, and none at all until that is set:
+
+```yaml
+can:
+  enabled: true
+  mode: slave
+  master_node_id: 1
+```
+
+Without it the log says the line to add. A slave also sends the state of its
+outputs, which the master publishes to MQTT.
+
+## Security assumption
+
+**CAN has no authentication.** Anything connected to the bus can send output
+commands and can claim to be the master: `master_node_id` stops a mistaken
+sender (a second master, a misconfigured node), not an attacker. Treat the CAN
+bus as a physically protected segment — wiring inside the cabinet, like the
+input wires themselves; whoever can touch it can switch outputs.
+
+A configuration pushed over CAN is refused: it would replace the whole
+configuration, credentials included.
+
+## Vendor-ID
+
+Blacks and Edge Input 4 modules use vendor-ID 0 ("no CiA vendor-ID") until
+boneIO has one from CiA; the product code tells them apart. Conformance to CiA
+301 needs a registered vendor-ID.

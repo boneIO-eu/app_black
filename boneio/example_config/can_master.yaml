@@ -62,6 +62,41 @@ event:
           output_id: "0"
           action_output: "OFF"
 
+# Moduł boneIO Edge Input 4 na tej samej magistrali. Master sam nadaje mu
+# numer węzła (LSS); moduł jest rozpoznawany po serialu, nie po numerze.
+# Najprościej dodać go w panelu: Ustawienia -> Urządzenia zdalne -> Skanuj CAN
+# -> Dodaj (zapisuje urządzenie i jego 4 wejścia).
+remote_devices:
+  - id: ein4_korytarz
+    name: Edge Input 4 korytarz
+    protocol: can
+    device_type: edge_input4
+    can:
+      serial: a83c6b64     # 0x1018:4, widoczny w Diagnostyka -> CAN
+
+remote_inputs:
+  - id: korytarz_przycisk_1
+    name: Korytarz przycisk 1
+    remote_source: can
+    device_id: ein4_korytarz
+    input_id: "1"          # wejście 1-4 modułu
+    mode: event            # kliknięcia liczy moduł (220/400 ms, bez sekwencji)
+    show_in_ha: true
+    actions:
+      single:
+        - action: remote_output
+          remote_device: can_5
+          output_id: "0"
+          action_output: TOGGLE
+  - id: korytarz_kontaktron_2
+    name: Korytarz kontaktron 2
+    remote_source: can
+    device_id: ein4_korytarz
+    input_id: "2"
+    mode: binary_sensor
+    device_class: door
+    show_in_ha: true
+
 logger:
   default: info
   logs:
