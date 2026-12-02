@@ -1669,7 +1669,7 @@
     "remove_autodiscovered_confirm": "To wyczyści wiadomości MQTT retained dla tego urządzenia. Kontynuować?",
     "protocol": "Protokół",
     "select_protocol": "Wybierz protokół...",
-    "protocol_hint": "Obecnie obsługiwany tylko MQTT i Esphome",
+    "protocol_hint": "MQTT: inny boneIO Black. ESPHome API i WLED: urządzenie w sieci. CAN: moduł boneIO Edge Input 4 na magistrali CAN.",
     "device_type": "Typ Urządzenia",
     "select_device_type": "Wybierz typ urządzenia...",
     "device_type_hint": "Wpływa na format komend MQTT",
