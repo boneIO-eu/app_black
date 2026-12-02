@@ -53,6 +53,9 @@ CLASSIFY_RETRY_MAX_DELAY = 60.0
 
 # Edge Input 4 objects read when a module is recognised: input 1-4 state.
 EDGE_INPUT4_STATE_OBJECTS = (0x2011, 0x2021, 0x2031, 0x2041)
+# 0x2100:1-4 click event mask of input 1-4; "save" to 0x1010:1 keeps it.
+EDGE_INPUT4_EVENT_MASK = 0x2100
+STORE_PARAMETERS = 0x1010
 
 _STATE_MAP = {
     "BOOT-UP": NMTState.BOOT_UP,
@@ -822,7 +825,9 @@ class CANopenManager:
                 fw = await self._client.sdo_upload(node_id, 0x100A, 0, timeout=self.CLASSIFY_SDO_TIMEOUT)
                 hb = await self._read_u32(node_id, 0x1017, 0)
                 states = [await self._read_u32(node_id, index, 1) & 0xFF for index in EDGE_INPUT4_STATE_OBJECTS]
+                masks = [await self._read_u32(node_id, EDGE_INPUT4_EVENT_MASK, n) & 0xFF for n in range(1, 5)]
             node.vendor = vendor
+            node.event_masks = masks
             node.serial = f"{serial:08x}"
             node.fw_version = fw.rstrip(b"\0").decode("ascii", "replace")
             node.heartbeat_ms = hb & 0xFFFF
@@ -1147,6 +1152,50 @@ class CANopenManager:
         device.set_online(True)
         if node.input_states is not None:
             device.feed_states(node.input_states, publish_only=True)
+        if self._client is not None:
+            task = asyncio.create_task(self.sync_module_modes())
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
+
+    async def sync_module_modes(self) -> None:
+        """Tell each module which inputs are buttons and which are sensors.
+
+        What remote_inputs says (``mode``) goes to 0x2100:n; only masks that
+        differ are written, then one "save", so the module's flash is not
+        rewritten on every start. A failure is retried at the next
+        recognition or reload.
+        """
+        if self._client is None or not self.handles_modules:
+            return
+        for node in list(self._nodes.values()):
+            if node.kind is not NodeKind.EDGE_INPUT4 or node.event_masks is None:
+                continue
+            device = self._module_device(node)
+            if device is None:
+                continue
+            changes = {
+                n: mask for n, mask in device.event_masks().items()
+                if 1 <= n <= 4 and node.event_masks[n - 1] != mask
+            }
+            if not changes:
+                continue
+            try:
+                async with self._bus_lock:
+                    for n, mask in changes.items():
+                        await self._client.sdo_download(
+                            node.node_id, EDGE_INPUT4_EVENT_MASK, n, bytes([mask]), timeout=self.CLASSIFY_SDO_TIMEOUT
+                        )
+                        node.event_masks[n - 1] = mask
+                    await self._client.sdo_download(
+                        node.node_id, STORE_PARAMETERS, 1, b"save", timeout=self.CLASSIFY_SDO_TIMEOUT
+                    )
+                _LOGGER.info(
+                    "Edge Input 4 %s: input mode set (%s) and saved",
+                    node.serial,
+                    ", ".join(f"{n}: {'button' if m else 'sensor'}" for n, m in sorted(changes.items())),
+                )
+            except (TimeoutError, canopen.SdoAbortedError, canopen.SdoCommunicationError, ConnectionError) as err:
+                _LOGGER.warning("Could not set the input mode of Edge Input 4 %s: %s", node.serial, err)
 
     def nodes_view(self) -> list[dict[str, Any]]:
         """Nodes for the Diagnostics panel, with what this controller knows of each."""

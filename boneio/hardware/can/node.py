@@ -175,6 +175,8 @@ class BoneIOCANNode:
     fw_version: str | None = None
     heartbeat_ms: int | None = None
     input_states: list[int] | None = None
+    # Edge Input 4 0x2100:1-4: click events each input sends (0xFF all, 0x00 none).
+    event_masks: list[int] | None = None
     # Classification retry: not asked again before this (monotonic) time.
     next_classify_at: float = 0.0
     classify_failures: int = 0
@@ -258,6 +260,7 @@ class BoneIOCANNode:
             "heartbeat_ms": self.heartbeat_ms,
             "last_heartbeat": self.last_heartbeat,
             "lost_events": self.lost_events,
+            "event_masks": self.event_masks,
             "is_online": self.is_online,
             "nmt_state": self.nmt_state.name,
             "outputs": self.outputs,

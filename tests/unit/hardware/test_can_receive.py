@@ -148,3 +148,18 @@ async def test_sdo_upload_from_fake_module(client, channel):
             await client.sdo_upload(3, 0x1018, 9)
     finally:
         fake.stop()
+
+
+async def test_sdo_download_to_fake_module(client, channel):
+    fake = FakeEdgeInput4(channel, serial=1, node_id=3).start()
+    try:
+        await client.sdo_download(3, 0x2100, 3, b"\x00")
+        await client.sdo_download(3, 0x1010, 1, b"save")
+        assert fake.event_masks == [0xFF, 0xFF, 0x00, 0xFF]
+        assert fake.saved_masks == [0xFF, 0xFF, 0x00, 0xFF]
+        with pytest.raises(canopen.SdoAbortedError):
+            await client.sdo_download(3, 0x1018, 1, b"\x01\x00\x00\x00")
+        with pytest.raises(TimeoutError):
+            await client.sdo_download(9, 0x2100, 1, b"\x00", timeout=0.2)
+    finally:
+        fake.stop()

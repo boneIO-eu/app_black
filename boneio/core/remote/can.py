@@ -223,12 +223,26 @@ class EdgeInput4Device(RemoteDevice):
         self.node_id: int | None = None
         self.is_online = False
         self._inputs: dict[str, tuple[Callable[[bool, bool], None], Callable[[int], None]]] = {}
+        self._modes: dict[str, str] = {}
 
     def register_input_callback(
-        self, input_id: str, on_state: Callable[[bool, bool], None], on_event: Callable[[int], None]
+        self,
+        input_id: str,
+        on_state: Callable[[bool, bool], None],
+        on_event: Callable[[int], None],
+        mode: str = "event",
     ) -> None:
-        """Take state changes ``on_state(value, publish_only)`` and click events ``on_event(code)``."""
+        """Take state changes ``on_state(value, publish_only)`` and click events ``on_event(code)``.
+
+        ``mode`` (event / binary_sensor) is what the module is told to send for
+        this input: click events too, or only the state.
+        """
         self._inputs[input_id] = (on_state, on_event)
+        self._modes[input_id] = mode
+
+    def event_masks(self) -> dict[int, int]:
+        """0x2100:n the configured inputs need: 0xFF button (events), 0x00 sensor (state only)."""
+        return {int(n): 0xFF if mode == "event" else 0x00 for n, mode in self._modes.items()}
 
     def bind(self, node_id: int) -> None:
         self.node_id = node_id

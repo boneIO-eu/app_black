@@ -53,6 +53,10 @@ class FakeEdgeInput4:
         self.stored_node_id: int | None = None
         self.inputs = [0, 0, 0, 0]
         self.heartbeat_ms = 1000
+        # 0x2100:1-4 TPDO2 event masks (0xFF button, 0x00 binary sensor).
+        self.event_masks = [0xFF, 0xFF, 0xFF, 0xFF]
+        self.saved_masks: list[int] | None = None
+        self.downloads: list[tuple[int, int, bytes]] = []
         self.answer_sdo = sdo
         self.seq = 0
         self.lss_configuration = False
@@ -119,7 +123,21 @@ class FakeEdgeInput4:
             return b"0.1"
         if index in (0x2011, 0x2021, 0x2031, 0x2041) and sub == 1:
             return bytes([self.inputs[(index - 0x2011) >> 4]])
+        if index == 0x2100 and 1 <= sub <= 4:
+            return bytes([self.event_masks[sub - 1]])
+        if index == 0x2100 and sub == 0:
+            return bytes([4])
         return None
+
+    def _write(self, index: int, sub: int, value: bytes) -> int:
+        """Expedited SDO download; returns an abort code, 0 when taken."""
+        if index == 0x2100 and 1 <= sub <= 4 and len(value) == 1:
+            self.event_masks[sub - 1] = value[0]
+            return 0
+        if index == 0x1010 and sub == 1 and value == b"save":
+            self.saved_masks = list(self.event_masks)
+            return 0
+        return 0x06010002  # read only / no such object
 
     def _on_message(self, msg: can.Message) -> None:
         with self._lock:
@@ -131,6 +149,15 @@ class FakeEdgeInput4:
 
     def _on_sdo(self, d: bytes) -> None:
         index, sub = struct.unpack_from("<HB", d, 1)
+        if d[0] & 0xE3 == 0x23:  # expedited download, size indicated
+            value = d[4 : 4 + 4 - ((d[0] >> 2) & 3)]
+            self.downloads.append((index, sub, value))
+            abort = self._write(index, sub, value)
+            if abort:
+                self._send(0x580 + self.node_id, bytes([0x80]) + d[1:4] + struct.pack("<I", abort))
+            else:
+                self._send(0x580 + self.node_id, bytes([0x60]) + d[1:4] + b"\0\0\0\0")
+            return
         if d[0] != 0x40:
             self._send(0x580 + self.node_id, bytes([0x80]) + d[1:4] + struct.pack("<I", 0x05040001))
             return

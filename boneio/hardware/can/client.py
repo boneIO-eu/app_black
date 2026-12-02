@@ -436,6 +436,33 @@ class CANopenClient:
         network = self._network
         if not self.is_connected or network is None:
             raise ConnectionError("CAN is not connected")
+        sdo = self._sdo_client(network, node_id, timeout)
+        try:
+            return await asyncio.to_thread(sdo.upload, index, subindex)
+        except canopen.SdoAbortedError:
+            raise
+        except canopen.SdoCommunicationError as err:
+            raise TimeoutError(f"No SDO answer from node {node_id}: {err}") from err
+
+    async def sdo_download(self, node_id: int, index: int, subindex: int, data: bytes, timeout: float = 1.0) -> None:
+        """Write one object of another node (expedited for up to 4 bytes).
+
+        Raises:
+            canopen.SdoAbortedError: The node refused it.
+            TimeoutError: No answer within ``timeout``.
+        """
+        network = self._network
+        if not self.is_connected or network is None:
+            raise ConnectionError("CAN is not connected")
+        sdo = self._sdo_client(network, node_id, timeout)
+        try:
+            await asyncio.to_thread(sdo.download, index, subindex, data)
+        except canopen.SdoAbortedError:
+            raise
+        except canopen.SdoCommunicationError as err:
+            raise TimeoutError(f"No SDO answer from node {node_id}: {err}") from err
+
+    def _sdo_client(self, network: Network, node_id: int, timeout: float):
         sdo = self._sdo_clients.get(node_id)
         if sdo is None:
             # A bare SDO client, not a RemoteNode: the node-id may be our own
@@ -446,12 +473,7 @@ class CANopenClient:
             network.subscribe(0x580 + node_id, sdo.on_response)
             self._sdo_clients[node_id] = sdo
         sdo.RESPONSE_TIMEOUT = timeout
-        try:
-            return await asyncio.to_thread(sdo.upload, index, subindex)
-        except canopen.SdoAbortedError:
-            raise
-        except canopen.SdoCommunicationError as err:
-            raise TimeoutError(f"No SDO answer from node {node_id}: {err}") from err
+        return sdo
 
     def _create_object_dictionary(self):
         """Create minimal Object Dictionary for SDO operations."""

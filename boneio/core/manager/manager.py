@@ -1543,6 +1543,10 @@ class Manager:
         config = self._config_helper.get_config()
         remote_inputs_config = config.get("remote_inputs", [])
         self.inputs.register_remote_inputs(self.remote_devices, remote_inputs_config)
+        if self.canopen is not None:
+            # Inputs on Edge Input 4 modules may have changed between button and
+            # sensor: tell the modules (a no-op for any not recognised yet).
+            await self.canopen.sync_module_modes()
         # Subscribe here rather than wait for the next MQTT connect: at startup
         # the broker is usually connected long before remote inputs register,
         # and the inputs would stay deaf until the connection dropped. Before

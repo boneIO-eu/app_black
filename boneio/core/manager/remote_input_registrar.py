@@ -249,7 +249,7 @@ class RemoteInputRegistrar:
                 availability_topic=f"{self._manager.config_helper.topic_prefix}/can/{device.serial:08x}/state",
                 **common,
             )
-            device.register_input_callback(str(input_id), remote_input.on_state, remote_input.on_event)
+            device.register_input_callback(str(input_id), remote_input.on_state, remote_input.on_event, mode=mode)
         elif remote_source == "esphome_api":
             remote_input = ESPHomeBinarySensorInput(**common)
             if hasattr(device, "register_binary_sensor_callback"):

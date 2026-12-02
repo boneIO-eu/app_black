@@ -66,6 +66,12 @@ remote_inputs:
     show_in_ha: true
 ```
 
+`mode` also sets the module itself: an `event` input sends click events, a
+`binary_sensor` input (a motion sensor, a contact) only its state, so a held
+sensor never reports a long press. The master writes this to the module
+(`0x2100:n`, then "save") when it recognises it and after `remote_inputs` is
+reloaded - only what differs. An input without an entry is left as it is.
+
 Inputs work like Black's own: actions, Home Assistant entities, conditions.
 What differs, because the module detects clicks itself:
 
