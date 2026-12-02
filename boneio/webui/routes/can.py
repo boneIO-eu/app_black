@@ -138,15 +138,34 @@ async def list_can_interfaces():
 
 @router.get("/nodes")
 async def get_can_nodes(manager: Manager = Depends(get_manager)):
-    """Get discovered CANopen nodes.
+    """Nodes heard on the bus - what each is, and the LSS history.
 
-    Includes Unconfigured nodes (ID=127) and Active Slaves (ID=2-126).
+    Each node says its kind (black, edge_input4, foreign, unknown); an Edge
+    Input 4 also whether it is in remote_devices (``configured``).
     """
     canopen = manager.canopen
     if not canopen or not canopen.is_enabled:
         raise HTTPException(status_code=400, detail="CANopen is disabled")
 
-    return {"nodes": [node.to_dict() for node in canopen.nodes.values()]}
+    return {"nodes": canopen.nodes_view(), "history": list(canopen.lss_history)}
+
+
+@router.post("/scan")
+async def scan_can_bus(manager: Manager = Depends(get_manager)):
+    """Ask every node-id who is there, and give waiting Edge Input 4 modules node-ids.
+
+    Takes a few seconds, more with a module to number (about 15 s each).
+    """
+    canopen = manager.canopen
+    if not canopen or not canopen.is_enabled:
+        raise HTTPException(status_code=400, detail="CANopen is disabled")
+    if not canopen.handles_modules:
+        raise HTTPException(status_code=400, detail="Only a CAN master scans the bus and numbers modules")
+    try:
+        await canopen.scan_bus()
+    except RuntimeError as err:
+        raise HTTPException(status_code=409, detail="A scan is already running") from err
+    return {"nodes": canopen.nodes_view(), "history": list(canopen.lss_history)}
 
 
 @router.post("/nodes/assign")

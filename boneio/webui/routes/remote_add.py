@@ -2,8 +2,9 @@
 
 ``remote_devices`` holds passwords, so an API key may not write the section.
 This route builds the one new entry itself, from what discovery reports, and
-takes no secret: a boneIO controller announced over MQTT, a WLED device, or
-an ESPHome device that answers without credentials. The section is then
+takes no secret: a boneIO controller announced over MQTT, a WLED device, an
+ESPHome device that answers without credentials, or an Edge Input 4 module
+the CAN master found (with its four inputs in remote_inputs). The section is then
 saved as the panel saves it - every existing entry passes through with its
 secrets masked and put back - or, for a key that may only propose, filed for
 an administrator to approve.
@@ -28,10 +29,13 @@ from boneio.webui.routes import proposals as proposal_routes
 router = APIRouter(prefix="/api/remote-devices", tags=["remote_devices"])
 
 SECTION = "remote_devices"
+INPUTS_SECTION = "remote_inputs"
 
 
 class NewDevice(BaseModel):
-    kind: Literal["boneio", "esphome", "wled"]
+    kind: Literal["boneio", "esphome", "wled", "edge_input4"]
+    #: An Edge Input 4 on CAN: its serial, as the CAN panel lists it.
+    serial: str | None = None
     #: A boneIO controller: its id, as discovery lists it.
     device_id: str | None = None
     #: An ESPHome or WLED device: where it answers.
@@ -65,7 +69,42 @@ async def _esphome_name(host: str) -> str:
     return host.split(".")[0] if not host.replace(".", "").isdigit() else "esphome_" + host.replace(".", "_")
 
 
+def _edge_input4_entry(body: NewDevice) -> dict:
+    serial = (body.serial or "").lower()
+    canopen = getattr(config_core._get_app_state().manager, "canopen", None)
+    found = canopen is not None and any(
+        node.kind == "edge_input4" and node.serial == serial for node in canopen.nodes.values()
+    )
+    if not found:
+        raise HTTPException(status_code=404, detail="No Edge Input 4 with that serial is on the CAN bus.")
+    return {
+        "id": f"ein4_{serial}",
+        "name": body.name or f"Edge Input 4 {serial}",
+        "protocol": "can",
+        "device_type": "edge_input4",
+        "can": {"serial": serial},
+    }
+
+
+def _edge_input4_inputs(device: dict) -> list[dict]:
+    """The module's four inputs, as click events shown in Home Assistant."""
+    return [
+        {
+            "id": f"{device['id']}_{n}",
+            "name": f"{device['name']} IN{n}",
+            "remote_source": "can",
+            "device_id": device["id"],
+            "input_id": str(n),
+            "mode": "event",
+            "show_in_ha": True,
+        }
+        for n in range(1, 5)
+    ]
+
+
 async def _entry(body: NewDevice) -> dict:
+    if body.kind == "edge_input4":
+        return _edge_input4_entry(body)
     if body.kind == "boneio":
         remote = getattr(config_core._get_app_state().manager, "remote_devices", None)
         device = remote.get_autodiscovered_device(body.device_id) if remote and body.device_id else None
@@ -138,18 +177,32 @@ async def add_discovered_device(body: NewDevice, request: Request):
     host = (entry.get("wled") or entry.get("esphome_api") or {}).get("host")
     if host and any(host == (d.get("wled") or d.get("esphome_api") or {}).get("host") for d in current):
         raise HTTPException(status_code=409, detail=f"A remote device at {host} is already configured.")
+    serial = (entry.get("can") or {}).get("serial")
+    if serial and any(serial == str((d.get("can") or {}).get("serial", "")).lower() for d in current):
+        raise HTTPException(status_code=409, detail=f"The Edge Input 4 {serial} is already configured.")
 
-    data = [*current, entry]
-    errors = await asyncio.to_thread(validate_section, SECTION, data, await config_core._stored_boneio())
-    if errors:
-        raise HTTPException(status_code=422, detail={"message": "The new device would not save", "errors": errors})
+    boneio = await config_core._stored_boneio()
+    changes = {SECTION: [*current, entry]}
+    if body.kind == "edge_input4":
+        inputs = copy.deepcopy(await proposal_routes._current(INPUTS_SECTION) or [])
+        changes[INPUTS_SECTION] = [*inputs, *_edge_input4_inputs(entry)]
+    for section, data in changes.items():
+        errors = await asyncio.to_thread(validate_section, section, data, boneio)
+        if errors:
+            raise HTTPException(
+                status_code=422, detail={"message": "The new device would not save", "errors": errors}
+            )
 
     key = getattr(request.state, "api_key", None)
     rationale = body.rationale or f"Add the discovered {body.kind} device '{entry['name']}'."
     if key is not None and key.scope is KeyScope.PROPOSE:
-        made = await proposal_routes.file_proposal(SECTION, data, rationale, request)
-        return {"added": entry, "proposal": made}
-    result = await config_core.update_section_content(SECTION, data, request)
-    if not result.get("restart_required"):
-        await config_core.reload_configuration([SECTION])
+        made = [await proposal_routes.file_proposal(section, data, rationale, request)
+                for section, data in changes.items()]
+        return {"added": entry, "proposal": made[0] if len(made) == 1 else made}
+    restart = False
+    for section, data in changes.items():
+        result = await config_core.update_section_content(section, data, request)
+        restart = restart or bool(result.get("restart_required"))
+    if not restart:
+        await config_core.reload_configuration(list(changes))
     return {"added": entry, "saved": True}

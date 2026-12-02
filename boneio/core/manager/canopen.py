@@ -1055,10 +1055,7 @@ class CANopenManager:
             await self.sweep_sdo()
             await self.assign_waiting_modules()
             await asyncio.sleep(self.SCAN_SETTLE_SECONDS)  # boot-ups of what just got a node-id
-            return {
-                "nodes": [node.to_dict() for node in self._nodes.values()],
-                "history": list(self.lss_history),
-            }
+            return {"nodes": self.nodes_view(), "history": list(self.lss_history)}
         finally:
             self._scan_running = False
 
@@ -1150,6 +1147,20 @@ class CANopenManager:
         device.set_online(True)
         if node.input_states is not None:
             device.feed_states(node.input_states, publish_only=True)
+
+    def nodes_view(self) -> list[dict[str, Any]]:
+        """Nodes for the Diagnostics panel, with what this controller knows of each."""
+        view = []
+        for node in self._nodes.values():
+            entry = node.to_dict()
+            device = self._module_device(node) if node.kind is NodeKind.EDGE_INPUT4 else None
+            entry["configured"] = device is not None
+            entry["device_id"] = device.id if device is not None else None
+            entry["online"] = (
+                bool(node.reported_online) if node.kind is NodeKind.EDGE_INPUT4 else node.is_online
+            )
+            view.append(entry)
+        return sorted(view, key=lambda e: e["node_id"])
 
     def _publish_module_online(self, node: BoneIOCANNode, online: bool) -> None:
         """Tell Home Assistant (and the device) whether a module is reachable."""
