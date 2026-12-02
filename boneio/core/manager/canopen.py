@@ -141,7 +141,9 @@ class CANopenManager:
     # LSS: answer timeout (each 1 bit of a module's revision and serial costs
     # one), how often the master looks for modules waiting for a node-id, and
     # how long a sweep / a manual scan waits for answers and boot-ups.
-    LSS_RESPONSE_TIMEOUT = 0.5
+    # A module answers in 1-5 ms, on a BeagleBone under load too (measured);
+    # at 0.5 s a fastscan of serial a83c6b64 took 8.8 s, nearly all timeouts.
+    LSS_RESPONSE_TIMEOUT = 0.1
     LSS_INTERVAL = 10.0
     SWEEP_LISTEN_SECONDS = 1.5
     SCAN_SETTLE_SECONDS = 3.0

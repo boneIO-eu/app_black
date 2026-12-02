@@ -3711,7 +3711,7 @@
     "scan_bus": "Scan bus",
     "scanning": "Scanning the CAN bus",
     "refresh": "Refresh",
-    "scan_hint": "The master finds Edge Input 4 modules and gives them node-ids on its own every 10 s. Scan asks every node-id who is there and numbers waiting modules now - about 15 s per module.",
+    "scan_hint": "The master finds Edge Input 4 modules and gives them node-ids on its own every 10 s. Scan asks every node-id who is there and numbers waiting modules now - a few seconds per module.",
     "nodes_title": "Nodes on the bus",
     "no_nodes": "Nothing heard on the bus yet.",
     "node_id": "Node ID",

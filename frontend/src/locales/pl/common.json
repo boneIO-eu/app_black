@@ -3710,7 +3710,7 @@
     "scan_bus": "Skanuj magistralę",
     "scanning": "Skanowanie magistrali CAN",
     "refresh": "Odśwież",
-    "scan_hint": "Master sam co 10 s znajduje moduły Edge Input 4 i nadaje im numery. Skan pyta każdy numer, kto tam jest, i od razu numeruje czekające moduły - około 15 s na moduł.",
+    "scan_hint": "Master sam co 10 s znajduje moduły Edge Input 4 i nadaje im numery. Skan pyta każdy numer, kto tam jest, i od razu numeruje czekające moduły - kilka sekund na moduł.",
     "nodes_title": "Węzły na magistrali",
     "no_nodes": "Na magistrali jeszcze nic nie słychać.",
     "node_id": "Numer",

@@ -51,7 +51,7 @@ class LssScanner:
             revision and serial that is 1 costs one full timeout.
     """
 
-    def __init__(self, network: Any, response_timeout: float = 0.5) -> None:
+    def __init__(self, network: Any, response_timeout: float = 0.1) -> None:
         self._network = network
         self._timeout = response_timeout
         self._responses: queue.Queue[bytes] = queue.Queue()

@@ -39,7 +39,7 @@ waiting for one every 10 s (LSS fastscan, CiA 305) and gives each the lowest
 free node-id from 2 up; node-ids of Blacks and other devices are never handed
 out. The scan only answers to boneIO modules — it compares vendor and product
 in whole — so a device of someone else waiting for a node-id gets none from
-here (it shows up once in the history). A scan takes about 15 s per module.
+here (it shows up once in the history). A scan takes a few seconds per module.
 
 A module is known by its **serial** (0x1018:4), not by its node-id. Moved to
 another bus, it gives up a node-id that is taken there and gets a new one; its

@@ -154,7 +154,7 @@ async def get_can_nodes(manager: Manager = Depends(get_manager)):
 async def scan_can_bus(manager: Manager = Depends(get_manager)):
     """Ask every node-id who is there, and give waiting Edge Input 4 modules node-ids.
 
-    Takes a few seconds, more with a module to number (about 15 s each).
+    Takes a few seconds, more with a module to number (a few seconds each).
     """
     canopen = manager.canopen
     if not canopen or not canopen.is_enabled:
