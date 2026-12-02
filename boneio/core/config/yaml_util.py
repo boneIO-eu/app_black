@@ -1517,16 +1517,17 @@ def update_config_section(config_file: str, section: str, data: dict | list) -> 
                     # Find and replace the section in the original text
                     updated_lines = []
                     in_section = False
-                    section_indent = 0
 
                     t_dump = time.perf_counter()
                     for line in original_lines:
                         stripped = line.strip()
-                        # Check if this line starts the target section
-                        if stripped == f"{section}:" or stripped.startswith(f"{section}: "):
-                            # Found the section start
+                        # The section starts at a top-level key only: the same
+                        # name nested deeper (remote_devices[].can holds an
+                        # Edge Input 4's serial) is another key.
+                        if line == line.lstrip() and (
+                            stripped == f"{section}:" or stripped.startswith(f"{section}: ")
+                        ):
                             in_section = True
-                            section_indent = len(line) - len(line.lstrip())
                             # Add the complete new section (header + data)
                             section_yaml = dump(
                                 {section: cleaned_data},
@@ -1535,19 +1536,11 @@ def update_config_section(config_file: str, section: str, data: dict | list) -> 
                                 allow_unicode=True,
                                 sort_keys=False,
                             )
-                            # Add proper indentation if section was indented
-                            if section_indent > 0:
-                                indented_lines = []
-                                for yaml_line in section_yaml.split("\n"):
-                                    if yaml_line.strip():
-                                        indented_lines.append(" " * section_indent + yaml_line)
-                                section_yaml = "\n".join(indented_lines)
                             updated_lines.append(section_yaml + "\n")
                         elif in_section:
-                            # Check if we're still in the same section
-                            line_indent = len(line) - len(line.lstrip())
-                            if stripped and line_indent <= section_indent and not stripped.startswith("-"):
-                                # We've moved to a new section (non-empty line at same or lower indent, not a list item)
+                            # Still in the section until the next top-level line
+                            # that is not one of its list items.
+                            if stripped and line == line.lstrip() and not stripped.startswith("-"):
                                 in_section = False
                                 updated_lines.append(line)
                             # Skip lines that are part of the old section
