@@ -28,6 +28,11 @@ CS_FAST_SCAN = 0x51
 WAITING_STATE = 0x00
 # BitChecker value that resets every slave's fastscan and asks "anyone?".
 FASTSCAN_CONFIRM = 0x80
+# A fastscan answer carries nothing to match it to its request, so one lost
+# or late answer turns a 0 bit into a 1 (or the other way round). Each word is
+# checked in whole before moving on, and scanned again if the check fails -
+# a slave only moves to the next word on a match, so it is still there.
+WORD_ATTEMPTS = 3
 
 
 class LssError(Exception):
@@ -89,21 +94,29 @@ class LssScanner:
         """
         if not self.anyone_waiting():
             return None
-        if not self._fastscan(vendor, 0, 0, 1) or not self._fastscan(product, 0, 1, 2):
-            return None
+        for word, value in ((0, vendor), (1, product)):
+            if not any(self._fastscan(value, 0, word, word + 1) for _ in range(WORD_ATTEMPTS)):
+                return None
         found = [vendor, product]
         for word in (2, 3):
-            value = 0
-            for bit in range(31, -1, -1):
-                # An answer means a slave has 0 here (and matches above it).
-                if not self._fastscan(value, bit, word, word):
-                    value |= 1 << bit
-            # All 32 bits: move on to the next word; after the last one the
-            # slave is selected.
-            if not self._fastscan(value, 0, word, (word + 1) & 3):
+            for _ in range(WORD_ATTEMPTS):
+                value = self._scan_word(word)
+                # All 32 bits: move on to the next word; after the last one
+                # the slave is selected.
+                if self._fastscan(value, 0, word, (word + 1) & 3):
+                    break
+            else:
                 return None
             found.append(value)
         return found[0], found[1], found[2], found[3]
+
+    def _scan_word(self, word: int) -> int:
+        value = 0
+        for bit in range(31, -1, -1):
+            # An answer means a slave has 0 here (and matches above it).
+            if not self._fastscan(value, bit, word, word):
+                value |= 1 << bit
+        return value
 
     def assign_none(self) -> None:
         """Release the selected module without a node-id (back to waiting)."""

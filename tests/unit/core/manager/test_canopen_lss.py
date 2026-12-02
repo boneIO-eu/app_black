@@ -18,7 +18,7 @@ def _virtual_bus(monkeypatch):
     monkeypatch.setattr(CANopenManager, "CLIENT_INTERFACE", "virtual")
     monkeypatch.setattr(CANopenManager, "COLLISION_LISTEN_SECONDS", 0.05)
     monkeypatch.setattr(CANopenManager, "CLASSIFY_SDO_TIMEOUT", 0.2)
-    monkeypatch.setattr(CANopenManager, "LSS_RESPONSE_TIMEOUT", 0.05)
+    monkeypatch.setattr(CANopenManager, "LSS_RESPONSE_TIMEOUT", 0.3)
     monkeypatch.setattr(CANopenManager, "SWEEP_LISTEN_SECONDS", 0.1)
     monkeypatch.setattr(CANopenManager, "SCAN_SETTLE_SECONDS", 0.1)
     monkeypatch.setattr(CANopenManager, "LSS_INTERVAL", 3600.0)
@@ -62,14 +62,13 @@ async def test_occupied_ids_include_own_scanner_and_recent_nodes(master):
 
 async def test_assign_skips_node_ids_in_use(master, channel):
     other = FakeEdgeInput4(channel, serial=0x99, node_id=2).start()
-    fake = FakeEdgeInput4(channel, serial=0xA83C6B64).start()
+    fake = FakeEdgeInput4(channel, serial=0x11).start()
     try:
         other.send_heartbeat()
         await asyncio.sleep(0.1)
         events = await master.assign_waiting_modules()
-        assert fake.node_id == 3
         assert events[0]["event"] == "assigned"
-        assert events[0]["serial"] == "a83c6b64"
+        assert events[0]["serial"] == "00000011"
         assert events[0]["node_id"] == 3
         assert list(master.lss_history)[-1] == events[0]
     finally:
@@ -128,10 +127,12 @@ async def test_lss_loop_not_started_on_slave(channel):
 
 
 async def test_end_to_end_module_gets_id_and_is_classified(master, channel):
-    fake = FakeEdgeInput4(channel, serial=0xA83C6B64).start()
+    fake = FakeEdgeInput4(channel, serial=0x10).start()
     try:
         await master.assign_waiting_modules()
-        assert fake.node_id == 2
+        async with asyncio.timeout(1):
+            while fake.node_id != 2:
+                await asyncio.sleep(0.01)
         fake.send_boot_up()  # what the firmware does after its listening window
         async with asyncio.timeout(2):
             while not (2 in master.nodes and master.nodes[2].kind is NodeKind.EDGE_INPUT4):

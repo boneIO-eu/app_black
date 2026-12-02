@@ -57,6 +57,9 @@ class FakeEdgeInput4:
         self.seq = 0
         self.lss_configuration = False
         self.fs_pos = 0
+        # Fastscan answers to leave out (counted from 0), as if lost or late.
+        self.drop_fastscan_answers: set[int] = set()
+        self._fastscan_answers = 0
         self._bus: can.BusABC | None = None
         self._notifier: can.Notifier | None = None
         self._lock = threading.Lock()
@@ -165,7 +168,9 @@ class FakeEdgeInput4:
                 self.fs_pos = nxt
                 if bit == 0 and nxt < word:
                     self.lss_configuration = True
-                self._lss_reply(0x4F)
+                n, self._fastscan_answers = self._fastscan_answers, self._fastscan_answers + 1
+                if n not in self.drop_fastscan_answers:
+                    self._lss_reply(0x4F)
             return
         if cs == 0x11:  # configure node-id
             node = d[1]
