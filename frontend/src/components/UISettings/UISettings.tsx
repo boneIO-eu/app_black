@@ -499,7 +499,10 @@ export default function UISettings() {
       setOriginalData(JSON.parse(JSON.stringify(configData)));
 
       // Create initial sections without schema (for custom forms that don't need it)
-      const initialSections: ConfigSection[] = configSections.map(sectionConfig => ({
+      // Every section, not configSections: this runs once, before the config
+      // that decides which are shown has arrived, and would leave remote
+      // inputs and CAN out for good. The sidebar shows only configSections.
+      const initialSections: ConfigSection[] = ALL_SECTIONS.map(sectionConfig => ({
         name: sectionConfig.name,
         schema: { type: 'object' },
         normalizedSchema: { type: 'object', properties: {} },
@@ -535,7 +538,7 @@ export default function UISettings() {
             sectionSchemaCache.set(maxInputs, derived);
           }
 
-          const loadedSections: ConfigSection[] = configSections.map(sectionConfig => {
+          const loadedSections: ConfigSection[] = ALL_SECTIONS.map(sectionConfig => {
             const hit = derived!.get(sectionConfig.name);
             if (hit) {
               return {
@@ -1230,11 +1233,13 @@ export default function UISettings() {
     }
 
     // A section that is not in the list — renamed, removed, or hidden because
-    // the hardware does not have it. The first one is a safe landing.
-    if (!exists(section)) {
+    // the hardware does not have it (known only once the config is in). The
+    // first one is a safe landing.
+    const hidden = formReady && !configSections.some(s => s.name === section);
+    if (!exists(section) || hidden) {
       navigate(`/settings/${sections[0].name}`, { replace: true });
     }
-  }, [section, sections, activeSection, navigate]);
+  }, [section, sections, activeSection, navigate, formReady, configSections]);
 
   // Debug console.log for active section
   useEffect(() => {
