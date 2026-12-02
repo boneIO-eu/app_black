@@ -386,12 +386,33 @@ class CANopenManager:
         if self._client is not None and _collision_cb in self._client._heartbeat_callbacks:
             self._client._heartbeat_callbacks.remove(_collision_cb)
 
+        if collision_detected and await self._is_edge_input4(own_id):
+            # The module gives the number up as soon as it hears our heartbeat
+            # (firmware rule) and waits for a new one from the LSS master.
+            _LOGGER.info(
+                "An Edge Input 4 module is on node_id %d; starting anyway - it gives the number up "
+                "when it hears this controller and gets a new one by LSS",
+                own_id,
+            )
+            return False
+
         if collision_detected:
             _LOGGER.warning("Collision: another node is using node_id %d", own_id)
         else:
             _LOGGER.info("No node_id collision detected for %d", own_id)
 
         return collision_detected
+
+    async def _is_edge_input4(self, node_id: int) -> bool:
+        """Whether the node answering on ``node_id`` is a known module."""
+        if self._client is None:
+            return False
+        try:
+            product = await self._read_u32(node_id, 0x1018, 2)
+            vendor = await self._read_u32(node_id, 0x1018, 1)
+        except (TimeoutError, canopen.SdoAbortedError, canopen.SdoCommunicationError, ConnectionError):
+            return False
+        return (vendor, product) in KNOWN_MODULES
 
     async def stop(self) -> None:
         """Stop CANopen manager."""

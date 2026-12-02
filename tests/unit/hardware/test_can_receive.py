@@ -95,11 +95,20 @@ async def test_tpdo1_tpdo2_and_own_rpdo_reach_pdo_callbacks(client, other):
     assert all(on_loop for *_, on_loop in got)
 
 
-async def test_own_heartbeat_is_ignored(client, other):
+async def test_heartbeat_on_own_id_from_another_node_is_delivered(client, other):
+    """Our own frames never come back; one on our id is another node (collision)."""
     task = asyncio.ensure_future(_collect(client.add_heartbeat_callback, timeout=0.3))
     await asyncio.sleep(0)
     _send(other, 0x701, b"\x05")
-    assert await task == []
+    assert await task == [(1, "OPERATIONAL", True)]
+
+
+async def test_sdo_upload_to_own_node_id_asks_the_bus(client, channel):
+    fake = FakeEdgeInput4(channel, serial=0xA83C6B64, node_id=1).start()
+    try:
+        assert await client.sdo_upload(1, 0x1018, 2) == (0x45494E34).to_bytes(4, "little")
+    finally:
+        fake.stop()
 
 
 async def test_frame_after_disconnect_is_dropped_quietly(channel, caplog):

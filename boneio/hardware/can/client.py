@@ -105,6 +105,7 @@ class CANopenClient:
         self._node_id = node_id
         self._interface = interface
         self._identity_serial = identity_serial & 0xFFFFFFFF
+        self._sdo_clients: dict[int, object] = {}
         self._network: Network | None = None
         self._local_node: LocalNode | None = None
         self._running = False
@@ -195,6 +196,7 @@ class CANopenClient:
             if self._network:
                 self._network.disconnect()
                 self._network = None
+            self._sdo_clients.clear()
 
             self._running = False
             _LOGGER.info("CANopen client disconnected from %s", self._channel)
@@ -385,8 +387,10 @@ class CANopenClient:
             *range(0x281, 0x300),
             0x200 + self._node_id,
         ]
+        # Our own frames never come back on this socket, so a heartbeat on our
+        # own node-id is another node using it: the collision check needs it.
         for cob_id in cob_ids:
-            if cob_id in (0x700 + self._node_id, 0x180 + self._node_id, 0x280 + self._node_id):
+            if cob_id in (0x180 + self._node_id, 0x280 + self._node_id):
                 continue
             network.subscribe(cob_id, self._on_frame)
 
@@ -432,12 +436,18 @@ class CANopenClient:
         network = self._network
         if not self.is_connected or network is None:
             raise ConnectionError("CAN is not connected")
-        if node_id not in network:
-            network.add_node(node_id, None)
-        node = network[node_id]
-        node.sdo.RESPONSE_TIMEOUT = timeout
+        sdo = self._sdo_clients.get(node_id)
+        if sdo is None:
+            # A bare SDO client, not a RemoteNode: the node-id may be our own
+            # (the collision check asks who else answers on it), and the
+            # network already holds our LocalNode under that number.
+            sdo = canopen.sdo.SdoClient(0x600 + node_id, 0x580 + node_id, canopen.ObjectDictionary())
+            sdo.network = network
+            network.subscribe(0x580 + node_id, sdo.on_response)
+            self._sdo_clients[node_id] = sdo
+        sdo.RESPONSE_TIMEOUT = timeout
         try:
-            return await asyncio.to_thread(node.sdo.upload, index, subindex)
+            return await asyncio.to_thread(sdo.upload, index, subindex)
         except canopen.SdoAbortedError:
             raise
         except canopen.SdoCommunicationError as err:
