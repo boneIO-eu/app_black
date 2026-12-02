@@ -1,0 +1,103 @@
+"""Edge Input 4 input over CAN - a remote input like Black's own inputs.
+
+The module counts clicks itself, with the same timings as Black's
+``MultiClickDetector`` (220 ms between clicks, 400 ms for a long press), and
+sends the result in TPDO2; its input states come in TPDO1. So in ``event``
+mode there is no detector here: the module's event codes map straight to
+click types. Sequences (``double_then_long`` ...) and periodic long-press
+events do not exist on the module.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from boneio.components.input.remote.base import RemoteInputBase
+from boneio.const import DOUBLE, LONG, SINGLE, TRIPLE
+from boneio.core.events import EventBus
+
+_LOGGER = logging.getLogger(__name__)
+
+# TPDO2 event codes (boneio-edge-input4 README)
+EVENT_SINGLE = 3
+EVENT_DOUBLE = 4
+EVENT_TRIPLE = 5
+EVENT_LONG = 6
+
+
+class CANInput(RemoteInputBase):
+    """One input (1-4) of an Edge Input 4 module.
+
+    Args:
+        device_id: ID of the module in ``remote_devices``.
+        sensor_id: Input number on the module, "1"-"4".
+        id: Local input id.
+        name: Display name.
+        event_bus: EventBus.
+        actions: Parsed actions, keyed by click type.
+        **kwargs: Forwarded to :class:`RemoteInputBase`.
+    """
+
+    def __init__(
+        self,
+        *,
+        device_id: str,
+        sensor_id: str,
+        id: str,
+        name: str,
+        event_bus: EventBus,
+        actions: dict,
+        **kwargs,
+    ) -> None:
+        self._device_id = device_id
+        self._sensor_id = sensor_id
+        super().__init__(
+            id=id,
+            name=name,
+            pin=f"can:{device_id}:{sensor_id}",
+            event_bus=event_bus,
+            actions=actions,
+            use_detector=False,
+            **kwargs,
+        )
+
+    def on_state(self, value: bool, publish_only: bool) -> None:
+        """Input state from the module (binary_sensor mode only).
+
+        Args:
+            value: True while the input is active.
+            publish_only: A state read rather than seen changing - published,
+                no actions run.
+        """
+        if self._mode != "binary_sensor":
+            return
+        if self._inverted:
+            value = not value
+        self._handle_binary_state_change(value, publish_only=publish_only)
+
+    def on_event(self, code: int) -> None:
+        """A click the module detected (event mode only)."""
+        if self._mode != "event":
+            return
+        if code == EVENT_SINGLE:
+            clicks = [SINGLE]
+        elif code == EVENT_DOUBLE:
+            clicks = [DOUBLE]
+        elif code == EVENT_TRIPLE:
+            # As MultiClickDetector does with triple click off.
+            clicks = [TRIPLE] if self._enable_triple_click else [DOUBLE, SINGLE]
+        elif code == EVENT_LONG:
+            clicks = [LONG]
+        else:
+            _LOGGER.debug("Unknown event code %d on %s", code, self._name)
+            return
+        for click in clicks:
+            self._on_click_detected(click, None)
+
+    @property
+    def device_id(self) -> str:
+        return self._device_id
+
+    @property
+    def sensor_id(self) -> str:
+        return self._sensor_id

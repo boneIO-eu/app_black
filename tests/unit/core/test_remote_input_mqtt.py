@@ -232,7 +232,7 @@ async def test_an_unimplemented_source_is_refused_not_created(caplog):
     which reads as a wiring fault rather than a missing feature."""
     with caplog.at_level("ERROR"):
         _, inputs = make_registrar(
-            [{"id": "can_in", "remote_source": "can", "device_id": "node1", "input_id": "in_01"}]
+            [{"id": "lox_in", "remote_source": "lox", "device_id": "node1", "input_id": "in_01"}]
         )
     assert inputs == {}
     assert any("not implemented" in record.message for record in caplog.records)

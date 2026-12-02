@@ -23,6 +23,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from boneio.components.input import (
+    CANInput,
     ESPHomeBinarySensorInput,
     MqttBinarySensorInput,
     RemoteInputBase,
@@ -221,6 +222,31 @@ class RemoteInputRegistrar:
             topic = ri_cfg.get("topic") or f"{device_id}/input/{input_id}"
             remote_input = MqttBinarySensorInput(topic=topic, **common)
             self._mqtt_inputs.append(remote_input)
+        elif remote_source == "can":
+            from boneio.core.remote.can import EdgeInput4Device
+
+            canopen = getattr(self._manager, "canopen", None)
+            if canopen is None or not canopen.handles_modules:
+                _LOGGER.warning(
+                    "Remote input '%s' is an Edge Input 4 input, but this controller does not look after "
+                    "CAN modules (CAN off, or slave mode). Skipping.",
+                    custom_id,
+                )
+                return False
+            if not isinstance(device, EdgeInput4Device):
+                _LOGGER.error(
+                    "Remote input '%s' uses remote_source 'can', but device '%s' is not an Edge Input 4 "
+                    "(protocol: can). Skipping.",
+                    custom_id,
+                    device_id,
+                )
+                return False
+            # The module detects clicks itself: none of the timing settings apply.
+            for key in ("double_click_duration", "long_press_duration", "mqtt_sequences", "sequence_mode",
+                        "long_press_mqtt_mode"):
+                common.pop(key, None)
+            remote_input = CANInput(**common)
+            device.register_input_callback(str(input_id), remote_input.on_state, remote_input.on_event)
         elif remote_source == "esphome_api":
             remote_input = ESPHomeBinarySensorInput(**common)
             if hasattr(device, "register_binary_sensor_callback"):
@@ -233,7 +259,7 @@ class RemoteInputRegistrar:
             # looks like a wiring fault rather than a missing feature.
             _LOGGER.error(
                 "Remote input '%s' uses remote_source '%s', which is not "
-                "implemented. Use 'esphome_api' or 'mqtt'. Skipping.",
+                "implemented. Use 'esphome_api', 'mqtt' or 'can'. Skipping.",
                 custom_id,
                 remote_source,
             )

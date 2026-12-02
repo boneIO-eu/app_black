@@ -59,6 +59,7 @@ class RemoteInputBase:
         sequence_mode: ``"immediate"`` or ``"exclusive"``.
         long_press_mqtt_mode: ``"single"`` or ``"periodic"``.
         enable_triple_click: Enable triple-click detection.
+        use_detector: False for a source that detects clicks itself.
     """
 
     def __init__(
@@ -80,6 +81,7 @@ class RemoteInputBase:
         sequence_mode: str = "exclusive",
         long_press_mqtt_mode: str = "single",
         enable_triple_click: bool = False,
+        use_detector: bool = True,
     ) -> None:
         self._id = id
         self._name = name
@@ -106,7 +108,9 @@ class RemoteInputBase:
 
         # For event mode, create a MultiClickDetector.
         self._detector = None
-        if mode == "event":
+        self._enable_triple_click = enable_triple_click
+        # A source that sends finished clicks (an Edge Input 4) needs none.
+        if mode == "event" and use_detector:
             from boneio.components.input.detectors import MultiClickDetector
 
             enabled_sequences: set[str] = set()

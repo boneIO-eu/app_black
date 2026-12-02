@@ -766,15 +766,18 @@ class CANopenManager:
 
         node.update_heartbeat(time.time(), nmt_state)
 
+        if nmt_state is NMTState.BOOT_UP:
+            node.last_seq = None  # a restarted module counts its events from 0
         if not self.handles_modules or self._client is None:
             return
         if nmt_state is NMTState.BOOT_UP:
-            # Started again - possibly a different device on this node-id now.
-            node.kind = NodeKind.UNKNOWN
+            # Started again - possibly a different device on this node-id now:
+            # ask again, but keep what it was meanwhile, so a module's first
+            # frames after a restart are not dropped.
             node.next_classify_at = 0.0
             node.classify_failures = 0
         if (
-            node.kind is NodeKind.UNKNOWN
+            (node.kind is NodeKind.UNKNOWN or nmt_state is NMTState.BOOT_UP)
             and node_id not in self._classifying
             and time.monotonic() >= node.next_classify_at
         ):
@@ -844,6 +847,7 @@ class CANopenManager:
         if kind is NodeKind.BLACK:
             self._register_black(node)
         elif kind is NodeKind.EDGE_INPUT4:
+            self._bind_module(node)
             for callback in self.on_module_identified:
                 try:
                     callback(node)
@@ -1106,8 +1110,69 @@ class CANopenManager:
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
 
+    def _module_device(self, node: BoneIOCANNode) -> Any:
+        """The configured EdgeInput4Device with this node's serial, if any.
+
+        Looked up each time rather than kept: a config reload makes new
+        device objects.
+        """
+        if self._manager is None or not node.serial:
+            return None
+        from boneio.core.remote.can import EdgeInput4Device
+
+        serial = int(node.serial, 16)
+        for device in self._manager.remote_devices.get_all_devices().values():
+            if isinstance(device, EdgeInput4Device) and device.serial == serial:
+                return device
+        return None
+
+    def _bind_module(self, node: BoneIOCANNode) -> None:
+        """A module was recognised: bind its device to this node-id."""
+        node.last_seq = None
+        # The same module on another node-id (it gave that one up): forget it
+        # there, so the old number is not taken for this module any more.
+        for other in self._nodes.values():
+            if other is not node and other.kind is NodeKind.EDGE_INPUT4 and other.serial == node.serial:
+                other.kind = NodeKind.UNKNOWN
+                other.serial = ""
+        device = self._module_device(node)
+        if device is None:
+            _LOGGER.info(
+                "Edge Input 4 %s on node %d is not in remote_devices; add it to use its inputs",
+                node.serial,
+                node.node_id,
+            )
+            return
+        device.bind(node.node_id)
+        device.set_online(True)
+        if node.input_states is not None:
+            device.feed_states(node.input_states, publish_only=True)
+
     def _module_frame(self, node: BoneIOCANNode, cob_id: int, data: bytes) -> None:
         """TPDO1 (input states) or TPDO2 (click event) of an Edge Input 4."""
+        device = self._module_device(node)
+        if device is not None and device.node_id != node.node_id:
+            # Configured (or reloaded) after the module was recognised.
+            device.bind(node.node_id)
+            device.set_online(True)
+        if cob_id <= 0x1FF:
+            if len(data) < 4:
+                return
+            node.input_states = list(data[:4])
+            if device is not None:
+                device.feed_states(node.input_states, publish_only=False)
+            return
+        if len(data) < 3:
+            return
+        input_no, code, seq = data[0], data[1], data[2]
+        if node.last_seq is not None:
+            lost = (seq - node.last_seq - 1) & 0xFF
+            if lost:
+                node.lost_events += lost
+                _LOGGER.warning("CAN: lost %d event(s) from module %s", lost, node.serial)
+        node.last_seq = seq
+        if device is not None and 1 <= input_no <= 4:
+            device.feed_event(input_no, code)
 
     async def _execute_local_output_command(self, output_index: int, state: int) -> None:
         """Execute output command locally (slave receiving RPDO from master).

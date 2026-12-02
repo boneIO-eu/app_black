@@ -10,6 +10,7 @@ Sub-packages:
 from boneio.components.input.binary_sensor import GpioInputBinarySensor
 from boneio.components.input.event import GpioEventButton
 from boneio.components.input.remote import (
+    CANInput,
     ESPHomeBinarySensorInput,
     MqttBinarySensorInput,
     RemoteInputBase,
@@ -21,4 +22,5 @@ __all__ = [
     "ESPHomeBinarySensorInput",
     "MqttBinarySensorInput",
     "RemoteInputBase",
+    "CANInput",
 ]

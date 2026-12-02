@@ -178,6 +178,10 @@ class BoneIOCANNode:
     # Classification retry: not asked again before this (monotonic) time.
     next_classify_at: float = 0.0
     classify_failures: int = 0
+    # Edge Input 4 click events: last TPDO2 sequence number, and how many
+    # events went missing (gaps in it).
+    last_seq: int | None = None
+    lost_events: int = 0
     
     def __post_init__(self) -> None:
         """Validate node configuration."""
@@ -251,6 +255,7 @@ class BoneIOCANNode:
             "fw_version": self.fw_version,
             "heartbeat_ms": self.heartbeat_ms,
             "last_heartbeat": self.last_heartbeat,
+            "lost_events": self.lost_events,
             "is_online": self.is_online,
             "nmt_state": self.nmt_state.name,
             "outputs": self.outputs,
