@@ -1032,11 +1032,8 @@ class InputManager:
                         device_class=input_device.device_class,
                         area=input_area,
                         mqtt_sequences=getattr(input_device, "mqtt_sequences", None),
-                        enable_triple_click=getattr(
-                            getattr(input_device, "_detector", None),
-                            "_enable_triple_click",
-                            False,
-                        ),
+                        enable_triple_click=getattr(input_device, "_enable_triple_click", False),
+                        extra_availability_topic=getattr(input_device, "availability_topic", None),
                     )
                 elif isinstance(input_device, GpioInputBinarySensor):
                     self._publish_input_ha_discovery(
@@ -1090,6 +1087,7 @@ class InputManager:
         area: str | None = None,
         mqtt_sequences: dict | None = None,
         enable_triple_click: bool = False,
+        extra_availability_topic: str | None = None,
     ) -> None:
         """Build and publish HA autodiscovery payload for an input.
 
@@ -1105,7 +1103,18 @@ class InputManager:
             area: Optional area name.
             mqtt_sequences: Event-mode only — MQTT sequence definitions.
             enable_triple_click: Event-mode only — whether triple click is on.
+            extra_availability_topic: A second topic the entity also needs
+                "online" on - the CAN module the input is on.
         """
+        extra: dict = {}
+        if extra_availability_topic:
+            extra = {
+                "availability": [
+                    {"topic": f"{self._manager._config_helper.topic_prefix}/state"},
+                    {"topic": extra_availability_topic},
+                ],
+                "availability_mode": "all",
+            }
         if ha_type == EVENT_ENTITY:
             payload = ha_event_availabilty_message(
                 id=input_id,
@@ -1115,6 +1124,7 @@ class InputManager:
                 area=area,
                 mqtt_sequences=mqtt_sequences,
                 enable_triple_click=enable_triple_click,
+                **extra,
             )
         else:
             payload = ha_binary_sensor_availabilty_message(
@@ -1123,6 +1133,7 @@ class InputManager:
                 config_helper=self._manager._config_helper,
                 device_class=device_class,
                 area=area,
+                **extra,
             )
         self._manager.publish_ha_discovery(
             id=input_id,

@@ -646,6 +646,8 @@ class CANopenManager:
                             )
                             node.nmt_state = NMTState.PRE_OPERATIONAL
 
+                self._check_module_availability(current_time)
+
                 # Check for bus-off and auto-restart
                 if self._restart_on_error:
                     from boneio.hardware.can.interface import get_can_state
@@ -1135,6 +1137,7 @@ class CANopenManager:
             if other is not node and other.kind is NodeKind.EDGE_INPUT4 and other.serial == node.serial:
                 other.kind = NodeKind.UNKNOWN
                 other.serial = ""
+        self._publish_module_online(node, True)
         device = self._module_device(node)
         if device is None:
             _LOGGER.info(
@@ -1147,6 +1150,37 @@ class CANopenManager:
         device.set_online(True)
         if node.input_states is not None:
             device.feed_states(node.input_states, publish_only=True)
+
+    def _publish_module_online(self, node: BoneIOCANNode, online: bool) -> None:
+        """Tell Home Assistant (and the device) whether a module is reachable."""
+        node.reported_online = online
+        device = self._module_device(node)
+        if device is not None:
+            device.set_online(online)
+        if self._manager is None or not node.serial:
+            return
+        if not online:
+            _LOGGER.warning("Edge Input 4 %s (node %d) went silent", node.serial, node.node_id)
+        try:
+            self._manager.message_bus.send_message(
+                topic=f"{self._manager.config_helper.topic_prefix}/can/{node.serial}/state",
+                payload="online" if online else "offline",
+                retain=True,
+            )
+        except Exception as e:
+            _LOGGER.error("Failed to publish Edge Input 4 availability: %s", e)
+
+    def _check_module_availability(self, now: float) -> None:
+        """Online while heartbeats come: within 3 periods, at least 5 s (period 0: always)."""
+        for node in self._nodes.values():
+            if node.kind is not NodeKind.EDGE_INPUT4 or node.last_heartbeat is None:
+                continue
+            if not node.heartbeat_ms:
+                online = True
+            else:
+                online = now - node.last_heartbeat < max(3 * node.heartbeat_ms / 1000, 5.0)
+            if online != node.reported_online:
+                self._publish_module_online(node, online)
 
     def _module_frame(self, node: BoneIOCANNode, cob_id: int, data: bytes) -> None:
         """TPDO1 (input states) or TPDO2 (click event) of an Edge Input 4."""

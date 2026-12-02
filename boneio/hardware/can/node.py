@@ -182,6 +182,8 @@ class BoneIOCANNode:
     # events went missing (gaps in it).
     last_seq: int | None = None
     lost_events: int = 0
+    # Edge Input 4 availability last published (None: not yet).
+    reported_online: bool | None = None
     
     def __post_init__(self) -> None:
         """Validate node configuration."""

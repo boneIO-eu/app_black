@@ -245,7 +245,10 @@ class RemoteInputRegistrar:
             for key in ("double_click_duration", "long_press_duration", "mqtt_sequences", "sequence_mode",
                         "long_press_mqtt_mode"):
                 common.pop(key, None)
-            remote_input = CANInput(**common)
+            remote_input = CANInput(
+                availability_topic=f"{self._manager.config_helper.topic_prefix}/can/{device.serial:08x}/state",
+                **common,
+            )
             device.register_input_callback(str(input_id), remote_input.on_state, remote_input.on_event)
         elif remote_source == "esphome_api":
             remote_input = ESPHomeBinarySensorInput(**common)
@@ -271,14 +274,19 @@ class RemoteInputRegistrar:
         # HA Autodiscovery — delegate to InputManager
         if ri_cfg.get("show_in_ha", False) and self._ha_discovery_fn:
             ha_type = EVENT_ENTITY if mode == "event" else "binary_sensor"
+            extra = {}
+            if remote_source == "can":
+                # Unavailable in HA while the module is silent; no sequences on a module.
+                extra = {"extra_availability_topic": remote_input.availability_topic}
             self._ha_discovery_fn(
                 ha_type=ha_type,
                 input_id=custom_id,
                 name=name,
                 device_class=ri_cfg.get("device_class"),
                 area=ri_cfg.get("area"),
-                mqtt_sequences=ri_cfg.get("mqtt_sequences"),
+                mqtt_sequences=None if remote_source == "can" else ri_cfg.get("mqtt_sequences"),
                 enable_triple_click=ri_cfg.get("enable_triple_click", False),
+                **extra,
             )
 
         _LOGGER.info(

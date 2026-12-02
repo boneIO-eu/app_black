@@ -35,6 +35,7 @@ class CANInput(RemoteInputBase):
         name: Display name.
         event_bus: EventBus.
         actions: Parsed actions, keyed by click type.
+        availability_topic: The module's ``<prefix>/can/<serial>/state``.
         **kwargs: Forwarded to :class:`RemoteInputBase`.
     """
 
@@ -47,10 +48,13 @@ class CANInput(RemoteInputBase):
         name: str,
         event_bus: EventBus,
         actions: dict,
+        availability_topic: str | None = None,
         **kwargs,
     ) -> None:
         self._device_id = device_id
         self._sensor_id = sensor_id
+        #: The module's online/offline topic, a second availability in HA.
+        self.availability_topic = availability_topic
         super().__init__(
             id=id,
             name=name,
