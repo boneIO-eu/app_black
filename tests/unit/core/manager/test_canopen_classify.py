@@ -29,6 +29,8 @@ except ImportError:
 @pytest.fixture(autouse=True)
 def _virtual_bus(monkeypatch):
     monkeypatch.setattr(CANopenManager, "CLIENT_INTERFACE", "virtual")
+    monkeypatch.setattr(CANopenManager, "SWEEP_LISTEN_SECONDS", 0.05)
+    monkeypatch.setattr(CANopenManager, "LSS_RESPONSE_TIMEOUT", 0.05)
     monkeypatch.setattr(CANopenManager, "COLLISION_LISTEN_SECONDS", 0.1)
     monkeypatch.setattr(CANopenManager, "CLASSIFY_SDO_TIMEOUT", 0.2)
 
@@ -64,7 +66,7 @@ async def wait_for(predicate, timeout: float = 2.0) -> None:
 
 
 class SdoCounter:
-    """Counts SDO requests on the bus, as another node would see them."""
+    """Counts identity (0x1018) SDO reads on the bus, as another node would see them."""
 
     def __init__(self, channel: str) -> None:
         self.bus = can.Bus(interface="virtual", channel=channel)
@@ -72,7 +74,7 @@ class SdoCounter:
         self.notifier = can.Notifier(self.bus, [self._on], timeout=0.05)
 
     def _on(self, msg: can.Message) -> None:
-        if 0x601 <= msg.arbitration_id <= 0x67F:
+        if 0x601 <= msg.arbitration_id <= 0x67F and bytes(msg.data[1:3]) == b"\x18\x10":
             self.requests.append(msg.arbitration_id - 0x600)
 
     def close(self) -> None:

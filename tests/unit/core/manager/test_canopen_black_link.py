@@ -141,6 +141,8 @@ def slave_with_outputs(channel: str) -> CANopenManager:
 @pytest.fixture(autouse=True)
 def _virtual_bus(monkeypatch):
     monkeypatch.setattr(CANopenManager, "CLIENT_INTERFACE", "virtual")
+    monkeypatch.setattr(CANopenManager, "SWEEP_LISTEN_SECONDS", 0.05)
+    monkeypatch.setattr(CANopenManager, "LSS_RESPONSE_TIMEOUT", 0.05)
     monkeypatch.setattr(CANopenManager, "COLLISION_LISTEN_SECONDS", 0.05)
 
 

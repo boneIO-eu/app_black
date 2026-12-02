@@ -61,6 +61,9 @@ class FakeEdgeInput4:
         self._notifier: can.Notifier | None = None
         self._lock = threading.Lock()
 
+    def serial_hex(self) -> str:
+        return f"{self.ident[3]:08x}"
+
     # ------------------------------------------------------------------ bus
 
     def start(self) -> FakeEdgeInput4:

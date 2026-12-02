@@ -22,6 +22,8 @@ from tests.mocks.edge_input4 import FakeEdgeInput4
 @pytest.fixture(autouse=True)
 def _virtual_bus(monkeypatch):
     monkeypatch.setattr(CANopenManager, "CLIENT_INTERFACE", "virtual")
+    monkeypatch.setattr(CANopenManager, "SWEEP_LISTEN_SECONDS", 0.05)
+    monkeypatch.setattr(CANopenManager, "LSS_RESPONSE_TIMEOUT", 0.05)
     monkeypatch.setattr(CANopenManager, "COLLISION_LISTEN_SECONDS", 0.4)
     monkeypatch.setattr(CANopenManager, "CLASSIFY_SDO_TIMEOUT", 0.2)
 

@@ -13,12 +13,14 @@ import os
 import shutil
 import tempfile
 import time
+from collections import deque
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from boneio.core.atomic_file import write_atomically
 from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
 from boneio.hardware.can.client import CANOPEN_AVAILABLE, CANopenClient, canopen
+from boneio.hardware.can.lss import LssError, LssScanner
 from boneio.hardware.can.node import (
     BLACK_PRODUCT,
     KNOWN_MODULES,
@@ -133,6 +135,15 @@ class CANopenManager:
     COLLISION_LISTEN_SECONDS = 3.0
     # SDO timeout of each read while recognising a node.
     CLASSIFY_SDO_TIMEOUT = 1.0
+    # LSS: answer timeout (each 1 bit of a module's revision and serial costs
+    # one), how often the master looks for modules waiting for a node-id, and
+    # how long a sweep / a manual scan waits for answers and boot-ups.
+    LSS_RESPONSE_TIMEOUT = 0.5
+    LSS_INTERVAL = 10.0
+    SWEEP_LISTEN_SECONDS = 1.5
+    SCAN_SETTLE_SECONDS = 3.0
+    # A silent node still holds its node-id this long (it may be powered off).
+    NODE_ID_HOLD_SECONDS = 300.0
 
     def __init__(
         self,
@@ -184,6 +195,13 @@ class CANopenManager:
         self._bus_lock = asyncio.Lock()
         self._classifying: set[int] = set()
         self._registered_blacks: set[int] = set()
+
+        # LSS master (handles_modules only)
+        self.lss_history: deque[dict[str, Any]] = deque(maxlen=20)
+        self._lss: LssScanner | None = None
+        self._lss_task: asyncio.Task | None = None
+        self._scan_running = False
+        self._foreign_waiting = False
 
     @property
     def is_enabled(self) -> bool:
@@ -304,6 +322,10 @@ class CANopenManager:
                     event_type="output", entity_id="", listener_id="can_output_state", target=self._on_output_event
                 )
                 await self._send_all_output_states()
+
+            if self.handles_modules and self._client.network is not None:
+                self._lss = LssScanner(self._client.network, self.LSS_RESPONSE_TIMEOUT)
+                self._lss_task = asyncio.create_task(self._lss_loop())
 
             # Start CAN-MQTT bridge in master mode
             if self._mode == "master" and self._manager is not None:
@@ -443,6 +465,15 @@ class CANopenManager:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._heartbeat_task
             self._heartbeat_task = None
+
+        if self._lss_task:
+            self._lss_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._lss_task
+            self._lss_task = None
+        if self._lss is not None:
+            self._lss.close()
+            self._lss = None
 
         if self._monitor_task:
             self._monitor_task.cancel()
@@ -898,6 +929,132 @@ class CANopenManager:
 
             except Exception as e:
                 _LOGGER.error("Failed to parse PDO data: %s", e)
+
+    # ------------------------------------------------------------ LSS master
+
+    def _record(self, event: str, serial: str | None = None, node_id: int | None = None) -> dict[str, Any]:
+        """Add an entry to the LSS history the Diagnostics panel shows, and log it."""
+        entry = {"time": time.time(), "event": event, "serial": serial, "node_id": node_id}
+        self.lss_history.append(entry)
+        if event == "assigned":
+            _LOGGER.info("Edge Input 4 %s got node-id %d", serial, node_id)
+        elif event == "no_free_id":
+            _LOGGER.error("Edge Input 4 %s is waiting for a node-id, but none is free (2-127)", serial)
+        elif event == "foreign_waiting":
+            _LOGGER.info("A device that is not a boneIO module waits for a node-id on CAN; it gets none from here")
+        else:
+            _LOGGER.error("Giving Edge Input 4 %s a node-id failed", serial)
+        return entry
+
+    @staticmethod
+    def _next_free_id(occupied: set[int]) -> int | None:
+        """Lowest node-id from 2 up that nobody uses (1 is usually the master)."""
+        return next((n for n in range(2, 128) if n not in occupied), None)
+
+    def _occupied_ids(self) -> set[int]:
+        """Node-ids in use: heard on the bus, ours, and nodes silent for under 5 minutes."""
+        occupied = {int(self._node_id)}
+        if self._client is not None and self._client.network is not None:
+            occupied.update(self._client.network.scanner.nodes)
+        now = time.time()
+        occupied.update(
+            n for n, node in self._nodes.items()
+            if node.last_heartbeat is not None and now - node.last_heartbeat < self.NODE_ID_HOLD_SECONDS
+        )
+        return occupied
+
+    async def sweep_sdo(self) -> None:
+        """Ask every node-id for 0x1000, so nodes without heartbeat show up too.
+
+        Paced: the CAN adapter's transmit queue holds only a few frames. Under
+        the bus lock: an answer to it would land in a node's SDO client while
+        that node is being recognised.
+        """
+        network = self._client.network if self._client is not None else None
+        if network is None:
+            return
+        async with self._bus_lock:
+            for n in range(1, 128):
+                if n != self._node_id:
+                    network.send_message(0x600 + n, b"\x40\x00\x10\x00\x00\x00\x00\x00")
+                    await asyncio.sleep(0.002)
+            await asyncio.sleep(self.SWEEP_LISTEN_SECONDS)
+
+    def _assign_blocking(self, occupied: set[int]) -> list[tuple[str, str | None, int | None]]:
+        """Give every waiting known module a free node-id (runs in a thread)."""
+        from boneio.hardware.can.node import KNOWN_MODULES
+
+        lss = self._lss
+        events: list[tuple[str, str | None, int | None]] = []
+        if lss is None:
+            return events
+        while True:
+            ident = None
+            for vendor, product in KNOWN_MODULES:
+                ident = lss.scan_known(vendor, product)
+                if ident is not None:
+                    break
+            if ident is None:
+                waiting = lss.anyone_waiting()
+                if waiting and not self._foreign_waiting:
+                    events.append(("foreign_waiting", None, None))
+                self._foreign_waiting = waiting
+                return events
+            serial = f"{ident[3]:08x}"
+            node_id = self._next_free_id(occupied)
+            if node_id is None:
+                lss.assign_none()
+                events.append(("no_free_id", serial, None))
+                return events
+            try:
+                lss.assign(node_id)
+            except LssError as err:
+                _LOGGER.error("LSS: %s", err)
+                events.append(("error", serial, node_id))
+                return events
+            occupied.add(node_id)
+            events.append(("assigned", serial, node_id))
+
+    async def assign_waiting_modules(self) -> list[dict[str, Any]]:
+        """Find modules waiting for a node-id (filtered fastscan) and give them one."""
+        if self._lss is None:
+            return []
+        async with self._bus_lock:
+            events = await asyncio.to_thread(self._assign_blocking, self._occupied_ids())
+        return [self._record(event, serial, node_id) for event, serial, node_id in events]
+
+    async def _lss_loop(self) -> None:
+        """Master: sweep once, then look for waiting modules every LSS_INTERVAL."""
+        try:
+            await self.sweep_sdo()
+            while self._running:
+                try:
+                    await self.assign_waiting_modules()
+                except Exception as e:
+                    _LOGGER.error("LSS master error: %s", e)
+                await asyncio.sleep(self.LSS_INTERVAL)
+        except asyncio.CancelledError:
+            pass
+
+    async def scan_bus(self) -> dict[str, Any]:
+        """Manual scan (Diagnostics): who is on the bus, and number waiting modules.
+
+        Raises:
+            RuntimeError: Another scan is still running.
+        """
+        if self._scan_running:
+            raise RuntimeError("scan in progress")
+        self._scan_running = True
+        try:
+            await self.sweep_sdo()
+            await self.assign_waiting_modules()
+            await asyncio.sleep(self.SCAN_SETTLE_SECONDS)  # boot-ups of what just got a node-id
+            return {
+                "nodes": [node.to_dict() for node in self._nodes.values()],
+                "history": list(self.lss_history),
+            }
+        finally:
+            self._scan_running = False
 
     def _command_allowed(self, sender_id: int) -> bool:
         """Whether to run an output command naming ``sender_id`` as its sender.
