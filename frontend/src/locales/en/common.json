@@ -1737,7 +1737,9 @@
     "select_device_first": "Select device first...",
     "refresh_effects_cache": "Refresh effects & palettes cache",
     "refreshing_cache": "Refreshing...",
-    "wled_cache_refreshed": "Cache refreshed: {{effects}} effects, {{palettes}} palettes"
+    "wled_cache_refreshed": "Cache refreshed: {{effects}} effects, {{palettes}} palettes",
+    "can_serial": "Module serial",
+    "can_serial_hint": "8 hex digits, as the CAN panel in Diagnostics lists it (0x1018:4). The module keeps its configuration under it whatever node-id it gets."
   },
   "remote_outputs": {
     "name_placeholder": "e.g. Remote Out 01",
@@ -3703,5 +3705,37 @@
     "days": "Days kept",
     "days_hint": "7 to 90. Older days are dropped; the file is written once an hour.",
     "collected": "Collected so far: {{days}} days."
+  },
+  "can": {
+    "title": "CAN bus",
+    "scan_bus": "Scan bus",
+    "scanning": "Scanning the CAN bus",
+    "refresh": "Refresh",
+    "scan_hint": "The master finds Edge Input 4 modules and gives them node-ids on its own every 10 s. Scan asks every node-id who is there and numbers waiting modules now - about 15 s per module.",
+    "nodes_title": "Nodes on the bus",
+    "no_nodes": "Nothing heard on the bus yet.",
+    "node_id": "Node ID",
+    "kind": "What",
+    "serial": "Serial",
+    "firmware": "Firmware",
+    "state": "State",
+    "configured": "In config",
+    "lost_events": "Lost events",
+    "actions": "Actions",
+    "offline": "OFFLINE",
+    "not_configured": "not added",
+    "kind_black": "boneIO Black",
+    "kind_edge_input4": "Edge Input 4",
+    "kind_foreign": "Other device",
+    "kind_unknown": "Not recognised yet",
+    "history_title": "Node-ids given out",
+    "history_empty": "No node-ids given out since start.",
+    "history_assigned": "Edge Input 4 {{serial}} got node-id {{node_id}}",
+    "history_no_free_id": "Edge Input 4 {{serial}} waits for a node-id, but none is free",
+    "history_foreign_waiting": "A device that is not a boneIO module waits for a node-id; it gets none from here",
+    "history_error": "Giving Edge Input 4 {{serial}} a node-id failed",
+    "module_timing_note": "An Edge Input 4 detects clicks itself: 220 ms between clicks, 400 ms for a long press, one long-press event, no sequences.",
+    "add_module": "Add",
+    "module_added": "Edge Input 4 {{serial}} added with its four inputs."
   }
 }

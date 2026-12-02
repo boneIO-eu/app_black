@@ -25,7 +25,7 @@ import type {
 } from '@/types/config';
 
 // Supported protocols
-const PROTOCOLS = ['mqtt', 'esphome_api', 'wled'] as const;
+const PROTOCOLS = ['mqtt', 'esphome_api', 'wled', 'can'] as const;
 
 const DEVICE_TYPES = ['boneio_black', 'esphome', 'wled', 'generic'] as const;
 
@@ -50,6 +50,7 @@ interface RemoteDeviceFormData {
   mqtt?: RemoteDeviceEntity['mqtt'];
   esphome_api?: Partial<ESPHomeApiConfig>;
   wled?: Partial<WLEDConfig>;
+  can?: { serial?: string };
 }
 
 interface RemoteDeviceFormProps {
@@ -77,6 +78,10 @@ const RemoteDeviceForm: React.FC<RemoteDeviceFormProps> = ({ data, onChange }) =
         newData.device_type = 'wled';
       } else if (value === 'esphome_api') {
         newData.device_type = 'esphome';
+      } else if (value === 'can') {
+        // On CAN this controller looks after Edge Input 4 modules only.
+        newData.device_type = 'edge_input4';
+        newData.can = newData.can || { serial: '' };
       } else if (!newData.device_type) {
         newData.device_type = 'boneio_black';
       }
@@ -236,8 +241,30 @@ const RemoteDeviceForm: React.FC<RemoteDeviceFormProps> = ({ data, onChange }) =
         <HelpLabel>{t('remote_devices.protocol_hint')}</HelpLabel>
       </div>
 
-      {/* Device Type - hidden for ESPHome API and WLED protocols */}
-      {data?.protocol !== 'esphome_api' && data?.protocol !== 'wled' && (
+      {/* Edge Input 4 on CAN: the module is known by its serial */}
+      {data?.protocol === 'can' && (
+        <div className="form-control">
+          <label className="label" htmlFor="remote-device-can-serial">
+            <span className="label-text font-medium">{t('remote_devices.can_serial')} <span className="text-error">*</span></span>
+          </label>
+          <input
+            id="remote-device-can-serial"
+            type="text"
+            className="input input-bordered w-full font-mono"
+            value={data?.can?.serial || ''}
+            onChange={(e) => handleChange('can', { serial: e.target.value.trim() })}
+            placeholder="a83c6b64"
+            pattern="[0-9a-fA-F]{8}"
+            maxLength={8}
+            spellCheck={false}
+            required
+          />
+          <HelpLabel>{t('remote_devices.can_serial_hint')}</HelpLabel>
+        </div>
+      )}
+
+      {/* Device Type - hidden for ESPHome API, WLED and CAN protocols */}
+      {data?.protocol !== 'esphome_api' && data?.protocol !== 'wled' && data?.protocol !== 'can' && (
         <div className="form-control">
           <label className="label">
             <span className="label-text font-medium">{t('remote_devices.device_type')}</span>

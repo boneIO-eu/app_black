@@ -1,0 +1,62 @@
+// @vitest-environment jsdom
+/**
+ * An Edge Input 4 the CAN master found is added with one click: the server
+ * writes the device and its four inputs, and the page reloads its config.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import RemoteDeviceTable from './RemoteDeviceTable';
+import { CONFIG_SAVED_ELSEWHERE } from '@/components/canNodes';
+
+const get = vi.fn();
+const post = vi.fn();
+
+vi.mock('@/api/axios', () => ({
+  default: {
+    get: (...args: unknown[]) => get(...args),
+    post: (...args: unknown[]) => post(...args),
+    delete: vi.fn(),
+  },
+}));
+
+vi.mock('../../../hooks/useTranslation', () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+
+const module = {
+  node_id: 2, kind: 'edge_input4', serial: 'a83c6b64', fw_version: '0.1', nmt_state: 'OPERATIONAL',
+  last_heartbeat: 1, online: true, configured: false, device_id: null, lost_events: 0,
+};
+const black = { ...module, node_id: 7, kind: 'black', serial: '' };
+const added = { ...module, node_id: 3, serial: '00000011', configured: true, device_id: 'ein4_00000011' };
+
+describe('RemoteDeviceTable - Edge Input 4', () => {
+  beforeEach(() => {
+    get.mockImplementation((url: string) => {
+      if (url === '/api/can/nodes') return Promise.resolve({ data: { nodes: [module, black, added], history: [] } });
+      return Promise.resolve({ data: { devices: [] } });
+    });
+    post.mockResolvedValue({ data: { saved: true } });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it('lists only modules not yet configured, and adds one through the server', async () => {
+    const reloaded = vi.fn();
+    window.addEventListener(CONFIG_SAVED_ELSEWHERE, reloaded);
+    render(<RemoteDeviceTable items={[]} onEdit={vi.fn()} onDelete={vi.fn()} onAddFromDiscovery={vi.fn()} />);
+    await userEvent.click(await screen.findByRole('button', { name: /remote_devices\.scan_can/ }));
+    const serials = await screen.findAllByText(/a83c6b64/);
+    expect(serials.length).toBeGreaterThan(0);
+    expect(screen.queryByText(/00000011/)).toBeNull();
+    expect(screen.queryByText(/Node 7/)).toBeNull();
+    const [addButton] = screen.getAllByRole('button', { name: /can\.add_module/ });
+    await userEvent.click(addButton);
+    expect(post).toHaveBeenCalledWith('/api/remote-devices/add-discovered', { kind: 'edge_input4', serial: 'a83c6b64' });
+    await waitFor(() => expect(reloaded).toHaveBeenCalled());
+    window.removeEventListener(CONFIG_SAVED_ELSEWHERE, reloaded);
+  });
+});

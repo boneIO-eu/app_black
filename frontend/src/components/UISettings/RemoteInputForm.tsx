@@ -12,6 +12,7 @@
 import React, { useState } from 'react';
 import { FaPlus } from 'react-icons/fa';
 import { useTranslation } from '@/hooks/useTranslation';
+import { canInputOptions } from '@/components/canNodes';
 import ActionFields, { validateAction, cleanActionFields } from './ActionFields';
 import AiConfigAssistant from './AiConfigAssistant';
 import AreaSelect from './widgets/AreaSelect';
@@ -114,6 +115,9 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
   initialTab,
 }) => {
   const { t } = useTranslation();
+
+  // An Edge Input 4 detects clicks itself: its timings and sequences are fixed.
+  const isCan = data.remote_source === 'can';
 
   // Determine mode from data (binary_sensor vs event)
   const mode: 'binary_sensor' | 'event' =
@@ -341,7 +345,8 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
               <SelectItem value="_none_">{t('remote_devices.select_device')}</SelectItem>
               {allRemoteDevices
                 .filter((device) => {
-                  // Only show devices that have discoverable binary sensors
+                  // Only show devices that have inputs to pick from
+                  if (device.protocol === 'can') return true;
                   const bs = device.esphome_api?.binary_sensors || device.esphome_api?._discovered_binary_sensors;
                   return bs && bs.length > 0;
                 })
@@ -350,6 +355,7 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
                     device.protocol === 'esphome_api' ? 'ESPHome API' :
                     device.protocol === 'wled' ? 'WLED' :
                     device.protocol === 'mqtt' ? 'MQTT' :
+                    device.protocol === 'can' ? 'CAN' :
                     device.protocol || '';
                   return (
                     <SelectItem key={device.id} value={device.id}>
@@ -374,9 +380,11 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
           {(() => {
             const selectedDevice = allRemoteDevices.find(d => d.id === data.device_id);
             const availableInputs: Array<{ id: string; name?: string }> =
-              selectedDevice?.esphome_api?.binary_sensors ||
-              selectedDevice?.esphome_api?._discovered_binary_sensors ||
-              [];
+              selectedDevice?.protocol === 'can'
+                ? canInputOptions()
+                : selectedDevice?.esphome_api?.binary_sensors ||
+                  selectedDevice?.esphome_api?._discovered_binary_sensors ||
+                  [];
 
             // An MQTT device announces nothing, so there is no list to pick
             // from — the id is whatever the publisher calls it, and for a
@@ -593,7 +601,9 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
 
       {/* DaisyUI Tabs */}
       <div role="tablist" className="tabs tabs-box">
-        {(['basic', 'single', 'double', 'triple', 'long', 'sequences', 'advanced'] as const).map(
+        {(['basic', 'single', 'double', 'triple', 'long', 'sequences', 'advanced'] as const)
+          .filter((tabId) => !(isCan && tabId === 'sequences'))
+          .map(
           (tabId) => {
             let label = '';
             if (tabId === 'basic') label = t('settings.basic_settings');
@@ -672,6 +682,9 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
           <div className="space-y-4">
             <h3 className="text-lg font-semibold">{t('settings.advanced_settings')}</h3>
 
+            {isCan && <p className="text-sm text-base-content/70">{t('can.module_timing_note')}</p>}
+
+            {!isCan && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {/* Double click window */}
               <div className="form-control">
@@ -737,6 +750,7 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
                 </Select>
               </div>
             </div>
+            )}
 
             {/* Enable triple click */}
             <SettingsToggleGroup
@@ -751,7 +765,8 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
               ]}
             />
 
-            {/* Long press MQTT mode */}
+            {/* Long press MQTT mode - a module sends one long press, never periodic */}
+            {!isCan && (<>
             <div className="form-control">
               <label className="label">
                 <span className="label-text font-medium">{t('event_form.long_press_mqtt_mode')}</span>
@@ -791,6 +806,7 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
                 <span className="label-text-alt">{t('event_form.max_long_press_duration_hint')} ({t('common.default')}: 30s)</span>
               </label>
             </div>
+            </>)}
 
             {/* Restore defaults */}
             <div className="mt-4">

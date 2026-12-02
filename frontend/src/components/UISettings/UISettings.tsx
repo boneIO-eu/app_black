@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
+import { CONFIG_SAVED_ELSEWHERE } from '@/components/canNodes';
 import axios from '@/api/axios';
 import { fetchConfig } from '@/api/configCache';
 import { enrichRemoteDevicesWithWled } from '@/hooks/useActionEditorData';
@@ -1199,6 +1200,15 @@ export default function UISettings() {
       isMounted = false;
     };
   }, []);
+
+  // Something saved the configuration on the server (adding a found Edge
+  // Input 4 writes remote_devices and remote_inputs): reload, so a later save
+  // here does not write the stale copy back over it.
+  useEffect(() => {
+    const reload = () => { void loadConfiguration(); };
+    window.addEventListener(CONFIG_SAVED_ELSEWHERE, reload);
+    return () => window.removeEventListener(CONFIG_SAVED_ELSEWHERE, reload);
+  }, [loadConfiguration]);
 
   // Put a section in the URL once the list is known.
   //

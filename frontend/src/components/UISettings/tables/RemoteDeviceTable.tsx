@@ -8,6 +8,7 @@ import SortableHeader, { ResetSortButton } from './SortableHeader';
 import { Table, Td, Tr, Th, Thead, Tbody } from '@/components/ui/table';
 import { FaPlus, FaWifi, FaLink, FaSync, FaSearch, FaTrash, FaNetworkWired } from 'react-icons/fa';
 import type { ESPHomeApiConfig, RemoteDeviceEntity, RemoteDeviceProtocol, WLEDConfig } from '@/types/config';
+import { CONFIG_SAVED_ELSEWHERE, modulesToAdd, type CanNode } from '@/components/canNodes';
 
 /** A device offered for adding: from MQTT autodiscovery, or built here from
  *  an mDNS scan (ESPHome, WLED) or a CAN node. */
@@ -61,7 +62,8 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
   const [scannedWledDevices, setScannedWledDevices] = useState<{name: string; host: string; ip: string; port: number}[]>([]);
   const [scanningCan, setScanningCan] = useState(false);
   const [canEnabled, setCanEnabled] = useState(false);
-  const [canNodes, setCanNodes] = useState<{node_id: number; name: string; device_type: string; serial: string; is_online: boolean; nmt_state: string; outputs: Record<string, number>}[]>([]);
+  const [canNodes, setCanNodes] = useState<CanNode[]>([]);
+  const [addingSerial, setAddingSerial] = useState<string | null>(null);
   const [removingDeviceId, setRemovingDeviceId] = useState<string | null>(null);
 
   // Fetch autodiscovered devices and managed_by devices
@@ -164,7 +166,25 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
   };
 
   /**
-   * Scan CAN bus for boneIO nodes
+   * Add a found Edge Input 4: the server writes the device and its four
+   * inputs, then the page reloads its configuration.
+   */
+  const addCanModule = async (serial: string) => {
+    setAddingSerial(serial);
+    try {
+      await axios.post('/api/remote-devices/add-discovered', { kind: 'edge_input4', serial });
+      window.dispatchEvent(new Event(CONFIG_SAVED_ELSEWHERE));
+      await scanCanNodes();
+    } catch (error) {
+      console.error('Failed to add Edge Input 4:', error);
+    } finally {
+      setAddingSerial(null);
+    }
+  };
+
+  /**
+   * Edge Input 4 modules the CAN master knows (other Blacks need no entry:
+   * they are available as can_<node-id> on their own).
    */
   const scanCanNodes = async () => {
     setScanningCan(true);
@@ -246,10 +266,8 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
     return { switches, lights, covers, total: switches + lights + covers };
   };
 
-  // Filter CAN nodes that are not already configured as remote devices
-  const availableCanNodes = canNodes.filter(
-    node => !configuredIds.has(`can_${node.node_id}`)
-  );
+  // Edge Input 4 modules not in remote_devices yet
+  const availableCanNodes = modulesToAdd(canNodes);
 
   // Build set of configured hosts/IPs for WLED and ESPHome duplicate detection
   const configuredHosts = new Set<string>();
@@ -460,33 +478,27 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
                   <div className="card-body p-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <div className="font-medium text-sm truncate">{node.name}</div>
+                        <div className="font-medium text-sm truncate">Edge Input 4</div>
                         <div className="text-xs text-base-content/60 font-mono truncate">
-                          Node ID: {node.node_id}
-                          {node.serial && ` | S/N: ${node.serial}`}
+                          S/N: {node.serial} | Node {node.node_id}
                         </div>
                       </div>
                       <button
                         className="btn btn-success btn-sm gap-1 shrink-0"
-                        onClick={() => onAddFromDiscovery?.({
-                          id: `can_${node.node_id}`,
-                          name: node.name,
-                          protocol: 'can',
-                          device_type: 'boneio_black',
-                          outputs: Object.keys(node.outputs).map(idx => ({ id: idx, name: `Output ${idx}` })),
-                          covers: [],
-                        })}
+                        onClick={() => addCanModule(node.serial)}
+                        disabled={addingSerial !== null}
+                        aria-busy={addingSerial === node.serial}
                       >
                         <FaPlus className="w-3 h-3" />
-                        {t('remote_devices.add')}
+                        {t('can.add_module')}
                       </button>
                     </div>
                     <div className="flex flex-wrap gap-1 mt-1">
                       <span className="badge badge-warning badge-sm">CAN</span>
-                      <span className={`badge badge-sm ${node.is_online ? 'badge-success' : 'badge-error'}`}>
-                        {node.is_online ? node.nmt_state : 'OFFLINE'}
+                      <span className={`badge badge-sm ${node.online ? 'badge-success' : 'badge-error'}`}>
+                        {node.online ? node.nmt_state : 'OFFLINE'}
                       </span>
-                      <span className="badge badge-outline badge-sm">{Object.keys(node.outputs).length} out</span>
+                      <span className="badge badge-outline badge-sm">4 in</span>
                     </div>
                   </div>
                 </div>
@@ -632,41 +644,32 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
                     <Tr key={`can-${node.node_id}`} className="hover:bg-base-300">
                       <Td className="font-mono text-xs">
                         <div className="flex flex-col">
-                          <span>Node {node.node_id}</span>
-                          {node.serial && (
-                            <span className="text-xs opacity-50">S/N: {node.serial}</span>
-                          )}
+                          <span>S/N: {node.serial}</span>
+                          <span className="text-xs opacity-50">Node {node.node_id}</span>
                         </div>
                       </Td>
-                      <Td>{node.name}</Td>
+                      <Td>Edge Input 4</Td>
                       <Td>
                         <div className="flex items-center gap-1">
                           <span className="badge badge-warning badge-sm">CAN</span>
-                          <span className={`badge badge-sm ${node.is_online ? 'badge-success' : 'badge-error'}`}>
-                            {node.is_online ? node.nmt_state : 'OFFLINE'}
+                          <span className={`badge badge-sm ${node.online ? 'badge-success' : 'badge-error'}`}>
+                            {node.online ? node.nmt_state : 'OFFLINE'}
                           </span>
                         </div>
                       </Td>
                       <Td>
-                        <span className="badge badge-outline badge-sm">
-                          {Object.keys(node.outputs).length} out
-                        </span>
+                        <span className="badge badge-outline badge-sm">4 in</span>
                       </Td>
                       <Td>
                         <button
                           className="btn btn-success btn-sm gap-1"
-                          onClick={() => onAddFromDiscovery?.({
-                            id: `can_${node.node_id}`,
-                            name: node.name,
-                            protocol: 'can',
-                            device_type: 'boneio_black',
-                            outputs: Object.keys(node.outputs).map(idx => ({ id: idx, name: `Output ${idx}` })),
-                            covers: [],
-                          })}
+                          onClick={() => addCanModule(node.serial)}
+                          disabled={addingSerial !== null}
+                          aria-busy={addingSerial === node.serial}
                           title={t('remote_devices.add_from_discovery')}
                         >
                           <FaPlus className="w-3 h-3" />
-                          {t('remote_devices.add')}
+                          {t('can.add_module')}
                         </button>
                       </Td>
                     </Tr>

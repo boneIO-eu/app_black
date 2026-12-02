@@ -495,10 +495,10 @@ export interface WLEDConfig {
 }
 
 /** Remote device protocol */
-export type RemoteDeviceProtocol = 'mqtt' | 'esphome_api' | 'wled';
+export type RemoteDeviceProtocol = 'mqtt' | 'esphome_api' | 'wled' | 'can';
 
 /** Remote device type */
-export type RemoteDeviceType = 'boneio_black' | 'esphome' | 'wled' | 'generic';
+export type RemoteDeviceType = 'boneio_black' | 'esphome' | 'wled' | 'generic' | 'edge_input4';
 
 /** Remote device entity */
 export interface RemoteDeviceEntity {
@@ -519,6 +519,8 @@ export interface RemoteDeviceEntity {
   esphome_api?: ESPHomeApiConfig;
   /** WLED configuration (for protocol: wled) */
   wled?: WLEDConfig;
+  /** Edge Input 4 on CAN (for protocol: can): its serial, 0x1018:4 in hex */
+  can?: { serial: string };
 }
 
 // ============================================

@@ -1736,7 +1736,9 @@
     "select_device_first": "Najpierw wybierz urządzenie...",
     "refresh_effects_cache": "Odśwież cache efektów i palet",
     "refreshing_cache": "Odświeżanie...",
-    "wled_cache_refreshed": "Cache odświeżony: {{effects}} efektów, {{palettes}} palet"
+    "wled_cache_refreshed": "Cache odświeżony: {{effects}} efektów, {{palettes}} palet",
+    "can_serial": "Serial modułu",
+    "can_serial_hint": "8 znaków hex, jak pokazuje panel CAN w Diagnostyce (0x1018:4). Moduł zachowuje pod nim konfigurację, jaki by nie dostał numer węzła."
   },
   "remote_outputs": {
     "name_placeholder": "np. Remote Out 01",
@@ -3702,5 +3704,37 @@
     "days": "Ile dni trzymać",
     "days_hint": "Od 7 do 90. Starsze dni są usuwane; plik zapisuje się raz na godzinę.",
     "collected": "Zebrano dotąd: {{days}} dni."
+  },
+  "can": {
+    "title": "Magistrala CAN",
+    "scan_bus": "Skanuj magistralę",
+    "scanning": "Skanowanie magistrali CAN",
+    "refresh": "Odśwież",
+    "scan_hint": "Master sam co 10 s znajduje moduły Edge Input 4 i nadaje im numery. Skan pyta każdy numer, kto tam jest, i od razu numeruje czekające moduły - około 15 s na moduł.",
+    "nodes_title": "Węzły na magistrali",
+    "no_nodes": "Na magistrali jeszcze nic nie słychać.",
+    "node_id": "Numer",
+    "kind": "Co to",
+    "serial": "Serial",
+    "firmware": "Firmware",
+    "state": "Stan",
+    "configured": "W konfiguracji",
+    "lost_events": "Zgubione zdarzenia",
+    "actions": "Akcje",
+    "offline": "OFFLINE",
+    "not_configured": "nie dodany",
+    "kind_black": "boneIO Black",
+    "kind_edge_input4": "Edge Input 4",
+    "kind_foreign": "Inne urządzenie",
+    "kind_unknown": "Jeszcze nierozpoznany",
+    "history_title": "Nadane numery",
+    "history_empty": "Od startu nie nadano żadnego numeru.",
+    "history_assigned": "Edge Input 4 {{serial}} dostał numer {{node_id}}",
+    "history_no_free_id": "Edge Input 4 {{serial}} czeka na numer, ale żaden nie jest wolny",
+    "history_foreign_waiting": "Na numer czeka urządzenie, które nie jest modułem boneIO; stąd go nie dostanie",
+    "history_error": "Nie udało się nadać numeru Edge Input 4 {{serial}}",
+    "module_timing_note": "Edge Input 4 sam rozpoznaje kliknięcia: 220 ms między kliknięciami, 400 ms na długie, jedno zdarzenie długiego, bez sekwencji.",
+    "add_module": "Dodaj",
+    "module_added": "Dodano Edge Input 4 {{serial}} z czterema wejściami."
   }
 }
