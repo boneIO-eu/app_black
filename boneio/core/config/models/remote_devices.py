@@ -1,8 +1,8 @@
-"""The ``remote_devices`` section: other controllers, ESPHome and WLED devices.
+"""The ``remote_devices`` section: other controllers, ESPHome, WLED and CAN modules.
 
 A protocol's block
-(``mqtt``, ``esphome_api``, ``wled``) is only allowed on a device of that
-protocol.
+(``mqtt``, ``esphome_api``, ``wled``, ``can``) is only allowed on a device of
+that protocol.
 """
 
 from __future__ import annotations
@@ -71,14 +71,20 @@ class WledBlock(Model):
     port: int = Field(80, description="Port")
 
 
+class CanBlock(Model):
+    serial: str = Field(
+        description="Module serial (0x1018:4, 8 hex digits)", pattern=r"^[0-9a-fA-F]{8}$"
+    )
+
+
 class RemoteDevice(Model):
     # A null reads as "None", as config.yaml always has; see Model.nullable.
     nullable = frozenset({"id"})
 
     id: Str = Field(description="Device ID")
     name: str = Field(description="Device Name")
-    protocol: Literal["mqtt", "esphome_api", "wled"] = Field(description="Protocol")
-    device_type: Literal["boneio_black", "esphome", "wled", "generic"] = Field(
+    protocol: Literal["mqtt", "esphome_api", "wled", "can"] = Field(description="Protocol")
+    device_type: Literal["boneio_black", "esphome", "wled", "generic", "edge_input4"] = Field(
         "boneio_black", description="Device Type"
     )
     mqtt: MqttBlock | None = Field(
@@ -92,12 +98,23 @@ class RemoteDevice(Model):
     wled: WledBlock | None = Field(
         None, description="WLED Settings", json_schema_extra={"x-dependencies": {"protocol": ["wled"]}}
     )
+    can: CanBlock | None = Field(
+        None, description="CAN Module", json_schema_extra={"x-dependencies": {"protocol": ["can"]}}
+    )
 
     @model_validator(mode="after")
     def _block_fits_protocol(self) -> RemoteDevice:
-        wrong = [k for k in ("mqtt", "esphome_api", "wled") if getattr(self, k) is not None and self.protocol != k]
+        wrong = [
+            k for k in ("mqtt", "esphome_api", "wled", "can") if getattr(self, k) is not None and self.protocol != k
+        ]
         if wrong:
             raise ValueError(f"{', '.join(wrong)}: only allowed with protocol {' / '.join(wrong)}")
+        if self.protocol == "can":
+            if self.can is None:
+                raise ValueError("can: required with protocol can (the module's serial)")
+            if self.device_type != "edge_input4":
+                raise ValueError("device_type: protocol can is an Edge Input 4 module, device_type edge_input4")
+            self.can.serial = self.can.serial.lower()
         return self
 
 

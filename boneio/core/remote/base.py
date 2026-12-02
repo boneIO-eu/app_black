@@ -36,6 +36,7 @@ class RemoteDeviceType(StrEnum):
     LOX_SERVER = "lox_server"
     WLED = "wled"
     GENERIC = "generic"
+    EDGE_INPUT4 = "edge_input4"
 
 
 class RemoteDevice(ABC):

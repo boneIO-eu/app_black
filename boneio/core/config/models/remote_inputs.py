@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from boneio.core.config.models.base import Model, Str, section
 from boneio.core.config.models.inputs import UNION_TAGS, Action  # noqa: F401 - UNION_TAGS for error paths
@@ -37,6 +37,12 @@ class RemoteInput(Model):
     long_press_mqtt_mode: Literal["single", "periodic"] | None = Field(None, description="Long Press MQTT Mode")
     enable_triple_click: bool = Field(False, description="Enable Triple Click")
     actions: dict[str, list[Action]] | None = Field(None, description="Actions")
+
+    @model_validator(mode="after")
+    def _can_input_number(self) -> RemoteInput:
+        if self.remote_source == "can" and self.input_id not in ("1", "2", "3", "4"):
+            raise ValueError("input_id: an Edge Input 4 has inputs 1-4")
+        return self
 
 
 SECTION_ADAPTERS = {

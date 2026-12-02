@@ -7,6 +7,7 @@ Each CANRemoteDevice wraps a BoneIOCANNode discovered on the CAN bus.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from boneio.core.remote.base import (
@@ -194,3 +195,67 @@ class CANRemoteDevice(RemoteDevice):
         data["nmt_state"] = self._node.nmt_state.name
         data["serial"] = self._node.serial
         return data
+
+
+class EdgeInput4Device(RemoteDevice):
+    """A boneIO Edge Input 4 module, configured in ``remote_devices``.
+
+    Made from config at start, before - or without - the module on the bus,
+    so inputs can register against it. The CANopen manager binds it to the
+    node-id the module answers on when it recognises the serial, and feeds it
+    the module's frames.
+
+    Args:
+        id: Device id from config.
+        name: Display name.
+        serial: 0x1018:4 of the module.
+    """
+
+    def __init__(self, id: str, name: str, serial: int) -> None:
+        super().__init__(
+            id=id,
+            name=name,
+            protocol=RemoteDeviceProtocol.CAN,
+            device_type=RemoteDeviceType.EDGE_INPUT4,
+            config={"serial": f"{serial:08x}"},
+        )
+        self.serial = serial
+        self.node_id: int | None = None
+        self.is_online = False
+        self._inputs: dict[str, tuple[Callable[[bool, bool], None], Callable[[int], None]]] = {}
+
+    def register_input_callback(
+        self, input_id: str, on_state: Callable[[bool, bool], None], on_event: Callable[[int], None]
+    ) -> None:
+        """Take state changes ``on_state(value, publish_only)`` and click events ``on_event(code)``."""
+        self._inputs[input_id] = (on_state, on_event)
+
+    def bind(self, node_id: int) -> None:
+        self.node_id = node_id
+
+    def set_online(self, online: bool) -> None:
+        self.is_online = online
+
+    def feed_states(self, states: list[int], publish_only: bool) -> None:
+        """Input 1-4 states (TPDO1, or read over SDO when recognised)."""
+        for number, value in enumerate(states[:4], start=1):
+            callbacks = self._inputs.get(str(number))
+            if callbacks is not None:
+                callbacks[0](bool(value), publish_only)
+
+    def feed_event(self, input_no: int, code: int) -> None:
+        """A click event (TPDO2) of input ``input_no`` (1-4)."""
+        callbacks = self._inputs.get(str(input_no))
+        if callbacks is not None:
+            callbacks[1](code)
+
+    async def control_output(self, output_id: str, action: str, message_bus: MessageBus | None = None) -> bool:
+        return False  # inputs only
+
+    async def control_cover(
+        self, cover_id: str, action: str, message_bus: MessageBus | None = None, **kwargs: Any
+    ) -> bool:
+        return False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "serial": f"{self.serial:08x}", "node_id": self.node_id, "online": self.is_online}

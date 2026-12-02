@@ -23,7 +23,8 @@
             "enum": [
               "mqtt",
               "esphome_api",
-              "wled"
+              "wled",
+              "can"
             ],
             "markdownDescription": "Protocol\n\nCommunication protocol to use:\n- mqtt: Standard MQTT (boneIO Black, ESPHome, other MQTT devices)",
             "type": "string",
@@ -36,7 +37,8 @@
               "boneio_black",
               "esphome",
               "wled",
-              "generic"
+              "generic",
+              "edge_input4"
             ],
             "markdownDescription": "Device Type\n\nType of remote device. Affects how commands are formatted:\n- boneio_black: Another boneIO Black device\n- esphome: ESPHome device\n- generic: Generic device (custom topic format)",
             "type": "string",
@@ -460,6 +462,30 @@
               ]
             },
             "title": "Wled"
+          },
+          "can": {
+            "properties": {
+              "serial": {
+                "description": "Module serial (0x1018:4, 8 hex digits)",
+                "pattern": "^[0-9a-fA-F]{8}$",
+                "type": "string",
+                "title": "Serial"
+              }
+            },
+            "required": [
+              "serial"
+            ],
+            "type": [
+              "object",
+              "string"
+            ],
+            "description": "CAN Module",
+            "x-dependencies": {
+              "protocol": [
+                "can"
+              ]
+            },
+            "title": "Can"
           }
         },
         "required": [
