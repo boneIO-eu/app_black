@@ -17,7 +17,6 @@ import pytest
 
 canopen = pytest.importorskip("canopen_asyncio")
 
-from boneio.hardware.can import client as client_module  # noqa: E402
 from boneio.hardware.can.client import (  # noqa: E402
     SDO_CONFIG_PAYLOAD_INDEX,
     SDO_CONFIG_TRIGGER_INDEX,
@@ -60,10 +59,9 @@ class TestSdoWrites:
 class TestConnect:
     async def test_connect_succeeds_on_a_virtual_bus(self):
         pytest.importorskip("can")
-        client = CANopenClient(channel="boneio_test_bus", node_id=5)
+        client = CANopenClient(channel="boneio_test_bus", node_id=5, interface="virtual")
 
-        with patch.object(client_module, "DEFAULT_INTERFACE", "virtual"):
-            connected = await client.connect()
+        connected = await client.connect()
         try:
             assert connected is True
             assert client.is_connected

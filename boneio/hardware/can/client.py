@@ -7,6 +7,7 @@ with other CANopen nodes on the CAN bus.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import Callable
 from types import ModuleType
@@ -49,6 +50,20 @@ SDO_CONFIG_TRIGGER_INDEX = 0x2002
 # CiA 301 abort code: data cannot be transferred or stored to the application
 SDO_ABORT_CANNOT_STORE = 0x08000020
 
+# 0x1018 identity of a Black: vendor 0 (no CiA vendor-ID yet), product "BLK1".
+# Other nodes read it to tell a Black from an Edge Input 4 ("EIN4") or a
+# device of someone else.
+BLACK_PRODUCT_CODE = 0x424C4B31
+BLACK_REVISION = 1
+
+# Heartbeat byte -> NMT state name, as the manager's callbacks take it.
+HEARTBEAT_STATES = {
+    0x00: "BOOT-UP",
+    0x04: "STOPPED",
+    0x05: "OPERATIONAL",
+    0x7F: "PRE-OPERATIONAL",
+}
+
 
 class CANopenClient:
     """Async CANopen client for boneIO.
@@ -60,6 +75,8 @@ class CANopenClient:
         channel: CAN interface name (e.g., 'can0', 'vcan0')
         bitrate: CAN bus bitrate in bps (default: 125000)
         node_id: Local node ID (1-127)
+        interface: python-can interface (``socketcan``; ``virtual`` in tests)
+        identity_serial: 0x1018:4 of this node
     """
 
     def __init__(
@@ -67,6 +84,8 @@ class CANopenClient:
         channel: str = DEFAULT_CHANNEL,
         bitrate: int = DEFAULT_BITRATE,
         node_id: int = 1,
+        interface: str = DEFAULT_INTERFACE,
+        identity_serial: int = 0,
     ) -> None:
         """Initialize CANopen client.
 
@@ -84,6 +103,8 @@ class CANopenClient:
         self._channel = channel
         self._bitrate = bitrate
         self._node_id = node_id
+        self._interface = interface
+        self._identity_serial = identity_serial & 0xFFFFFFFF
         self._network: Network | None = None
         self._local_node: LocalNode | None = None
         self._running = False
@@ -106,6 +127,11 @@ class CANopenClient:
     def node_id(self) -> int:
         """Get local node ID."""
         return self._node_id
+
+    @property
+    def network(self) -> Network | None:
+        """The canopen network, for LSS; None while disconnected."""
+        return self._network
 
     @property
     def channel(self) -> str:
@@ -131,7 +157,7 @@ class CANopenClient:
 
             # Connect to CAN bus with asyncio loop
             network.connect(
-                interface=DEFAULT_INTERFACE,
+                interface=self._interface,
                 channel=self._channel,
                 bitrate=self._bitrate,
                 loop=self._loop,
@@ -144,6 +170,7 @@ class CANopenClient:
             self._setup_sdo_callbacks()
 
             self._running = True
+            self._subscribe(network)
             _LOGGER.info(
                 "CANopen client connected to %s at %d bps, node_id=%d",
                 self._channel,
@@ -162,6 +189,8 @@ class CANopenClient:
         if not self._running:
             return
 
+        # Frames still in flight on the notifier thread are dropped from here.
+        self._running = False
         try:
             if self._network:
                 self._network.disconnect()
@@ -348,13 +377,98 @@ class CANopenClient:
         """Add callback for Config payload push via SDO."""
         self._sdo_config_callback = callback
 
+    def _subscribe(self, network: Network) -> None:
+        """Listen for heartbeats, TPDO1/2 of every node and RPDO1 to us."""
+        cob_ids = [
+            *range(0x701, 0x780),
+            *range(0x181, 0x200),
+            *range(0x281, 0x300),
+            0x200 + self._node_id,
+        ]
+        for cob_id in cob_ids:
+            if cob_id in (0x700 + self._node_id, 0x180 + self._node_id, 0x280 + self._node_id):
+                continue
+            network.subscribe(cob_id, self._on_frame)
+
+    def _on_frame(self, can_id: int, data: bytearray, timestamp: float) -> None:
+        """Hand a received frame to the event loop.
+
+        Called on python-can's notifier thread, so nothing is done here but
+        the hand-over: callbacks run on the loop like the rest of boneIO.
+        """
+        loop = self._loop
+        if not self._running or loop is None:
+            return
+        # RuntimeError: the loop closed between the check and the call.
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(self._dispatch, can_id, bytes(data))
+
+    def _dispatch(self, can_id: int, data: bytes) -> None:
+        """Route one frame to the heartbeat or PDO callbacks (on the loop)."""
+        if not self._running:
+            return
+        if 0x701 <= can_id <= 0x77F:
+            if not data:
+                return
+            state = HEARTBEAT_STATES.get(data[0])
+            if state is None:
+                _LOGGER.debug("Unknown heartbeat state 0x%02X from node %d", data[0], can_id - 0x700)
+                return
+            self._on_heartbeat(can_id - 0x700, state)
+            return
+        for callback in self._pdo_callbacks:
+            try:
+                callback(can_id, data)
+            except Exception as e:
+                _LOGGER.error("Error in PDO callback: %s", e)
+
+    async def sdo_upload(self, node_id: int, index: int, subindex: int, timeout: float = 1.0) -> bytes:
+        """Read one object of another node (expedited or segmented SDO).
+
+        Raises:
+            canopen.SdoAbortedError: The node answered with an abort.
+            TimeoutError: No answer within ``timeout``.
+        """
+        network = self._network
+        if not self.is_connected or network is None:
+            raise ConnectionError("CAN is not connected")
+        if node_id not in network:
+            network.add_node(node_id, None)
+        node = network[node_id]
+        node.sdo.RESPONSE_TIMEOUT = timeout
+        try:
+            return await asyncio.to_thread(node.sdo.upload, index, subindex)
+        except canopen.SdoAbortedError:
+            raise
+        except canopen.SdoCommunicationError as err:
+            raise TimeoutError(f"No SDO answer from node {node_id}: {err}") from err
+
     def _create_object_dictionary(self):
         """Create minimal Object Dictionary for SDO operations."""
         # Use module-level canopen (may be aliased from canopen_asyncio)
         ObjectDictionary = canopen.objectdictionary.ObjectDictionary
         Variable = canopen.objectdictionary.Variable
+        Record = canopen.objectdictionary.Record
 
         od = ObjectDictionary()
+
+        # 0x1018: identity, read-only
+        identity = Record("Identity", 0x1018)
+        for sub, (name, value) in enumerate(
+            (
+                ("Vendor-ID", 0),
+                ("Product code", BLACK_PRODUCT_CODE),
+                ("Revision number", BLACK_REVISION),
+                ("Serial number", self._identity_serial),
+            ),
+            start=1,
+        ):
+            var = Variable(name, 0x1018, sub)
+            var.data_type = 7  # UNSIGNED32
+            var.access_type = "ro"
+            var.default = value
+            identity.add_member(var)
+        od.add_object(identity)
 
         # 0x2000: Set Node ID
         var_node = Variable("Set Node ID", 0x2000, 0)

@@ -208,3 +208,17 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers", "integration: integration tests"
     )
+
+
+@pytest.fixture(autouse=True)
+def _fast_can_notifier(monkeypatch):
+    """Stop canopen's receive thread in milliseconds, not its 1 s cycle.
+
+    Tests on the python-can virtual bus connect and disconnect a network each;
+    every disconnect otherwise waits out one full notifier cycle.
+    """
+    try:
+        import canopen_asyncio as canopen
+    except ImportError:  # pragma: no cover - canopen is a dependency
+        return
+    monkeypatch.setattr(canopen.Network, "NOTIFIER_CYCLE", 0.05)
