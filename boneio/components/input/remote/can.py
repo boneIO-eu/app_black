@@ -77,6 +77,9 @@ class CANInput(RemoteInputBase):
             return
         if self._inverted:
             value = not value
+        # TPDO1 carries all four inputs: one that did not change runs nothing.
+        if not publish_only and value == self._state:
+            return
         self._handle_binary_state_change(value, publish_only=publish_only)
 
     def on_event(self, code: int) -> None:

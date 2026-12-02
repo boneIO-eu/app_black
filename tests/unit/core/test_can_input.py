@@ -82,9 +82,10 @@ async def test_state_reaches_binary_sensor():
 
 async def test_inverted():
     inp, events = make_input(mode="binary_sensor", inverted=True)
+    inp.on_state(False, False)  # inactive on the module = pressed here
     inp.on_state(True, False)
     await settle()
-    assert [e.click_type for e in events] == ["released"]
+    assert [e.click_type for e in events] == ["pressed", "released"]
 
 
 async def test_publish_only_runs_no_actions():

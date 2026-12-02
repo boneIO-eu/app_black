@@ -147,6 +147,9 @@ class CANopenManager:
     SCAN_SETTLE_SECONDS = 3.0
     # A silent node still holds its node-id this long (it may be powered off).
     NODE_ID_HOLD_SECONDS = 300.0
+    # After start, how long a configured module may stay unseen before it is
+    # published offline (a sweep and an LSS round fit in it).
+    MODULE_GRACE_SECONDS = 15.0
 
     def __init__(
         self,
@@ -205,6 +208,8 @@ class CANopenManager:
         self._lss_task: asyncio.Task | None = None
         self._scan_running = False
         self._foreign_waiting = False
+        self._started_at = 0.0
+        self._published_offline: set[str] = set()
 
     @property
     def is_enabled(self) -> bool:
@@ -314,6 +319,10 @@ class CANopenManager:
                 await self._client.disconnect()
                 self._client = None
                 return False
+
+            # Boot-up (CiA 301): a node that held our number re-checks what we are.
+            await self._client.send_heartbeat(NMTState.BOOT_UP)
+            self._started_at = self._now()
 
             # Start background tasks
             self._running = True
@@ -443,7 +452,7 @@ class CANopenManager:
         try:
             product = await self._read_u32(node_id, 0x1018, 2)
             vendor = await self._read_u32(node_id, 0x1018, 1)
-        except (TimeoutError, canopen.SdoAbortedError, canopen.SdoCommunicationError, ConnectionError):
+        except (TimeoutError, canopen.SdoAbortedError, canopen.SdoCommunicationError, ConnectionError, RuntimeError):
             return False
         return (vendor, product) in KNOWN_MODULES
 
@@ -468,6 +477,14 @@ class CANopenManager:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._heartbeat_task
             self._heartbeat_task = None
+
+        for task in list(self._background_tasks):
+            task.cancel()
+        for task in list(self._background_tasks):
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        self._background_tasks.clear()
+        self._classifying.clear()
 
         if self._lss_task:
             self._lss_task.cancel()
@@ -649,7 +666,7 @@ class CANopenManager:
                             )
                             node.nmt_state = NMTState.PRE_OPERATIONAL
 
-                self._check_module_availability(current_time)
+                self._check_module_availability(self._now())
 
                 # Check for bus-off and auto-restart
                 if self._restart_on_error:
@@ -764,35 +781,61 @@ class CANopenManager:
 
         nmt_state = _STATE_MAP.get(state, NMTState.OPERATIONAL)
 
-        node = self._nodes.get(node_id)
-        if node is None:
-            node = self._nodes[node_id] = BoneIOCANNode(node_id=node_id)
-            _LOGGER.info("Discovered new CANopen node: %d", node_id)
-
+        node = self._ensure_node(node_id)
         node.update_heartbeat(time.time(), nmt_state)
+        node.last_seen = self._now()
 
         if nmt_state is NMTState.BOOT_UP:
             node.last_seq = None  # a restarted module counts its events from 0
         if not self.handles_modules or self._client is None:
             return
-        if nmt_state is NMTState.BOOT_UP:
+        if node.kind is NodeKind.BLACK:
+            self._register_black(node)  # again after a reload of remote_devices
+        self._maybe_classify(node, boot_up=nmt_state is NMTState.BOOT_UP)
+
+    @staticmethod
+    def _now() -> float:
+        """Monotonic: a BeagleBone has no RTC, and NTP moves the wall clock at boot."""
+        return time.monotonic()
+
+    def _ensure_node(self, node_id: int) -> BoneIOCANNode:
+        node = self._nodes.get(node_id)
+        if node is None:
+            node = self._nodes[node_id] = BoneIOCANNode(node_id=node_id)
+            _LOGGER.info("Discovered new CANopen node: %d", node_id)
+        return node
+
+    def _maybe_classify(self, node: BoneIOCANNode, boot_up: bool = False) -> None:
+        """Ask a node what it is, unless known, being asked, or backing off."""
+        if boot_up:
             # Started again - possibly a different device on this node-id now:
             # ask again, but keep what it was meanwhile, so a module's first
             # frames after a restart are not dropped.
             node.next_classify_at = 0.0
             node.classify_failures = 0
         if (
-            (node.kind is NodeKind.UNKNOWN or nmt_state is NMTState.BOOT_UP)
-            and node_id not in self._classifying
+            (node.kind is NodeKind.UNKNOWN or boot_up)
+            and node.node_id not in self._classifying
             and time.monotonic() >= node.next_classify_at
         ):
-            self._classifying.add(node_id)
+            self._classifying.add(node.node_id)
             task = asyncio.create_task(self._classify(node))
             self._background_tasks.add(task)
             task.add_done_callback(self._background_tasks.discard)
 
+    def _adopt_swept_nodes(self) -> None:
+        """Nodes that answered the SDO sweep but send no heartbeat (0x1017 = 0)."""
+        if self._client is None or self._client.network is None or not self.handles_modules:
+            return
+        for node_id in list(self._client.network.scanner.nodes):
+            if node_id != self._node_id and node_id not in self._nodes:
+                node = self._ensure_node(node_id)
+                node.last_seen = self._now()
+                self._maybe_classify(node)
+
     async def _read_u32(self, node_id: int, index: int, subindex: int) -> int:
-        assert self._client is not None
+        if self._client is None:
+            raise ConnectionError("CAN is not connected")
         data = await self._client.sdo_upload(node_id, index, subindex, timeout=self.CLASSIFY_SDO_TIMEOUT)
         return int.from_bytes(data[:4], "little")
 
@@ -833,7 +876,8 @@ class CANopenManager:
             node.heartbeat_ms = hb & 0xFFFF
             node.input_states = states
             self._set_kind(node, NodeKind.EDGE_INPUT4)
-        except (TimeoutError, canopen.SdoAbortedError, canopen.SdoCommunicationError, ConnectionError) as err:
+        except (TimeoutError, canopen.SdoAbortedError, canopen.SdoCommunicationError, ConnectionError,
+                RuntimeError) as err:
             node.classify_failures += 1
             delay = min(2.0**node.classify_failures, CLASSIFY_RETRY_MAX_DELAY)
             node.next_classify_at = time.monotonic() + delay
@@ -865,7 +909,8 @@ class CANopenManager:
         """Make another Black controllable from actions (``can_<node-id>``)."""
         if self._manager is None:
             return
-        if node.node_id in self._registered_blacks:
+        device_id = f"can_{node.node_id}"
+        if node.node_id in self._registered_blacks and self._manager.remote_devices.get_device(device_id) is not None:
             return
         from boneio.core.remote.can import CANRemoteDevice
 
@@ -917,7 +962,8 @@ class CANopenManager:
             return
 
         # TPDO1: 0x180 + node_id — output state broadcast from another Black
-        if cob_id <= 0x1FF:
+        # (8 bytes; a module that took this node-id sends 4)
+        if cob_id <= 0x1FF and len(data) == 8:
             try:
                 msg = OutputStateMessage.from_bytes(data)
                 _LOGGER.debug(
@@ -967,10 +1013,10 @@ class CANopenManager:
         occupied = {int(self._node_id)}
         if self._client is not None and self._client.network is not None:
             occupied.update(self._client.network.scanner.nodes)
-        now = time.time()
+        now = self._now()
         occupied.update(
             n for n, node in self._nodes.items()
-            if node.last_heartbeat is not None and now - node.last_heartbeat < self.NODE_ID_HOLD_SECONDS
+            if node.last_seen is not None and now - node.last_seen < self.NODE_ID_HOLD_SECONDS
         )
         return occupied
 
@@ -1038,6 +1084,7 @@ class CANopenManager:
         """Master: sweep once, then look for waiting modules every LSS_INTERVAL."""
         try:
             await self.sweep_sdo()
+            self._adopt_swept_nodes()
             while self._running:
                 try:
                     await self.assign_waiting_modules()
@@ -1058,6 +1105,7 @@ class CANopenManager:
         self._scan_running = True
         try:
             await self.sweep_sdo()
+            self._adopt_swept_nodes()
             await self.assign_waiting_modules()
             await asyncio.sleep(self.SCAN_SETTLE_SECONDS)  # boot-ups of what just got a node-id
             return {"nodes": self.nodes_view(), "history": list(self.lss_history)}
@@ -1194,7 +1242,8 @@ class CANopenManager:
                     node.serial,
                     ", ".join(f"{n}: {'button' if m else 'sensor'}" for n, m in sorted(changes.items())),
                 )
-            except (TimeoutError, canopen.SdoAbortedError, canopen.SdoCommunicationError, ConnectionError) as err:
+            except (TimeoutError, canopen.SdoAbortedError, canopen.SdoCommunicationError, ConnectionError,
+                RuntimeError) as err:
                 _LOGGER.warning("Could not set the input mode of Edge Input 4 %s: %s", node.serial, err)
 
     def nodes_view(self) -> list[dict[str, Any]]:
@@ -1221,9 +1270,15 @@ class CANopenManager:
             return
         if not online:
             _LOGGER.warning("Edge Input 4 %s (node %d) went silent", node.serial, node.node_id)
+        self._published_offline.discard(node.serial)
+        self._publish_availability(node.serial, online)
+
+    def _publish_availability(self, serial: str, online: bool) -> None:
+        if self._manager is None:
+            return
         try:
             self._manager.message_bus.send_message(
-                topic=f"{self._manager.config_helper.topic_prefix}/can/{node.serial}/state",
+                topic=f"{self._manager.config_helper.topic_prefix}/can/{serial}/state",
                 payload="online" if online else "offline",
                 retain=True,
             )
@@ -1231,16 +1286,35 @@ class CANopenManager:
             _LOGGER.error("Failed to publish Edge Input 4 availability: %s", e)
 
     def _check_module_availability(self, now: float) -> None:
-        """Online while heartbeats come: within 3 periods, at least 5 s (period 0: always)."""
+        """Online while heartbeats come: within 3 periods, at least 5 s (period 0: always).
+
+        ``now`` is monotonic (:meth:`_now`). A configured module not seen since
+        start is published offline once the start grace is over - its retained
+        "online" may be left from before.
+        """
+        seen: set[str] = set()
         for node in self._nodes.values():
-            if node.kind is not NodeKind.EDGE_INPUT4 or node.last_heartbeat is None:
+            if node.kind is not NodeKind.EDGE_INPUT4:
                 continue
+            seen.add(node.serial)
             if not node.heartbeat_ms:
                 online = True
+            elif node.last_seen is None:
+                continue
             else:
-                online = now - node.last_heartbeat < max(3 * node.heartbeat_ms / 1000, 5.0)
+                online = now - node.last_seen < max(3 * node.heartbeat_ms / 1000, 5.0)
             if online != node.reported_online:
                 self._publish_module_online(node, online)
+        if self._manager is None or now - self._started_at < self.MODULE_GRACE_SECONDS:
+            return
+        from boneio.core.remote.can import EdgeInput4Device
+
+        for device in self._manager.remote_devices.get_all_devices().values():
+            serial = f"{device.serial:08x}" if isinstance(device, EdgeInput4Device) else None
+            if serial and serial not in seen and serial not in self._published_offline:
+                self._published_offline.add(serial)
+                device.set_online(False)
+                self._publish_availability(serial, False)
 
     def _module_frame(self, node: BoneIOCANNode, cob_id: int, data: bytes) -> None:
         """TPDO1 (input states) or TPDO2 (click event) of an Edge Input 4."""
@@ -1249,16 +1323,20 @@ class CANopenManager:
             # Configured (or reloaded) after the module was recognised.
             device.bind(node.node_id)
             device.set_online(True)
+        # A module sends exactly 4 (TPDO1) and 3 (TPDO2) bytes; a Black's
+        # output state is 8. Anything else on this node-id is not the module.
         if cob_id <= 0x1FF:
-            if len(data) < 4:
+            if len(data) != 4:
                 return
             node.input_states = list(data[:4])
             if device is not None:
                 device.feed_states(node.input_states, publish_only=False)
             return
-        if len(data) < 3:
+        if len(data) != 3:
             return
         input_no, code, seq = data[0], data[1], data[2]
+        if seq == node.last_seq:
+            return  # the same frame received twice
         if node.last_seq is not None:
             lost = (seq - node.last_seq - 1) & 0xFF
             if lost:

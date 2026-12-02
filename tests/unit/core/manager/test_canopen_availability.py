@@ -53,7 +53,7 @@ def test_recognised_module_is_announced_online():
 
 def test_module_goes_offline_after_three_heartbeats():
     mgr, node, device, send = setup(heartbeat_ms=3000)
-    last = node.last_heartbeat
+    last = node.last_seen
     mgr._check_module_availability(last + 8.9)
     assert device.is_online and published(send) == []
     mgr._check_module_availability(last + 9.1)
@@ -63,7 +63,7 @@ def test_module_goes_offline_after_three_heartbeats():
 
 def test_minimum_timeout_five_seconds():
     mgr, node, device, send = setup(heartbeat_ms=1000)
-    last = node.last_heartbeat
+    last = node.last_seen
     mgr._check_module_availability(last + 4.9)
     assert device.is_online
     mgr._check_module_availability(last + 5.1)
@@ -72,23 +72,23 @@ def test_minimum_timeout_five_seconds():
 
 def test_heartbeat_zero_means_always_online():
     mgr, node, device, send = setup(heartbeat_ms=0)
-    mgr._check_module_availability(node.last_heartbeat + 3600)
+    mgr._check_module_availability(node.last_seen + 3600)
     assert device.is_online and published(send) == []
 
 
 def test_back_online_publishes_online():
     mgr, node, device, send = setup()
-    mgr._check_module_availability(node.last_heartbeat + 10)
+    mgr._check_module_availability(node.last_seen + 10)
     mgr._on_heartbeat(3, "OPERATIONAL")
-    mgr._check_module_availability(node.last_heartbeat + 0.1)
+    mgr._check_module_availability(node.last_seen + 0.1)
     assert device.is_online
     assert published(send) == [(TOPIC, "offline"), (TOPIC, "online")]
 
 
 def test_offline_published_once():
     mgr, node, device, send = setup()
-    mgr._check_module_availability(node.last_heartbeat + 10)
-    mgr._check_module_availability(node.last_heartbeat + 11)
+    mgr._check_module_availability(node.last_seen + 10)
+    mgr._check_module_availability(node.last_seen + 11)
     assert published(send) == [(TOPIC, "offline")]
 
 

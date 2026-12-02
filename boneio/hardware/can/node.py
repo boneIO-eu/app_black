@@ -168,6 +168,8 @@ class BoneIOCANNode:
     device_type: DeviceType = DeviceType.UNKNOWN
     serial: str = ""
     last_heartbeat: float | None = None
+    # Monotonic time the node was last heard (liveness; the wall clock jumps).
+    last_seen: float | None = None
     nmt_state: NMTState = NMTState.PRE_OPERATIONAL
     outputs: dict[int, int] = field(default_factory=dict)
     kind: NodeKind = NodeKind.UNKNOWN

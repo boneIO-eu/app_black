@@ -60,6 +60,7 @@ class FakeEdgeInput4:
         self.answer_sdo = sdo
         self.seq = 0
         self.lss_configuration = False
+        self._configured = False
         self.fs_pos = 0
         # Fastscan answers to leave out (counted from 0), as if lost or late.
         self.drop_fastscan_answers: set[int] = set()
@@ -176,9 +177,10 @@ class FakeEdgeInput4:
         cs = d[0]
         if cs == 0x04:  # switch state global
             self.lss_configuration = d[1] == 1
-            if not self.lss_configuration and self.pending != self.node_id:
-                # Back to waiting: the firmware starts with the new node-id.
+            if not self.lss_configuration and self._configured:
+                # Back to waiting after a configure: start with the new node-id.
                 self.node_id = self.pending
+                self._configured = False
             return
         if not self.lss_configuration:
             if cs == 0x51 and self.node_id == UNSET and self.pending == UNSET:
@@ -203,6 +205,7 @@ class FakeEdgeInput4:
             node = d[1]
             if 1 <= node <= 127 or node == UNSET:
                 self.pending = node
+                self._configured = True
                 self._lss_reply(0x11, b"\0")
             else:
                 self._lss_reply(0x11, b"\x01")

@@ -62,6 +62,10 @@ class Setup:
     def clicks(self) -> list:
         return [(e.entity_id, e.click_type, e.publish_only) for e in self.events]
 
+    def actions(self) -> list:
+        """What ran actions - the states published at recognition arrive whenever their task runs."""
+        return [(e.entity_id, e.click_type, e.publish_only) for e in self.events if not e.publish_only]
+
 
 async def wait_for(predicate, timeout: float = 2.0) -> None:
     async with asyncio.timeout(timeout):
@@ -86,10 +90,9 @@ async def test_click_reaches_input_event(setup, channel):
     fake = FakeEdgeInput4(channel, serial=SERIAL, node_id=3).start()
     try:
         await identified(setup, fake)
-        setup.events.clear()
         fake.send_event(2, 4)
-        await wait_for(lambda: setup.events)
-        assert setup.clicks() == [("hall_button_2", "double", False)]
+        await wait_for(lambda: setup.actions())
+        assert setup.actions() == [("hall_button_2", "double", False)]
     finally:
         fake.stop()
 
@@ -99,10 +102,9 @@ async def test_state_change_reaches_binary_sensor(setup, channel):
     try:
         await identified(setup, fake)
         await wait_for(lambda: setup.events)  # the state read at recognition
-        setup.events.clear()
         fake.send_state([0, 0, 1, 0])
-        await wait_for(lambda: setup.events)
-        assert setup.clicks() == [("hall_sensor_3", "pressed", False)]
+        await wait_for(lambda: setup.actions())
+        assert setup.actions() == [("hall_sensor_3", "pressed", False)]
     finally:
         fake.stop()
 
@@ -158,10 +160,9 @@ async def test_module_moved_to_new_id_keeps_binding(setup, channel):
         fake.send_boot_up()
         await wait_for(lambda: setup.device.node_id == 5)
         assert setup.mgr.nodes[3].kind is not NodeKind.EDGE_INPUT4
-        setup.events.clear()
         fake.send_event(2, 3)
-        await wait_for(lambda: setup.events)
-        assert setup.clicks() == [("hall_button_2", "single", False)]
+        await wait_for(lambda: setup.actions())
+        assert setup.actions() == [("hall_button_2", "single", False)]
     finally:
         fake.stop()
 

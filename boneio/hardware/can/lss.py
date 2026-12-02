@@ -12,6 +12,7 @@ Every method blocks on the bus: call them through ``asyncio.to_thread``.
 
 from __future__ import annotations
 
+import contextlib
 import queue
 import struct
 from typing import Any
@@ -30,8 +31,10 @@ WAITING_STATE = 0x00
 FASTSCAN_CONFIRM = 0x80
 # A fastscan answer carries nothing to match it to its request, so one lost
 # or late answer turns a 0 bit into a 1 (or the other way round). Each word is
-# checked in whole before moving on, and scanned again if the check fails -
-# a slave only moves to the next word on a match, so it is still there.
+# checked in whole before moving on, and scanned again if the check fails: a
+# slave moves to the next word only on a match. A lost answer to the last
+# check leaves the slave selected, where it ignores fastscan - so every scan
+# starts by switching all slaves back to waiting.
 WORD_ATTEMPTS = 3
 
 
@@ -53,6 +56,12 @@ class LssScanner:
         self._timeout = response_timeout
         self._responses: queue.Queue[bytes] = queue.Queue()
         network.subscribe(LSS_RX, self._on_response)
+        # python-canopen's own LSS master also queues every answer and nobody
+        # reads it here: it would grow for as long as the controller runs.
+        lss = getattr(network, "lss", None)
+        if lss is not None:
+            with contextlib.suppress(KeyError, ValueError):
+                network.unsubscribe(LSS_RX, lss.on_message_received)
 
     def close(self) -> None:
         self._network.unsubscribe(LSS_RX, self._on_response)
@@ -92,6 +101,7 @@ class LssScanner:
         Returns:
             (vendor, product, revision, serial), or None if none is waiting.
         """
+        self._request(bytes([CS_SWITCH_STATE_GLOBAL, WAITING_STATE]), None)
         if not self.anyone_waiting():
             return None
         for word, value in ((0, vendor), (1, product)):
