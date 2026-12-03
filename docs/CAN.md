@@ -107,6 +107,9 @@ list (`boneio/boards/<version>/output_<type>.yaml`), counted from 0: OUT_01
 is 0 on a relay board, `01_up` 0 and `01_down` 1 on a cover board. The order
 of outputs in the slave's configuration does not change it; an output not on
 one of the board's terminals (no `boneio_output`) cannot be switched over CAN.
+A slave without a board (no `device_type`, pins given by hand) numbers its
+outputs in the configuration's order. The slave logs its numbers at start
+("CAN outputs of this slave").
 
 Without it the log says the line to add. A slave also sends the state of its
 outputs over CAN. For a slave without a network the master can publish them

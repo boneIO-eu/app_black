@@ -248,3 +248,9 @@ async def test_the_master_sees_another_blacks_version_and_can_revision(channel, 
     finally:
         for mgr in (master, same, older):
             await mgr.stop()
+
+
+def test_without_a_board_the_slave_numbers_outputs_as_configured():
+    mgr = slave_with_outputs("unused")
+    mgr._manager.config_helper.device_type = None  # pins given by hand
+    assert {i: oid for i, (oid, _) in mgr._can_outputs().items()} == {0: "out_b", 1: "out_a", 2: "spare"}

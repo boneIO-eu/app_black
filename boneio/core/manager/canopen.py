@@ -361,6 +361,7 @@ class CANopenManager:
                     event_type="output", entity_id="", listener_id="can_output_state", target=self._on_output_event
                 )
                 await self._send_all_output_states()
+                self._log_can_outputs()
                 self._input_states = self._current_input_states()
                 self._client.set_input_states(self._input_states)
                 self._manager.event_bus.add_event_listener(
@@ -1218,21 +1219,33 @@ class CANopenManager:
 
         Not their order in the configuration: adding or moving an output there
         would make the master's commands switch another relay. An output not
-        on one of the board's terminals has no index.
+        on one of the board's terminals has no index. Without a board (no
+        device_type, pins given by hand) there is no other order to go by:
+        the configuration's is used, as before.
         """
         if self._manager is None:
             return {}
         from boneio.core.config.yaml_util import board_output_order
 
         helper = self._manager.config_helper
-        order = board_output_order(helper.device_type, helper.version)
+        order = board_output_order(getattr(helper, "device_type", ""), getattr(helper, "version", ""))
         outputs = self._manager.outputs
+        if not order:
+            return dict(enumerate(outputs.get_all_outputs().items()))
         found: dict[int, tuple[str, Any]] = {}
         for output_id, output in outputs.get_all_outputs().items():
             terminal = outputs.boneio_output(output_id) or output_id.lower()
             if terminal in order:
                 found[order.index(terminal)] = (output_id, output)
         return found
+
+    def _log_can_outputs(self) -> None:
+        """Slave: the output numbers a master's actions use, once at start, to check them against."""
+        outputs = self._can_outputs()
+        _LOGGER.info(
+            "CAN outputs of this slave (number=output): %s",
+            ", ".join(f"{i}={oid}" for i, (oid, _) in sorted(outputs.items())) or "none",
+        )
 
     def _on_output_event(self, event: Any) -> None:
         """Slave: an output changed - send its state in TPDO1 (its CAN index)."""
