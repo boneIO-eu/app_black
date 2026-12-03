@@ -377,6 +377,8 @@ export const getDeviceEntities = (device: RemoteDevice | undefined): RemoteOutpu
     const switches = (device.esphome_api?.switches || []).map((s) => ({ ...s, _type: 'switch' as const }));
     const lights = (device.esphome_api?.lights || []).map((l) => ({ ...l, _type: 'light' as const }));
     return [...switches, ...lights];
+  } else if (device.protocol === 'can') {
+    return device._can_outputs || [];
   } else if (isWled) {
     return [
       { id: 'main', name: 'All LEDs', _type: 'wled_main' as const },
@@ -397,6 +399,9 @@ export const getDeviceEntities = (device: RemoteDevice | undefined): RemoteOutpu
  */
 export const getDeviceCovers = (device: RemoteDevice | undefined): RemoteCoverEntity[] => {
   if (!device) return [];
+  if (device.protocol === 'can') {
+    return (device._can_covers || []).map((c) => ({ id: c.id, name: c.name, supports_tilt: c.tilt }));
+  }
   return device.protocol === 'esphome_api'
     ? (device.esphome_api?.covers || [])
     : (device.mqtt?.covers || []);

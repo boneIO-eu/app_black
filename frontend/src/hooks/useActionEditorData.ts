@@ -75,6 +75,33 @@ export async function enrichRemoteDevicesWithWled(devices: unknown): Promise<voi
 }
 
 /**
+ * Add a slave Black's outputs and covers to each CAN remote device.
+ *
+ * The configuration names only the slave's serial; what it has comes from
+ * the slave itself, over CAN, so it is asked of the running master. Stored
+ * under `_can_*`, which a save strips. Mutates the devices in place; without
+ * an answer the pickers offer nothing for that device.
+ */
+export async function enrichRemoteDevicesWithCan(devices: unknown): Promise<void> {
+  if (!Array.isArray(devices) || !devices.some((d) => d?.protocol === 'can')) return;
+  try {
+    const { data } = await axios.get<{ devices?: Array<{ id: string; outputs?: unknown[]; covers?: unknown[] }> }>(
+      '/api/remote-devices/all',
+    );
+    const live = new Map((data?.devices || []).map((d) => [d.id, d]));
+    for (const device of devices) {
+      const found = device?.protocol === 'can' ? live.get(device.id) : undefined;
+      if (found) {
+        device._can_outputs = Array.isArray(found.outputs) ? found.outputs : [];
+        device._can_covers = Array.isArray(found.covers) ? found.covers : [];
+      }
+    }
+  } catch {
+    console.debug('Remote devices not available, CAN outputs will not be offered');
+  }
+}
+
+/**
  * Everything the shared action editor needs to pick a target, read from the
  * configuration the way Settings reads it.
  *
@@ -102,7 +129,7 @@ export function useActionEditorData(enabled: boolean): { data: ActionEditorData;
       // A copy: the WLED enrichment writes into the devices, and the cache
       // object is shared with Settings.
       const remoteDevices = JSON.parse(JSON.stringify(list(config.remote_devices)));
-      await enrichRemoteDevicesWithWled(remoteDevices);
+      await Promise.all([enrichRemoteDevicesWithWled(remoteDevices), enrichRemoteDevicesWithCan(remoteDevices)]);
       if (cancelled) return;
       setData({
         allOutputs: [...list<OutputEntity>(config.output), ...list<OutputEntity>(config.remote_outputs)],

@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } fro
 import { CONFIG_SAVED_ELSEWHERE } from '@/components/canNodes';
 import axios from '@/api/axios';
 import { fetchConfig } from '@/api/configCache';
-import { enrichRemoteDevicesWithWled } from '@/hooks/useActionEditorData';
+import { enrichRemoteDevicesWithCan, enrichRemoteDevicesWithWled } from '@/hooks/useActionEditorData';
 import { fetchSchema } from '@/api/schemaCache';
 import { buildLocalInputsSchema, withFilteredInputs } from './helpers/inputSchema';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
@@ -490,7 +490,11 @@ export default function UISettings() {
 
       // Enrich remote_devices with WLED discovery cache (effects, palettes, segments)
       // This data lives in .wled_cache.json, not in config.yaml
-      await enrichRemoteDevicesWithWled(configData.remote_devices);
+      // and slave Blacks on CAN with their outputs and covers, read by the running master
+      await Promise.all([
+        enrichRemoteDevicesWithWled(configData.remote_devices),
+        enrichRemoteDevicesWithCan(configData.remote_devices),
+      ]);
 
       // remote_inputs is now a top-level config section (no aggregation needed)
 

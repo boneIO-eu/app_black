@@ -16,7 +16,7 @@ vi.mock('@/hooks/useTranslation', () => ({
 }));
 vi.mock('@/api/axios', () => ({ default: { get: vi.fn(() => Promise.resolve({ data: {} })), post: vi.fn(), put: vi.fn() } }));
 vi.mock('@/contexts/ConfigContext', () => ({ useConfig: () => ({ refreshConfig: vi.fn() }) }));
-vi.mock('@/hooks/useActionEditorData', () => ({ enrichRemoteDevicesWithWled: vi.fn(async () => {}) }));
+vi.mock('@/hooks/useActionEditorData', () => ({ enrichRemoteDevicesWithWled: vi.fn(async () => {}), enrichRemoteDevicesWithCan: vi.fn(async () => {}) }));
 vi.mock('./hooks/useOverlayCheck', () => ({
   useOverlayCheck: () => ({
     overlayDialog: { open: false, currentOverlay: null, expectedOverlay: null, newVersion: '', overlayAvailable: true },

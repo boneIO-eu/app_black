@@ -519,8 +519,11 @@ export interface RemoteDeviceEntity {
   esphome_api?: ESPHomeApiConfig;
   /** WLED configuration (for protocol: wled) */
   wled?: WLEDConfig;
-  /** Edge Input 4 on CAN (for protocol: can): its serial, 0x1018:4 in hex */
+  /** Edge Input 4 or slave Black on CAN (for protocol: can): its serial, 0x1018:4 in hex */
   can?: { serial: string };
+  /** A slave Black's outputs and covers, as the master last read them (not saved) */
+  _can_outputs?: { id: string; name?: string; type?: string }[];
+  _can_covers?: { id: string; name?: string; tilt?: boolean }[];
 }
 
 // ============================================
