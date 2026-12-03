@@ -715,8 +715,9 @@ class CANopenManager:
     def _check_node_timeouts(self, now: float) -> None:
         """A node whose heartbeat stopped for NODE_TIMEOUT is offline - said once, not every second.
 
-        ``now`` is monotonic (:meth:`_now`). A module is reported by
-        :meth:`_check_module_availability` ("went silent") instead.
+        ``now`` is monotonic (:meth:`_now`). A module, or a Black known by its
+        serial, is reported by :meth:`_check_module_availability` ("went
+        silent") instead.
         """
         for node in self._nodes.values():
             if node.last_heartbeat is None:
@@ -725,7 +726,8 @@ class CANopenManager:
                 continue
             node.timed_out = True
             node.nmt_state = NMTState.PRE_OPERATIONAL
-            if node.kind is not NodeKind.EDGE_INPUT4:
+            reported = node.kind is NodeKind.EDGE_INPUT4 or (node.kind is NodeKind.BLACK and node.serial)
+            if not reported:
                 _LOGGER.warning("Node %d timed out (no heartbeat for %.1fs)", node.node_id, now - node.last_seen)
 
     def _on_sdo_node_id_write(self, new_node_id: int) -> None:

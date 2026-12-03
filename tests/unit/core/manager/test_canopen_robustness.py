@@ -318,6 +318,25 @@ def test_silent_node_is_warned_once_and_offline(caplog):
     assert caplog.text.count("Node 2 timed out") == 2
 
 
+def test_a_silent_black_is_warned_about_once(caplog):
+    """A Black gone from the bus was logged twice: timed out, and went silent."""
+    caplog.set_level(logging.WARNING)
+    manager = MagicMock()
+    manager.remote_devices.get_all_devices.return_value = {}
+    mgr = CANopenManager(manager=manager, config={"enabled": True, "node_id": 1, "mode": "master"})
+    node = mgr._ensure_node(2)
+    node.update_heartbeat(1000.0, canopen_module.NMTState.OPERATIONAL)
+    node.kind, node.serial, node.heartbeat_ms = NodeKind.BLACK, "cc123456", 1000
+    node.reported_online = True
+    node.last_seen = 100.0
+    for second in range(106, 130):
+        mgr._check_node_timeouts(float(second))
+        mgr._check_module_availability(float(second))
+    assert caplog.text.count("went silent") == 1
+    assert "timed out" not in caplog.text
+    assert not node.is_online
+
+
 def test_node_without_heartbeat_does_not_time_out(caplog):
     """A node found by the SDO sweep sends no heartbeat; it has none to stop."""
     caplog.set_level(logging.WARNING)
