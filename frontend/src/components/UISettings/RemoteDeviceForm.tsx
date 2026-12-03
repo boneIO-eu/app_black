@@ -79,8 +79,9 @@ const RemoteDeviceForm: React.FC<RemoteDeviceFormProps> = ({ data, onChange }) =
       } else if (value === 'esphome_api') {
         newData.device_type = 'esphome';
       } else if (value === 'can') {
-        // On CAN: an Edge Input 4 module, or a slave Black's inputs.
-        if (newData.device_type !== 'boneio_black') newData.device_type = 'edge_input4';
+        // On CAN: an Edge Input 4 module unless the type select says a slave
+        // Black - not a boneio_black left from the MQTT default.
+        newData.device_type = 'edge_input4';
         newData.can = newData.can || { serial: '' };
       } else if (!newData.device_type) {
         newData.device_type = 'boneio_black';
