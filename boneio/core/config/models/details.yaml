@@ -214,12 +214,16 @@ fields:
   Can.mode: |
     master: looks after the bus - numbers and reads Edge Input 4 modules,
     sends output commands to slaves. One per bus.
-    slave: runs output commands from its master. With a network and an mqtt
-    section it keeps its own MQTT and Home Assistant; without, leave mqtt out.
+    slave: runs output commands from its master and sends it its inputs.
+    Without own_network it has no MQTT and routes messages locally.
   Can.node_id: |
     Unique node identifier on the CAN bus (1-127).
     'auto' generates a deterministic ID from MAC address and persists it.
     Manual override: set an integer 1-127.
+  Can.own_network: |
+    Slave only. The slave has its own network: it keeps its MQTT (and Lox
+    UDP) and its own Home Assistant. Off (default): no MQTT, messages are
+    routed on the controller - a slave wired only to the CAN bus.
   Can.relay_to_mqtt: |
     Master only. Publish the output states slaves send over CAN to
     boneio/<node>/state/output/<n>, for slaves without a network. Off by

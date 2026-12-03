@@ -92,6 +92,19 @@ except Exception:
 
 
 
+
+def is_offline_can_slave(config: dict) -> bool:
+    """A CAN slave without its own network: no MQTT or Lox UDP, messages routed locally.
+
+    Every factory configuration has an mqtt section, so a slave only uses it
+    when ``can.own_network`` says it has a network; otherwise MQTT would
+    retry a broker it cannot reach and queue every message meanwhile.
+    """
+    can_config = config.get(CAN) or {}
+    return bool(can_config.get(ENABLED, False)) and can_config.get("mode", "master") == "slave" and not can_config.get(
+        "own_network", False
+    )
+
 def _warn_if_setup_required(
     oled_device: Any | None, config_file: str, web_config: dict
 ) -> bool:
@@ -364,8 +377,7 @@ async def async_run(
     # Load areas configuration
     _config_helper.set_areas(areas_config=config.get("areas", []))
 
-    # A CAN slave with its own network keeps its own MQTT and Home Assistant;
-    # one without leaves the mqtt section out (or disabled).
+    offline_slave = is_offline_can_slave(config)
 
     # Initialize message bus based on config
     from boneio.core.messaging.composite import CompositeMessageBus
@@ -373,7 +385,7 @@ async def async_run(
     message_bus = CompositeMessageBus()
     has_mqtt = False
 
-    if MQTT in config:
+    if MQTT in config and not offline_slave:
         mqtt_config = config[MQTT]
         if mqtt_config.get("enabled", True):
             mqtt_bus = MQTTClient(
@@ -391,7 +403,7 @@ async def async_run(
             _LOGGER.info("MQTT protocol disabled in configuration")
 
     lox_config = config.get("lox_udp")
-    if lox_config and lox_config.get("enabled", False):
+    if lox_config and lox_config.get("enabled", False) and not offline_slave:
         from boneio.core.messaging.lox import LoxUDPClient
 
         lox_bus = LoxUDPClient(
@@ -409,7 +421,10 @@ async def async_run(
         from boneio.core.messaging import LocalMessageBus
 
         message_bus.add_bus(LocalMessageBus())
-        _LOGGER.info("MQTT disabled: using LocalMessageBus for internal routing")
+        if offline_slave:
+            _LOGGER.info("CAN slave without own network: using LocalMessageBus for internal routing")
+        else:
+            _LOGGER.info("MQTT disabled: using LocalMessageBus for internal routing")
 
     manager_kwargs = {item["name"]: config.get(item["name"], item["default"]) for item in config_modules}
 

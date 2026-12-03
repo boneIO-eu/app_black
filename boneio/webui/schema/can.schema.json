@@ -70,7 +70,7 @@
             "master",
             "slave"
           ],
-          "markdownDescription": "CAN bus mode\n\nmaster: looks after the bus - numbers and reads Edge Input 4 modules,\nsends output commands to slaves. One per bus.\nslave: runs output commands from its master. With a network and an mqtt\nsection it keeps its own MQTT and Home Assistant; without, leave mqtt out.",
+          "markdownDescription": "CAN bus mode\n\nmaster: looks after the bus - numbers and reads Edge Input 4 modules,\nsends output commands to slaves. One per bus.\nslave: runs output commands from its master and sends it its inputs.\nWithout own_network it has no MQTT and routes messages locally.",
           "type": "string",
           "title": "Mode"
         },
@@ -84,6 +84,29 @@
           "description": "Node ID of the master whose output commands this slave runs",
           "markdownDescription": "Node ID of the master whose output commands this slave runs\n\nSlave mode only. The node ID of the master whose output commands this slave\nruns; commands naming any other sender are refused. Without it the slave\nruns no commands at all. CAN has no authentication: this guards against a\nmistaken sender, not an attacker - keep the bus inside the cabinet.",
           "title": "Master node id"
+        },
+        "own_network": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "yes",
+                "no",
+                "true",
+                "false",
+                "on",
+                "off"
+              ],
+              "x-yaml-boolean": true
+            }
+          ],
+          "default": false,
+          "description": "Slave: has its own network, keeps its MQTT",
+          "markdownDescription": "Slave: has its own network, keeps its MQTT\n\nSlave only. The slave has its own network: it keeps its MQTT (and Lox\nUDP) and its own Home Assistant. Off (default): no MQTT, messages are\nrouted on the controller - a slave wired only to the CAN bus.",
+          "title": "Own network"
         },
         "relay_to_mqtt": {
           "oneOf": [

@@ -3,9 +3,10 @@
 boneIO Black talks CANopen at 125 kbit/s on `can0`. On one bus there is one
 **master** — the Black that looks after the bus — and any number of:
 
-- **slave** Blacks, which take output commands from the master. A slave with
-  a network and an `mqtt` section keeps its own MQTT and Home Assistant; one
-  without leaves `mqtt` out,
+- **slave** Blacks, which take output commands from the master and send it
+  their inputs. A slave with `own_network: true` keeps its own MQTT and Home
+  Assistant; without it (the default) it has no MQTT and routes messages on
+  the controller,
 - **boneIO Edge Input 4** modules: four isolated inputs that detect clicks
   themselves,
 - other CANopen devices, which the master sees but leaves alone.
