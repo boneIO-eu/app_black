@@ -102,6 +102,8 @@ can:
   master_node_id: 1
 ```
 
+Without it the log says the line to add.
+
 An output command names the slave's output by its place in the board's output
 list (`boneio/boards/<version>/output_<type>.yaml`), counted from 0: OUT_01
 is 0 on a relay board, `01_up` 0 and `01_down` 1 on a cover board. The order
@@ -115,11 +117,12 @@ A toggle goes to the slave as a toggle: it knows its output's state. A slave
 of an older CAN revision takes only on and off, so the master sends the
 opposite of the state that slave last reported.
 
-Without it the log says the line to add. A slave also sends the state of its
-outputs over CAN. For a slave without a network the master can publish them
-to MQTT (`boneio/can_<node-id>/state/output/<n>`) with `relay_to_mqtt: true`
-in its `can` section; off by default, as a slave with its own MQTT publishes
-them itself.
+A slave also sends the state of its outputs over CAN. For a slave without a
+network the master can publish them to MQTT
+(`<topic_prefix>/can/<serial>/output/<n>`, ON/OFF, next to its availability
+in `<topic_prefix>/can/<serial>/state`) with `relay_to_mqtt: true` in its
+`can` section; off by default, as a slave with its own MQTT publishes them
+itself. These are plain topics, not Home Assistant entities.
 
 ## Inputs of a slave Black
 

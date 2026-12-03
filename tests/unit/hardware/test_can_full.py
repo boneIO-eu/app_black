@@ -512,7 +512,7 @@ class TestCANMQTTBridge:
 
         mock_bus.send_message.assert_called_once()
         call_kwargs = mock_bus.send_message.call_args
-        assert "can_5" in call_kwargs.kwargs.get("topic", call_kwargs[1].get("topic", ""))
+        assert call_kwargs.kwargs["topic"] == "boneio/can/node_5/output/0"
         assert call_kwargs.kwargs.get("payload", call_kwargs[1].get("payload", "")) == "ON"
 
     def test_can_to_mqtt_off(self):

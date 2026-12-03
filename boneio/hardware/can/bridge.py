@@ -1,18 +1,9 @@
-"""CAN ↔ MQTT bridge for boneIO.
+"""CAN → MQTT bridge for boneIO.
 
-Relays data between CAN bus and MQTT broker, enabling slave devices
-(no LAN) to communicate with Home Assistant through a master device.
-
-Master mode:
-  - Receives output state PDOs from CAN slaves → publishes to MQTT
-  (commands to a slave go out from actions, via CANRemoteDevice → RPDO)
-
-Slave mode:
-  - Sends local output state changes as CAN PDOs → master relays to MQTT
-  - Receives CAN PDOs with commands from master → executes locally
-
-The bridge is protocol-agnostic at the PDO level, so it works with both
-boneIO native PDOs and esphome-canopen OD-based messages in the future.
+On a master with ``relay_to_mqtt``: publishes the output states a slave
+without a network sends over CAN, under the master's topic prefix next to
+the slave's availability (``<prefix>/can/<serial>/state``). Commands to a
+slave go out from actions (CANRemoteDevice → RPDO), not from MQTT.
 """
 
 from __future__ import annotations
@@ -29,13 +20,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class CANMQTTBridge:
-    """Bridge between CAN bus and MQTT for master/slave communication.
-
-    On the master side, this bridge:
-    - Listens for output state PDOs from CAN slaves and publishes
-      their state to MQTT (so HA sees them).
-    - Subscribes to MQTT command topics for slave devices and forwards
-      commands as CAN PDOs.
+    """Publishes slaves' output states, received over CAN, to MQTT.
 
     Args:
         manager: Main boneIO manager.
@@ -84,26 +69,17 @@ class CANMQTTBridge:
     def _on_can_output_state(
         self, node_id: int, output_index: int, state: int
     ) -> None:
-        """Handle output state received from CAN slave → publish to MQTT.
+        """A slave's output state → ``<prefix>/can/<serial>/output/<n>``.
 
-        Publishes the slave's output state so Home Assistant can see it.
-        Topic format: boneio/can_{node_id}/state/output/{output_index}
-
-        Args:
-            node_id: CAN node ID of the slave.
-            output_index: Output index on the slave.
-            state: Output state (0=OFF, 1=ON).
+        By serial, as its availability: a node-id changes when the slave
+        moves to another bus. A node not identified yet goes by node-id.
         """
         if not self._running:
             return
 
-        # Look up node info for better topic naming
         node = self._canopen.get_node(node_id)
-        device_id = f"can_{node_id}"
-        if node and node.serial:
-            device_id = node.serial
-
-        topic = f"boneio/{device_id}/state/output/{output_index}"
+        device = node.serial if node and node.serial else f"node_{node_id}"
+        topic = f"{self._topic_prefix}/can/{device}/output/{output_index}"
         payload = "ON" if state else "OFF"
 
         _LOGGER.debug(
