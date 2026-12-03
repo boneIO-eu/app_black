@@ -58,7 +58,9 @@ SDO_ABORT_CANNOT_STORE = 0x08000020
 # Other nodes read it to tell a Black from an Edge Input 4 ("EIN4") or a
 # device of someone else.
 BLACK_PRODUCT_CODE = 0x424C4B31
-BLACK_REVISION = 1
+# What a Black on CAN does (0x1018:3), raised when another Black has to
+# match it: 2 - inputs sent to the master, outputs numbered by the board.
+BLACK_REVISION = 2
 
 # Heartbeat byte -> NMT state name, as the manager's callbacks take it.
 HEARTBEAT_STATES = {
@@ -515,6 +517,15 @@ class CANopenClient:
             var.default = value
             identity.add_member(var)
         od.add_object(identity)
+
+        # 0x100A: manufacturer software version - the boneIO version.
+        from boneio.version import __version__
+
+        software = Variable("Manufacturer software version", 0x100A, 0)
+        software.data_type = 9  # VISIBLE_STRING
+        software.access_type = "const"
+        software.default = __version__
+        od.add_object(software)
 
         # 0x2000: Set Node ID
         var_node = Variable("Set Node ID", 0x2000, 0)

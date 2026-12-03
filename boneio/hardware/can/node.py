@@ -175,6 +175,7 @@ class BoneIOCANNode:
     kind: NodeKind = NodeKind.UNKNOWN
     vendor: int | None = None
     fw_version: str | None = None
+    revision: int | None = None
     heartbeat_ms: int | None = None
     input_states: list[int] | None = None
     # Edge Input 4 0x2100:1-4: click events each input sends (0xFF all, 0x00 none).
@@ -262,6 +263,7 @@ class BoneIOCANNode:
             "kind": self.kind.value,
             "vendor": self.vendor,
             "fw_version": self.fw_version,
+            "revision": self.revision,
             "heartbeat_ms": self.heartbeat_ms,
             "last_heartbeat": self.last_heartbeat,
             "lost_events": self.lost_events,

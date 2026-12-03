@@ -147,6 +147,15 @@ binary sensor no clicks. The master reads the binary sensors' states when it
 recognises the slave, so one held while the master restarted is right from
 the start.
 
+## Versions
+
+A Black gives its boneIO version (0x100A) and its CAN revision (0x1018:3),
+raised when what goes over CAN changes. The master's CAN panel shows another
+Black's version, in red when its CAN revision differs - outputs and inputs over
+CAN may then not match - and in yellow when only the version does. CAN does
+not carry updates: update each Black over the network, both to the same
+version.
+
 ## Security assumption
 
 **CAN has no authentication.** Anything connected to the bus can send output

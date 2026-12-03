@@ -7,6 +7,8 @@ export interface CanNode {
   kind: CanNodeKind | string;
   serial: string;
   fw_version: string | null;
+  /** Another Black: "revision" - its CAN does not match this one's; "version" - another boneIO version. */
+  mismatch?: 'revision' | 'version' | null;
   nmt_state: string;
   last_heartbeat: number | null;
   online: boolean;

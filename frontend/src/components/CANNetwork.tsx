@@ -232,7 +232,14 @@ export default function CANNetwork() {
                       <td className="font-bold">{node.node_id}</td>
                       <td>{t(kindKey(node.kind))}</td>
                       <td className="font-mono">{node.serial || '—'}</td>
-                      <td>{node.fw_version || '—'}</td>
+                      <td>
+                        {node.fw_version || '—'}
+                        {node.mismatch && (
+                          <div className={`text-xs ${node.mismatch === 'revision' ? 'text-error' : 'text-warning'}`}>
+                            {t(`can.mismatch_${node.mismatch}`)}
+                          </div>
+                        )}
+                      </td>
                       <td>
                         <div className={`badge ${node.online ? 'badge-success' : 'badge-error'}`}>
                           {node.online ? node.nmt_state : t('can.offline')}

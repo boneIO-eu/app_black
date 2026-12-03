@@ -223,3 +223,28 @@ async def test_a_second_master_is_noticed_and_its_own_scan_is_not(channel):
     finally:
         for mgr in (a, b, slave):
             await mgr.stop()
+
+
+async def _wait_black(master: CANopenManager, node_id: int) -> None:
+    async with asyncio.timeout(5):
+        while not (node_id in master.nodes and master.nodes[node_id].kind is NodeKind.BLACK):
+            await asyncio.sleep(0.02)
+
+
+async def test_the_master_sees_another_blacks_version_and_can_revision(channel, monkeypatch):
+    from boneio.hardware.can import client as client_module
+    from boneio.version import __version__
+
+    master, same, older = bare(channel, 1, "master"), bare(channel, 3, "slave"), bare(channel, 4, "slave")
+    try:
+        assert await master.start() and await same.start()
+        monkeypatch.setattr(client_module, "BLACK_REVISION", 1)  # a Black from before this revision
+        assert await older.start()
+        await _wait_black(master, 3)
+        await _wait_black(master, 4)
+        view = {n["node_id"]: n for n in master.nodes_view()}
+        assert (view[3]["fw_version"], view[3]["revision"], view[3]["mismatch"]) == (__version__, 2, None)
+        assert (view[4]["revision"], view[4]["mismatch"]) == (1, "revision")
+    finally:
+        for mgr in (master, same, older):
+            await mgr.stop()

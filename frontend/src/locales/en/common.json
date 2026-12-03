@@ -3742,6 +3742,8 @@
     "history_no_free_id": "Edge Input 4 {{serial}} waits for a node-id, but none is free",
     "history_foreign_waiting": "A device that is not a boneIO module waits for a node-id; it gets none from here",
     "history_other_master": "Another CAN master was heard on this bus",
+    "mismatch_revision": "CAN does not match this controller's - update both to the same version over the network",
+    "mismatch_version": "Another boneIO version than this controller - update over the network",
     "other_master": "Another CAN master is on this bus: two masters number modules against each other and take each other's answers. Set the other controller's CAN mode to slave.",
     "history_error": "Giving Edge Input 4 {{serial}} a node-id failed",
     "module_timing_note": "An Edge Input 4 detects clicks itself: 220 ms between clicks, 400 ms for a long press, one long-press event, no sequences.",

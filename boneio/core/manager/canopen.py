@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 from boneio.const import INPUT_SENSOR
 from boneio.core.atomic_file import write_atomically
 from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
-from boneio.hardware.can.client import BLACK_INPUT_STATES, CANOPEN_AVAILABLE, CANopenClient, canopen
+from boneio.hardware.can.client import BLACK_INPUT_STATES, BLACK_REVISION, CANOPEN_AVAILABLE, CANopenClient, canopen
 from boneio.hardware.can.lss import LssError, LssScanner
 from boneio.hardware.can.node import (
     BLACK_PRODUCT,
@@ -895,6 +895,18 @@ class CANopenManager:
                     return
                 if product == BLACK_PRODUCT and vendor == 0:
                     node.serial = f"{await self._read_u32(node_id, 0x1018, 4):08x}"
+                    node.revision = await self._read_u32(node_id, 0x1018, 3)
+                    try:
+                        fw = await self._client.sdo_upload(node_id, 0x100A, 0, timeout=self.CLASSIFY_SDO_TIMEOUT)
+                        node.fw_version = fw.rstrip(b"\0").decode("ascii", "replace")
+                    except canopen.SdoAbortedError:
+                        node.fw_version = None  # a Black from before it said its version
+                    if node.revision != BLACK_REVISION:
+                        _LOGGER.warning(
+                            "Black %s (node %d, boneIO %s) speaks CAN revision %d, this controller %d: outputs "
+                            "and inputs over CAN may not match. Update both to the same version, over the network.",
+                            node.serial, node_id, node.fw_version or "older", node.revision, BLACK_REVISION,
+                        )
                     try:
                         low = await self._read_u32(node_id, BLACK_INPUT_STATES, 1)
                         high = await self._read_u32(node_id, BLACK_INPUT_STATES, 2)
@@ -1338,6 +1350,17 @@ class CANopenManager:
                 RuntimeError) as err:
                 _LOGGER.warning("Could not set the input mode of Edge Input 4 %s: %s", node.serial, err)
 
+    @staticmethod
+    def _mismatch(node: BoneIOCANNode) -> str | None:
+        """How another Black differs from this one: "revision" (CAN may not work), "version", or None."""
+        if node.kind is not NodeKind.BLACK or node.revision is None:
+            return None
+        if node.revision != BLACK_REVISION:
+            return "revision"
+        from boneio.version import __version__
+
+        return "version" if node.fw_version != __version__ else None
+
     def nodes_view(self) -> list[dict[str, Any]]:
         """Nodes for the Diagnostics panel, with what this controller knows of each."""
         view = []
@@ -1349,6 +1372,7 @@ class CANopenManager:
             entry["online"] = (
                 bool(node.reported_online) if node.kind is NodeKind.EDGE_INPUT4 else node.is_online
             )
+            entry["mismatch"] = self._mismatch(node)
             view.append(entry)
         return sorted(view, key=lambda e: e["node_id"])
 

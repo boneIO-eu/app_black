@@ -3741,6 +3741,8 @@
     "history_no_free_id": "Edge Input 4 {{serial}} czeka na numer, ale żaden nie jest wolny",
     "history_foreign_waiting": "Na numer czeka urządzenie, które nie jest modułem boneIO; stąd go nie dostanie",
     "history_other_master": "Na magistrali słychać drugiego mastera CAN",
+    "mismatch_revision": "CAN niezgodny z tym sterownikiem - zaktualizuj oba do tej samej wersji przez sieć",
+    "mismatch_version": "Inna wersja boneIO niż ten sterownik - zaktualizuj przez sieć",
     "other_master": "Na magistrali jest drugi master CAN: dwa mastery numerują moduły jeden przeciw drugiemu i przejmują sobie odpowiedzi. Ustaw w drugim sterowniku tryb CAN na slave.",
     "history_error": "Nie udało się nadać numeru Edge Input 4 {{serial}}",
     "module_timing_note": "Edge Input 4 sam rozpoznaje kliknięcia: 220 ms między kliknięciami, 400 ms na długie, jedno zdarzenie długiego, bez sekwencji.",
