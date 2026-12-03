@@ -1412,6 +1412,7 @@ class CANopenManager:
         """
         attached: set[str] = set()
         for node in self._nodes.values():
+            node.configured_device = None  # set again by _attach while it is still configured
             if node.kind in (NodeKind.EDGE_INPUT4, NodeKind.BLACK) and node.reported_online and self._attach(node):
                 attached.add(node.serial)
         if self._manager is None or self.slave_entities is None:

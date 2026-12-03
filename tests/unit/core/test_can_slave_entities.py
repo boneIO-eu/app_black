@@ -98,6 +98,14 @@ async def test_a_slaves_outputs_are_entities_on_the_master_and_work_both_ways(mo
         await slave.send_output_state(0, 1)
         await wait_for(lambda: sent(manager).get("boneio/test/can_output/can_salon_hall") == '{"state": "ON"}')
 
+        # Taken out of the configuration: can_11 lists its outputs again.
+        manager.remote_devices.get_all_devices = lambda: {}
+        manager.canopen.attach_configured_modules()
+        assert [o["id"] for o in manager.remote_devices.get_all_available_devices()["can_11"].outputs] == [
+            "hall", "pump"]
+        manager.remote_devices.get_all_devices = lambda: manager.remote_devices._devices
+        manager.canopen.attach_configured_modules()
+
         # A broker that lost its retained messages gets the states again.
         manager.message_bus.send_message.reset_mock()
         await manager._resend_all_states()
