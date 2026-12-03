@@ -190,3 +190,8 @@
 - name: OUT 48
   boneio_output: OUT_48
   output_type: light
+
+- name: Buzzer
+  boneio_output: buzzer
+  output_type: switch
+  restore_state: false

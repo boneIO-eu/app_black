@@ -79,3 +79,8 @@
 - name: OUT 32
   boneio_output: OUT_32
   output_type: light
+
+- name: Buzzer
+  boneio_output: buzzer
+  output_type: switch
+  restore_state: false

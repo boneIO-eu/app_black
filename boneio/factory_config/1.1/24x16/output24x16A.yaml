@@ -94,3 +94,8 @@
 - name: OUT 24
   boneio_output: OUT_24
   output_type: switch
+
+- name: Buzzer
+  boneio_output: buzzer
+  output_type: switch
+  restore_state: false

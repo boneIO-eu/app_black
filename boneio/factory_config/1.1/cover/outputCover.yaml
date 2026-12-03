@@ -63,3 +63,8 @@
   boneio_output: 16_up
 - name: cover_16_down
   boneio_output: 16_down
+
+- name: Buzzer
+  boneio_output: buzzer
+  output_type: switch
+  restore_state: false
