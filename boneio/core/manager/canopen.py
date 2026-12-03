@@ -1588,6 +1588,11 @@ class CANopenManager:
                 _LOGGER.warning("CAN command for output %d: no output on that board terminal", output_index)
                 return
             output = found[1]
+            if getattr(output, "output_type", None) in ("cover", "none"):
+                # A cover's relay moves only through the cover: its timing and
+                # interlock, never both directions at once.
+                _LOGGER.warning("CAN command for output %d refused: it drives a cover", output_index)
+                return
             if state > OUTPUT_TOGGLE:
                 _LOGGER.warning("CAN command for output %d: unknown state %d", output_index, state)
                 return

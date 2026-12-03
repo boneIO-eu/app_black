@@ -214,6 +214,16 @@ async def test_slave_toggles_its_output_on_a_toggle_command():
     out_a.async_turn_off.assert_not_awaited()
 
 
+@pytest.mark.parametrize("output_type", ["cover", "none"])
+async def test_a_cover_relay_is_not_switched_over_can(output_type):
+    mgr = slave_with_outputs("unused")
+    out_a = mgr._manager.outputs.get_all_outputs.return_value["out_a"]
+    out_a.output_type = output_type
+    out_a.async_turn_on = AsyncMock()
+    await mgr._execute_local_output_command(0, 1)
+    out_a.async_turn_on.assert_not_awaited()
+
+
 async def test_the_toggle_code_reaches_the_slave():
     mgr = make_slave(master_node_id=10)
     mgr._on_pdo(0x200 + 11, rpdo(0, 2, 10))
