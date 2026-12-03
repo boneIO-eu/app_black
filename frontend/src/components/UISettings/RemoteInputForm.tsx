@@ -381,7 +381,7 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
             const selectedDevice = allRemoteDevices.find(d => d.id === data.device_id);
             const availableInputs: Array<{ id: string; name?: string }> =
               selectedDevice?.protocol === 'can'
-                ? canInputOptions()
+                ? canInputOptions(selectedDevice?.device_type)
                 : selectedDevice?.esphome_api?.binary_sensors ||
                   selectedDevice?.esphome_api?._discovered_binary_sensors ||
                   [];

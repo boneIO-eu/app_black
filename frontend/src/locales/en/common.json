@@ -1670,7 +1670,7 @@
     "remove_autodiscovered_confirm": "This will clear MQTT retained messages for this device. Continue?",
     "protocol": "Protocol",
     "select_protocol": "Select protocol...",
-    "protocol_hint": "MQTT: another boneIO Black. ESPHome API and WLED: a device on the network. CAN: a boneIO Edge Input 4 module on the CAN bus.",
+    "protocol_hint": "MQTT: another boneIO Black. ESPHome API and WLED: a device on the network. CAN: a boneIO Edge Input 4 module, or the inputs of a slave boneIO Black, on the CAN bus.",
     "device_type": "Device Type",
     "select_device_type": "Select device type...",
     "device_type_hint": "Affects MQTT command format",
@@ -1741,6 +1741,8 @@
     "refreshing_cache": "Refreshing...",
     "wled_cache_refreshed": "Cache refreshed: {{effects}} effects, {{palettes}} palettes",
     "can_serial": "Module serial",
+    "can_black": "boneIO Black (slave, its inputs)",
+    "can_black_hint": "A slave Black on this bus: its IN inputs become remote inputs here. Its serial is in the CAN panel in Diagnostics; on the slave, the input's mode decides what it sends (clicks or state), so give the input here the same mode.",
     "can_serial_hint": "8 hex digits, as the CAN panel in Diagnostics lists it (0x1018:4). The module keeps its configuration under it whatever node-id it gets."
   },
   "remote_outputs": {

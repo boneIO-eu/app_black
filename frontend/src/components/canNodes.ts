@@ -48,7 +48,11 @@ export function modulesToAdd(nodes: CanNode[]): CanNode[] {
   return nodes.filter((n) => n.kind === 'edge_input4' && !n.configured);
 }
 
-/** The inputs of an Edge Input 4 module, as remote_inputs names them. */
-export function canInputOptions(): Array<{ id: string; name: string }> {
+/** The inputs of a device on CAN, as remote_inputs names them: 1-4 on an
+ * Edge Input 4, the IN number on a slave Black. */
+export function canInputOptions(deviceType?: string): Array<{ id: string; name: string }> {
+  if (deviceType === 'boneio_black') {
+    return Array.from({ length: 64 }, (_, i) => ({ id: String(i + 1), name: `IN_${String(i + 1).padStart(2, '0')}` }));
+  }
   return ['1', '2', '3', '4'].map((id) => ({ id, name: `IN${id}` }));
 }

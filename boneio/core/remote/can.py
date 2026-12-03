@@ -197,26 +197,28 @@ class CANRemoteDevice(RemoteDevice):
         return data
 
 
-class EdgeInput4Device(RemoteDevice):
-    """A boneIO Edge Input 4 module, configured in ``remote_devices``.
+class CANInputDevice(RemoteDevice):
+    """Inputs of a device on the CAN bus, configured in ``remote_devices``.
 
-    Made from config at start, before - or without - the module on the bus,
+    Made from config at start, before - or without - the device on the bus,
     so inputs can register against it. The CANopen manager binds it to the
-    node-id the module answers on when it recognises the serial, and feeds it
-    the module's frames.
+    node-id the device answers on when it recognises the serial, and feeds it
+    the device's frames.
 
     Args:
         id: Device id from config.
         name: Display name.
-        serial: 0x1018:4 of the module.
+        serial: 0x1018:4 of the device.
     """
+
+    device_type = RemoteDeviceType.GENERIC
 
     def __init__(self, id: str, name: str, serial: int) -> None:
         super().__init__(
             id=id,
             name=name,
             protocol=RemoteDeviceProtocol.CAN,
-            device_type=RemoteDeviceType.EDGE_INPUT4,
+            device_type=self.device_type,
             config={"serial": f"{serial:08x}"},
         )
         self.serial = serial
@@ -232,17 +234,9 @@ class EdgeInput4Device(RemoteDevice):
         on_event: Callable[[int], None],
         mode: str = "event",
     ) -> None:
-        """Take state changes ``on_state(value, publish_only)`` and click events ``on_event(code)``.
-
-        ``mode`` (event / binary_sensor) is what the module is told to send for
-        this input: click events too, or only the state.
-        """
+        """Take state changes ``on_state(value, publish_only)`` and click events ``on_event(code)``."""
         self._inputs[input_id] = (on_state, on_event)
         self._modes[input_id] = mode
-
-    def event_masks(self) -> dict[int, int]:
-        """0x2100:n the configured inputs need: 0xFF button (events), 0x00 sensor (state only)."""
-        return {int(n): 0xFF if mode == "event" else 0x00 for n, mode in self._modes.items()}
 
     def bind(self, node_id: int) -> None:
         self.node_id = node_id
@@ -251,14 +245,17 @@ class EdgeInput4Device(RemoteDevice):
         self.is_online = online
 
     def feed_states(self, states: list[int], publish_only: bool) -> None:
-        """Input 1-4 states (TPDO1, or read over SDO when recognised)."""
-        for number, value in enumerate(states[:4], start=1):
-            callbacks = self._inputs.get(str(number))
-            if callbacks is not None:
-                callbacks[0](bool(value), publish_only)
+        """States of inputs 1..n, in order."""
+        for number, value in enumerate(states, start=1):
+            self.feed_state(number, bool(value), publish_only)
+
+    def feed_state(self, input_no: int, value: bool, publish_only: bool) -> None:
+        callbacks = self._inputs.get(str(input_no))
+        if callbacks is not None:
+            callbacks[0](value, publish_only)
 
     def feed_event(self, input_no: int, code: int) -> None:
-        """A click event (TPDO2) of input ``input_no`` (1-4)."""
+        """A click event of input ``input_no``."""
         callbacks = self._inputs.get(str(input_no))
         if callbacks is not None:
             callbacks[1](code)
@@ -273,3 +270,31 @@ class EdgeInput4Device(RemoteDevice):
 
     def to_dict(self) -> dict[str, Any]:
         return {**super().to_dict(), "serial": f"{self.serial:08x}", "node_id": self.node_id, "online": self.is_online}
+
+
+class EdgeInput4Device(CANInputDevice):
+    """A boneIO Edge Input 4 module: inputs 1-4, clicks detected by the module.
+
+    ``mode`` of each input (event / binary_sensor) is what the module is told
+    to send for it: click events too, or only the state.
+    """
+
+    device_type = RemoteDeviceType.EDGE_INPUT4
+    INPUTS = 4
+
+    def event_masks(self) -> dict[int, int]:
+        """0x2100:n the configured inputs need: 0xFF button (events), 0x00 sensor (state only)."""
+        return {int(n): 0xFF if mode == "event" else 0x00 for n, mode in self._modes.items()}
+
+
+class BlackInputsDevice(CANInputDevice):
+    """The inputs of another boneIO Black, a slave on this master's bus.
+
+    Input numbers are the slave's IN numbers (``IN_05`` is 5). The slave
+    detects clicks with its own settings and sends what its input is: click
+    events for an event input, states for a binary sensor - an input here
+    takes the same mode.
+    """
+
+    device_type = RemoteDeviceType.BONEIO_BLACK
+    INPUTS = 64

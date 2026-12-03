@@ -79,8 +79,8 @@ const RemoteDeviceForm: React.FC<RemoteDeviceFormProps> = ({ data, onChange }) =
       } else if (value === 'esphome_api') {
         newData.device_type = 'esphome';
       } else if (value === 'can') {
-        // On CAN this controller looks after Edge Input 4 modules only.
-        newData.device_type = 'edge_input4';
+        // On CAN: an Edge Input 4 module, or a slave Black's inputs.
+        if (newData.device_type !== 'boneio_black') newData.device_type = 'edge_input4';
         newData.can = newData.can || { serial: '' };
       } else if (!newData.device_type) {
         newData.device_type = 'boneio_black';
@@ -241,7 +241,29 @@ const RemoteDeviceForm: React.FC<RemoteDeviceFormProps> = ({ data, onChange }) =
         <HelpLabel>{t('remote_devices.protocol_hint')}</HelpLabel>
       </div>
 
-      {/* Edge Input 4 on CAN: the module is known by its serial */}
+      {/* On CAN: an Edge Input 4, or a slave Black (its inputs) */}
+      {data?.protocol === 'can' && (
+        <div className="form-control">
+          <label className="label">
+            <span className="label-text font-medium">{t('remote_devices.device_type')}</span>
+          </label>
+          <Select
+            value={data?.device_type === 'boneio_black' ? 'boneio_black' : 'edge_input4'}
+            onValueChange={(v) => handleChange('device_type', v)}
+          >
+            <SelectTrigger className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="edge_input4">boneIO Edge Input 4</SelectItem>
+              <SelectItem value="boneio_black">{t('remote_devices.can_black')}</SelectItem>
+            </SelectContent>
+          </Select>
+          <HelpLabel>{t('remote_devices.can_black_hint')}</HelpLabel>
+        </div>
+      )}
+
+      {/* A device on CAN is known by its serial */}
       {data?.protocol === 'can' && (
         <div className="form-control">
           <label className="label" htmlFor="remote-device-can-serial">

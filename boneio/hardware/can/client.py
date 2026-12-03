@@ -48,6 +48,9 @@ DEFAULT_BITRATE = 125000  # 125kbps - compatible with esphome-canopen
 SDO_NODE_ID_INDEX = 0x2000
 SDO_CONFIG_PAYLOAD_INDEX = 0x2001
 SDO_CONFIG_TRIGGER_INDEX = 0x2002
+# 0x2110:1-2: states of IN_01-IN_32 and IN_33-IN_64, bit 0 first. A master
+# reads them when it recognises this Black, as it starts after the inputs did.
+BLACK_INPUT_STATES = 0x2110
 # CiA 301 abort code: data cannot be transferred or stored to the application
 SDO_ABORT_CANNOT_STORE = 0x08000020
 
@@ -530,7 +533,24 @@ class CANopenClient:
         var_trigger.access_type = "rw"
         od.add_object(var_trigger)
 
+        states = Record("Input states", BLACK_INPUT_STATES)
+        for sub in (1, 2):
+            var = Variable(f"IN_{32 * sub - 31:02d}-IN_{32 * sub:02d}", BLACK_INPUT_STATES, sub)
+            var.data_type = 7  # UNSIGNED32
+            var.access_type = "ro"
+            var.default = 0
+            states.add_member(var)
+        od.add_object(states)
+
         return od
+
+    def set_input_states(self, states: int) -> None:
+        """This Black's input states, bit 0 = IN_01, for a master to read (0x2110)."""
+        if self._local_node is None:
+            return
+        for sub in (1, 2):
+            word = (states >> (32 * (sub - 1))) & 0xFFFFFFFF
+            self._local_node.set_data(BLACK_INPUT_STATES, sub, word.to_bytes(4, "little"))
 
     def _setup_sdo_callbacks(self) -> None:
         """Hook SDO writes to the LocalNode's object dictionary.

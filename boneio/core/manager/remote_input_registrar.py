@@ -223,24 +223,31 @@ class RemoteInputRegistrar:
             remote_input = MqttBinarySensorInput(topic=topic, **common)
             self._mqtt_inputs.append(remote_input)
         elif remote_source == "can":
-            from boneio.core.remote.can import EdgeInput4Device
+            from boneio.core.remote.can import CANInputDevice
 
             canopen = getattr(self._manager, "canopen", None)
             if canopen is None or not canopen.handles_modules:
                 _LOGGER.warning(
-                    "Remote input '%s' is an Edge Input 4 input, but this controller does not look after "
-                    "CAN modules (CAN off, or slave mode). Skipping.",
+                    "Remote input '%s' is a CAN input, but only a CAN master takes them "
+                    "(CAN off, or slave mode). Skipping.",
                     custom_id,
                 )
                 return False
-            if not isinstance(device, EdgeInput4Device):
+            if not isinstance(device, CANInputDevice):
                 _LOGGER.error(
-                    "Remote input '%s' uses remote_source 'can', but device '%s' is not an Edge Input 4 "
+                    "Remote input '%s' uses remote_source 'can', but device '%s' is not on CAN "
                     "(protocol: can). Skipping.",
                     custom_id,
                     device_id,
                 )
                 return False
+            if not str(input_id).isdigit() or not 1 <= int(input_id) <= device.INPUTS:
+                _LOGGER.error(
+                    "Remote input '%s': device '%s' has inputs 1-%d, not '%s'. Skipping.",
+                    custom_id, device_id, device.INPUTS, input_id,
+                )
+                return False
+            input_id = str(int(input_id))
             # The module detects clicks itself: none of the timing settings apply.
             for key in ("double_click_duration", "long_press_duration", "mqtt_sequences", "sequence_mode",
                         "long_press_mqtt_mode"):

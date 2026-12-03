@@ -17,9 +17,10 @@ from collections import deque
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from boneio.const import INPUT_SENSOR
 from boneio.core.atomic_file import write_atomically
 from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
-from boneio.hardware.can.client import CANOPEN_AVAILABLE, CANopenClient, canopen
+from boneio.hardware.can.client import BLACK_INPUT_STATES, CANOPEN_AVAILABLE, CANopenClient, canopen
 from boneio.hardware.can.lss import LssError, LssScanner
 from boneio.hardware.can.node import (
     BLACK_PRODUCT,
@@ -56,6 +57,19 @@ EDGE_INPUT4_STATE_OBJECTS = (0x2011, 0x2021, 0x2031, 0x2041)
 # 0x2100:1-4 click event mask of input 1-4; "save" to 0x1010:1 keeps it.
 EDGE_INPUT4_EVENT_MASK = 0x2100
 STORE_PARAMETERS = 0x1010
+
+# A slave Black's input frame, TPDO2: input (IN number), code, sequence, flags.
+# Codes 3-6 are the click events of an Edge Input 4; a binary sensor sends 0/1.
+BLACK_INPUT_CODES = {"released": 0, "pressed": 1, "single": 3, "double": 4, "triple": 5, "long": 6}
+BLACK_INPUT_PUBLISH_ONLY = 0x01
+
+
+def _input_number(boneio_input: str) -> int | None:
+    """``in_05`` -> 5; None for an input that is not one of the IN terminals."""
+    name = boneio_input.lower()
+    if name.startswith("in_") and name[3:].isdigit() and 1 <= int(name[3:]) <= 64:
+        return int(name[3:])
+    return None
 
 _STATE_MAP = {
     "BOOT-UP": NMTState.BOOT_UP,
@@ -203,6 +217,9 @@ class CANopenManager:
         self._bus_lock = asyncio.Lock()
         self._classifying: set[int] = set()
         self._registered_blacks: set[int] = set()
+        # Slave: what the inputs send the master (TPDO2) and leave in 0x2110.
+        self._input_states = 0
+        self._input_seq = 0
 
         # LSS master (handles_modules only)
         self.lss_history: deque[dict[str, Any]] = deque(maxlen=20)
@@ -336,6 +353,11 @@ class CANopenManager:
                     event_type="output", entity_id="", listener_id="can_output_state", target=self._on_output_event
                 )
                 await self._send_all_output_states()
+                self._input_states = self._current_input_states()
+                self._client.set_input_states(self._input_states)
+                self._manager.event_bus.add_event_listener(
+                    event_type="input", entity_id="", listener_id="can_input_event", target=self._on_input_event
+                )
 
             if self.handles_modules and self._client.network is not None:
                 self._lss = LssScanner(self._client.network, self.LSS_RESPONSE_TIMEOUT)
@@ -467,6 +489,7 @@ class CANopenManager:
 
         if self._mode == "slave" and self._manager is not None:
             self._manager.event_bus.remove_event_listener(listener_id="can_output_state")
+            self._manager.event_bus.remove_event_listener(listener_id="can_input_event")
 
         # Stop bridge
         if self._bridge is not None:
@@ -863,6 +886,15 @@ class CANopenManager:
                     self._set_kind(node, NodeKind.FOREIGN)
                     return
                 if product == BLACK_PRODUCT and vendor == 0:
+                    node.serial = f"{await self._read_u32(node_id, 0x1018, 4):08x}"
+                    try:
+                        low = await self._read_u32(node_id, BLACK_INPUT_STATES, 1)
+                        high = await self._read_u32(node_id, BLACK_INPUT_STATES, 2)
+                        bits = low | high << 32
+                        node.input_states = [bits >> n & 1 for n in range(64)]
+                    except canopen.SdoAbortedError:
+                        node.input_states = None  # a Black from before inputs went over CAN
+                    node.heartbeat_ms = int(HEARTBEAT_INTERVAL * 1000)
                     self._set_kind(node, NodeKind.BLACK)
                     return
                 if (vendor, product) not in KNOWN_MODULES:
@@ -902,6 +934,7 @@ class CANopenManager:
         )
         if kind is NodeKind.BLACK:
             self._register_black(node)
+            self._bind_module(node)
         elif kind is NodeKind.EDGE_INPUT4:
             self._bind_module(node)
             for callback in self.on_module_identified:
@@ -964,6 +997,11 @@ class CANopenManager:
             # Not interpreted until 0x1018 says what sent it: an Edge Input 4
             # sends its input states on this same COB-ID.
             _LOGGER.debug("PDO 0x%03X from unrecognised node %d ignored", cob_id, node_id)
+            return
+
+        if cob_id >= 0x281:
+            if len(data) == 4:
+                self._black_input_frame(node, data)
             return
 
         # TPDO1: 0x180 + node_id — output state broadcast from another Black
@@ -1170,18 +1208,21 @@ class CANopenManager:
         task.add_done_callback(self._background_tasks.discard)
 
     def _module_device(self, node: BoneIOCANNode) -> Any:
-        """The configured EdgeInput4Device with this node's serial, if any.
+        """The configured device with this node's serial and kind, if any.
 
         Looked up each time rather than kept: a config reload makes new
         device objects.
         """
         if self._manager is None or not node.serial:
             return None
-        from boneio.core.remote.can import EdgeInput4Device
+        from boneio.core.remote.can import BlackInputsDevice, EdgeInput4Device
 
+        cls = {NodeKind.EDGE_INPUT4: EdgeInput4Device, NodeKind.BLACK: BlackInputsDevice}.get(node.kind)
+        if cls is None:
+            return None
         serial = int(node.serial, 16)
         for device in self._manager.remote_devices.get_all_devices().values():
-            if isinstance(device, EdgeInput4Device) and device.serial == serial:
+            if isinstance(device, cls) and device.serial == serial:
                 return device
         return None
 
@@ -1191,18 +1232,19 @@ class CANopenManager:
         # The same module on another node-id (it gave that one up): forget it
         # there, so the old number is not taken for this module any more.
         for other in self._nodes.values():
-            if other is not node and other.kind is NodeKind.EDGE_INPUT4 and other.serial == node.serial:
+            if other is not node and other.kind is node.kind and other.serial == node.serial:
                 other.kind = NodeKind.UNKNOWN
                 other.serial = ""
         self._publish_module_online(node, True)
         if not self._attach(node):
-            _LOGGER.info(
-                "Edge Input 4 %s on node %d is not in remote_devices (yet); add it to use its inputs",
-                node.serial,
-                node.node_id,
-            )
+            if node.kind is NodeKind.EDGE_INPUT4:
+                _LOGGER.info(
+                    "Edge Input 4 %s on node %d is not in remote_devices (yet); add it to use its inputs",
+                    node.serial,
+                    node.node_id,
+                )
             return
-        if self._client is not None:
+        if self._client is not None and node.kind is NodeKind.EDGE_INPUT4:
             task = asyncio.create_task(self.sync_module_modes())
             self._background_tasks.add(task)
             task.add_done_callback(self._background_tasks.discard)
@@ -1227,7 +1269,7 @@ class CANopenManager:
         registered.
         """
         for node in self._nodes.values():
-            if node.kind is NodeKind.EDGE_INPUT4 and node.reported_online:
+            if node.kind in (NodeKind.EDGE_INPUT4, NodeKind.BLACK) and node.reported_online:
                 self._attach(node)
 
     async def sync_module_modes(self) -> None:
@@ -1294,7 +1336,7 @@ class CANopenManager:
         if self._manager is None or not node.serial:
             return
         if not online:
-            _LOGGER.warning("Edge Input 4 %s (node %d) went silent", node.serial, node.node_id)
+            _LOGGER.warning("%s %s (node %d) went silent", node.kind.value, node.serial, node.node_id)
         self._published_offline.discard(node.serial)
         self._publish_availability(node.serial, online)
 
@@ -1308,7 +1350,7 @@ class CANopenManager:
                 retain=True,
             )
         except Exception as e:
-            _LOGGER.error("Failed to publish Edge Input 4 availability: %s", e)
+            _LOGGER.error("Failed to publish CAN device availability: %s", e)
 
     def _check_module_availability(self, now: float) -> None:
         """Online while heartbeats come: within 3 periods, at least 5 s (period 0: always).
@@ -1319,7 +1361,7 @@ class CANopenManager:
         """
         seen: set[str] = set()
         for node in self._nodes.values():
-            if node.kind is not NodeKind.EDGE_INPUT4:
+            if node.kind not in (NodeKind.EDGE_INPUT4, NodeKind.BLACK) or not node.serial:
                 continue
             seen.add(node.serial)
             if not node.heartbeat_ms:
@@ -1332,14 +1374,73 @@ class CANopenManager:
                 self._publish_module_online(node, online)
         if self._manager is None or now - self._started_at < self.MODULE_GRACE_SECONDS:
             return
-        from boneio.core.remote.can import EdgeInput4Device
+        from boneio.core.remote.can import CANInputDevice
 
         for device in self._manager.remote_devices.get_all_devices().values():
-            serial = f"{device.serial:08x}" if isinstance(device, EdgeInput4Device) else None
+            serial = f"{device.serial:08x}" if isinstance(device, CANInputDevice) else None
             if serial and serial not in seen and serial not in self._published_offline:
                 self._published_offline.add(serial)
                 device.set_online(False)
                 self._publish_availability(serial, False)
+
+    def _current_input_states(self) -> int:
+        """Slave: the binary sensors that are on now, bit 0 = IN_01."""
+        bits = 0
+        if self._manager is None:
+            return bits
+        for input_ in self._manager.inputs.get_inputs_list():
+            number = _input_number(getattr(input_, "boneio_input", "") or "")
+            if number is not None and input_.input_type == INPUT_SENSOR and input_.is_active:
+                bits |= 1 << (number - 1)
+        return bits
+
+    def _on_input_event(self, event: Any) -> None:
+        """Slave: send an input's click or state to the master (TPDO2).
+
+        Click types without a code (sequences such as double_then_long) stay
+        on this Black.
+        """
+        if self._manager is None or self._client is None:
+            return
+        input_ = self._manager.inputs.get_all_inputs().get(event.entity_id)
+        number = _input_number(getattr(input_, "boneio_input", "") or "") if input_ is not None else None
+        code = BLACK_INPUT_CODES.get(str(event.click_type))
+        if number is None or code is None:
+            return
+        if code in (0, 1):
+            bit = 1 << (number - 1)
+            self._input_states = self._input_states | bit if code else self._input_states & ~bit
+            self._client.set_input_states(self._input_states)
+        self._input_seq = (self._input_seq + 1) & 0xFF
+        flags = BLACK_INPUT_PUBLISH_ONLY if event.publish_only else 0
+        task = asyncio.create_task(self._client.send_pdo(2, bytes([number, code, self._input_seq, flags])))
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
+    def _black_input_frame(self, node: BoneIOCANNode, data: bytes) -> None:
+        """Master: a slave Black's input click or state (TPDO2, 4 bytes)."""
+        number, code, seq, flags = data
+        if seq == node.last_seq:
+            return  # the same frame received twice
+        if node.last_seq is not None and (lost := (seq - node.last_seq - 1) & 0xFF):
+            node.lost_events += lost
+            _LOGGER.warning("CAN: lost %d input frame(s) from Black %s", lost, node.serial)
+        node.last_seq = seq
+        if not 1 <= number <= 64:
+            return
+        if code in (0, 1):
+            if node.input_states is not None:
+                node.input_states[number - 1] = code
+        device = self._module_device(node)
+        if device is None:
+            return
+        if device.node_id != node.node_id:
+            device.bind(node.node_id)
+            device.set_online(True)
+        if code in (0, 1):
+            device.feed_state(number, bool(code), publish_only=bool(flags & BLACK_INPUT_PUBLISH_ONLY))
+        else:
+            device.feed_event(number, code)
 
     def _module_frame(self, node: BoneIOCANNode, cob_id: int, data: bytes) -> None:
         """TPDO1 (input states) or TPDO2 (click event) of an Edge Input 4."""

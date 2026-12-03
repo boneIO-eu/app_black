@@ -166,7 +166,8 @@ async def test_slave_sends_tpdo_on_output_event(channel):
     try:
         assert await mgr.start()
         listener = Listener(channel)
-        call = mgr._manager.event_bus.add_event_listener.call_args
+        calls = mgr._manager.event_bus.add_event_listener.call_args_list
+        call = next(c for c in calls if c.kwargs["listener_id"] == "can_output_state")
         assert call.kwargs["event_type"] == "output"
         target = call.kwargs["target"]
         result = target(SimpleNamespace(event_type="output", entity_id="out_b", state=SimpleNamespace(state="OFF")))
@@ -177,4 +178,4 @@ async def test_slave_sends_tpdo_on_output_event(channel):
         listener.close()
     finally:
         await mgr.stop()
-    mgr._manager.event_bus.remove_event_listener.assert_called_with(listener_id="can_output_state")
+    mgr._manager.event_bus.remove_event_listener.assert_any_call(listener_id="can_output_state")

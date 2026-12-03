@@ -1671,7 +1671,7 @@
     "remove_autodiscovered_confirm": "To wyczyści wiadomości MQTT retained dla tego urządzenia. Kontynuować?",
     "protocol": "Protokół",
     "select_protocol": "Wybierz protokół...",
-    "protocol_hint": "MQTT: inny boneIO Black. ESPHome API i WLED: urządzenie w sieci. CAN: moduł boneIO Edge Input 4 na magistrali CAN.",
+    "protocol_hint": "MQTT: inny boneIO Black. ESPHome API i WLED: urządzenie w sieci. CAN: moduł boneIO Edge Input 4 albo wejścia slave'a boneIO Black na magistrali CAN.",
     "device_type": "Typ Urządzenia",
     "select_device_type": "Wybierz typ urządzenia...",
     "device_type_hint": "Wpływa na format komend MQTT",
@@ -1740,6 +1740,8 @@
     "refreshing_cache": "Odświeżanie...",
     "wled_cache_refreshed": "Cache odświeżony: {{effects}} efektów, {{palettes}} palet",
     "can_serial": "Serial modułu",
+    "can_black": "boneIO Black (slave, jego wejścia)",
+    "can_black_hint": "Slave boneIO Black na tej magistrali: jego wejścia IN stają się tu wejściami zdalnymi. Numer seryjny jest w panelu CAN w Diagnostyce; tryb wejścia na slave'ie decyduje, co wysyła (kliknięcia czy stan), więc ustaw tu ten sam tryb.",
     "can_serial_hint": "8 znaków hex, jak pokazuje panel CAN w Diagnostyce (0x1018:4). Moduł zachowuje pod nim konfigurację, jaki by nie dostał numer węzła."
   },
   "remote_outputs": {

@@ -40,10 +40,16 @@ def test_protocol_can_needs_block_and_type():
     assert validate_section("remote_devices", [device(device_type="generic")], BONEIO)
 
 
-def test_can_input_id_one_to_four():
+def test_can_input_id_is_an_input_number():
+    # 1-4 on an Edge Input 4, the IN number on a Black: the device decides at registration.
     assert validate_section("remote_inputs", [can_input(input_id="4")], BONEIO) == []
-    assert validate_section("remote_inputs", [can_input(input_id="5")], BONEIO)
-    assert validate_section("remote_inputs", [can_input(input_id="0")], BONEIO)
+    assert validate_section("remote_inputs", [can_input(input_id="49")], BONEIO) == []
+    for wrong in ("0", "65", "IN_05", ""):
+        assert validate_section("remote_inputs", [can_input(input_id=wrong)], BONEIO), wrong
+
+
+def test_a_black_on_can():
+    assert validate_section("remote_devices", [device(device_type="boneio_black")], BONEIO) == []
 
 
 def test_other_sources_keep_free_input_ids():

@@ -13,7 +13,7 @@ vi.mock('@/api/axios', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
 describe('RemoteDeviceForm - CAN', () => {
   afterEach(() => cleanup());
 
-  it('asks for the serial and no device type', async () => {
+  it('asks for the serial and whether it is a module or a slave Black', async () => {
     const onChange = vi.fn();
     render(
       <RemoteDeviceForm
@@ -21,7 +21,8 @@ describe('RemoteDeviceForm - CAN', () => {
         onChange={onChange}
       />,
     );
-    expect(screen.queryByText('remote_devices.device_type')).toBeNull();
+    expect(screen.getByText('remote_devices.device_type')).toBeTruthy();
+    expect(screen.getByText('remote_devices.can_black_hint')).toBeTruthy();
     const serial = screen.getByLabelText(/remote_devices\.can_serial/);
     await userEvent.type(serial, 'a');
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ can: { serial: 'a' } }));

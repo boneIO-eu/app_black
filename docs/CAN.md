@@ -105,6 +105,39 @@ to MQTT (`boneio/can_<node-id>/state/output/<n>`) with `relay_to_mqtt: true`
 in its `can` section; off by default, as a slave with its own MQTT publishes
 them itself.
 
+## Inputs of a slave Black
+
+A slave sends the master what its inputs do: the click events of an event
+input (single, double, triple, long) and the state of a binary sensor, by IN
+number. Sequences (`double_then_long` …) stay on the slave. On the master they
+are remote inputs, like an Edge Input 4's - actions, conditions, Home
+Assistant if `show_in_ha` is on (off by default: a slave with its own MQTT
+shows them itself).
+
+```yaml
+remote_devices:
+  - id: salon
+    name: Salon Black
+    protocol: can
+    device_type: boneio_black
+    can:
+      serial: cc123456     # the slave's serial, from the CAN panel
+
+remote_inputs:
+  - id: salon_in_05
+    remote_source: can
+    device_id: salon
+    input_id: "5"          # IN_05
+    mode: event            # the same mode as the input on the slave
+```
+
+The slave keeps its own click timings and actions. Its input must exist in
+its configuration, by `boneio_input` (an input given only by pin is not
+sent), and with the same mode as here: an event input sends no state, a
+binary sensor no clicks. The master reads the binary sensors' states when it
+recognises the slave, so one held while the master restarted is right from
+the start.
+
 ## Security assumption
 
 **CAN has no authentication.** Anything connected to the bus can send output

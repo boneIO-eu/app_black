@@ -1,4 +1,4 @@
-"""A controller starts the way runner.py starts it, with an Edge Input 4 on the bus.
+"""A controller starts the way runner.py starts it, with an Edge Input 4 or a slave Black on the bus.
 
 The real Manager, input manager, remote device manager and CAN master, on a
 python-can virtual bus with the module stand-in; every other subsystem is
@@ -15,10 +15,12 @@ from __future__ import annotations
 import asyncio
 import inspect
 import uuid
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from boneio.const import INPUT_SENSOR
 from boneio.core.manager import manager as manager_module
 from boneio.core.manager.canopen import CANopenManager
 from boneio.core.manager.inputs import InputManager
@@ -51,9 +53,8 @@ def channel() -> str:
     return f"test-{uuid.uuid4().hex}"
 
 
-@pytest.fixture
-def controller(monkeypatch, channel):
-    """Manager as runner.py builds it from a configuration with one module on CAN."""
+def _master(monkeypatch, channel, remote_devices, remote_inputs):
+    """Manager as runner.py builds it, CAN master, from these remote devices and inputs."""
     for name, value in vars(manager_module).items():
         if (
             inspect.isclass(value)
@@ -69,12 +70,6 @@ def controller(monkeypatch, channel):
     monkeypatch.setattr(CANopenManager, "SWEEP_LISTEN_SECONDS", 0.05)
     monkeypatch.setattr(CANopenManager, "LSS_INTERVAL", 3600.0)
 
-    remote_inputs = [
-        {"id": "hall_1", "name": "Hall 1", "remote_source": "can", "device_id": "ein4_hall",
-         "input_id": "1", "mode": "event", "show_in_ha": True},
-        {"id": "hall_3", "name": "Hall 3", "remote_source": "can", "device_id": "ein4_hall",
-         "input_id": "3", "mode": "binary_sensor", "show_in_ha": True},
-    ]
     config_helper = MagicMock()
     config_helper.topic_prefix = "boneio/test"
     config_helper.network_info = {"mac": ""}
@@ -88,12 +83,28 @@ def controller(monkeypatch, channel):
         state_manager=StateManager(),
         config_helper=config_helper,
         config_file_path="/nonexistent/config.yaml",
-        remote_devices=[{"id": "ein4_hall", "name": "Hall", "protocol": "can",
-                         "device_type": "edge_input4", "can": {"serial": SERIAL}}],
+        remote_devices=remote_devices,
         can={"enabled": True, "channel": channel, "node_id": 1, "mode": "master",
              "auto_setup": False, "restart_on_error": False},
     )
     return manager, events
+
+
+@pytest.fixture
+def controller(monkeypatch, channel):
+    """A master with one Edge Input 4 configured."""
+    return _master(
+        monkeypatch,
+        channel,
+        [{"id": "ein4_hall", "name": "Hall", "protocol": "can", "device_type": "edge_input4",
+          "can": {"serial": SERIAL}}],
+        [
+            {"id": "hall_1", "name": "Hall 1", "remote_source": "can", "device_id": "ein4_hall",
+             "input_id": "1", "mode": "event", "show_in_ha": True},
+            {"id": "hall_3", "name": "Hall 3", "remote_source": "can", "device_id": "ein4_hall",
+             "input_id": "3", "mode": "binary_sensor", "show_in_ha": True},
+        ],
+    )
 
 
 async def test_input_held_during_a_restart_has_its_state_once_inputs_register(controller, channel):
@@ -123,5 +134,77 @@ async def test_input_held_during_a_restart_has_its_state_once_inputs_register(co
         assert (events[1].entity_id, events[1].click_type, events[1].publish_only) == ("hall_1", "single", False)
     finally:
         fake.stop()
+        if manager.canopen is not None:
+            await manager.canopen.stop()
+
+
+SLAVE_SERIAL = "cc123456"  # low 32 bits of the slave's MAC
+
+
+def _slave(channel):
+    """A slave Black (node 11): IN_05 a button, IN_07 a sensor held on."""
+    inputs = {
+        "in_05": SimpleNamespace(boneio_input="in_05", input_type="input", is_active=False),
+        "in_07": SimpleNamespace(boneio_input="in_07", input_type=INPUT_SENSOR, is_active=True),
+        "pin_only": SimpleNamespace(boneio_input="", input_type=INPUT_SENSOR, is_active=True),
+    }
+    manager = MagicMock()
+    manager.config_helper.network_info = {"mac": "aa:bb:cc:12:34:56"}
+    manager.outputs.get_all_outputs.return_value = {}
+    manager.inputs.get_all_inputs.return_value = inputs
+    manager.inputs.get_inputs_list.return_value = list(inputs.values())
+    return CANopenManager(
+        manager=manager,
+        config={"enabled": True, "channel": channel, "node_id": 11, "mode": "slave", "auto_setup": False,
+                "restart_on_error": False, "master_node_id": 1},
+    )
+
+
+def _input_listener(slave):
+    calls = slave._manager.event_bus.add_event_listener.call_args_list
+    return next(c.kwargs["target"] for c in calls if c.kwargs["listener_id"] == "can_input_event")
+
+
+async def test_a_slave_blacks_inputs_are_the_masters_remote_inputs(monkeypatch, channel):
+    manager, events = _master(
+        monkeypatch,
+        channel,
+        [{"id": "salon", "name": "Salon", "protocol": "can", "device_type": "boneio_black",
+          "can": {"serial": SLAVE_SERIAL}}],
+        [
+            {"id": "salon_5", "name": "Salon 5", "remote_source": "can", "device_id": "salon",
+             "input_id": "5", "mode": "event"},
+            {"id": "salon_7", "name": "Salon 7", "remote_source": "can", "device_id": "salon",
+             "input_id": "7", "mode": "binary_sensor"},
+        ],
+    )
+    slave = _slave(channel)
+    try:
+        assert await slave.start()
+        send = _input_listener(slave)
+        await manager.start_canopen()
+        await wait_for(lambda: 11 in manager.canopen.nodes and manager.canopen.nodes[11].kind is NodeKind.BLACK)
+        assert events == []
+
+        await manager.remote_devices.initialize(delay_seconds=0.0)
+        await manager.register_remote_inputs()
+
+        # IN_07 was held before the master started: its state, no actions.
+        await wait_for(lambda: events)
+        assert [(e.entity_id, e.click_type, e.publish_only) for e in events] == [("salon_7", "pressed", True)]
+        device = manager.remote_devices.get_device("salon")
+        assert (device.node_id, device.is_online) == (11, True)
+
+        send(SimpleNamespace(entity_id="in_05", click_type="double", publish_only=False))
+        send(SimpleNamespace(entity_id="in_05", click_type="double_then_long", publish_only=False))  # stays
+        send(SimpleNamespace(entity_id="in_07", click_type="released", publish_only=False))
+        await wait_for(lambda: len(events) == 3)
+        assert [(e.entity_id, e.click_type, e.publish_only) for e in events[1:]] == [
+            ("salon_5", "double", False),
+            ("salon_7", "released", False),
+        ]
+        assert slave._input_states == 0
+    finally:
+        await slave.stop()
         if manager.canopen is not None:
             await manager.canopen.stop()

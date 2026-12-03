@@ -40,8 +40,10 @@ class RemoteInput(Model):
 
     @model_validator(mode="after")
     def _can_input_number(self) -> RemoteInput:
-        if self.remote_source == "can" and self.input_id not in ("1", "2", "3", "4"):
-            raise ValueError("input_id: an Edge Input 4 has inputs 1-4")
+        # 1-4 on an Edge Input 4, the IN number on a Black (checked against
+        # the device when the input registers).
+        if self.remote_source == "can" and not (self.input_id.isdigit() and 1 <= int(self.input_id) <= 64):
+            raise ValueError("input_id: a CAN input is a number, 1-4 on an Edge Input 4, the IN number on a Black")
         return self
 
 
