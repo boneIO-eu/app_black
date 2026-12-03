@@ -238,7 +238,6 @@ class CANopenManager:
         self._heartbeat_task: asyncio.Task | None = None
         self._monitor_task: asyncio.Task | None = None
         self._background_tasks: set[asyncio.Task] = set()
-        self._bridge = None  # CANMQTTBridge, initialized in start() for master mode
 
         # Callbacks for external handlers
         self._output_state_callbacks: list[Callable[[int, int, int], None]] = []
@@ -414,17 +413,6 @@ class CANopenManager:
                 self._lss = LssScanner(self._client.network, self.LSS_RESPONSE_TIMEOUT)
                 self._lss_task = asyncio.create_task(self._lss_loop())
 
-            # A slave with its own network publishes its outputs itself.
-            if self._mode == "master" and self._config.get("relay_to_mqtt", False) and self._manager is not None:
-                from boneio.hardware.can.bridge import CANMQTTBridge
-
-                self._bridge = CANMQTTBridge(
-                    manager=self._manager,
-                    canopen_manager=self,
-                    message_bus=self._manager.message_bus,
-                )
-                self._bridge.start()
-
             _LOGGER.info(
                 "CANopen manager started: channel=%s, bitrate=%d, node_id=%d, mode=%s",
                 self._channel,
@@ -542,11 +530,6 @@ class CANopenManager:
             self._manager.event_bus.remove_event_listener(listener_id="can_output_state")
             self._manager.event_bus.remove_event_listener(listener_id="can_input_event")
             self._manager.event_bus.remove_event_listener(listener_id="can_cover_state")
-
-        # Stop bridge
-        if self._bridge is not None:
-            self._bridge.stop()
-            self._bridge = None
 
         # Cancel background tasks
         if self._heartbeat_task:

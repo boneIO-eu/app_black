@@ -108,29 +108,6 @@
           "markdownDescription": "Slave: has its own network, keeps its MQTT\n\nSlave only. The slave has its own network: it keeps its MQTT (and Lox\nUDP) and its own Home Assistant. Off (default): no MQTT, messages are\nrouted on the controller - a slave wired only to the CAN bus.",
           "title": "Own network"
         },
-        "relay_to_mqtt": {
-          "oneOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "string",
-              "enum": [
-                "yes",
-                "no",
-                "true",
-                "false",
-                "on",
-                "off"
-              ],
-              "x-yaml-boolean": true
-            }
-          ],
-          "default": false,
-          "description": "Master: publish slaves' output states to MQTT",
-          "markdownDescription": "Master: publish slaves' output states to MQTT\n\nMaster only. Publish the output states slaves send over CAN to\nboneio/<node>/state/output/<n>, for slaves without a network. Off by\ndefault: a slave with its own MQTT publishes them itself.",
-          "title": "Relay to mqtt"
-        },
         "auto_setup": {
           "oneOf": [
             {

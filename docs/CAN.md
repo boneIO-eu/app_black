@@ -117,12 +117,8 @@ A toggle goes to the slave as a toggle: it knows its output's state. A slave
 of an older CAN revision takes only on and off, so the master sends the
 opposite of the state that slave last reported.
 
-A slave also sends the state of its outputs over CAN. For a slave without a
-network the master can publish them to MQTT
-(`<topic_prefix>/can/<serial>/output/<n>`, ON/OFF, next to its availability
-in `<topic_prefix>/can/<serial>/state`) with `relay_to_mqtt: true` in its
-`can` section; off by default, as a slave with its own MQTT publishes them
-itself. These are plain topics, not Home Assistant entities.
+A slave also sends the state of its outputs over CAN. A slave without a
+network has them in Home Assistant through the master - see below.
 
 ## Inputs of a slave Black
 

@@ -88,26 +88,6 @@ def test_can_model_master_node_id_range():
             Can(enabled=True, mode="slave", master_node_id=bad)
 
 
-def test_master_bridge_publishes_black_tpdo():
-    from boneio.hardware.can.bridge import CANMQTTBridge
-
-    manager = MagicMock()
-    manager.config_helper.topic_prefix = "master_black"
-    mgr = CANopenManager(manager=manager, config={"enabled": True, "node_id": 1, "mode": "master"})
-    bus = MagicMock()
-    CANMQTTBridge(manager=manager, canopen_manager=mgr, message_bus=bus).start()
-    mgr._on_heartbeat(7, "OPERATIONAL")
-    mgr._nodes[7].kind = NodeKind.BLACK
-    mgr._on_pdo(0x187, OutputStateMessage(output_index=0, state=1).to_bytes())
-    # Not identified yet: by node-id; then by serial, next to its availability.
-    mgr._nodes[7].serial = "cc123456"
-    mgr._on_pdo(0x187, OutputStateMessage(output_index=0, state=0).to_bytes())
-    assert [c.kwargs for c in bus.send_message.call_args_list] == [
-        {"topic": "master_black/can/node_7/output/0", "payload": "ON", "retain": True},
-        {"topic": "master_black/can/cc123456/output/0", "payload": "OFF", "retain": True},
-    ]
-
-
 # ---------------------------------------------------------------- slave TPDO
 
 

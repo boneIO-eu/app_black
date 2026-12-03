@@ -1007,8 +1007,6 @@
     "auto_setup_help": "Automatycznie konfiguruj interfejs CAN przy starcie za pomocą 'ip link set'. Wymaga sudoers NOPASSWD.",
     "own_network": "Ma własną sieć (MQTT)",
     "own_network_help": "Włączone: slave zostaje we własnym MQTT i Home Assistant. Wyłączone: slave podłączony tylko do CAN - bez MQTT, wiadomości obsługiwane lokalnie na sterowniku.",
-    "relay_to_mqtt": "Publikuj wyjścia slave'ów w MQTT",
-    "relay_to_mqtt_help": "Dla slave'ów bez sieci: master publikuje stany wyjść, które wysyłają po CAN. Slave z własnym MQTT publikuje je sam.",
     "restart_on_error": "Restart przy błędzie bus-off",
     "restart_on_error_help": "Automatycznie restartuj interfejs CAN po wykryciu stanu bus-off."
   },

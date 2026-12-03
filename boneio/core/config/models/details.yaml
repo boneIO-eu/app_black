@@ -224,10 +224,6 @@ fields:
     Slave only. The slave has its own network: it keeps its MQTT (and Lox
     UDP) and its own Home Assistant. Off (default): no MQTT, messages are
     routed on the controller - a slave wired only to the CAN bus.
-  Can.relay_to_mqtt: |
-    Master only. Publish the output states slaves send over CAN to
-    boneio/<node>/state/output/<n>, for slaves without a network. Off by
-    default: a slave with its own MQTT publishes them itself.
   Can.restart_on_error: |
     Automatically restart CAN interface when bus-off state is detected.
     Requires sudoers NOPASSWD for boneio user.

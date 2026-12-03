@@ -1007,8 +1007,6 @@
     "auto_setup_help": "Automatically configure CAN interface on startup using 'ip link set'. Requires sudoers NOPASSWD.",
     "own_network": "Has its own network (MQTT)",
     "own_network_help": "On: this slave keeps its own MQTT and Home Assistant. Off: a slave wired only to the CAN bus - no MQTT, messages are routed on the controller.",
-    "relay_to_mqtt": "Publish slave outputs to MQTT",
-    "relay_to_mqtt_help": "For slaves without a network: the master publishes the output states they send over CAN. A slave with its own MQTT publishes them itself.",
     "restart_on_error": "Restart on bus-off error",
     "restart_on_error_help": "Automatically restart CAN interface when bus-off state is detected."
   },

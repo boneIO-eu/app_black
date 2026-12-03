@@ -103,7 +103,6 @@ logger:
     boneio.hardware.can: debug
     boneio.core.manager.canopen: debug
     boneio.core.remote.can: debug
-    boneio.hardware.can.bridge: debug
 
 web:
   port: 8090
