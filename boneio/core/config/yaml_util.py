@@ -403,6 +403,21 @@ def normalize_version(version: str | float | int) -> str:
     return version_str
 
 
+def board_output_order(device_type: str, version: str) -> list[str]:
+    """This controller's ``boneio_output`` names in its board file's order.
+
+    The order is the hardware's, whatever the configuration lists: a CAN
+    master addresses a slave's outputs by their place in it.
+    """
+    try:
+        board = _get_board_config(
+            get_board_config_path(f"output_{normalize_board_name(device_type)}", normalize_version(version))
+        )
+    except (ConfigurationException, OSError):
+        return []
+    return [str(name).lower() for name in (board or {}).get("output_mapping", {})]
+
+
 def merge_board_config(config: dict) -> dict:
     """Merge predefined board configuration with user config."""
     if not config.get("boneio", {}).get("device_type"):

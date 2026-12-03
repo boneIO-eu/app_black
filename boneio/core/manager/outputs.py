@@ -544,6 +544,10 @@ class OutputManager:
         """
         return self._configured_output_groups.get(id)
 
+    def boneio_output(self, output_id: str) -> str:
+        """The board terminal (``boneio_output``, lower case) an output is on, or ""."""
+        return getattr(self._outputs.get(output_id), "boneio_output", "") or ""
+
     def get_all_outputs(self) -> dict[str, BasicOutput]:
         """Get all outputs.
         
@@ -727,6 +731,8 @@ class OutputManager:
                 )
             
             self._outputs[_id] = out
+            # The board terminal it is on: a CAN slave's output number comes from it.
+            out.boneio_output = str(_config.get("boneio_output") or "").lower()
             _LOGGER.debug("Registered output: id='%s', name='%s', boneio_output='%s', area='%s'", 
                          _id, _name, _config.get("boneio_output", "N/A"), area)
             

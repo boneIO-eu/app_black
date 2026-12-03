@@ -1187,23 +1187,37 @@ class CANopenManager:
 
     async def _send_all_output_states(self) -> None:
         """Slave: tell the master the state of every output, once."""
-        for index, output in enumerate(self._output_list()):
+        for index, (_, output) in self._can_outputs().items():
             await self.send_output_state(index, 1 if getattr(output, "state", None) == "ON" else 0)
 
-    def _output_list(self) -> list:
+    def _can_outputs(self) -> dict[int, tuple[str, Any]]:
+        """Slave: outputs by CAN index - their place in the board's output list.
+
+        Not their order in the configuration: adding or moving an output there
+        would make the master's commands switch another relay. An output not
+        on one of the board's terminals has no index.
+        """
         if self._manager is None:
-            return []
-        return list(self._manager.outputs.get_all_outputs().values())
+            return {}
+        from boneio.core.config.yaml_util import board_output_order
+
+        helper = self._manager.config_helper
+        order = board_output_order(helper.device_type, helper.version)
+        outputs = self._manager.outputs
+        found: dict[int, tuple[str, Any]] = {}
+        for output_id, output in outputs.get_all_outputs().items():
+            terminal = outputs.boneio_output(output_id) or output_id.lower()
+            if terminal in order:
+                found[order.index(terminal)] = (output_id, output)
+        return found
 
     def _on_output_event(self, event: Any) -> None:
-        """Slave: an output changed - send its state in TPDO1 (same index as RPDO)."""
-        if self._manager is None:
-            return
-        ids = list(self._manager.outputs.get_all_outputs())
-        if event.entity_id not in ids:
+        """Slave: an output changed - send its state in TPDO1 (its CAN index)."""
+        index = next((i for i, (oid, _) in self._can_outputs().items() if oid == event.entity_id), None)
+        if index is None:
             return
         state = 1 if event.state.state == "ON" else 0
-        task = asyncio.create_task(self.send_output_state(ids.index(event.entity_id), state))
+        task = asyncio.create_task(self.send_output_state(index, state))
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
 
@@ -1476,7 +1490,8 @@ class CANopenManager:
     async def _execute_local_output_command(self, output_index: int, state: int) -> None:
         """Execute output command locally (slave receiving RPDO from master).
 
-        Finds the output by index and toggles/sets it.
+        Finds the output by its place in the board's output list (see
+        :meth:`_can_outputs`) and sets it.
 
         Args:
             output_index: Output index (0-47).
@@ -1486,17 +1501,11 @@ class CANopenManager:
             return
 
         try:
-            outputs = self._manager.outputs
-            output_list = list(outputs.get_all_outputs().values())
-            if output_index >= len(output_list):
-                _LOGGER.warning(
-                    "CAN command for output index %d but only %d outputs configured",
-                    output_index,
-                    len(output_list),
-                )
+            found = self._can_outputs().get(output_index)
+            if found is None:
+                _LOGGER.warning("CAN command for output %d: no output on that board terminal", output_index)
                 return
-
-            output = output_list[output_index]
+            output = found[1]
             if state == 1:
                 await output.async_turn_on()
             else:

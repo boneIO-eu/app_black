@@ -127,10 +127,19 @@ class Listener:
 def slave_with_outputs(channel: str) -> CANopenManager:
     manager = MagicMock()
     manager.config_helper.network_info = {"mac": ""}
-    manager.outputs.get_all_outputs.return_value = {
-        "out_a": SimpleNamespace(state="OFF"),
+    manager.config_helper.device_type = "32x10A"
+    manager.config_helper.version = "1.1"
+    # Listed in the configuration in another order than on the board: the
+    # CAN index is the board's (OUT_01 is 0), so commands keep their relay
+    # when outputs are added or moved. "spare" is on no board terminal.
+    outputs = {
         "out_b": SimpleNamespace(state="ON"),
+        "out_a": SimpleNamespace(state="OFF"),
+        "spare": SimpleNamespace(state="ON"),
     }
+    terminals = {"out_a": "out_01", "out_b": "out_03", "spare": ""}
+    manager.outputs.get_all_outputs.return_value = outputs
+    manager.outputs.boneio_output.side_effect = terminals.__getitem__
     return CANopenManager(
         manager=manager,
         config={"enabled": True, "channel": channel, "node_id": 11, "mode": "slave", "auto_setup": False,
@@ -152,10 +161,10 @@ async def test_slave_sends_all_states_on_start(channel):
     try:
         assert await mgr.start()
         await asyncio.sleep(0.2)
-        assert listener.tpdo(11) == [
+        assert sorted(listener.tpdo(11)) == sorted([
             OutputStateMessage(output_index=0, state=0).to_bytes(),
-            OutputStateMessage(output_index=1, state=1).to_bytes(),
-        ]
+            OutputStateMessage(output_index=2, state=1).to_bytes(),
+        ])
     finally:
         await mgr.stop()
         listener.close()
@@ -174,8 +183,16 @@ async def test_slave_sends_tpdo_on_output_event(channel):
         if asyncio.iscoroutine(result):
             await result
         await asyncio.sleep(0.2)
-        assert listener.tpdo(11) == [OutputStateMessage(output_index=1, state=0).to_bytes()]
+        assert listener.tpdo(11) == [OutputStateMessage(output_index=2, state=0).to_bytes()]
         listener.close()
     finally:
         await mgr.stop()
     mgr._manager.event_bus.remove_event_listener.assert_any_call(listener_id="can_output_state")
+
+
+async def test_slave_runs_a_command_on_the_boards_output():
+    mgr = slave_with_outputs("unused")
+    out_a = mgr._manager.outputs.get_all_outputs.return_value["out_a"]
+    out_a.async_turn_on = AsyncMock()
+    await mgr._execute_local_output_command(0, 1)
+    out_a.async_turn_on.assert_awaited_once()

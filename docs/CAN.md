@@ -100,6 +100,12 @@ can:
   master_node_id: 1
 ```
 
+An output command names the slave's output by its place in the board's output
+list (`boneio/boards/<version>/output_<type>.yaml`), counted from 0: OUT_01
+is 0 on a relay board, `01_up` 0 and `01_down` 1 on a cover board. The order
+of outputs in the slave's configuration does not change it; an output not on
+one of the board's terminals (no `boneio_output`) cannot be switched over CAN.
+
 Without it the log says the line to add. A slave also sends the state of its
 outputs over CAN. For a slave without a network the master can publish them
 to MQTT (`boneio/can_<node-id>/state/output/<n>`) with `relay_to_mqtt: true`
