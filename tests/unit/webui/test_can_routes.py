@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from boneio.core.auth.models import Role
 from boneio.core.manager.canopen import CANopenManager
 from boneio.core.remote.can import EdgeInput4Device
+from boneio.hardware.can.description import DescribedInput, DescribedOutput, SlaveDescription
 from boneio.hardware.can.node import NodeKind
 from boneio.webui.middleware.policy import role_allows
 from boneio.webui.routes import can as can_routes
@@ -161,3 +162,66 @@ def test_add_unknown_serial_is_404(saved, monkeypatch):
     with pytest.raises(HTTPException) as err:
         add({"kind": "edge_input4", "serial": "12345678"}, monkeypatch, manager)
     assert err.value.status_code == 404
+
+
+# --------------------------------------------------------- a slave Black
+
+
+def with_slave(description) -> tuple[CANopenManager, MagicMock]:
+    mgr, manager = canopen_with_module()
+    node = mgr.nodes[7]
+    node.serial, node.description = "cc123456", description
+    return mgr, manager
+
+
+SLAVE = SlaveDescription(
+    own_network=False,
+    outputs=(DescribedOutput(0, "hall", "Światło hol", "light"),),
+    inputs=(
+        DescribedInput(5, "hall_button", "Przycisk hol", "event", None),
+        DescribedInput(7, "door", "Drzwi", "binary_sensor", "door"),
+    ),
+)
+
+
+def test_a_found_slave_black_is_added_with_its_inputs_as_it_names_them(saved, monkeypatch):
+    mgr, manager = with_slave(SLAVE)
+    add({"kind": "can_black", "serial": "cc123456"}, monkeypatch, manager)
+    (device,) = saved["remote_devices"]
+    assert device == {"id": "black_cc123456", "name": "boneIO Black cc123456", "protocol": "can",
+                      "device_type": "boneio_black", "can": {"serial": "cc123456"}}
+    assert saved["remote_inputs"] == [
+        {"id": "black_cc123456_hall_button", "name": "Przycisk hol", "remote_source": "can",
+         "device_id": "black_cc123456", "input_id": "5", "mode": "event", "show_in_ha": True,
+         "enable_triple_click": True},
+        {"id": "black_cc123456_door", "name": "Drzwi", "remote_source": "can", "device_id": "black_cc123456",
+         "input_id": "7", "mode": "binary_sensor", "show_in_ha": True, "device_class": "door"},
+    ]
+
+
+def test_a_slave_with_its_own_network_keeps_its_inputs_out_of_ha_here(saved, monkeypatch):
+    mgr, manager = with_slave(SlaveDescription(own_network=True, inputs=SLAVE.inputs))
+    add({"kind": "can_black", "serial": "cc123456"}, monkeypatch, manager)
+    assert [i["show_in_ha"] for i in saved["remote_inputs"]] == [False, False]
+
+
+def test_an_older_slave_black_is_added_without_inputs(saved, monkeypatch):
+    mgr, manager = with_slave(None)
+    add({"kind": "can_black", "serial": "cc123456"}, monkeypatch, manager)
+    assert len(saved["remote_devices"]) == 1
+    assert saved["remote_inputs"] == []
+
+
+def test_a_module_serial_is_no_slave_black(saved, monkeypatch):
+    mgr, manager = with_slave(SLAVE)
+    with pytest.raises(HTTPException) as err:
+        add({"kind": "can_black", "serial": "a83c6b64"}, monkeypatch, manager)
+    assert err.value.status_code == 404
+
+
+def test_nodes_tell_a_slave_black_and_what_it_has(client):
+    mgr, manager = with_slave(SLAVE)
+    client.dependency_overrides[can_routes.get_manager] = lambda: manager
+    node = {n["node_id"]: n for n in TestClient(client).get("/api/can/nodes").json()["nodes"]}[7]
+    assert node["configured"] is False
+    assert node["io"] == {"inputs": 2, "outputs": 1, "covers": 0, "own_network": False}

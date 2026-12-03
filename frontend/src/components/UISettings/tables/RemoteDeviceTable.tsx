@@ -8,7 +8,7 @@ import SortableHeader, { ResetSortButton } from './SortableHeader';
 import { Table, Td, Tr, Th, Thead, Tbody } from '@/components/ui/table';
 import { FaPlus, FaWifi, FaLink, FaSync, FaSearch, FaTrash, FaNetworkWired } from 'react-icons/fa';
 import type { ESPHomeApiConfig, RemoteDeviceEntity, RemoteDeviceProtocol, WLEDConfig } from '@/types/config';
-import { CONFIG_SAVED_ELSEWHERE, modulesToAdd, type CanNode } from '@/components/canNodes';
+import { CONFIG_SAVED_ELSEWHERE, addKind, ioSummary, modulesToAdd, type CanNode } from '@/components/canNodes';
 
 /** A device offered for adding: from MQTT autodiscovery, or built here from
  *  an mDNS scan (ESPHome, WLED) or a CAN node. */
@@ -166,25 +166,25 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
   };
 
   /**
-   * Add a found Edge Input 4: the server writes the device and its four
-   * inputs, then the page reloads its configuration.
+   * Add a found Edge Input 4 or slave Black: the server writes the device and
+   * its inputs, then the page reloads its configuration.
    */
-  const addCanModule = async (serial: string) => {
+  const addCanModule = async (node: CanNode) => {
+    const serial = node.serial;
     setAddingSerial(serial);
     try {
-      await axios.post('/api/remote-devices/add-discovered', { kind: 'edge_input4', serial });
+      await axios.post('/api/remote-devices/add-discovered', { kind: addKind(node), serial });
       window.dispatchEvent(new Event(CONFIG_SAVED_ELSEWHERE));
       await scanCanNodes();
     } catch (error) {
-      console.error('Failed to add Edge Input 4:', error);
+      console.error('Failed to add CAN device:', error);
     } finally {
       setAddingSerial(null);
     }
   };
 
   /**
-   * Edge Input 4 modules the CAN master knows (other Blacks need no entry:
-   * they are available as can_<node-id> on their own).
+   * Edge Input 4 modules and slave Blacks the CAN master knows.
    */
   const scanCanNodes = async () => {
     setScanningCan(true);
@@ -478,14 +478,14 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
                   <div className="card-body p-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <div className="font-medium text-sm truncate">Edge Input 4</div>
+                        <div className="font-medium text-sm truncate">{node.kind === 'black' ? 'boneIO Black' : 'Edge Input 4'}</div>
                         <div className="text-xs text-base-content/60 font-mono truncate">
                           S/N: {node.serial} | Node {node.node_id}
                         </div>
                       </div>
                       <button
                         className="btn btn-success btn-sm gap-1 shrink-0"
-                        onClick={() => addCanModule(node.serial)}
+                        onClick={() => addCanModule(node)}
                         disabled={addingSerial !== null}
                         aria-busy={addingSerial === node.serial}
                       >
@@ -498,7 +498,7 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
                       <span className={`badge badge-sm ${node.online ? 'badge-success' : 'badge-error'}`}>
                         {node.online ? node.nmt_state : 'OFFLINE'}
                       </span>
-                      <span className="badge badge-outline badge-sm">4 in</span>
+                      {ioSummary(node) && <span className="badge badge-outline badge-sm">{ioSummary(node)}</span>}
                     </div>
                   </div>
                 </div>
@@ -648,7 +648,7 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
                           <span className="text-xs opacity-50">Node {node.node_id}</span>
                         </div>
                       </Td>
-                      <Td>Edge Input 4</Td>
+                      <Td>{node.kind === 'black' ? 'boneIO Black' : 'Edge Input 4'}</Td>
                       <Td>
                         <div className="flex items-center gap-1">
                           <span className="badge badge-warning badge-sm">CAN</span>
@@ -658,12 +658,12 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
                         </div>
                       </Td>
                       <Td>
-                        <span className="badge badge-outline badge-sm">4 in</span>
+                        {ioSummary(node) && <span className="badge badge-outline badge-sm">{ioSummary(node)}</span>}
                       </Td>
                       <Td>
                         <button
                           className="btn btn-success btn-sm gap-1"
-                          onClick={() => addCanModule(node.serial)}
+                          onClick={() => addCanModule(node)}
                           disabled={addingSerial !== null}
                           aria-busy={addingSerial === node.serial}
                           title={t('remote_devices.add_from_discovery')}

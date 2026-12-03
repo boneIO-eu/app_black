@@ -4,7 +4,7 @@
 This route builds the one new entry itself, from what discovery reports, and
 takes no secret: a boneIO controller announced over MQTT, a WLED device, an
 ESPHome device that answers without credentials, or an Edge Input 4 module
-the CAN master found (with its four inputs in remote_inputs). The section is then
+or a slave Black the CAN master found (with their inputs in remote_inputs). The section is then
 saved as the panel saves it - every existing entry passes through with its
 secrets masked and put back - or, for a key that may only propose, filed for
 an administrator to approve.
@@ -33,8 +33,8 @@ INPUTS_SECTION = "remote_inputs"
 
 
 class NewDevice(BaseModel):
-    kind: Literal["boneio", "esphome", "wled", "edge_input4"]
-    #: An Edge Input 4 on CAN: its serial, as the CAN panel lists it.
+    kind: Literal["boneio", "esphome", "wled", "edge_input4", "can_black"]
+    #: An Edge Input 4 or a slave Black on CAN: its serial, as the CAN panel lists it.
     serial: str | None = None
     #: A boneIO controller: its id, as discovery lists it.
     device_id: str | None = None
@@ -102,9 +102,61 @@ def _edge_input4_inputs(device: dict) -> list[dict]:
     ]
 
 
+def _can_black(body: NewDevice):
+    """The slave Black on the bus with this serial."""
+    serial = (body.serial or "").lower()
+    canopen = getattr(config_core._get_app_state().manager, "canopen", None)
+    node = next(
+        (n for n in (canopen.nodes.values() if canopen is not None else []) if n.kind == "black" and n.serial == serial),
+        None,
+    )
+    if node is None:
+        raise HTTPException(status_code=404, detail="No boneIO Black with that serial is on the CAN bus.")
+    return node
+
+
+def _can_black_entry(body: NewDevice) -> dict:
+    node = _can_black(body)
+    return {
+        "id": f"black_{node.serial}",
+        "name": body.name or f"boneIO Black {node.serial}",
+        "protocol": "can",
+        "device_type": "boneio_black",
+        "can": {"serial": node.serial},
+    }
+
+
+def _can_black_inputs(body: NewDevice, device: dict) -> list[dict]:
+    """The slave's inputs as it describes them: its names and modes.
+
+    Shown in Home Assistant only for a slave without its own network - one
+    with it shows them itself. Triple clicks as the slave sends them: it
+    sends one only when its own input has them on.
+    """
+    description = _can_black(body).description
+    if description is None:
+        return []  # a Black from before it described itself: inputs by hand
+    return [
+        {
+            "id": _slug(f"{device['id']}_{i.id}"),
+            "name": i.name,
+            "remote_source": "can",
+            "device_id": device["id"],
+            "input_id": str(i.number),
+            "mode": i.mode,
+            "show_in_ha": not description.own_network,
+            **({"device_class": i.device_class} if i.device_class else {}),
+            **({"enable_triple_click": True} if i.mode == "event" else {}),
+        }
+        for i in description.inputs
+    ]
+
+
 async def _entry(body: NewDevice) -> dict:
     if body.kind == "edge_input4":
         return _edge_input4_entry(body)
+    if body.kind == "can_black":
+        return _can_black_entry(body)
     if body.kind == "boneio":
         remote = getattr(config_core._get_app_state().manager, "remote_devices", None)
         device = remote.get_autodiscovered_device(body.device_id) if remote and body.device_id else None
@@ -179,13 +231,15 @@ async def add_discovered_device(body: NewDevice, request: Request):
         raise HTTPException(status_code=409, detail=f"A remote device at {host} is already configured.")
     serial = (entry.get("can") or {}).get("serial")
     if serial and any(serial == str((d.get("can") or {}).get("serial", "")).lower() for d in current):
-        raise HTTPException(status_code=409, detail=f"The Edge Input 4 {serial} is already configured.")
+        raise HTTPException(status_code=409, detail=f"The CAN device {serial} is already configured.")
 
     boneio = await config_core._stored_boneio()
     changes = {SECTION: [*current, entry]}
-    if body.kind == "edge_input4":
-        inputs = copy.deepcopy(await proposal_routes._current(INPUTS_SECTION) or [])
-        changes[INPUTS_SECTION] = [*inputs, *_edge_input4_inputs(entry)]
+    if body.kind in ("edge_input4", "can_black"):
+        new_inputs = _edge_input4_inputs(entry) if body.kind == "edge_input4" else _can_black_inputs(body, entry)
+        if new_inputs:
+            inputs = copy.deepcopy(await proposal_routes._current(INPUTS_SECTION) or [])
+            changes[INPUTS_SECTION] = [*inputs, *new_inputs]
     for section, data in changes.items():
         errors = await asyncio.to_thread(validate_section, section, data, boneio)
         if errors:

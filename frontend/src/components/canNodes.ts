@@ -12,8 +12,10 @@ export interface CanNode {
   nmt_state: string;
   last_heartbeat: number | null;
   online: boolean;
-  /** An Edge Input 4 already in remote_devices. */
+  /** An Edge Input 4 or a slave Black already in remote_devices. */
   configured: boolean;
+  /** A slave Black: what it describes having. */
+  io?: { inputs: number; outputs: number; covers: number; own_network: boolean };
   device_id: string | null;
   /** Click events of a module that never arrived (gaps in its sequence). */
   lost_events: number;
@@ -47,9 +49,21 @@ export function historyKey(entry: CanHistoryEntry): string {
   return `can.history_${entry.event}`;
 }
 
-/** Edge Input 4 modules on the bus that are not in remote_devices yet. */
+/** Edge Input 4 modules and slave Blacks on the bus that are not in remote_devices yet. */
 export function modulesToAdd(nodes: CanNode[]): CanNode[] {
-  return nodes.filter((n) => n.kind === 'edge_input4' && !n.configured);
+  return nodes.filter((n) => (n.kind === 'edge_input4' || n.kind === 'black') && n.serial && !n.configured);
+}
+
+/** What "Add" sends for a node found on CAN. */
+export function addKind(node: CanNode): 'edge_input4' | 'can_black' {
+  return node.kind === 'black' ? 'can_black' : 'edge_input4';
+}
+
+/** The short "what it has" of a found node: "4 in", or a slave's "12 in · 8 out · 2 covers". */
+export function ioSummary(node: CanNode): string {
+  if (node.kind !== 'black') return '4 in';
+  if (!node.io) return '';
+  return [`${node.io.inputs} in`, `${node.io.outputs} out`, ...(node.io.covers ? [`${node.io.covers} cov`] : [])].join(' · ');
 }
 
 /** The inputs of a device on CAN, as remote_inputs names them: 1-4 on an

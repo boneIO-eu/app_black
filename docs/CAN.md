@@ -150,7 +150,9 @@ remote_inputs:
     mode: event            # the same mode as the input on the slave
 ```
 
-The slave keeps its own click timings and actions. Its input must exist in
+The slave keeps its own click timings and actions; set `enable_triple_click`
+here when its input has triple clicks on ("Add" does), or a triple arrives as
+a double and a single. Its input must exist in
 its configuration, by `boneio_input` (an input given only by pin is not
 sent), and with the same mode as here: an event input sends no state, a
 binary sensor no clicks. The master reads the binary sensors' states when it
@@ -172,7 +174,10 @@ this has no description and works as before.
 
 ## A slave Black as a device of the master
 
-Configured once by its serial, a slave is one device on the master:
+**Settings → Remote devices → Scan CAN → Add** lists a slave Black next to
+Edge Input 4 modules and adds it with its inputs, named and in the mode the
+slave describes (shown in Home Assistant unless the slave has its own
+network). By hand, a slave is one device on the master, by its serial:
 
 ```yaml
 remote_devices:

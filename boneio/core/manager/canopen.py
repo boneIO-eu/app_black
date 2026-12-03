@@ -1466,9 +1466,16 @@ class CANopenManager:
         view = []
         for node in self._nodes.values():
             entry = node.to_dict()
-            device = self._module_device(node) if node.kind is NodeKind.EDGE_INPUT4 else None
+            device = self._module_device(node) if node.kind in (NodeKind.EDGE_INPUT4, NodeKind.BLACK) else None
             entry["configured"] = device is not None
             entry["device_id"] = device.id if device is not None else None
+            if node.description is not None:
+                entry["io"] = {
+                    "inputs": len(node.description.inputs),
+                    "outputs": len(node.description.outputs),
+                    "covers": len(node.description.covers),
+                    "own_network": node.description.own_network,
+                }
             entry["online"] = (
                 bool(node.reported_online) if node.kind is NodeKind.EDGE_INPUT4 else node.is_online
             )
