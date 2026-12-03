@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 
+import pytest
 import yaml
 
 from boneio.core.config.hardware_fit import _TagBlindLoader, compare_hardware, fit_restored_config, hardware_of
@@ -114,3 +115,21 @@ def test_compare_reports_revision_and_type():
     assert result["version_mismatch"] and result["device_type_mismatch"]
     assert not compare_hardware(backup, backup)["version_mismatch"]
     assert not compare_hardware("not: [yaml", current)["version_mismatch"]
+
+
+@pytest.mark.parametrize(
+    ("section", "fitted"),
+    [
+        ("modbus:\n  uart: uart1\n  baudrate: 9600\n", "modbus:\n  uart: uart4\n"),
+        ("modbus:\n  - id: rs485\n    port: uart1\n", "    port: uart4\n"),
+        ("modbus:\n  - port: uart1\n    id: rs485\n", "  - port: uart4\n"),
+    ],
+    ids=["1.6 section", "1.7 bus list", "port first"],
+)
+def test_modbus_uart_follows_in_either_shape(tmp_path, section, fitted):
+    config = tmp_path / "config.yaml"
+    config.write_text("boneio:\n  name: test\n  version: 0.3\n" + section)
+
+    fit_restored_config(tmp_path, "1.1")
+
+    assert fitted in config.read_text()

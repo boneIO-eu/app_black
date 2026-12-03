@@ -202,8 +202,10 @@ def fit_restored_config(config_dir: Path, revision: str | None) -> tuple[list[st
                 text = re.sub(rf"^{old}:", f"{new}:", text, flags=re.MULTILINE)
                 changes.append(f"{old} → {new}")
         if old_hw["modbus_uart"] != new_hw["modbus_uart"]:
+            # ``uart:`` of the one modbus section, or ``port:`` of a bus in
+            # the list it became in 1.7 (migration v9).
             fitted = re.sub(
-                rf"(^modbus:[ \t]*\n(?:[ \t]+[^\n]*\n)*?[ \t]+uart:[ \t]*['\"]?){old_hw['modbus_uart']}\b",
+                rf"(^modbus:[ \t]*\n(?:[ \t]+[^\n]*\n)*?[ \t]+(?:-[ \t]+)?(?:uart|port):[ \t]*['\"]?){old_hw['modbus_uart']}\b",
                 rf"\g<1>{new_hw['modbus_uart']}",
                 text,
                 flags=re.MULTILINE,
