@@ -30,7 +30,9 @@ before anything it sends is interpreted:
 | anything else, or no 0x1018 | other device | listed in Diagnostics, its frames ignored         |
 
 The CAN panel in **Diagnostics** lists the nodes, what each is, and the
-history of node-ids the master gave out. **Scan bus** asks every node-id who is
+history of node-ids the master gave out. A second master on the bus - two
+controllers both in `mode: master` - is noticed from its LSS requests: the
+panel shows a warning and the log says to set one of them to slave. **Scan bus** asks every node-id who is
 there and numbers waiting modules at once.
 
 ## Edge Input 4

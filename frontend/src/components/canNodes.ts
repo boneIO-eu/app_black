@@ -27,6 +27,8 @@ export interface CanHistoryEntry {
 export interface CanNodesAnswer {
   nodes: CanNode[];
   history: CanHistoryEntry[];
+  /** Another CAN master heard in the last minute. */
+  other_master?: boolean;
 }
 
 /** Fired after something saved the configuration on the server, so the

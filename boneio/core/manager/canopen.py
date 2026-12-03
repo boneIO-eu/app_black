@@ -57,6 +57,8 @@ EDGE_INPUT4_STATE_OBJECTS = (0x2011, 0x2021, 0x2031, 0x2041)
 # 0x2100:1-4 click event mask of input 1-4; "save" to 0x1010:1 keeps it.
 EDGE_INPUT4_EVENT_MASK = 0x2100
 STORE_PARAMETERS = 0x1010
+# CiA 305: an LSS master sends its requests here.
+LSS_MASTER_COB_ID = 0x7E5
 
 # A slave Black's input frame, TPDO2: input (IN number), code, sequence, flags.
 # Codes 3-6 are the click events of an Edge Input 4; a binary sensor sends 0/1.
@@ -166,6 +168,10 @@ class CANopenManager:
     # After start, how long a configured module may stay unseen before it is
     # published offline (a sweep and an LSS round fit in it).
     MODULE_GRACE_SECONDS = 15.0
+    # Another master's LSS scan: warned at most this often, and shown in
+    # Diagnostics while one came within OTHER_MASTER_SHOWN_SECONDS.
+    OTHER_MASTER_WARN_SECONDS = 600.0
+    OTHER_MASTER_SHOWN_SECONDS = 60.0
 
     def __init__(
         self,
@@ -228,6 +234,8 @@ class CANopenManager:
         self._scan_running = False
         self._foreign_waiting = False
         self._started_at = 0.0
+        self._other_master_seen_at: float | None = None
+        self._other_master_warned_at: float | None = None
         self._published_offline: set[str] = set()
 
     @property
@@ -984,6 +992,9 @@ class CANopenManager:
                 asyncio.get_event_loop().create_task(self._execute_local_output_command(output_index, state))
             return
 
+        if cob_id == LSS_MASTER_COB_ID:
+            self._on_other_lss_master()
+            return
         if not (0x181 <= cob_id <= 0x1FF or 0x281 <= cob_id <= 0x2FF):
             return
         node_id = cob_id & 0x7F
@@ -1397,6 +1408,31 @@ class CANopenManager:
                 device.set_online(False)
                 self._publish_availability(serial, False)
 
+    def _on_other_lss_master(self) -> None:
+        """An LSS request this controller did not send: another master on the bus.
+
+        Our own frames never come back on the socket, and only an LSS master
+        sends on 0x7E5. Two masters number modules against each other and
+        take each other's SDO answers - one of them must be a slave.
+        """
+        if not self.handles_modules:
+            return  # a slave expects a master
+        now = self._now()
+        self._other_master_seen_at = now
+        if self._other_master_warned_at is None or now - self._other_master_warned_at >= self.OTHER_MASTER_WARN_SECONDS:
+            self._other_master_warned_at = now
+            self._record("other_master")
+            _LOGGER.warning(
+                "Another CAN master is on this bus (LSS requests this controller did not send). "
+                "One master per bus: set the other controller's CAN mode to slave."
+            )
+
+    @property
+    def other_master(self) -> bool:
+        """Whether another master was heard lately (see :meth:`_on_other_lss_master`)."""
+        seen = self._other_master_seen_at
+        return seen is not None and self._now() - seen < self.OTHER_MASTER_SHOWN_SECONDS
+
     def _current_input_states(self) -> int:
         """Slave: the binary sensors that are on now, bit 0 = IN_01."""
         bits = 0
@@ -1532,5 +1568,6 @@ class CANopenManager:
             "bitrate": self._bitrate,
             "node_id": self._node_id,
             "mode": self._mode,
+            "other_master": self.other_master,
             "nodes": [node.to_dict() for node in self._nodes.values()],
         }

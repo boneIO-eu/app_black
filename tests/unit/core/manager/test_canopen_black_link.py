@@ -196,3 +196,30 @@ async def test_slave_runs_a_command_on_the_boards_output():
     out_a.async_turn_on = AsyncMock()
     await mgr._execute_local_output_command(0, 1)
     out_a.async_turn_on.assert_awaited_once()
+
+
+def bare(channel: str, node_id: int, mode: str) -> CANopenManager:
+    return CANopenManager(
+        manager=None,
+        config={"enabled": True, "channel": channel, "node_id": node_id, "mode": mode, "auto_setup": False,
+                "restart_on_error": False},
+    )
+
+
+async def test_a_second_master_is_noticed_and_its_own_scan_is_not(channel):
+    a, b, slave = bare(channel, 1, "master"), bare(channel, 2, "master"), bare(channel, 3, "slave")
+    try:
+        assert await a.start() and await slave.start()
+        await a.assign_waiting_modules()  # its own LSS requests
+        await asyncio.sleep(0.2)
+        assert not a.other_master
+
+        assert await b.start()
+        await b.assign_waiting_modules()
+        await asyncio.sleep(0.2)
+        assert a.other_master and a.to_dict()["other_master"]
+        assert [e["event"] for e in a.lss_history].count("other_master") == 1
+        assert not slave.other_master  # a slave expects a master
+    finally:
+        for mgr in (a, b, slave):
+            await mgr.stop()

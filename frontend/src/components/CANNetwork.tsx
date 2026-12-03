@@ -25,6 +25,7 @@ export default function CANNetwork() {
   const [editingNode, setEditingNode] = useState<number | null>(null);
   const [configYaml, setConfigYaml] = useState<string>('');
   const [savingConfig, setSavingConfig] = useState(false);
+  const [otherMaster, setOtherMaster] = useState(false);
   const [saveResult, setSaveResult] = useState<{ status: string; message: string } | null>(null);
 
   const fetchNodes = useCallback(async () => {
@@ -34,6 +35,7 @@ export default function CANNetwork() {
       const { data } = await axios.get<CanNodesAnswer>('/api/can/nodes');
       setNodes(data.nodes || []);
       setHistory(data.history || []);
+      setOtherMaster(Boolean(data.other_master));
     } catch (err: unknown) {
       const apiErr = err as ApiError;
       setError(apiErr.response?.data?.detail || apiErr.message || 'Failed to fetch CAN nodes');
@@ -55,6 +57,7 @@ export default function CANNetwork() {
       const { data } = await axios.post<CanNodesAnswer>('/api/can/scan', undefined, { timeout: SCAN_TIMEOUT_MS });
       setNodes(data.nodes || []);
       setHistory(data.history || []);
+      setOtherMaster(Boolean(data.other_master));
     } catch (err: unknown) {
       const apiErr = err as ApiError;
       setError(apiErr.response?.data?.detail || apiErr.message || 'Scan failed');
@@ -126,6 +129,13 @@ export default function CANNetwork() {
         </div>
       </div>
       <p className="text-sm text-base-content/70">{t('can.scan_hint')}</p>
+
+      {otherMaster && (
+        <div className="alert alert-warning" role="alert">
+          <FaExclamationTriangle />
+          <span>{t('can.other_master')}</span>
+        </div>
+      )}
 
       {error && (
         <div className="alert alert-error">

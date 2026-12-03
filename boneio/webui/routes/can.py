@@ -147,7 +147,7 @@ async def get_can_nodes(manager: Manager = Depends(get_manager)):
     if not canopen or not canopen.is_enabled:
         raise HTTPException(status_code=400, detail="CANopen is disabled")
 
-    return {"nodes": canopen.nodes_view(), "history": list(canopen.lss_history)}
+    return {"nodes": canopen.nodes_view(), "history": list(canopen.lss_history), "other_master": canopen.other_master}
 
 
 @router.post("/scan")
@@ -165,7 +165,7 @@ async def scan_can_bus(manager: Manager = Depends(get_manager)):
         await canopen.scan_bus()
     except RuntimeError as err:
         raise HTTPException(status_code=409, detail="A scan is already running") from err
-    return {"nodes": canopen.nodes_view(), "history": list(canopen.lss_history)}
+    return {"nodes": canopen.nodes_view(), "history": list(canopen.lss_history), "other_master": canopen.other_master}
 
 
 @router.post("/nodes/assign")

@@ -384,12 +384,13 @@ class CANopenClient:
         self._sdo_config_callback = callback
 
     def _subscribe(self, network: Network) -> None:
-        """Listen for heartbeats, TPDO1/2 of every node and RPDO1 to us."""
+        """Listen for heartbeats, TPDO1/2 of every node, RPDO1 to us and LSS requests."""
         cob_ids = [
             *range(0x701, 0x780),
             *range(0x181, 0x200),
             *range(0x281, 0x300),
             0x200 + self._node_id,
+            0x7E5,  # LSS master: another one on the bus, as ours never comes back
         ]
         # Our own frames never come back on this socket, so a heartbeat on our
         # own node-id is another node using it: the collision check needs it.
