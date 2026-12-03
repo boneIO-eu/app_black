@@ -4042,7 +4042,7 @@
             "master",
             "slave"
           ],
-          "markdownDescription": "CAN bus mode\n\nmaster: Device has LAN/MQTT, relays slave data to Home Assistant.\nslave: Device has no LAN, sends data only via CAN bus.",
+          "markdownDescription": "CAN bus mode\n\nmaster: looks after the bus - numbers and reads Edge Input 4 modules,\nsends output commands to slaves. One per bus.\nslave: runs output commands from its master. With a network and an mqtt\nsection it keeps its own MQTT and Home Assistant; without, leave mqtt out.",
           "type": "string",
           "title": "Mode"
         },

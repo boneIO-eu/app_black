@@ -992,7 +992,7 @@
     "mode": "Mode",
     "mode_master": "Master (has LAN/MQTT)",
     "mode_slave": "Slave (CAN only)",
-    "mode_help": "Master: device has LAN/MQTT, relays slave data to Home Assistant. Slave: device has no LAN, sends data only via CAN bus.",
+    "mode_help": "Master: looks after the bus - numbers and reads Edge Input 4 modules, sends output commands to slaves. One per bus. Slave: runs output commands from its master; with a network and MQTT set up it keeps its own Home Assistant.",
     "auto_setup": "Auto-setup interface",
     "auto_setup_help": "Automatically configure CAN interface on startup using 'ip link set'. Requires sudoers NOPASSWD.",
     "restart_on_error": "Restart on bus-off error",

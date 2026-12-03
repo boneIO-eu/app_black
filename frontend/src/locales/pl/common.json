@@ -992,7 +992,7 @@
     "mode": "Tryb",
     "mode_master": "Master (ma LAN/MQTT)",
     "mode_slave": "Slave (tylko CAN)",
-    "mode_help": "Master: urządzenie ma LAN/MQTT, przekazuje dane slave do Home Assistant. Slave: urządzenie nie ma LAN, wysyła dane tylko przez CAN.",
+    "mode_help": "Master: zarządza magistralą - numeruje i odczytuje moduły Edge Input 4, wysyła komendy wyjść do slave'ów. Jeden na magistralę. Slave: wykonuje komendy wyjść od swojego mastera; z siecią i skonfigurowanym MQTT zostaje we własnym Home Assistant.",
     "auto_setup": "Automatyczna konfiguracja interfejsu",
     "auto_setup_help": "Automatycznie konfiguruj interfejs CAN przy starcie za pomocą 'ip link set'. Wymaga sudoers NOPASSWD.",
     "restart_on_error": "Restart przy błędzie bus-off",

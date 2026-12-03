@@ -364,9 +364,8 @@ async def async_run(
     # Load areas configuration
     _config_helper.set_areas(areas_config=config.get("areas", []))
 
-    # Determine CAN slave mode (slave devices don't need MQTT)
-    can_config = config.get(CAN, {})
-    is_can_slave = can_config.get(ENABLED, False) and can_config.get("mode", "master") == "slave"
+    # A CAN slave with its own network keeps its own MQTT and Home Assistant;
+    # one without leaves the mqtt section out (or disabled).
 
     # Initialize message bus based on config
     from boneio.core.messaging.composite import CompositeMessageBus
@@ -374,7 +373,7 @@ async def async_run(
     message_bus = CompositeMessageBus()
     has_mqtt = False
 
-    if MQTT in config and not is_can_slave:
+    if MQTT in config:
         mqtt_config = config[MQTT]
         if mqtt_config.get("enabled", True):
             mqtt_bus = MQTTClient(
@@ -392,7 +391,7 @@ async def async_run(
             _LOGGER.info("MQTT protocol disabled in configuration")
 
     lox_config = config.get("lox_udp")
-    if lox_config and lox_config.get("enabled", False) and not is_can_slave:
+    if lox_config and lox_config.get("enabled", False):
         from boneio.core.messaging.lox import LoxUDPClient
 
         lox_bus = LoxUDPClient(
@@ -410,10 +409,7 @@ async def async_run(
         from boneio.core.messaging import LocalMessageBus
 
         message_bus.add_bus(LocalMessageBus())
-        if is_can_slave:
-            _LOGGER.info("CAN slave mode: using LocalMessageBus for internal routing")
-        else:
-            _LOGGER.info("MQTT disabled: using LocalMessageBus for internal routing")
+        _LOGGER.info("MQTT disabled: using LocalMessageBus for internal routing")
 
     manager_kwargs = {item["name"]: config.get(item["name"], item["default"]) for item in config_modules}
 

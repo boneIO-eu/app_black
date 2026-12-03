@@ -212,8 +212,10 @@ fields:
     runs no commands at all. CAN has no authentication: this guards against a
     mistaken sender, not an attacker - keep the bus inside the cabinet.
   Can.mode: |
-    master: Device has LAN/MQTT, relays slave data to Home Assistant.
-    slave: Device has no LAN, sends data only via CAN bus.
+    master: looks after the bus - numbers and reads Edge Input 4 modules,
+    sends output commands to slaves. One per bus.
+    slave: runs output commands from its master. With a network and an mqtt
+    section it keeps its own MQTT and Home Assistant; without, leave mqtt out.
   Can.node_id: |
     Unique node identifier on the CAN bus (1-127).
     'auto' generates a deterministic ID from MAC address and persists it.

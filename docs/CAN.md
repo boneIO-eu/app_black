@@ -1,11 +1,11 @@
 # CAN bus (CANopen)
 
 boneIO Black talks CANopen at 125 kbit/s on `can0`. On one bus there is one
-**master** — a Black connected to the network and Home Assistant — and any
-number of:
+**master** — the Black that looks after the bus — and any number of:
 
-- **slave** Blacks, which have no network and take output commands from the
-  master,
+- **slave** Blacks, which take output commands from the master. A slave with
+  a network and an `mqtt` section keeps its own MQTT and Home Assistant; one
+  without leaves `mqtt` out,
 - **boneIO Edge Input 4** modules: four isolated inputs that detect clicks
   themselves,
 - other CANopen devices, which the master sees but leaves alone.
