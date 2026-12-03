@@ -256,6 +256,7 @@ class CANopenManager:
         # Slave: the CRC of the description in 0x2120, and when it was last built.
         self._description_crc: int | None = None
         self._described_at = float("-inf")
+        self._description_error: str | None = None
         # Master: Home Assistant entities of slaves without a network.
         self.slave_entities: CANSlaveEntities | None = None
         if manager is not None and self._mode == "master":
@@ -1763,8 +1764,11 @@ class CANopenManager:
         try:
             raw = self._describe().to_bytes()
         except Exception as e:
-            _LOGGER.error("Could not describe this slave's outputs and inputs for CAN: %s", e)
+            if str(e) != self._description_error:  # every 5 s otherwise
+                _LOGGER.error("Could not describe this slave's outputs and inputs for CAN: %s", e)
+            self._description_error = str(e)
             return
+        self._description_error = None
         crc = description_crc(raw)
         if crc == self._description_crc:
             return
@@ -1845,7 +1849,10 @@ class CANopenManager:
             node.serial, node.node_id, len(node.description.outputs), len(node.description.covers),
             len(node.description.inputs), ", own network" if node.description.own_network else "",
         )
-        self._manager.state_manager.save_attribute("can_description", node.serial, node.description.to_dict())
+        stored = node.description.to_dict()
+        # The state file is on the SD card: written only when the slave changed.
+        if self._manager.state_manager.get("can_description", node.serial) != stored:
+            self._manager.state_manager.save_attribute("can_description", node.serial, stored)
         return True
 
     def republish_slave_states(self) -> None:

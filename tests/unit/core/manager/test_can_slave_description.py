@@ -181,3 +181,25 @@ async def test_a_cover_command_goes_through_the_cover_with_its_value():
     blind.stop.assert_awaited_once_with()
     await slave._execute_local_cover_command(5, 0, 0)  # no cover on that number: nothing
     assert slave._cover_frame(4, blind) == bytes([4, 0, 40, 10])
+
+
+async def test_a_description_that_cannot_be_built_is_logged_once(channel, caplog):
+    slave = make_slave(channel)
+    try:
+        assert await slave.start()
+        slave._manager.covers.get_all_covers.side_effect = RuntimeError("covers reloading")
+        for _ in range(3):
+            slave._update_description()
+        assert caplog.text.count("Could not describe this slave") == 1
+    finally:
+        await slave.stop()
+
+
+def test_an_unchanged_description_does_not_rewrite_the_state_file():
+    """The state file is on the SD card; a master reads the description at every recognition."""
+    master = make_master("unused")
+    node = master._ensure_node(11)
+    node.serial, node.description = SLAVE_SERIAL, EXPECTED
+    master._manager.state_manager.get.return_value = EXPECTED.to_dict()
+    master._keep_description(node)
+    master._manager.state_manager.save_attribute.assert_not_called()
