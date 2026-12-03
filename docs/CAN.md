@@ -111,6 +111,10 @@ A slave without a board (no `device_type`, pins given by hand) numbers its
 outputs in the configuration's order. The slave logs its numbers at start
 ("CAN outputs of this slave").
 
+A toggle goes to the slave as a toggle: it knows its output's state. A slave
+of an older CAN revision takes only on and off, so the master sends the
+opposite of the state that slave last reported.
+
 Without it the log says the line to add. A slave also sends the state of its
 outputs over CAN. For a slave without a network the master can publish them
 to MQTT (`boneio/can_<node-id>/state/output/<n>`) with `relay_to_mqtt: true`

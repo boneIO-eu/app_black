@@ -20,7 +20,14 @@ from typing import TYPE_CHECKING, Any
 from boneio.const import INPUT_SENSOR
 from boneio.core.atomic_file import write_atomically
 from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
-from boneio.hardware.can.client import BLACK_INPUT_STATES, BLACK_REVISION, CANOPEN_AVAILABLE, CANopenClient, canopen
+from boneio.hardware.can.client import (
+    BLACK_INPUT_STATES,
+    BLACK_REVISION,
+    CANOPEN_AVAILABLE,
+    OUTPUT_TOGGLE,
+    CANopenClient,
+    canopen,
+)
 from boneio.hardware.can.lss import LssError, LssScanner
 from boneio.hardware.can.node import (
     BLACK_PRODUCT,
@@ -990,7 +997,7 @@ class CANopenManager:
         # RPDO1: 0x200 + our_node_id — command addressed to us (slave mode)
         if cob_id == 0x200 + int(self._node_id) and len(data) >= 3:
             output_index = data[0]
-            state = data[1] & 0x01
+            state = data[1] & 0x03
             sender_id = data[3] if len(data) > 3 else 0
             if not self._command_allowed(sender_id):
                 return
@@ -1568,7 +1575,7 @@ class CANopenManager:
 
         Args:
             output_index: Output index (0-47).
-            state: Desired state (0=OFF, 1=ON).
+            state: 0 off, 1 on, 2 toggle.
         """
         if self._manager is None:
             return
@@ -1579,7 +1586,12 @@ class CANopenManager:
                 _LOGGER.warning("CAN command for output %d: no output on that board terminal", output_index)
                 return
             output = found[1]
-            if state == 1:
+            if state > OUTPUT_TOGGLE:
+                _LOGGER.warning("CAN command for output %d: unknown state %d", output_index, state)
+                return
+            if state == OUTPUT_TOGGLE:
+                await output.async_toggle()
+            elif state == 1:
                 await output.async_turn_on()
             else:
                 await output.async_turn_off()
@@ -1587,7 +1599,7 @@ class CANopenManager:
                 "Executed CAN command: output[%d]=%s -> %s",
                 output_index,
                 output.name if hasattr(output, "name") else str(output_index),
-                "ON" if state else "OFF",
+                ("OFF", "ON", "TOGGLE")[state],
             )
         except Exception as e:
             _LOGGER.error("Failed to execute local output command: %s", e)

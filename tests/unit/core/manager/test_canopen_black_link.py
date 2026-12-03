@@ -198,12 +198,41 @@ async def test_slave_runs_a_command_on_the_boards_output():
     out_a.async_turn_on.assert_awaited_once()
 
 
+async def test_slave_toggles_its_output_on_a_toggle_command():
+    mgr = slave_with_outputs("unused")
+    out_a = mgr._manager.outputs.get_all_outputs.return_value["out_a"]
+    out_a.async_toggle, out_a.async_turn_off = AsyncMock(), AsyncMock()
+    await mgr._execute_local_output_command(0, 2)
+    out_a.async_toggle.assert_awaited_once()
+    out_a.async_turn_off.assert_not_awaited()
+
+
+async def test_the_toggle_code_reaches_the_slave():
+    mgr = make_slave(master_node_id=10)
+    mgr._on_pdo(0x200 + 11, rpdo(0, 2, 10))
+    await settle()
+    mgr._execute_local_output_command.assert_awaited_once_with(0, 2)
+
+
 def bare(channel: str, node_id: int, mode: str) -> CANopenManager:
     return CANopenManager(
         manager=None,
         config={"enabled": True, "channel": channel, "node_id": node_id, "mode": mode, "auto_setup": False,
                 "restart_on_error": False},
     )
+
+
+async def test_the_master_puts_toggle_on_the_wire(channel):
+    mgr = bare(channel, 1, "master")
+    try:
+        assert await mgr.start()
+        listener = Listener(channel)
+        assert await mgr.send_command_to_node(target_node_id=5, output_index=3, state=2)
+        await asyncio.sleep(0.2)
+        assert [d[:2] for cob, d in listener.frames if cob == 0x205] == [bytes([3, 2])]
+        listener.close()
+    finally:
+        await mgr.stop()
 
 
 async def test_a_second_master_is_noticed_and_its_own_scan_is_not(channel):

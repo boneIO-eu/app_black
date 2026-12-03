@@ -59,8 +59,12 @@ SDO_ABORT_CANNOT_STORE = 0x08000020
 # device of someone else.
 BLACK_PRODUCT_CODE = 0x424C4B31
 # What a Black on CAN does (0x1018:3), raised when another Black has to
-# match it: 2 - inputs sent to the master, outputs numbered by the board.
+# match it: 2 - inputs sent to the master, outputs numbered by the board,
+# toggle in output commands.
 BLACK_REVISION = 2
+
+# RPDO1 byte 1: what to do with the output. Toggle only from revision 2 on.
+OUTPUT_OFF, OUTPUT_ON, OUTPUT_TOGGLE = 0, 1, 2
 
 # Heartbeat byte -> NMT state name, as the manager's callbacks take it.
 HEARTBEAT_STATES = {
@@ -336,7 +340,7 @@ class CANopenClient:
         Args:
             target_node_id: Node ID of the target device (1-127).
             output_index: Output index on the target device (0-47).
-            state: Desired state (0=OFF, 1=ON).
+            state: OUTPUT_OFF, OUTPUT_ON or OUTPUT_TOGGLE.
             brightness: Brightness level (0-255, for dimmers).
 
         Returns:
@@ -353,7 +357,7 @@ class CANopenClient:
             data = bytes(
                 [
                     output_index & 0xFF,
-                    state & 0x01,
+                    state & 0x03,
                     brightness & 0xFF,
                     self._node_id & 0xFF,  # sender node_id for traceability
                     0,

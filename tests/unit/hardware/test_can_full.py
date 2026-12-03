@@ -214,6 +214,26 @@ class TestCANRemoteDevice:
         )
 
     @pytest.mark.asyncio
+    async def test_toggle_is_left_to_the_slave(self):
+        """A slave of CAN revision 2 knows its output's state: it is sent toggle."""
+        device, mgr = self._make_device()
+        device.node.revision = 2
+        device.node.outputs[3] = 1
+
+        assert await device.control_output(output_id="3", action="TOGGLE")
+        mgr.send_command_to_node.assert_called_once_with(target_node_id=5, output_index=3, state=2)
+
+    @pytest.mark.asyncio
+    async def test_toggle_on_an_older_slave_flips_its_last_state(self):
+        """An older slave takes only on/off: toggle used to always switch on."""
+        device, mgr = self._make_device()
+        device.node.revision = 1
+        device.node.outputs[3] = 1
+
+        assert await device.control_output(output_id="3", action="TOGGLE")
+        mgr.send_command_to_node.assert_called_once_with(target_node_id=5, output_index=3, state=0)
+
+    @pytest.mark.asyncio
     async def test_control_output_offline(self):
         """Test control fails when device is offline."""
         from boneio.core.remote.can import CANRemoteDevice

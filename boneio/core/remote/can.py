@@ -15,6 +15,7 @@ from boneio.core.remote.base import (
     RemoteDeviceProtocol,
     RemoteDeviceType,
 )
+from boneio.hardware.can.client import OUTPUT_TOGGLE
 
 if TYPE_CHECKING:
     from boneio.core.manager.canopen import CANopenManager
@@ -110,7 +111,16 @@ class CANRemoteDevice(RemoteDevice):
             )
             return False
 
-        state = 1 if action.upper() in ("ON", "TOGGLE") else 0
+        action = action.upper()
+        if action == "TOGGLE":
+            # The slave knows its output's state; an older one (CAN revision
+            # 1) takes only on/off, so flip the state it last reported.
+            if (self._node.revision or 0) >= 2:
+                state = OUTPUT_TOGGLE
+            else:
+                state = 0 if self._node.outputs.get(output_index) else 1
+        else:
+            state = 1 if action == "ON" else 0
 
         _LOGGER.debug(
             "Sending CAN output command: device='%s', node_id=%d, output=%d, state=%d",
