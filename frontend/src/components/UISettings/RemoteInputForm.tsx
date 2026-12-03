@@ -116,8 +116,10 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
 }) => {
   const { t } = useTranslation();
 
-  // An Edge Input 4 detects clicks itself: its timings and sequences are fixed.
+  // A device on CAN detects clicks itself: an Edge Input 4 with fixed
+  // timings, a slave Black with its own settings. No timings or sequences here.
   const isCan = data.remote_source === 'can';
+  const canBlack = isCan && allRemoteDevices.find((d) => d.id === data.device_id)?.device_type === 'boneio_black';
 
   // Determine mode from data (binary_sensor vs event)
   const mode: 'binary_sensor' | 'event' =
@@ -682,7 +684,11 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
           <div className="space-y-4">
             <h3 className="text-lg font-semibold">{t('settings.advanced_settings')}</h3>
 
-            {isCan && <p className="text-sm text-base-content/70">{t('can.module_timing_note')}</p>}
+            {isCan && (
+              <p className="text-sm text-base-content/70">
+                {t(canBlack ? 'can.black_timing_note' : 'can.module_timing_note')}
+              </p>
+            )}
 
             {!isCan && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -20,15 +20,20 @@ const module = {
   can: { serial: 'a83c6b64' },
 };
 
-function renderForm(remoteSource: string) {
+const slave = {
+  id: 'salon', name: 'Salon', protocol: 'can' as const, device_type: 'boneio_black' as const,
+  can: { serial: 'cc123456' },
+};
+
+function renderForm(remoteSource: string, deviceId = 'ein4_hall') {
   return render(
     <RemoteInputForm
-      data={{ id: 'hall_2', device_id: 'ein4_hall', remote_source: remoteSource, input_id: '2', mode: 'event' }}
+      data={{ id: 'hall_2', device_id: deviceId, remote_source: remoteSource, input_id: '2', mode: 'event' }}
       onChange={vi.fn()}
       onSave={vi.fn()}
       onCancel={vi.fn()}
       isNew={false}
-      allRemoteDevices={[module]}
+      allRemoteDevices={[module, slave]}
       initialTab="advanced"
     />,
   );
@@ -48,6 +53,12 @@ describe('RemoteInputForm - CAN', () => {
     expect(screen.queryByRole('tab', { name: /event_form\.sequences/ })).toBeNull();
     expect(screen.getByText('can.module_timing_note')).toBeTruthy();
     expect(screen.getByText('event_form.enable_triple_click')).toBeTruthy();
+  });
+
+  it("a slave Black's input points to the slave's own timings, not the module's", () => {
+    renderForm('can', 'salon');
+    expect(screen.getByText('can.black_timing_note')).toBeTruthy();
+    expect(screen.queryByText('can.module_timing_note')).toBeNull();
   });
 
   it('keeps them for other sources', async () => {
