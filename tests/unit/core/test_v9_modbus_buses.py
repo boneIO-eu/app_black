@@ -100,10 +100,10 @@ def test_a_version_8_config_is_migrated_on_load(tmp_path):
     config = tmp_path / "config.yaml"
     config.write_text(BONEIO + MODBUS)
     doc, version = run_migrations(load_yaml_file(str(config)), config_file=str(config))
-    assert version == CURRENT_SCHEMA_VERSION == 9
+    assert version == CURRENT_SCHEMA_VERSION
     assert doc["modbus"] == BUS
     assert load_yaml_file(str(config))["modbus"] == BUS
-    assert "config_version: 9" in config.read_text()
+    assert f"config_version: {CURRENT_SCHEMA_VERSION}" in config.read_text()
 
 
 def test_factory_configs_validate():
