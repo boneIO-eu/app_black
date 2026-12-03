@@ -20,9 +20,37 @@ from boneio.hardware.can.client import OUTPUT_TOGGLE
 if TYPE_CHECKING:
     from boneio.core.manager.canopen import CANopenManager
     from boneio.core.messaging import MessageBus
+    from boneio.hardware.can.description import SlaveDescription
     from boneio.hardware.can.node import BoneIOCANNode
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def output_command(node: BoneIOCANNode, output_id: str, action: str) -> tuple[int, int] | None:
+    """``(CAN index, state)`` for an output of a Black, by its id or its CAN number.
+
+    The id is the slave's own (from its description); a number is the output's
+    CAN index, as ``can_<node-id>`` actions give it. A toggle goes as a toggle
+    to a Black of CAN revision 2 - it knows its output's state; an older one
+    takes only on/off, so it gets the opposite of the state it last reported.
+    """
+    described = node.description.output(output_id) if node.description is not None else None
+    if described is not None:
+        index = described.index
+    elif str(output_id).isdigit():
+        index = int(output_id)
+    else:
+        _LOGGER.warning("Black %s has no output '%s'", node.serial or node.node_id, output_id)
+        return None
+    action = action.upper()
+    if action == "TOGGLE":
+        if (node.revision or 0) >= 2:
+            return index, OUTPUT_TOGGLE
+        return index, 0 if node.outputs.get(index) else 1
+    if action in ("ON", "OFF"):
+        return index, 1 if action == "ON" else 0
+    _LOGGER.warning("Output action %s does not go over CAN (on, off, toggle)", action)
+    return None
 
 
 class CANRemoteDevice(RemoteDevice):
@@ -102,26 +130,10 @@ class CANRemoteDevice(RemoteDevice):
             )
             return False
 
-        try:
-            output_index = int(output_id)
-        except ValueError:
-            _LOGGER.error(
-                "Invalid output_id '%s' for CAN device (must be integer index)",
-                output_id,
-            )
+        command = output_command(self._node, output_id, action)
+        if command is None:
             return False
-
-        action = action.upper()
-        if action == "TOGGLE":
-            # The slave knows its output's state; an older one (CAN revision
-            # 1) takes only on/off, so flip the state it last reported.
-            if (self._node.revision or 0) >= 2:
-                state = OUTPUT_TOGGLE
-            else:
-                state = 0 if self._node.outputs.get(output_index) else 1
-        else:
-            state = 1 if action == "ON" else 0
-
+        output_index, state = command
         _LOGGER.debug(
             "Sending CAN output command: device='%s', node_id=%d, output=%d, state=%d",
             self._name,
@@ -174,6 +186,14 @@ class CANRemoteDevice(RemoteDevice):
     @property
     def outputs(self) -> list[dict[str, Any]]:
         """Get list of available outputs."""
+        if self._node.configured_device:
+            return []  # listed by the device it is configured as, not twice
+        if self._node.description is not None:
+            return [
+                {"id": o.id, "name": o.name, "type": o.type, "interlock_groups": [],
+                 "state": "ON" if self._node.outputs.get(o.index) else "OFF"}
+                for o in self._node.description.outputs
+            ]
         result = []
         for out_idx, state_val in self._node.outputs.items():
             result.append(
@@ -297,14 +317,62 @@ class EdgeInput4Device(CANInputDevice):
         return {int(n): 0xFF if mode == "event" else 0x00 for n, mode in self._modes.items()}
 
 
-class BlackInputsDevice(CANInputDevice):
-    """The inputs of another boneIO Black, a slave on this master's bus.
+class BlackDevice(CANInputDevice):
+    """Another boneIO Black, a slave on this master's bus, known by its serial.
 
     Input numbers are the slave's IN numbers (``IN_05`` is 5). The slave
     detects clicks with its own settings and sends what its input is: click
     events for an event input, states for a binary sensor - an input here
     takes the same mode.
+
+    Outputs and covers go by the slave's own ids, from its description: an
+    action names ``salon / hall_light`` and keeps working when the slave's
+    node-id or its output numbering changes. ``canopen`` and ``description``
+    are set by the CANopen manager.
     """
 
     device_type = RemoteDeviceType.BONEIO_BLACK
     INPUTS = 64
+
+    def __init__(self, id: str, name: str, serial: int) -> None:
+        super().__init__(id=id, name=name, serial=serial)
+        self.canopen: CANopenManager | None = None
+        self.description: SlaveDescription | None = None
+
+    def _node(self) -> BoneIOCANNode | None:
+        if self.canopen is None or self.node_id is None:
+            return None
+        return self.canopen.nodes.get(self.node_id)
+
+    async def control_output(self, output_id: str, action: str, message_bus: MessageBus | None = None) -> bool:
+        node = self._node()
+        if node is None or not self.is_online:
+            _LOGGER.warning("Cannot switch %s on '%s': the Black is not on the bus", output_id, self.name)
+            return False
+        command = output_command(node, output_id, action)
+        if command is None or self.canopen is None:
+            return False
+        return await self.canopen.send_command_to_node(target_node_id=node.node_id, output_index=command[0],
+                                                       state=command[1])
+
+    @property
+    def outputs(self) -> list[dict[str, Any]]:
+        """The slave's outputs, for actions and the panel."""
+        if self.description is None:
+            return []
+        node = self._node()
+        states = node.outputs if node is not None else {}
+        return [
+            {"id": o.id, "name": o.name, "type": o.type, "interlock_groups": [],
+             **({"state": "ON" if states[o.index] else "OFF"} if o.index in states else {})}
+            for o in self.description.outputs
+        ]
+
+    @property
+    def covers(self) -> list[dict[str, Any]]:
+        if self.description is None:
+            return []
+        return [{"id": c.id, "name": c.name, "tilt": c.tilt} for c in self.description.covers]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "outputs": self.outputs, "covers": self.covers}

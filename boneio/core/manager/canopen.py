@@ -50,6 +50,7 @@ from boneio.hardware.can.node import (
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
+    from boneio.core.manager.can_slave_ha import CANSlaveEntities
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -249,6 +250,12 @@ class CANopenManager:
         # Slave: the CRC of the description in 0x2120, and when it was last built.
         self._description_crc: int | None = None
         self._described_at = float("-inf")
+        # Master: Home Assistant entities of slaves without a network.
+        self.slave_entities: CANSlaveEntities | None = None
+        if manager is not None and self._mode == "master":
+            from boneio.core.manager.can_slave_ha import CANSlaveEntities
+
+            self.slave_entities = CANSlaveEntities(manager)
 
         # LSS master (handles_modules only)
         self.lss_history: deque[dict[str, Any]] = deque(maxlen=20)
@@ -986,7 +993,7 @@ class CANopenManager:
             self._register_black(node)
             self._bind_module(node)
             if node.description is not None:
-                self._description_changed(node)
+                self._keep_description(node)
         elif kind is NodeKind.EDGE_INPUT4:
             self._bind_module(node)
             for callback in self.on_module_identified:
@@ -1077,6 +1084,7 @@ class CANopenManager:
                 # Update node state
                 if node_id in self._nodes:
                     self._nodes[node_id].update_output(msg.output_index, msg.state)
+                self._slave_output_state(node, msg.output_index, msg.state)
 
                 # Call registered callbacks
                 for callback in self._output_state_callbacks:
@@ -1303,9 +1311,9 @@ class CANopenManager:
         """
         if self._manager is None or not node.serial:
             return None
-        from boneio.core.remote.can import BlackInputsDevice, EdgeInput4Device
+        from boneio.core.remote.can import BlackDevice, EdgeInput4Device
 
-        cls = {NodeKind.EDGE_INPUT4: EdgeInput4Device, NodeKind.BLACK: BlackInputsDevice}.get(node.kind)
+        cls = {NodeKind.EDGE_INPUT4: EdgeInput4Device, NodeKind.BLACK: BlackDevice}.get(node.kind)
         if cls is None:
             return None
         serial = int(node.serial, 16)
@@ -1346,7 +1354,25 @@ class CANopenManager:
         device.set_online(True)
         if node.input_states is not None:
             device.feed_states(node.input_states, publish_only=True)
+        if node.kind is NodeKind.BLACK:
+            node.configured_device = device.id
+            device.canopen = self
+            if node.description is not None:
+                device.description = node.description
+            self._publish_slave(device, node)
         return True
+
+    def _publish_slave(self, device: Any, node: BoneIOCANNode | None) -> None:
+        """Master: a configured slave's entities in Home Assistant, and the output states known."""
+        if self.slave_entities is None:
+            return
+        serial = f"{device.serial:08x}"
+        self.slave_entities.publish(device, serial, device.description, node.fw_version if node else None)
+        if node is None or device.description is None:
+            return
+        for output in device.description.outputs:
+            if output.index in node.outputs:
+                self.slave_entities.output_state(device.id, output.id, bool(node.outputs[output.index]))
 
     def attach_configured_modules(self) -> None:
         """Bind recognised modules to devices configured after they were recognised.
@@ -1356,9 +1382,32 @@ class CANopenManager:
         have no state until the input changes. Called once remote inputs are
         registered.
         """
+        attached: set[str] = set()
         for node in self._nodes.values():
-            if node.kind in (NodeKind.EDGE_INPUT4, NodeKind.BLACK) and node.reported_online:
-                self._attach(node)
+            if node.kind in (NodeKind.EDGE_INPUT4, NodeKind.BLACK) and node.reported_online and self._attach(node):
+                attached.add(node.serial)
+        if self._manager is None or self.slave_entities is None:
+            return
+        # Slaves not on the bus now keep their entities, from the description
+        # read last time: unavailable rather than gone, and not removed by
+        # the discovery cleanup at start.
+        from boneio.core.remote.can import BlackDevice
+
+        blacks = [d for d in self._manager.remote_devices.get_all_devices().values() if isinstance(d, BlackDevice)]
+        for device in blacks:
+            serial = f"{device.serial:08x}"
+            if serial in attached:
+                continue
+            device.canopen = self
+            if device.description is None:
+                stored = self._manager.state_manager.get("can_description", serial)
+                if isinstance(stored, dict):
+                    try:
+                        device.description = SlaveDescription.from_dict(stored)
+                    except (TypeError, ValueError) as err:
+                        _LOGGER.warning("Stored description of Black %s not read: %s", serial, err)
+            self._publish_slave(device, None)
+        self.slave_entities.forget({d.id for d in blacks})
 
     async def sync_module_modes(self) -> None:
         """Tell each module which inputs are buttons and which are sensors.
@@ -1738,15 +1787,47 @@ class CANopenManager:
         self._description_changed(node)
 
     def _description_changed(self, node: BoneIOCANNode) -> None:
-        """Master: a slave's description was read - keep it, for a start without the slave."""
-        if self._manager is None or not node.serial or node.description is None:
+        """Master: a slave's description was read again - keep it, and update its device and entities."""
+        if not self._keep_description(node):
             return
+        device = self._module_device(node)
+        if device is not None:
+            device.description = node.description
+            self._publish_slave(device, node)
+
+    def _keep_description(self, node: BoneIOCANNode) -> bool:
+        """Master: log a slave's description and keep it, for a start without the slave."""
+        if self._manager is None or not node.serial or node.description is None:
+            return False
         _LOGGER.info(
             "Black %s (node %d): %d output(s), %d cover(s), %d input(s)%s",
             node.serial, node.node_id, len(node.description.outputs), len(node.description.covers),
             len(node.description.inputs), ", own network" if node.description.own_network else "",
         )
         self._manager.state_manager.save_attribute("can_description", node.serial, node.description.to_dict())
+        return True
+
+    def _slave_output_state(self, node: BoneIOCANNode, index: int, state: int) -> None:
+        """Master: a slave's output changed - to its Home Assistant entity, by the slave's id."""
+        if self.slave_entities is None or node.description is None:
+            return
+        device = self._module_device(node)
+        output = next((o for o in node.description.outputs if o.index == index), None)
+        if device is not None and output is not None:
+            self.slave_entities.output_state(device.id, output.id, bool(state))
+
+    async def ha_command(self, key: str, command: str, message: str) -> None:
+        """Master: Home Assistant switched a slave's output (``<prefix>/cmd/can_output/<key>/set``)."""
+        if self.slave_entities is None or self._manager is None or command != "set":
+            return
+        target = self.slave_entities.keys.get(key)
+        if target is None:
+            _LOGGER.debug("No slave entity %s", key)
+            return
+        device_id, _, output_id = target
+        device = self._manager.remote_devices.get_device(device_id)
+        if device is not None:
+            await device.control_output(output_id, message)
 
     def _current_output_states(self) -> int:
         """Slave: outputs that are on, bit n = CAN index n."""

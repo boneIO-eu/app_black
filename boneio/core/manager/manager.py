@@ -2143,6 +2143,12 @@ class Manager:
                 _LOGGER.debug("Schedule not found %s.", device_id)
             return
 
+        # A slave Black's output, through this master (CAN)
+        if msg_type == "can_output":
+            if self.canopen is not None:
+                await self.canopen.ha_command(device_id, command, message)
+            return
+
         # Handle relay/output commands
         if msg_type == OUTPUT and command == "set":
             target_device = self.outputs.get_output(device_id)

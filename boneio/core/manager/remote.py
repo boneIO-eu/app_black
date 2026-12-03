@@ -220,14 +220,14 @@ class RemoteDeviceManager:
         if protocol == RemoteDeviceProtocol.MQTT:
             return self._create_mqtt_device(device_id, name, device_type, config)
         elif protocol == RemoteDeviceProtocol.CAN:
-            from boneio.core.remote.can import BlackInputsDevice, EdgeInput4Device
+            from boneio.core.remote.can import BlackDevice, EdgeInput4Device
 
             try:
                 serial = int((config.get("can") or {})["serial"], 16)
             except (KeyError, TypeError, ValueError):
                 _LOGGER.error("CAN device '%s' has no valid can.serial", device_id)
                 return None
-            cls = BlackInputsDevice if device_type is RemoteDeviceType.BONEIO_BLACK else EdgeInput4Device
+            cls = BlackDevice if device_type is RemoteDeviceType.BONEIO_BLACK else EdgeInput4Device
             return cls(id=device_id, name=name, serial=serial)
         elif protocol == RemoteDeviceProtocol.LOX:
             _LOGGER.warning("Lox protocol not yet implemented for device '%s'", device_id)

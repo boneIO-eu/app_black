@@ -170,6 +170,33 @@ reloaded configuration reaches the master on its own. The master keeps the
 last one it read, for a start while the slave is off. A Black from before
 this has no description and works as before.
 
+## A slave Black as a device of the master
+
+Configured once by its serial, a slave is one device on the master:
+
+```yaml
+remote_devices:
+  - id: salon
+    name: Salon Black
+    protocol: can
+    device_type: boneio_black
+    can:
+      serial: cc123456
+```
+
+- **Actions** name the slave's outputs by their own ids (`remote_device:
+  salon`, `output_id: hall_light`), from its description - they keep working
+  when the slave's node-id or output numbering changes. The action editor
+  lists them. `can_<node-id>` stays for actions written with it.
+- **Home Assistant**: a slave without its own network has no way there but
+  through the master, which shows its outputs as a device of its own, linked
+  to the master's (switch, light or valve as on the slave, its names). They
+  are unavailable while the slave is silent, and kept - from the description
+  read last time - when the master starts without the slave. A slave with
+  `own_network: true` shows them itself; the master adds none.
+  Topics: `<topic_prefix>/can_output/can_<device>_<output>` (JSON state) and
+  `<topic_prefix>/cmd/can_output/can_<device>_<output>/set`.
+
 ## Versions
 
 A Black gives its boneIO version (0x100A) and its CAN revision (0x1018:3),
