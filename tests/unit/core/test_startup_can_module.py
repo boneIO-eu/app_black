@@ -21,6 +21,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from boneio.const import INPUT_SENSOR
+from boneio.core.events import EventBus
 from boneio.core.manager import manager as manager_module
 from boneio.core.manager.canopen import CANopenManager
 from boneio.core.manager.inputs import InputManager
@@ -28,6 +29,8 @@ from boneio.core.manager.manager import Manager
 from boneio.core.manager.remote import RemoteDeviceManager
 from boneio.core.manager.virtual_switches import VirtualSwitchManager
 from boneio.hardware.can.node import NodeKind
+from boneio.models.events import InputEvent
+from boneio.models.state import InputState
 from tests.mocks.edge_input4 import FakeEdgeInput4
 
 SERIAL = "a83c6b64"
@@ -141,7 +144,7 @@ async def test_input_held_during_a_restart_has_its_state_once_inputs_register(co
 SLAVE_SERIAL = "cc123456"  # low 32 bits of the slave's MAC
 
 
-def _slave(channel):
+def _slave(channel, event_bus):
     """A slave Black (node 11): IN_05 a button, IN_07 a sensor held on."""
     inputs = {
         "in_05": SimpleNamespace(boneio_input="in_05", input_type="input", is_active=False),
@@ -153,6 +156,7 @@ def _slave(channel):
     manager.outputs.get_all_outputs.return_value = {}
     manager.inputs.get_all_inputs.return_value = inputs
     manager.inputs.get_inputs_list.return_value = list(inputs.values())
+    manager.event_bus = event_bus
     return CANopenManager(
         manager=manager,
         config={"enabled": True, "channel": channel, "node_id": 11, "mode": "slave", "auto_setup": False,
@@ -160,9 +164,9 @@ def _slave(channel):
     )
 
 
-def _input_listener(slave):
-    calls = slave._manager.event_bus.add_event_listener.call_args_list
-    return next(c.kwargs["target"] for c in calls if c.kwargs["listener_id"] == "can_input_event")
+def _input_event(entity_id, click_type, publish_only=False):
+    state = InputState(name=entity_id, state=click_type, type="input", pin="", timestamp=0.0, boneio_input=entity_id)
+    return InputEvent(entity_id=entity_id, click_type=click_type, state=state, publish_only=publish_only)
 
 
 async def test_a_slave_blacks_inputs_are_the_masters_remote_inputs(monkeypatch, channel):
@@ -178,10 +182,11 @@ async def test_a_slave_blacks_inputs_are_the_masters_remote_inputs(monkeypatch, 
              "input_id": "7", "mode": "binary_sensor"},
         ],
     )
-    slave = _slave(channel)
+    slave_bus = EventBus(loop=asyncio.get_running_loop())
+    await slave_bus.start()
+    slave = _slave(channel, slave_bus)
     try:
         assert await slave.start()
-        send = _input_listener(slave)
         await manager.start_canopen()
         await wait_for(lambda: 11 in manager.canopen.nodes and manager.canopen.nodes[11].kind is NodeKind.BLACK)
         assert events == []
@@ -195,9 +200,10 @@ async def test_a_slave_blacks_inputs_are_the_masters_remote_inputs(monkeypatch, 
         device = manager.remote_devices.get_device("salon")
         assert (device.node_id, device.is_online) == (11, True)
 
-        send(SimpleNamespace(entity_id="in_05", click_type="double", publish_only=False))
-        send(SimpleNamespace(entity_id="in_05", click_type="double_then_long", publish_only=False))  # stays
-        send(SimpleNamespace(entity_id="in_07", click_type="released", publish_only=False))
+        slave_bus.trigger_event(_input_event("in_05", "double"))
+        slave_bus.trigger_event(_input_event("in_05", "double_then_long"))  # stays on the slave
+        slave._manager.inputs.get_all_inputs.return_value["in_07"].is_active = False
+        slave_bus.trigger_event(_input_event("in_07", "released"))
         await wait_for(lambda: len(events) == 3)
         assert [(e.entity_id, e.click_type, e.publish_only) for e in events[1:]] == [
             ("salon_5", "double", False),
@@ -206,5 +212,6 @@ async def test_a_slave_blacks_inputs_are_the_masters_remote_inputs(monkeypatch, 
         assert slave._input_states == 0
     finally:
         await slave.stop()
+        await slave_bus.stop()
         if manager.canopen is not None:
             await manager.canopen.stop()

@@ -1408,8 +1408,9 @@ class CANopenManager:
         if number is None or code is None:
             return
         if code in (0, 1):
-            bit = 1 << (number - 1)
-            self._input_states = self._input_states | bit if code else self._input_states & ~bit
+            # From every input, not this one's bit: an input that published
+            # its first state before this listener existed is caught up too.
+            self._input_states = self._current_input_states()
             self._client.set_input_states(self._input_states)
         self._input_seq = (self._input_seq + 1) & 0xFF
         flags = BLACK_INPUT_PUBLISH_ONLY if event.publish_only else 0
