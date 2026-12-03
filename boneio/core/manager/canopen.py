@@ -1390,7 +1390,10 @@ class CANopenManager:
             return
         serial = f"{device.serial:08x}"
         self.slave_entities.publish(device, serial, device.description, node.fw_version if node else None)
-        if node is None or device.description is None:
+        self._publish_slave_states(device, node)
+
+    def _publish_slave_states(self, device: Any, node: BoneIOCANNode | None) -> None:
+        if self.slave_entities is None or node is None or device.description is None:
             return
         for output in device.description.outputs:
             if output.index in node.outputs:
@@ -1843,6 +1846,14 @@ class CANopenManager:
         )
         self._manager.state_manager.save_attribute("can_description", node.serial, node.description.to_dict())
         return True
+
+    def republish_slave_states(self) -> None:
+        """Master: the slaves' output and cover states again - the broker may have lost its retained ones."""
+        for node in self._nodes.values():
+            if node.kind is NodeKind.BLACK and node.configured_device:
+                device = self._module_device(node)
+                if device is not None:
+                    self._publish_slave_states(device, node)
 
     def _slave_output_state(self, node: BoneIOCANNode, index: int, state: int) -> None:
         """Master: a slave's output changed - to its Home Assistant entity, by the slave's id."""

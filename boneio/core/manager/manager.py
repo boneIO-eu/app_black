@@ -565,6 +565,8 @@ class Manager:
         """
         _LOGGER.info("Re-publishing all entity states to MQTT")
         topic_prefix = self._config_helper.topic_prefix
+        if self.canopen is not None:
+            self.canopen.republish_slave_states()
 
         # 1. Outputs & groups — publish ON/OFF state on MQTT only
         for output in self.outputs.get_all_outputs().values():
@@ -2058,6 +2060,10 @@ class Manager:
         # serving whatever they were before this boot, however long ago that
         # was. Read the pins and publish what is true now.
         self.inputs.resend_binary_sensor_states()
+
+        # Outputs and covers of slave Blacks this master shows in HA (CAN).
+        if self.canopen is not None:
+            self.canopen.republish_slave_states()
 
         _LOGGER.info(
             "Resent states: %d outputs, %d covers.",

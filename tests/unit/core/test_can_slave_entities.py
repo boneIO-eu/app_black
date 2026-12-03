@@ -98,6 +98,11 @@ async def test_a_slaves_outputs_are_entities_on_the_master_and_work_both_ways(mo
         await slave.send_output_state(0, 1)
         await wait_for(lambda: sent(manager).get("boneio/test/can_output/can_salon_hall") == '{"state": "ON"}')
 
+        # A broker that lost its retained messages gets the states again.
+        manager.message_bus.send_message.reset_mock()
+        await manager._resend_all_states()
+        assert sent(manager)["boneio/test/can_output/can_salon_hall"] == '{"state": "ON"}'
+
         # An output removed on the slave goes from Home Assistant.
         del outputs["pump"]
         slave._update_description()

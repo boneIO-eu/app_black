@@ -60,7 +60,8 @@ SDO_ABORT_CANNOT_STORE = 0x08000020
 BLACK_PRODUCT_CODE = 0x424C4B31
 # What a Black on CAN does (0x1018:3), raised when another Black has to
 # match it: 2 - inputs sent to the master, outputs numbered by the board,
-# toggle in output commands.
+# toggle in output commands, the description (0x2120/0x2121, TPDO4), output
+# states (0x2112) and covers (RPDO2, TPDO3, 0x2113).
 BLACK_REVISION = 2
 
 # 0x2112:1-2: output states by CAN index (bit 0 = index 0), for a master
