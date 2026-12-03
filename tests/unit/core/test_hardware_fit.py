@@ -117,6 +117,33 @@ def test_compare_reports_revision_and_type():
     assert not compare_hardware("not: [yaml", current)["version_mismatch"]
 
 
+def _buzzers(config):
+    return [o for o in load_config_from_file(str(config))["output"] if o["boneio_output"] == "buzzer"]
+
+
+@pytest.mark.parametrize("revision", ["1.0", "0.8"])
+def test_11_backup_on_a_controller_without_buzzer_drops_it(tmp_path, revision):
+    shutil.copytree(template_dir("32x10", "1.1"), tmp_path, dirs_exist_ok=True)
+    assert len(_buzzers(tmp_path / "config.yaml")) == 1
+
+    changes, _ = fit_restored_config(tmp_path, revision)
+
+    assert any("buzzer" in c for c in changes)
+    assert "buzzer" not in (tmp_path / "output32x10A.yaml").read_text()
+    # It loads, and migration v10 does not put it back on this revision.
+    assert _buzzers(tmp_path / "config.yaml") == []
+    assert len(load_config_from_file(str(tmp_path / "config.yaml"))["output"]) == 32
+
+
+def test_10_backup_on_11_keeps_its_outputs(tmp_path):
+    shutil.copytree(template_dir("32x10", "1.0"), tmp_path, dirs_exist_ok=True)
+    before = (tmp_path / "output32x10A.yaml").read_text()
+
+    fit_restored_config(tmp_path, "1.1")
+
+    assert (tmp_path / "output32x10A.yaml").read_text() == before
+
+
 @pytest.mark.parametrize(
     ("section", "fitted"),
     [

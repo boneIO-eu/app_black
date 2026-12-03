@@ -20,6 +20,7 @@ from typing import Any
 import yaml
 
 from boneio.core.atomic_file import write_atomically
+from boneio.core.config.migrations.v8_dead_entries import _DROP, _change, _section_roots
 from boneio.core.config.yaml_util import get_board_config_path, normalize_board_name, normalize_version
 from boneio.factory_config import HARDWARE_SENSORS, OLDEST_REVISION, template_dir, type_folder
 
@@ -118,18 +119,56 @@ def _fit_adc(config_dir: Path, text: str, pin_map: dict[str, str]) -> tuple[str,
     return text[: inline.start()] + block + text[inline.end() :], True
 
 
-def _board_expanders(device_type: str | None, revision: str) -> dict[int, bool]:
-    """MCP23017 address → ``inverted`` the board file of a revision gives."""
+def _board(device_type: str | None, revision: str) -> dict:
+    """The output board file of a revision, or {} when there is none."""
     try:
         board_file = get_board_config_path(f"output_{normalize_board_name(device_type or '')}", revision)
-        board = yaml.safe_load(Path(board_file).read_text(encoding="utf-8")) or {}
+        return yaml.safe_load(Path(board_file).read_text(encoding="utf-8")) or {}
     except Exception:  # noqa: BLE001 — no board file, nothing to compare with
         return {}
+
+
+def _board_expanders(board: dict) -> dict[int, bool]:
+    """MCP23017 address → ``inverted`` a board file gives."""
     return {
         int(e["address"]): bool(e["inverted"])
         for e in board.get("mcp23017") or []
         if isinstance(e, dict) and "address" in e and "inverted" in e
     }
+
+
+def _drop_outputs(config_file: Path, gone: set[str], changes: list[str]) -> None:
+    """Take out the outputs on terminals this controller does not have.
+
+    Only 1.1 has the buzzer: left in on 1.0 or 0.8, its output stops the
+    config from loading ("Output mapping 'buzzer' not found"). An action
+    still naming it does not, so actions are left as they are.
+    """
+    if not gone:
+        return
+    file, root = _section_roots(config_file).get("output", (None, None))
+    if not isinstance(root, yaml.SequenceNode) or root.flow_style:
+        return
+    lines = file.read_text(encoding="utf-8").splitlines(keepends=True)
+    drops: list[tuple[int, int, str]] = []
+    for item in root.value:
+        if not isinstance(item, yaml.MappingNode):
+            continue
+        terminal = next(
+            (v.value for k, v in item.value if k.value == "boneio_output" and isinstance(v, yaml.ScalarNode)), ""
+        )
+        if terminal.lower() not in gone:
+            continue
+        change = _change(lines, item, None, _DROP)
+        if change is None:
+            _LOGGER.warning("Output on %s needs removing from %s by hand", terminal, file.name)
+            continue
+        drops.append((change[0], change[1], terminal))
+    for start, end, terminal in sorted(drops, reverse=True):
+        del lines[start:end]
+        changes.append(f"output {terminal}: removed, this controller does not have it")
+    if drops:
+        write_atomically(file, "".join(lines).encode("utf-8"))
 
 
 def _fit_expanders(text: str, old: dict[int, bool], new: dict[int, bool], changes: list[str]) -> str:
@@ -214,12 +253,8 @@ def fit_restored_config(config_dir: Path, revision: str | None) -> tuple[list[st
                 text = fitted
                 changes.append(f"modbus.uart: {old_hw['modbus_uart']} → {new_hw['modbus_uart']}")
 
-    text = _fit_expanders(
-        text,
-        _board_expanders(backup["device_type"], old_rev),
-        _board_expanders(backup["device_type"], new_rev),
-        changes,
-    )
+    old_board, new_board = _board(backup["device_type"], old_rev), _board(backup["device_type"], new_rev)
+    text = _fit_expanders(text, _board_expanders(old_board), _board_expanders(new_board), changes)
 
     old_pins, new_pins = _adc_pins(backup["device_type"], old_rev), _adc_pins(backup["device_type"], new_rev)
     pin_map = {old_pins[n]: new_pins[n] for n in old_pins if n in new_pins and old_pins[n] != new_pins[n]}
@@ -229,5 +264,8 @@ def fit_restored_config(config_dir: Path, revision: str | None) -> tuple[list[st
     adc_range_changed = adc_used and _is_1x(old_rev) != _is_1x(new_rev)
 
     write_atomically(config_file, text.encode("utf-8"))
+    if new_board:
+        gone = set(old_board.get("output_mapping") or {}) - set(new_board.get("output_mapping") or {})
+        _drop_outputs(config_file, gone, changes)
     _LOGGER.info("Restored config fitted to revision %s: %s", new_rev, "; ".join(changes))
     return changes, adc_range_changed
