@@ -22,12 +22,22 @@ from boneio.core.atomic_file import write_atomically
 from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
 from boneio.hardware.can.client import (
     BLACK_INPUT_STATES,
+    BLACK_OUTPUT_STATES,
     BLACK_REVISION,
     CANOPEN_AVAILABLE,
     OUTPUT_TOGGLE,
     CANopenClient,
     canopen,
 )
+from boneio.hardware.can.description import (
+    DESCRIPTION,
+    DESCRIPTION_CRC,
+    DescribedCover,
+    DescribedInput,
+    DescribedOutput,
+    SlaveDescription,
+)
+from boneio.hardware.can.description import crc as description_crc
 from boneio.hardware.can.lss import LssError, LssScanner
 from boneio.hardware.can.node import (
     BLACK_PRODUCT,
@@ -179,6 +189,9 @@ class CANopenManager:
     # Diagnostics while one came within OTHER_MASTER_SHOWN_SECONDS.
     OTHER_MASTER_WARN_SECONDS = 600.0
     OTHER_MASTER_SHOWN_SECONDS = 60.0
+    # Slave: how often the description is rebuilt to catch a reloaded
+    # configuration (cheap: nothing goes on the bus unless it changed).
+    DESCRIBE_SECONDS = 5.0
 
     def __init__(
         self,
@@ -233,6 +246,9 @@ class CANopenManager:
         # Slave: what the inputs send the master (TPDO2) and leave in 0x2110.
         self._input_states = 0
         self._input_seq = 0
+        # Slave: the CRC of the description in 0x2120, and when it was last built.
+        self._description_crc: int | None = None
+        self._described_at = float("-inf")
 
         # LSS master (handles_modules only)
         self.lss_history: deque[dict[str, Any]] = deque(maxlen=20)
@@ -371,6 +387,7 @@ class CANopenManager:
                 self._log_can_outputs()
                 self._input_states = self._current_input_states()
                 self._client.set_input_states(self._input_states)
+                self._update_description()
                 self._manager.event_bus.add_event_listener(
                     event_type="input", entity_id="", listener_id="can_input_event", target=self._on_input_event
                 )
@@ -695,6 +712,8 @@ class CANopenManager:
             try:
                 self._check_node_timeouts(self._now())
                 self._check_module_availability(self._now())
+                if self._mode == "slave" and self._now() - self._described_at >= self.DESCRIBE_SECONDS:
+                    self._update_description()
 
                 # Check for bus-off and auto-restart
                 if self._restart_on_error:
@@ -924,6 +943,7 @@ class CANopenManager:
                         node.input_states = [bits >> n & 1 for n in range(64)]
                     except canopen.SdoAbortedError:
                         node.input_states = None  # a Black from before inputs went over CAN
+                    await self._read_description(node)
                     node.heartbeat_ms = int(HEARTBEAT_INTERVAL * 1000)
                     self._set_kind(node, NodeKind.BLACK)
                     return
@@ -965,6 +985,8 @@ class CANopenManager:
         if kind is NodeKind.BLACK:
             self._register_black(node)
             self._bind_module(node)
+            if node.description is not None:
+                self._description_changed(node)
         elif kind is NodeKind.EDGE_INPUT4:
             self._bind_module(node)
             for callback in self.on_module_identified:
@@ -1016,6 +1038,9 @@ class CANopenManager:
 
         if cob_id == LSS_MASTER_COB_ID:
             self._on_other_lss_master()
+            return
+        if 0x481 <= cob_id <= 0x4FF:
+            self._on_description_crc(cob_id & 0x7F, data)
             return
         if not (0x181 <= cob_id <= 0x1FF or 0x281 <= cob_id <= 0x2FF):
             return
@@ -1220,6 +1245,8 @@ class CANopenManager:
 
     async def _send_all_output_states(self) -> None:
         """Slave: tell the master the state of every output, once."""
+        if self._client is not None:
+            self._client.set_output_states(self._current_output_states())
         for index, (_, output) in self._can_outputs().items():
             await self.send_output_state(index, 1 if getattr(output, "state", None) == "ON" else 0)
 
@@ -1262,6 +1289,8 @@ class CANopenManager:
         if index is None:
             return
         state = 1 if event.state.state == "ON" else 0
+        if self._client is not None:
+            self._client.set_output_states(self._current_output_states())
         task = asyncio.create_task(self.send_output_state(index, state))
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
@@ -1610,6 +1639,122 @@ class CANopenManager:
             )
         except Exception as e:
             _LOGGER.error("Failed to execute local output command: %s", e)
+
+    # ------------------------------------------------- slave's description
+
+    def _describe(self) -> SlaveDescription:
+        """Slave: its outputs, covers and inputs, as the master is to see them."""
+        if self._manager is None:
+            return SlaveDescription(own_network=bool(self._config.get("own_network")))
+        outputs: list[DescribedOutput] = []
+        relay_index: dict[str, int] = {}
+        for index, (output_id, output) in self._can_outputs().items():
+            relay_index[output_id] = index
+            kind = str(getattr(output, "output_type", "switch") or "switch").lower()
+            if kind in ("cover", "none"):
+                continue
+            outputs.append(DescribedOutput(index, output_id, str(getattr(output, "name", output_id)),
+                                           "light" if kind == "led" else kind))
+        covers: list[DescribedCover] = []
+        for cover_id, cover in self._manager.covers.get_all_covers().items():
+            relay = getattr(getattr(cover, "_open_relay", None), "id", None)
+            if relay not in relay_index:
+                continue  # its relay is on no board terminal: no CAN number
+            covers.append(DescribedCover(relay_index[relay], cover_id, str(getattr(cover, "name", cover_id)),
+                                         getattr(cover, "device_class", None), hasattr(cover, "tilt_position")))
+        inputs: list[DescribedInput] = []
+        for input_ in self._manager.inputs.get_inputs_list():
+            number = _input_number(getattr(input_, "boneio_input", "") or "")
+            if number is None:
+                continue
+            inputs.append(DescribedInput(number, input_.id, str(input_.name),
+                                         "binary_sensor" if input_.input_type == INPUT_SENSOR else "event",
+                                         input_.device_class))
+        return SlaveDescription(bool(self._config.get("own_network")), tuple(outputs), tuple(covers), tuple(inputs))
+
+    def _update_description(self) -> None:
+        """Slave: put the description in 0x2120 if it changed, and tell the master (TPDO4)."""
+        self._described_at = self._now()
+        if self._client is None:
+            return
+        try:
+            raw = self._describe().to_bytes()
+        except Exception as e:
+            _LOGGER.error("Could not describe this slave's outputs and inputs for CAN: %s", e)
+            return
+        crc = description_crc(raw)
+        if crc == self._description_crc:
+            return
+        self._description_crc = crc
+        self._client.set_description(raw, crc)
+        task = asyncio.create_task(self._client.send_pdo(4, crc.to_bytes(4, "little")))
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
+    async def _read_description(self, node: BoneIOCANNode) -> None:
+        """Master: read a slave Black's description and output states (under the bus lock)."""
+        assert self._client is not None
+        try:
+            crc = await self._read_u32(node.node_id, DESCRIPTION_CRC, 0)
+            raw = await self._client.sdo_upload(node.node_id, DESCRIPTION, 0, timeout=self.CLASSIFY_SDO_TIMEOUT)
+        except canopen.SdoAbortedError:
+            node.description, node.description_crc = None, None  # a Black from before it said
+            return
+        try:
+            node.description = SlaveDescription.from_bytes(raw)
+        except ValueError as err:
+            _LOGGER.warning("Black %s sent a description this controller does not read (%s)", node.serial, err)
+            node.description = None
+        node.description_crc = crc
+        if node.description is None:
+            return
+        try:
+            bits = await self._read_u32(node.node_id, BLACK_OUTPUT_STATES, 1)
+            bits |= await self._read_u32(node.node_id, BLACK_OUTPUT_STATES, 2) << 32
+        except canopen.SdoAbortedError:
+            return
+        node.outputs = {o.index: bits >> o.index & 1 for o in node.description.outputs}
+
+    def _on_description_crc(self, node_id: int, data: bytes) -> None:
+        """Master: a slave says its description is now this CRC (TPDO4) - read it if new."""
+        node = self._nodes.get(node_id)
+        if node is None or node.kind is not NodeKind.BLACK or len(data) < 4:
+            return
+        if int.from_bytes(data[:4], "little") == node.description_crc:
+            return
+        task = asyncio.create_task(self._refresh_description(node))
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
+    async def _refresh_description(self, node: BoneIOCANNode) -> None:
+        try:
+            async with self._bus_lock:
+                if self._client is None:
+                    return
+                await self._read_description(node)
+        except (TimeoutError, canopen.SdoCommunicationError, ConnectionError, RuntimeError) as err:
+            _LOGGER.warning("Could not read the new description of Black %s: %s", node.serial, err)
+            return
+        self._description_changed(node)
+
+    def _description_changed(self, node: BoneIOCANNode) -> None:
+        """Master: a slave's description was read - keep it, for a start without the slave."""
+        if self._manager is None or not node.serial or node.description is None:
+            return
+        _LOGGER.info(
+            "Black %s (node %d): %d output(s), %d cover(s), %d input(s)%s",
+            node.serial, node.node_id, len(node.description.outputs), len(node.description.covers),
+            len(node.description.inputs), ", own network" if node.description.own_network else "",
+        )
+        self._manager.state_manager.save_attribute("can_description", node.serial, node.description.to_dict())
+
+    def _current_output_states(self) -> int:
+        """Slave: outputs that are on, bit n = CAN index n."""
+        bits = 0
+        for index, (_, output) in self._can_outputs().items():
+            if getattr(output, "state", None) == "ON":
+                bits |= 1 << index
+        return bits
 
     def to_dict(self) -> dict[str, Any]:
         """Get manager status as dictionary.

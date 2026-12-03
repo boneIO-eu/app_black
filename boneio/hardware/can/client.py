@@ -63,6 +63,10 @@ BLACK_PRODUCT_CODE = 0x424C4B31
 # toggle in output commands.
 BLACK_REVISION = 2
 
+# 0x2112:1-2: output states by CAN index (bit 0 = index 0), for a master
+# that starts after the slave: TPDO1 only comes on a change.
+BLACK_OUTPUT_STATES = 0x2112
+
 # RPDO1 byte 1: what to do with the output. Toggle only from revision 2 on.
 OUTPUT_OFF, OUTPUT_ON, OUTPUT_TOGGLE = 0, 1, 2
 
@@ -390,18 +394,19 @@ class CANopenClient:
         self._sdo_config_callback = callback
 
     def _subscribe(self, network: Network) -> None:
-        """Listen for heartbeats, TPDO1/2 of every node, RPDO1 to us and LSS requests."""
+        """Listen for heartbeats, TPDO1/2/4 of every node, RPDO1 to us and LSS requests."""
         cob_ids = [
             *range(0x701, 0x780),
             *range(0x181, 0x200),
             *range(0x281, 0x300),
+            *range(0x481, 0x500),  # TPDO4: a slave's description changed
             0x200 + self._node_id,
             0x7E5,  # LSS master: another one on the bus, as ours never comes back
         ]
         # Our own frames never come back on this socket, so a heartbeat on our
         # own node-id is another node using it: the collision check needs it.
         for cob_id in cob_ids:
-            if cob_id in (0x180 + self._node_id, 0x280 + self._node_id):
+            if cob_id in (0x180 + self._node_id, 0x280 + self._node_id, 0x480 + self._node_id):
                 continue
             network.subscribe(cob_id, self._on_frame)
 
@@ -549,6 +554,29 @@ class CANopenClient:
         var_trigger.access_type = "rw"
         od.add_object(var_trigger)
 
+        from boneio.hardware.can.description import DESCRIPTION, DESCRIPTION_CRC
+
+        # What this Black has, for a master (see description.py): UTF-8 JSON,
+        # so DOMAIN - a VISIBLE_STRING is ASCII.
+        description = Variable("IO description", DESCRIPTION, 0)
+        description.data_type = 15  # DOMAIN
+        description.access_type = "ro"
+        od.add_object(description)
+        description_crc = Variable("IO description CRC", DESCRIPTION_CRC, 0)
+        description_crc.data_type = 7  # UNSIGNED32
+        description_crc.access_type = "ro"
+        description_crc.default = 0
+        od.add_object(description_crc)
+
+        outputs = Record("Output states", BLACK_OUTPUT_STATES)
+        for sub in (1, 2):
+            var = Variable(f"Outputs {32 * sub - 32}-{32 * sub - 1}", BLACK_OUTPUT_STATES, sub)
+            var.data_type = 7  # UNSIGNED32
+            var.access_type = "ro"
+            var.default = 0
+            outputs.add_member(var)
+        od.add_object(outputs)
+
         states = Record("Input states", BLACK_INPUT_STATES)
         for sub in (1, 2):
             var = Variable(f"IN_{32 * sub - 31:02d}-IN_{32 * sub:02d}", BLACK_INPUT_STATES, sub)
@@ -559,6 +587,23 @@ class CANopenClient:
         od.add_object(states)
 
         return od
+
+    def set_description(self, raw: bytes, crc: int) -> None:
+        """What this Black has, for a master to read (0x2120, its CRC in 0x2121)."""
+        if self._local_node is None:
+            return
+        from boneio.hardware.can.description import DESCRIPTION, DESCRIPTION_CRC
+
+        self._local_node.set_data(DESCRIPTION, 0, raw)
+        self._local_node.set_data(DESCRIPTION_CRC, 0, crc.to_bytes(4, "little"))
+
+    def set_output_states(self, states: int) -> None:
+        """This Black's output states by CAN index, for a master to read (0x2112)."""
+        if self._local_node is None:
+            return
+        for sub in (1, 2):
+            word = (states >> (32 * (sub - 1))) & 0xFFFFFFFF
+            self._local_node.set_data(BLACK_OUTPUT_STATES, sub, word.to_bytes(4, "little"))
 
     def set_input_states(self, states: int) -> None:
         """This Black's input states, bit 0 = IN_01, for a master to read (0x2110)."""

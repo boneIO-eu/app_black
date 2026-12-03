@@ -157,6 +157,19 @@ binary sensor no clicks. The master reads the binary sensors' states when it
 recognises the slave, so one held while the master restarted is right from
 the start.
 
+## What a slave tells the master
+
+A slave keeps a description of itself in its object dictionary (0x2120,
+UTF-8 JSON; its CRC in 0x2121): its outputs (CAN number, id, name, switch,
+light or valve), covers (by the number of the open relay; name, device class,
+tilt) and inputs (IN number, id, name, event or binary sensor), and whether it
+has its own network. The master reads it when it recognises the slave, with
+the slave's output states (0x2112), and again when the slave sends a new CRC
+in TPDO4 - the slave rebuilds the description every few seconds, so a
+reloaded configuration reaches the master on its own. The master keeps the
+last one it read, for a start while the slave is off. A Black from before
+this has no description and works as before.
+
 ## Versions
 
 A Black gives its boneIO version (0x100A) and its CAN revision (0x1018:3),

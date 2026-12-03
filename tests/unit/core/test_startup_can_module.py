@@ -147,13 +147,18 @@ SLAVE_SERIAL = "cc123456"  # low 32 bits of the slave's MAC
 def _slave(channel, event_bus):
     """A slave Black (node 11): IN_05 a button, IN_07 a sensor held on."""
     inputs = {
-        "in_05": SimpleNamespace(boneio_input="in_05", input_type="input", is_active=False),
-        "in_07": SimpleNamespace(boneio_input="in_07", input_type=INPUT_SENSOR, is_active=True),
-        "pin_only": SimpleNamespace(boneio_input="", input_type=INPUT_SENSOR, is_active=True),
+        id_: SimpleNamespace(id=id_, name=id_, device_class=None, boneio_input=terminal, input_type=kind,
+                             is_active=active)
+        for id_, terminal, kind, active in (
+            ("in_05", "in_05", "input", False),
+            ("in_07", "in_07", INPUT_SENSOR, True),
+            ("pin_only", "", INPUT_SENSOR, True),
+        )
     }
     manager = MagicMock()
     manager.config_helper.network_info = {"mac": "aa:bb:cc:12:34:56"}
     manager.outputs.get_all_outputs.return_value = {}
+    manager.covers.get_all_covers.return_value = {}
     manager.inputs.get_all_inputs.return_value = inputs
     manager.inputs.get_inputs_list.return_value = list(inputs.values())
     manager.event_bus = event_bus

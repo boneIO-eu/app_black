@@ -191,6 +191,10 @@ class BoneIOCANNode:
     reported_online: bool | None = None
     # No heartbeat for longer than the manager's NODE_TIMEOUT; cleared by the next one.
     timed_out: bool = False
+    # A slave Black: what it has (description.SlaveDescription), and the CRC
+    # it was read with. None from a Black from before it said.
+    description: Any = None
+    description_crc: int | None = None
     
     def __post_init__(self) -> None:
         """Validate node configuration."""
