@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -79,8 +80,8 @@ async def test_a_slaves_outputs_are_entities_on_the_master_and_work_both_ways(mo
         assert msgs[discovery(manager, "switch", "pump")]["name"] == "Pompa"
         # Listed once, by the device it is configured as, not again as can_11.
         assert manager.remote_devices.get_all_available_devices()["can_11"].outputs == []
-        # Its cover relays are not outputs of their own.
-        assert not [t for t in msgs if "blind" in t]
+        # Its cover relays are not outputs of their own: the cover is.
+        assert not [t for t in msgs if "blind_up" in t or "blind_down" in t]
         # States the master read from the slave, there from the start.
         assert json.loads(msgs["boneio/test/can_output/can_salon_pump"]) == {"state": "ON"}
         assert json.loads(msgs["boneio/test/can_output/can_salon_hall"]) == {"state": "OFF"}
@@ -145,3 +146,49 @@ async def test_a_slave_with_its_own_network_gets_no_entities_here(monkeypatch, c
 @pytest.mark.parametrize("ids", [("salon", "hall light"), ("sa.lon", "hall/1")])
 def test_an_entity_key_is_a_valid_discovery_id(ids):
     assert all(c.isalnum() or c in "_-" for c in entity_key(*ids))
+
+
+async def test_a_slaves_cover_moves_from_ha_and_actions_and_reports_back(monkeypatch, channel):
+    manager, slave = master(monkeypatch, channel), make_slave(channel)
+    blind = slave._manager.covers.get_all_covers.return_value["salon_blind"]
+    blind.open, blind.set_cover_position = AsyncMock(), AsyncMock()
+    try:
+        await started(manager, slave)
+        msgs = sent(manager)
+        key = entity_key("salon", "salon_blind")
+        cover = msgs[f"homeassistant/cover/master1/{key}/config"]
+        assert cover["name"] == "Roleta salon" and cover["device_class"] == "shutter"
+        assert cover["command_topic"] == f"boneio/test/cmd/can_cover/{key}/set"
+        assert cover["set_position_topic"] == f"boneio/test/cmd/can_cover/{key}/pos"
+        assert cover["state_topic"] == f"boneio/test/can_cover/{key}/state"
+        # Nothing the master's own covers listen on.
+        assert not [v for v in cover.values() if isinstance(v, str) and "/cover/" in v]
+        # Where it stood when the master started, read from the slave.
+        assert msgs[f"boneio/test/can_cover/{key}/state"] == "open"
+        assert json.loads(msgs[f"boneio/test/can_cover/{key}/pos"]) == {"position": 40}
+
+        await manager.receive_message(f"boneio/test/cmd/can_cover/{key}/pos", "70")
+        await wait_for(lambda: blind.set_cover_position.await_count == 1)
+        blind.set_cover_position.assert_awaited_with(position=70)
+        assert await manager.remote_devices.control_cover(device_id="salon", cover_id="salon_blind", action="OPEN")
+        await wait_for(lambda: blind.open.await_count == 1)
+
+        blind.current_operation, blind.position = "opening", 55
+        slave._on_cover_event(SimpleNamespace(entity_id="salon_blind"))
+        await wait_for(lambda: sent(manager).get(f"boneio/test/can_cover/{key}/state") == "opening")
+        assert json.loads(sent(manager)[f"boneio/test/can_cover/{key}/pos"]) == {"position": 55}
+    finally:
+        await slave.stop()
+        if manager.canopen is not None:
+            await manager.canopen.stop()
+
+
+async def test_a_slave_runs_no_cover_command_from_another_sender(monkeypatch, channel):
+    slave = make_slave(channel)
+    blind = slave._manager.covers.get_all_covers.return_value["salon_blind"]
+    blind.open = AsyncMock()
+    slave._on_pdo(0x300 + 11, bytes([4, 1, 0, 9, 0, 0, 0, 0]))  # from node 9, its master is 1
+    slave._on_pdo(0x300 + 11, bytes([4, 1, 0, 1, 0, 0, 0, 0]))
+    await wait_for(lambda: blind.open.await_count == 1)
+    await asyncio.sleep(0.05)
+    assert blind.open.await_count == 1

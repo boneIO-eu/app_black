@@ -70,6 +70,20 @@ BLACK_OUTPUT_STATES = 0x2112
 # RPDO1 byte 1: what to do with the output. Toggle only from revision 2 on.
 OUTPUT_OFF, OUTPUT_ON, OUTPUT_TOGGLE = 0, 1, 2
 
+# Covers of a slave Black, by the CAN index of the open relay. RPDO2
+# (0x300 + node): [cover, command, value, sender]; the command is the place
+# of the cover action in this list, value the position, tilt or "open till".
+# TPDO3 (0x380 + node): [cover, operation, position, tilt] - operation 0 idle,
+# 1 opening, 2 closing; tilt 255 on a cover without one. The same 4 bytes
+# per cover in 0x2113, for a master that starts after the slave.
+COVER_COMMANDS = (
+    "STOP", "OPEN", "CLOSE", "TOGGLE", "TOGGLE_OPEN", "TOGGLE_CLOSE", "SMART_TOGGLE",
+    "SET_POSITION", "TILT", "TILT_OPEN", "TILT_CLOSE",
+)
+COVER_IDLE, COVER_OPENING, COVER_CLOSING = 0, 1, 2
+NO_TILT = 255
+BLACK_COVER_STATES = 0x2113
+
 # Heartbeat byte -> NMT state name, as the manager's callbacks take it.
 HEARTBEAT_STATES = {
     0x00: "BOOT-UP",
@@ -394,19 +408,22 @@ class CANopenClient:
         self._sdo_config_callback = callback
 
     def _subscribe(self, network: Network) -> None:
-        """Listen for heartbeats, TPDO1/2/4 of every node, RPDO1 to us and LSS requests."""
+        """Listen for heartbeats, TPDO1-4 of every node, RPDO1/2 to us and LSS requests."""
         cob_ids = [
             *range(0x701, 0x780),
             *range(0x181, 0x200),
             *range(0x281, 0x300),
+            *range(0x381, 0x400),  # TPDO3: a slave's cover
             *range(0x481, 0x500),  # TPDO4: a slave's description changed
             0x200 + self._node_id,
+            0x300 + self._node_id,  # RPDO2: a cover command to us
             0x7E5,  # LSS master: another one on the bus, as ours never comes back
         ]
         # Our own frames never come back on this socket, so a heartbeat on our
         # own node-id is another node using it: the collision check needs it.
         for cob_id in cob_ids:
-            if cob_id in (0x180 + self._node_id, 0x280 + self._node_id, 0x480 + self._node_id):
+            if cob_id in (0x180 + self._node_id, 0x280 + self._node_id, 0x380 + self._node_id,
+                          0x480 + self._node_id):
                 continue
             network.subscribe(cob_id, self._on_frame)
 
@@ -577,6 +594,11 @@ class CANopenClient:
             outputs.add_member(var)
         od.add_object(outputs)
 
+        covers = Variable("Cover states", BLACK_COVER_STATES, 0)
+        covers.data_type = 15  # DOMAIN: 4 bytes per cover
+        covers.access_type = "ro"
+        od.add_object(covers)
+
         states = Record("Input states", BLACK_INPUT_STATES)
         for sub in (1, 2):
             var = Variable(f"IN_{32 * sub - 31:02d}-IN_{32 * sub:02d}", BLACK_INPUT_STATES, sub)
@@ -596,6 +618,28 @@ class CANopenClient:
 
         self._local_node.set_data(DESCRIPTION, 0, raw)
         self._local_node.set_data(DESCRIPTION_CRC, 0, crc.to_bytes(4, "little"))
+
+    def set_cover_states(self, raw: bytes) -> None:
+        """This Black's covers, 4 bytes each as in TPDO3, for a master to read (0x2113)."""
+        if self._local_node is None:
+            return
+        self._local_node.set_data(BLACK_COVER_STATES, 0, raw)
+
+    async def send_cover_command(self, target_node_id: int, cover_index: int, command: int, value: int) -> bool:
+        """Tell a slave's cover what to do (RPDO2, see COVER_COMMANDS)."""
+        network = self._network
+        if not self.is_connected or network is None:
+            _LOGGER.warning("Cannot send cover command: not connected")
+            return False
+        try:
+            network.send_message(
+                0x300 + target_node_id,
+                bytes([cover_index & 0xFF, command & 0xFF, value & 0xFF, self._node_id & 0xFF, 0, 0, 0, 0]),
+            )
+            return True
+        except Exception as e:
+            _LOGGER.error("Failed to send cover command: %s", e)
+            return False
 
     def set_output_states(self, states: int) -> None:
         """This Black's output states by CAN index, for a master to read (0x2112)."""

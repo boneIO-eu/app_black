@@ -197,6 +197,8 @@ class BoneIOCANNode:
     description_crc: int | None = None
     # The remote_devices id this Black is configured under, once bound.
     configured_device: str | None = None
+    # A slave's covers by CAN index: (operation, position, tilt), as in TPDO3.
+    covers: dict[int, tuple[int, int, int]] = field(default_factory=dict)
     
     def __post_init__(self) -> None:
         """Validate node configuration."""

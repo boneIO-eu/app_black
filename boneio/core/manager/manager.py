@@ -2148,6 +2148,10 @@ class Manager:
             if self.canopen is not None:
                 await self.canopen.ha_command(device_id, command, message)
             return
+        if msg_type == "can_cover":
+            if self.canopen is not None:
+                await self.canopen.ha_cover_command(device_id, command, message)
+            return
 
         # Handle relay/output commands
         if msg_type == OUTPUT and command == "set":

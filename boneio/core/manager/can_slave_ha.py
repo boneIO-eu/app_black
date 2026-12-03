@@ -22,8 +22,10 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any
 
-from boneio.const import LIGHT, OFF, ON, SWITCH, VALVE
+from boneio.const import CLOSED, CLOSING, COVER, LIGHT, OFF, ON, OPEN, OPENING, SWITCH, VALVE
 from boneio.integration.homeassistant import (
+    ha_cover_availabilty_message,
+    ha_cover_with_tilt_availabilty_message,
     ha_light_availabilty_message,
     ha_switch_availabilty_message,
     ha_valve_availabilty_message,
@@ -43,6 +45,15 @@ _OUTPUT_MESSAGES = {
     "light": (LIGHT, ha_light_availabilty_message),
     "valve": (VALVE, ha_valve_availabilty_message),
 }
+
+
+def _own_topics(payload: dict[str, Any], key: str) -> dict[str, Any]:
+    """A cover message on the slave's topics: the master's own covers must not take its commands."""
+    return {
+        k: v.replace(f"/cmd/cover/{key}/", f"/cmd/{CAN_COVER}/{key}/").replace(f"/cover/{key}/", f"/{CAN_COVER}/{key}/")
+        if isinstance(v, str) else v
+        for k, v in payload.items()
+    }
 
 
 def entity_key(device_id: str, entity_id: str) -> str:
@@ -74,6 +85,15 @@ class CANSlaveEntities:
                 payload = message(id=key, name=output.name, config_helper=self._helper, device_type=CAN_OUTPUT)
                 wanted[(ha_type, key)] = self._as_slaves(payload, device, serial, fw, output.name)
                 self.keys[key] = (device.id, CAN_OUTPUT, output.id)
+            for cover in description.covers:
+                key = entity_key(device.id, cover.id)
+                message = ha_cover_with_tilt_availabilty_message if cover.tilt else ha_cover_availabilty_message
+                payload = _own_topics(
+                    message(id=key, name=cover.name, device_class=cover.device_class, config_helper=self._helper),
+                    key,
+                )
+                wanted[(COVER, key)] = self._as_slaves(payload, device, serial, fw, cover.name)
+                self.keys[key] = (device.id, CAN_COVER, cover.id)
         for ha_type, key in self._published.get(device.id, set()) - set(wanted):
             self._remove(ha_type, key)
         for (ha_type, key), payload in wanted.items():
@@ -95,6 +115,21 @@ class CANSlaveEntities:
             payload=json.dumps({"state": ON if on else OFF}),
             retain=True,
         )
+
+    def cover_state(self, device_id: str, cover_id: str, operation: int, position: int, tilt: int) -> None:
+        """A slave's cover, as a local cover publishes itself: state, and position (and tilt) as JSON."""
+        key = entity_key(device_id, cover_id)
+        if self.keys.get(key) != (device_id, CAN_COVER, cover_id):
+            return
+        from boneio.hardware.can.client import COVER_CLOSING, COVER_OPENING, NO_TILT
+
+        state = {COVER_OPENING: OPENING, COVER_CLOSING: CLOSING}.get(operation, CLOSED if position == 0 else OPEN)
+        topic = f"{self._helper.topic_prefix}/{CAN_COVER}/{key}"
+        self._manager.send_message(topic=f"{topic}/state", payload=state, retain=True)
+        pos: dict[str, int] = {"position": position}
+        if tilt != NO_TILT:
+            pos["tilt"] = tilt
+        self._manager.send_message(topic=f"{topic}/pos", payload=json.dumps(pos), retain=True)
 
     def _as_slaves(self, payload: dict[str, Any], device: Any, serial: str, fw: str | None,
                    name: str) -> dict[str, Any]:

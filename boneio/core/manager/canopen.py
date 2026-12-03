@@ -21,10 +21,16 @@ from boneio.const import INPUT_SENSOR
 from boneio.core.atomic_file import write_atomically
 from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
 from boneio.hardware.can.client import (
+    BLACK_COVER_STATES,
     BLACK_INPUT_STATES,
     BLACK_OUTPUT_STATES,
     BLACK_REVISION,
     CANOPEN_AVAILABLE,
+    COVER_CLOSING,
+    COVER_COMMANDS,
+    COVER_IDLE,
+    COVER_OPENING,
+    NO_TILT,
     OUTPUT_TOGGLE,
     CANopenClient,
     canopen,
@@ -395,6 +401,10 @@ class CANopenManager:
                 self._input_states = self._current_input_states()
                 self._client.set_input_states(self._input_states)
                 self._update_description()
+                self._send_all_cover_states()
+                self._manager.event_bus.add_event_listener(
+                    event_type="cover", entity_id="", listener_id="can_cover_state", target=self._on_cover_event
+                )
                 self._manager.event_bus.add_event_listener(
                     event_type="input", entity_id="", listener_id="can_input_event", target=self._on_input_event
                 )
@@ -530,6 +540,7 @@ class CANopenManager:
         if self._mode == "slave" and self._manager is not None:
             self._manager.event_bus.remove_event_listener(listener_id="can_output_state")
             self._manager.event_bus.remove_event_listener(listener_id="can_input_event")
+            self._manager.event_bus.remove_event_listener(listener_id="can_cover_state")
 
         # Stop bridge
         if self._bridge is not None:
@@ -1043,8 +1054,21 @@ class CANopenManager:
                 asyncio.get_event_loop().create_task(self._execute_local_output_command(output_index, state))
             return
 
+        if cob_id == 0x300 + int(self._node_id) and len(data) >= 4:
+            cover_index, command, value, sender_id = data[:4]
+            if self._mode == "slave" and self._command_allowed(sender_id) and self._manager is not None:
+                task = asyncio.create_task(self._execute_local_cover_command(cover_index, command, value))
+                self._background_tasks.add(task)
+                task.add_done_callback(self._background_tasks.discard)
+            return
         if cob_id == LSS_MASTER_COB_ID:
             self._on_other_lss_master()
+            return
+        if 0x381 <= cob_id <= 0x3FF:
+            node = self._nodes.get(cob_id & 0x7F)
+            if node is not None and node.kind is NodeKind.BLACK and len(data) >= 4:
+                node.covers[data[0]] = (data[1], data[2], data[3])
+                self._slave_cover_state(node, data[0])
             return
         if 0x481 <= cob_id <= 0x4FF:
             self._on_description_crc(cob_id & 0x7F, data)
@@ -1150,8 +1174,6 @@ class CANopenManager:
 
     def _assign_blocking(self, occupied: set[int]) -> list[tuple[str, str | None, int | None]]:
         """Give every waiting known module a free node-id (runs in a thread)."""
-        from boneio.hardware.can.node import KNOWN_MODULES
-
         lss = self._lss
         events: list[tuple[str, str | None, int | None]] = []
         if lss is None:
@@ -1373,6 +1395,9 @@ class CANopenManager:
         for output in device.description.outputs:
             if output.index in node.outputs:
                 self.slave_entities.output_state(device.id, output.id, bool(node.outputs[output.index]))
+        for cover in device.description.covers:
+            if cover.index in node.covers:
+                self.slave_entities.cover_state(device.id, cover.id, *node.covers[cover.index])
 
     def attach_configured_modules(self) -> None:
         """Bind recognised modules to devices configured after they were recognised.
@@ -1711,13 +1736,11 @@ class CANopenManager:
                 continue
             outputs.append(DescribedOutput(index, output_id, str(getattr(output, "name", output_id)),
                                            "light" if kind == "led" else kind))
-        covers: list[DescribedCover] = []
-        for cover_id, cover in self._manager.covers.get_all_covers().items():
-            relay = getattr(getattr(cover, "_open_relay", None), "id", None)
-            if relay not in relay_index:
-                continue  # its relay is on no board terminal: no CAN number
-            covers.append(DescribedCover(relay_index[relay], cover_id, str(getattr(cover, "name", cover_id)),
-                                         getattr(cover, "device_class", None), hasattr(cover, "tilt_position")))
+        covers = [
+            DescribedCover(index, cover_id, str(getattr(cover, "name", cover_id)),
+                           getattr(cover, "device_class", None), hasattr(cover, "tilt_position"))
+            for index, (cover_id, cover) in self._can_covers(relay_index).items()
+        ]
         inputs: list[DescribedInput] = []
         for input_ in self._manager.inputs.get_inputs_list():
             number = _input_number(getattr(input_, "boneio_input", "") or "")
@@ -1770,6 +1793,13 @@ class CANopenManager:
         except canopen.SdoAbortedError:
             return
         node.outputs = {o.index: bits >> o.index & 1 for o in node.description.outputs}
+        if node.description.covers:
+            try:
+                raw = await self._client.sdo_upload(node.node_id, BLACK_COVER_STATES, 0,
+                                                    timeout=self.CLASSIFY_SDO_TIMEOUT)
+            except canopen.SdoAbortedError:
+                return
+            node.covers = {raw[i]: (raw[i + 1], raw[i + 2], raw[i + 3]) for i in range(0, len(raw) - 3, 4)}
 
     def _on_description_crc(self, node_id: int, data: bytes) -> None:
         """Master: a slave says its description is now this CRC (TPDO4) - read it if new."""
@@ -1835,6 +1865,116 @@ class CANopenManager:
         device = self._manager.remote_devices.get_device(device_id)
         if device is not None:
             await device.control_output(output_id, message)
+
+    def _can_covers(self, relay_index: dict[str, int] | None = None) -> dict[int, tuple[str, Any]]:
+        """Slave: covers by CAN number - that of their open relay, so it stays when covers are added."""
+        if self._manager is None:
+            return {}
+        if relay_index is None:
+            relay_index = {output_id: index for index, (output_id, _) in self._can_outputs().items()}
+        found: dict[int, tuple[str, Any]] = {}
+        for cover_id, cover in self._manager.covers.get_all_covers().items():
+            relay = getattr(getattr(cover, "_open_relay", None), "id", None)
+            if relay in relay_index:  # a relay on no board terminal has no CAN number
+                found[relay_index[relay]] = (cover_id, cover)
+        return found
+
+    @staticmethod
+    def _cover_frame(index: int, cover: Any) -> bytes:
+        """[cover, operation, position, tilt] of a cover, as TPDO3 and 0x2113 carry it."""
+        operation = {"opening": COVER_OPENING, "closing": COVER_CLOSING}.get(
+            str(getattr(cover, "current_operation", "")).lower(), COVER_IDLE
+        )
+        tilt = getattr(cover, "tilt_position", None)
+        return bytes([
+            index & 0xFF,
+            operation,
+            max(0, min(100, int(getattr(cover, "position", 0) or 0))),
+            NO_TILT if tilt is None else max(0, min(100, int(tilt))),
+        ])
+
+    def _cover_states(self) -> bytes:
+        return b"".join(self._cover_frame(index, cover) for index, (_, cover) in sorted(self._can_covers().items()))
+
+    def _send_all_cover_states(self) -> None:
+        """Slave: every cover's state in 0x2113 and TPDO3, once (at start)."""
+        if self._client is None:
+            return
+        self._client.set_cover_states(self._cover_states())
+        for index, (_, cover) in self._can_covers().items():
+            self._send_tpdo(3, self._cover_frame(index, cover))
+
+    def _on_cover_event(self, event: Any) -> None:
+        """Slave: a cover moved or stopped - its state to the master (TPDO3) and 0x2113."""
+        if self._client is None:
+            return
+        found = next(((i, c) for i, (cid, c) in self._can_covers().items() if cid == event.entity_id), None)
+        if found is None:
+            return
+        self._client.set_cover_states(self._cover_states())
+        self._send_tpdo(3, self._cover_frame(*found))
+
+    def _send_tpdo(self, number: int, data: bytes) -> None:
+        if self._client is None:
+            return
+        task = asyncio.create_task(self._client.send_pdo(number, data))
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
+    async def _execute_local_cover_command(self, cover_index: int, command: int, value: int) -> None:
+        """Slave: the master's cover command (RPDO2), through the cover - its timing and interlock."""
+        from boneio.const import cover_actions, filter_cover_extra_data
+
+        found = self._can_covers().get(cover_index)
+        if found is None or command >= len(COVER_COMMANDS):
+            _LOGGER.warning("CAN cover command %d for cover %d: no such cover or command", command, cover_index)
+            return
+        cover_id, cover = found
+        method = cover_actions[COVER_COMMANDS[command]]
+        if not hasattr(cover, method):
+            _LOGGER.warning("CAN cover command %s: cover %s cannot do it", COVER_COMMANDS[command], cover_id)
+            return
+        kwargs = filter_cover_extra_data(
+            method, {"position": value, "tilt_position": value, "always_open_till": value}
+        )
+        _LOGGER.info("Executing CAN cover command: %s %s %s", cover_id, COVER_COMMANDS[command], kwargs or "")
+        try:
+            await getattr(cover, method)(**kwargs)
+        except Exception as e:
+            _LOGGER.error("Failed to execute CAN cover command on %s: %s", cover_id, e)
+
+    async def send_cover_command_to_node(self, target_node_id: int, cover_index: int, command: int,
+                                         value: int = 0) -> bool:
+        if not self.is_connected or self._client is None:
+            return False
+        return await self._client.send_cover_command(target_node_id, cover_index, command, value)
+
+    def _slave_cover_state(self, node: BoneIOCANNode, index: int) -> None:
+        """Master: a slave's cover moved - to its Home Assistant entity."""
+        if self.slave_entities is None or node.description is None or index not in node.covers:
+            return
+        device = self._module_device(node)
+        cover = next((c for c in node.description.covers if c.index == index), None)
+        if device is not None and cover is not None:
+            self.slave_entities.cover_state(device.id, cover.id, *node.covers[index])
+
+    async def ha_cover_command(self, key: str, command: str, message: str) -> None:
+        """Master: Home Assistant moved a slave's cover (``<prefix>/cmd/can_cover/<key>/set|pos|tilt``)."""
+        if self.slave_entities is None or self._manager is None:
+            return
+        target = self.slave_entities.keys.get(key)
+        device = self._manager.remote_devices.get_device(target[0]) if target is not None else None
+        if device is None or target is None:
+            return
+        try:
+            if command == "set":
+                await device.control_cover(target[2], message.upper())
+            elif command == "pos":
+                await device.control_cover(target[2], "SET_POSITION", position=int(float(message)))
+            elif command == "tilt":
+                await device.control_cover(target[2], "TILT", tilt_position=int(float(message)))
+        except ValueError:
+            _LOGGER.warning("Cover command %s for %s: not a number (%s)", command, key, message)
 
     def _current_output_states(self) -> int:
         """Slave: outputs that are on, bit n = CAN index n."""

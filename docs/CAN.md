@@ -201,6 +201,26 @@ remote_devices:
   `own_network: true` shows them itself; the master adds none.
   Topics: `<topic_prefix>/can_output/can_<device>_<output>` (JSON state) and
   `<topic_prefix>/cmd/can_output/can_<device>_<output>/set`.
+- **Covers** move through the slave's cover - its timing, positions and
+  interlock - never by their relays: a command for a cover's relay is
+  refused. Actions take every cover action (open, close, stop, toggles,
+  position, tilt); Home Assistant gets a cover entity with position, and
+  tilt on a venetian cover (`<topic_prefix>/can_cover/can_<device>_<cover>/state`,
+  `/pos`, and the same under `cmd/` for commands). A cover is numbered by its
+  open relay's CAN number.
+
+| Frame                  | Direction       | Bytes                                    |
+| ---------------------- | --------------- | ---------------------------------------- |
+| RPDO1 `0x200 + slave`  | master -> slave | output, 0 off / 1 on / 2 toggle, -, sender |
+| RPDO2 `0x300 + slave`  | master -> slave | cover, command, value, sender            |
+| TPDO1 `0x180 + slave`  | slave -> all    | output, state (8 bytes)                  |
+| TPDO2 `0x280 + slave`  | slave -> all    | IN, click or state, sequence, flags      |
+| TPDO3 `0x380 + slave`  | slave -> all    | cover, 0 idle / 1 opening / 2 closing, position, tilt (255 none) |
+| TPDO4 `0x480 + slave`  | slave -> all    | description CRC (u32)                    |
+
+The cover command is the action's place in stop, open, close, toggle,
+toggle open, toggle close, smart toggle, set position, tilt, tilt open, tilt
+close (0-10); its value the position, the tilt or smart toggle's "open till".
 
 ## Versions
 

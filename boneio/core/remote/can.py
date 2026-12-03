@@ -15,7 +15,7 @@ from boneio.core.remote.base import (
     RemoteDeviceProtocol,
     RemoteDeviceType,
 )
-from boneio.hardware.can.client import OUTPUT_TOGGLE
+from boneio.hardware.can.client import COVER_COMMANDS, OUTPUT_TOGGLE
 
 if TYPE_CHECKING:
     from boneio.core.manager.canopen import CANopenManager
@@ -51,6 +51,32 @@ def output_command(node: BoneIOCANNode, output_id: str, action: str) -> tuple[in
         return index, 1 if action == "ON" else 0
     _LOGGER.warning("Output action %s does not go over CAN (on, off, toggle)", action)
     return None
+
+
+def cover_command(node: BoneIOCANNode, cover_id: str, action: str, **kwargs: Any) -> tuple[int, int, int] | None:
+    """``(CAN index, command, value)`` for a cover of a slave Black, by its id or CAN number.
+
+    The command is the action's place in COVER_COMMANDS; the value the
+    position (SET_POSITION), tilt (TILT) or "open till" (SMART_TOGGLE).
+    """
+    described = node.description.cover(cover_id) if node.description is not None else None
+    if described is not None:
+        index = described.index
+    elif str(cover_id).isdigit():
+        index = int(cover_id)
+    else:
+        _LOGGER.warning("Black %s has no cover '%s'", node.serial or node.node_id, cover_id)
+        return None
+    action = action.upper()
+    if action not in COVER_COMMANDS:
+        _LOGGER.warning("Cover action %s does not go over CAN", action)
+        return None
+    value = {"SET_POSITION": kwargs.get("position"), "TILT": kwargs.get("tilt_position"),
+             "SMART_TOGGLE": kwargs.get("always_open_till", 50)}.get(action, 0)
+    if value is None:
+        _LOGGER.warning("Cover action %s needs a value", action)
+        return None
+    return index, COVER_COMMANDS.index(action), max(0, min(100, int(value)))
 
 
 class CANRemoteDevice(RemoteDevice):
@@ -174,14 +200,10 @@ class CANRemoteDevice(RemoteDevice):
             )
             return False
 
-        # TODO: Implement cover control via CAN PDO (Faza 4)
-        _LOGGER.warning(
-            "Cover control via CAN not yet implemented (device='%s', cover='%s', action='%s')",
-            self._name,
-            cover_id,
-            action,
-        )
-        return False
+        command = cover_command(self._node, cover_id, action, **kwargs)
+        if command is None:
+            return False
+        return await self._canopen_manager.send_cover_command_to_node(self._node.node_id, *command)
 
     @property
     def outputs(self) -> list[dict[str, Any]]:
@@ -210,8 +232,9 @@ class CANRemoteDevice(RemoteDevice):
     @property
     def covers(self) -> list[dict[str, Any]]:
         """Get list of available covers."""
-        # Not yet implemented
-        return []
+        if self._node.configured_device or self._node.description is None:
+            return []
+        return [{"id": c.id, "name": c.name, "tilt": c.tilt} for c in self._node.description.covers]
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary representation.
@@ -354,6 +377,18 @@ class BlackDevice(CANInputDevice):
             return False
         return await self.canopen.send_command_to_node(target_node_id=node.node_id, output_index=command[0],
                                                        state=command[1])
+
+    async def control_cover(
+        self, cover_id: str, action: str, message_bus: MessageBus | None = None, **kwargs: Any
+    ) -> bool:
+        node = self._node()
+        if node is None or not self.is_online or self.canopen is None:
+            _LOGGER.warning("Cannot move %s on '%s': the Black is not on the bus", cover_id, self.name)
+            return False
+        command = cover_command(node, cover_id, action, **kwargs)
+        if command is None:
+            return False
+        return await self.canopen.send_cover_command_to_node(node.node_id, *command)
 
     @property
     def outputs(self) -> list[dict[str, Any]]:

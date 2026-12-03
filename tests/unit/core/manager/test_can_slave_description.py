@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -70,7 +70,8 @@ def make_slave(channel: str) -> CANopenManager:
         SimpleNamespace(id="by_pin", name="By pin", boneio_input="", input_type=INPUT_SENSOR,
                         device_class=None, is_active=False),
     ]
-    blind = SimpleNamespace(name="Roleta salon", device_class="shutter", _open_relay=outputs["blind_up"])
+    blind = SimpleNamespace(name="Roleta salon", device_class="shutter", _open_relay=outputs["blind_up"],
+                            position=40, current_operation="idle")
     manager = MagicMock()
     manager.config_helper.network_info = {"mac": "aa:bb:cc:12:34:56"}
     manager.config_helper.device_type = "32x10A"
@@ -168,3 +169,15 @@ def test_a_description_survives_the_state_file():
 def test_what_is_not_a_description_is_refused(raw):
     with pytest.raises(ValueError):
         SlaveDescription.from_bytes(raw)
+
+
+async def test_a_cover_command_goes_through_the_cover_with_its_value():
+    slave = make_slave("unused")
+    blind = slave._manager.covers.get_all_covers.return_value["salon_blind"]
+    blind.set_tilt, blind.tilt_position, blind.stop = AsyncMock(), 10, AsyncMock()
+    await slave._execute_local_cover_command(4, 8, 30)  # TILT 30
+    blind.set_tilt.assert_awaited_once_with(tilt_position=30)
+    await slave._execute_local_cover_command(4, 0, 0)  # STOP, no value
+    blind.stop.assert_awaited_once_with()
+    await slave._execute_local_cover_command(5, 0, 0)  # no cover on that number: nothing
+    assert slave._cover_frame(4, blind) == bytes([4, 0, 40, 10])
