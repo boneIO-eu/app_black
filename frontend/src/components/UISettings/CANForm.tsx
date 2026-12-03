@@ -11,6 +11,7 @@ interface CANFormData {
   bitrate?: number;
   node_id?: number | string;
   mode?: string;
+  master_node_id?: number;
   relay_to_mqtt?: boolean;
   auto_setup?: boolean;
   restart_on_error?: boolean;
@@ -23,7 +24,7 @@ interface CANFormProps {
 
 /**
  * Custom form for CAN bus section configuration.
- * Fields: enabled, channel, bitrate, node_id, mode, relay_to_mqtt, auto_setup, restart_on_error
+ * Fields: enabled, channel, bitrate, node_id, mode, master_node_id, relay_to_mqtt, auto_setup, restart_on_error
  */
 const CANForm: React.FC<CANFormProps> = ({ data, onChange }) => {
   const { t } = useTranslation();
@@ -108,6 +109,22 @@ const CANForm: React.FC<CANFormProps> = ({ data, onChange }) => {
             ]}
             help={t('can_config.mode_help')}
           />
+
+          {data?.mode === 'slave' && (
+            <FormInputText
+              label={t('can_config.master_node_id')}
+              value={data?.master_node_id != null ? String(data.master_node_id) : ''}
+              onChange={(val) => {
+                const num = parseInt(val, 10);
+                const next = { ...data };
+                if (!isNaN(num) && num >= 1 && num <= 127) next.master_node_id = num;
+                else delete next.master_node_id;
+                onChange(next);
+              }}
+              placeholder="1"
+              help={t('can_config.master_node_id_help')}
+            />
+          )}
 
           {(data?.mode || 'master') === 'master' && (
             <FormInputToggle
