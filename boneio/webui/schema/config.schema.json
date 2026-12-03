@@ -4057,6 +4057,29 @@
           "markdownDescription": "Node ID of the master whose output commands this slave runs\n\nSlave mode only. The node ID of the master whose output commands this slave\nruns; commands naming any other sender are refused. Without it the slave\nruns no commands at all. CAN has no authentication: this guards against a\nmistaken sender, not an attacker - keep the bus inside the cabinet.",
           "title": "Master node id"
         },
+        "relay_to_mqtt": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "yes",
+                "no",
+                "true",
+                "false",
+                "on",
+                "off"
+              ],
+              "x-yaml-boolean": true
+            }
+          ],
+          "default": false,
+          "description": "Master: publish slaves' output states to MQTT",
+          "markdownDescription": "Master: publish slaves' output states to MQTT\n\nMaster only. Publish the output states slaves send over CAN to\nboneio/<node>/state/output/<n>, for slaves without a network. Off by\ndefault: a slave with its own MQTT publishes them itself.",
+          "title": "Relay to mqtt"
+        },
         "auto_setup": {
           "oneOf": [
             {

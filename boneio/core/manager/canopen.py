@@ -341,8 +341,8 @@ class CANopenManager:
                 self._lss = LssScanner(self._client.network, self.LSS_RESPONSE_TIMEOUT)
                 self._lss_task = asyncio.create_task(self._lss_loop())
 
-            # Start CAN-MQTT bridge in master mode
-            if self._mode == "master" and self._manager is not None:
+            # A slave with its own network publishes its outputs itself.
+            if self._mode == "master" and self._config.get("relay_to_mqtt", False) and self._manager is not None:
                 from boneio.hardware.can.bridge import CANMQTTBridge
 
                 self._bridge = CANMQTTBridge(

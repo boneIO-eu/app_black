@@ -255,6 +255,7 @@ class Can(Model):
     master_node_id: int | None = Field(
         None, ge=1, le=127, description="Node ID of the master whose output commands this slave runs"
     )
+    relay_to_mqtt: bool = Field(False, description="Master: publish slaves' output states to MQTT")
     auto_setup: bool = Field(True, description="Auto-setup CAN interface")
     restart_on_error: bool = Field(True, description="Restart CAN interface on bus-off error")
 

@@ -100,7 +100,10 @@ can:
 ```
 
 Without it the log says the line to add. A slave also sends the state of its
-outputs, which the master publishes to MQTT.
+outputs over CAN. For a slave without a network the master can publish them
+to MQTT (`boneio/can_<node-id>/state/output/<n>`) with `relay_to_mqtt: true`
+in its `can` section; off by default, as a slave with its own MQTT publishes
+them itself.
 
 ## Security assumption
 

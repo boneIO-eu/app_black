@@ -995,6 +995,8 @@
     "mode_help": "Master: looks after the bus - numbers and reads Edge Input 4 modules, sends output commands to slaves. One per bus. Slave: runs output commands from its master; with a network and MQTT set up it keeps its own Home Assistant.",
     "auto_setup": "Auto-setup interface",
     "auto_setup_help": "Automatically configure CAN interface on startup using 'ip link set'. Requires sudoers NOPASSWD.",
+    "relay_to_mqtt": "Publish slave outputs to MQTT",
+    "relay_to_mqtt_help": "For slaves without a network: the master publishes the output states they send over CAN. A slave with its own MQTT publishes them itself.",
     "restart_on_error": "Restart on bus-off error",
     "restart_on_error_help": "Automatically restart CAN interface when bus-off state is detected."
   },

@@ -995,6 +995,8 @@
     "mode_help": "Master: zarządza magistralą - numeruje i odczytuje moduły Edge Input 4, wysyła komendy wyjść do slave'ów. Jeden na magistralę. Slave: wykonuje komendy wyjść od swojego mastera; z siecią i skonfigurowanym MQTT zostaje we własnym Home Assistant.",
     "auto_setup": "Automatyczna konfiguracja interfejsu",
     "auto_setup_help": "Automatycznie konfiguruj interfejs CAN przy starcie za pomocą 'ip link set'. Wymaga sudoers NOPASSWD.",
+    "relay_to_mqtt": "Publikuj wyjścia slave'ów w MQTT",
+    "relay_to_mqtt_help": "Dla slave'ów bez sieci: master publikuje stany wyjść, które wysyłają po CAN. Slave z własnym MQTT publikuje je sam.",
     "restart_on_error": "Restart przy błędzie bus-off",
     "restart_on_error_help": "Automatycznie restartuj interfejs CAN po wykryciu stanu bus-off."
   },
