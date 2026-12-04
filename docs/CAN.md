@@ -188,7 +188,10 @@ remote_devices:
 - **Actions** name the slave's outputs by their own ids (`remote_device:
   salon`, `output_id: hall_light`), from its description - they keep working
   when the slave's node-id or output numbering changes. The action editor
-  lists them. `can_<node-id>` stays for actions written with it.
+  lists them. `can_<node-id>` stays for actions written with it. A LED
+  output takes the light actions too: on with a brightness, set brightness,
+  brightness up and down (and their cycles), stepping from the brightness
+  the slave last reported.
 - **Home Assistant**: a slave without its own network has no way there but
   through the master, which shows its outputs as a device of its own, linked
   to the master's (switch, light or valve as on the slave, its names; a LED

@@ -555,6 +555,11 @@ class RemoteDeviceManager:
             )
             return True  # Optimistic: task is scheduled
 
+        from boneio.core.remote.can import BlackDevice
+
+        if isinstance(device, BlackDevice):  # a slave Black's LED dims over CAN
+            return await device.control_light(output_id, action, brightness, brightness_step)
+
         # For MQTT devices, use standard control_output
         return await device.control_output(
             output_id=output_id,

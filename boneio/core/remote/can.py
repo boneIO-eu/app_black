@@ -387,8 +387,54 @@ class BlackDevice(CANInputDevice):
         command = output_command(node, output_id, "ON" if brightness else "OFF")
         if command is None:
             return False
-        return await self.canopen.send_command_to_node(target_node_id=node.node_id, output_index=command[0],
+        sent = await self.canopen.send_command_to_node(target_node_id=node.node_id, output_index=command[0],
                                                        state=command[1], brightness=brightness)
+        if sent and brightness:  # a step right after reads this, before the slave answers
+            node.outputs[command[0]], node.brightness[command[0]] = 1, brightness
+        return sent
+
+    async def control_light(
+        self, output_id: str, action: str, brightness: int | None = None, brightness_step: int | float | None = None
+    ) -> bool:
+        """An action of a light (as for ESPHome): on/toggle with a brightness, SET_BRIGHTNESS, steps.
+
+        ``brightness`` is 0-255, ``brightness_step`` percent (10 by default).
+        Steps start from the brightness the slave last reported. A slave
+        dims only its LED outputs; another output just turns on.
+        """
+        action = action.upper()
+        node = self._node()
+        if node is None:
+            return await self.control_output(output_id, action)
+        command = output_command(node, output_id, "ON")
+        if command is None:
+            return False
+        index = command[0]
+        is_on = bool(node.outputs.get(index))
+        current = node.brightness.get(index, 0) if is_on else 0
+        step = round(255 * (brightness_step or 10) / 100)
+        if action in ("ON", "TOGGLE") and brightness:
+            if action == "TOGGLE" and is_on:
+                return await self.control_output(output_id, "OFF")
+            return await self.set_brightness(output_id, brightness)
+        if action == "SET_BRIGHTNESS":
+            if brightness is None:
+                _LOGGER.error("SET_BRIGHTNESS needs a brightness")
+                return False
+            return await self.set_brightness(output_id, brightness)
+        if action in ("BRIGHTNESS_UP", "BRIGHTNESS_UP_CYCLE"):
+            wanted = current + step if current else step
+            if wanted > 255:
+                wanted = step if action == "BRIGHTNESS_UP_CYCLE" else 255
+            return await self.set_brightness(output_id, wanted)
+        if action in ("BRIGHTNESS_DOWN", "BRIGHTNESS_DOWN_CYCLE"):
+            cycle = action == "BRIGHTNESS_DOWN_CYCLE"
+            if not current:
+                return await self.set_brightness(output_id, 255) if cycle else True
+            if current <= step:
+                return await (self.set_brightness(output_id, 255) if cycle else self.control_output(output_id, "OFF"))
+            return await self.set_brightness(output_id, current - step)
+        return await self.control_output(output_id, action)
 
     async def control_cover(
         self, cover_id: str, action: str, message_bus: MessageBus | None = None, **kwargs: Any

@@ -266,6 +266,30 @@ async def test_a_slaves_led_dims_from_ha_and_reports_its_brightness(monkeypatch,
             await manager.canopen.stop()
 
 
+async def test_the_masters_brightness_actions_dim_a_slaves_led(monkeypatch, channel):
+    manager, slave = master(monkeypatch, channel), make_slave(channel)
+    strip = add_strip(slave)
+
+    async def act(action, **kwargs):
+        assert await manager.remote_devices.control_output(device_id="salon", output_id="strip", action=action,
+                                                           **kwargs)
+
+    try:
+        await started(manager, slave)
+        await act("SET_BRIGHTNESS", brightness=100)
+        await wait_for(lambda: strip.brightness == 100 * 257)
+        await act("BRIGHTNESS_UP", brightness_step=10)  # from what was just set, before the slave answers
+        await wait_for(lambda: strip.brightness == 126 * 257)
+        await act("ON", brightness=20)
+        await wait_for(lambda: strip.brightness == 20 * 257)
+        await act("BRIGHTNESS_DOWN")  # at the bottom: off
+        await wait_for(lambda: strip.async_turn_off.await_count == 1)
+    finally:
+        await slave.stop()
+        if manager.canopen is not None:
+            await manager.canopen.stop()
+
+
 async def test_a_master_started_after_the_slave_knows_its_leds_brightness(monkeypatch, channel):
     """TPDO1 carries a brightness only on a change; the master reads it (0x2114) when it recognises the slave."""
     manager, slave = master(monkeypatch, channel), make_slave(channel)
