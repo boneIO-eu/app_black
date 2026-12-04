@@ -14,6 +14,10 @@ import type { ESPHomeLightEntity } from '@/types/config';
 import type { ActionDef, ActionUpdate, RemoteDevice, RemoteOutputActionProps, RemoteOutputEntity } from './types';
 
 const STEP_BRIGHTNESS_ACTIONS = ['BRIGHTNESS_UP', 'BRIGHTNESS_DOWN', 'BRIGHTNESS_UP_CYCLE', 'BRIGHTNESS_DOWN_CYCLE'];
+// ON/OFF-only actions (no brightness/color/cycle support)
+const ON_OFF_ACTIONS = ['TOGGLE', 'ON', 'OFF'];
+// A slave boneIO Black's LED output: brightness over CAN, no colour or cycles
+const CAN_LED_ACTIONS = [...ON_OFF_ACTIONS, 'SET_BRIGHTNESS', ...STEP_BRIGHTNESS_ACTIONS];
 
 /** Entity kinds that take more than ON/OFF. Plain MQTT outputs have no `_type`. */
 const FULL_CONTROL_TYPES: ReadonlyArray<RemoteOutputEntity['_type']> = ['light', 'wled_main', 'wled_segment'];
@@ -40,17 +44,19 @@ const RemoteOutputAction: React.FC<RemoteOutputActionProps> = ({
   const selectedLight = lights.find((l) => l.id === action.output_id);
   const isLight = isEspHome && selectedLight;
   
-  // ON/OFF-only actions (no brightness/color/cycle support)
-  const ON_OFF_ACTIONS = ['TOGGLE', 'ON', 'OFF'];
+  const isCanLedEntity = (entity: RemoteOutputEntity | undefined) =>
+    selectedDevice?.protocol === 'can' && !entity?._type && entity?.type === 'led';
+  const isCanLed = isCanLedEntity(selectedEntity);
   
   // Filter action options based on selected entity capabilities:
   // - ESPHome switch → ON/OFF only
   // - ESPHome light without supports_brightness → ON/OFF only
   // - MQTT remote output → ON/OFF only
   // - WLED / ESPHome dimmable light → full list
-  const filteredActionOptions = React.useMemo(() => {
+  const filteredActionOptions = ((): string[] => {
     if (!selectedEntity) return actionOutputOptions;
-    
+    if (isCanLed) return actionOutputOptions.filter((o: string) => CAN_LED_ACTIONS.includes(o));
+
     const entityType = selectedEntity._type;
     
     // ESPHome switch — always ON/OFF only
@@ -69,7 +75,7 @@ const RemoteOutputAction: React.FC<RemoteOutputActionProps> = ({
     }
     
     return actionOutputOptions;
-  }, [selectedEntity, selectedLight, actionOutputOptions]);
+  })();
   
   // Default action is TOGGLE
   const effectiveAction = action.action_output || 'TOGGLE';
@@ -99,7 +105,8 @@ const RemoteOutputAction: React.FC<RemoteOutputActionProps> = ({
             const isOnOffOnly = !newEntity || newEntity._type === 'switch' 
               || (newEntity._type === 'light' && !lights.find((l) => l.id === value)?.supports_brightness)
               || !FULL_CONTROL_TYPES.includes(newEntity._type);
-            if (isOnOffOnly && action.action_output && !ON_OFF_ACTIONS.includes(action.action_output)) {
+            const allowed = isCanLedEntity(newEntity) ? CAN_LED_ACTIONS : isOnOffOnly ? ON_OFF_ACTIONS : null;
+            if (allowed && action.action_output && !allowed.includes(action.action_output)) {
               onUpdate('action_output', 'TOGGLE');
             }
           }}
@@ -184,6 +191,14 @@ const RemoteOutputAction: React.FC<RemoteOutputActionProps> = ({
           selectedLight={selectedLight}
           effectiveAction={effectiveAction}
         />
+      )}
+
+      {/* Slave Black LED: brightness for on / set, a step for up / down */}
+      {isCanLed && ['ON', 'TOGGLE', 'SET_BRIGHTNESS'].includes(effectiveAction) && (
+        <BrightnessControl action={action} onUpdate={onUpdate} t={t} />
+      )}
+      {isCanLed && STEP_BRIGHTNESS_ACTIONS.includes(effectiveAction) && (
+        <BrightnessStepControl action={action} onUpdate={onUpdate} t={t} />
       )}
 
       {/* WLED Controls (for non-cycle actions) */}

@@ -144,7 +144,7 @@ export type RemoteOutputEntity =
   | (ESPHomeLightEntity & { _type: 'light' })
   | { id: string; name: string; _type: 'wled_main' }
   | (Omit<WLEDSegmentEntity, 'id' | 'name'> & { id: string; name: string; _type: 'wled_segment' })
-  | { id: string; name?: string; _type?: undefined };
+  | { id: string; name?: string; _type?: undefined; type?: string };
 
 export interface BaseActionProps {
   action: ActionDef;
