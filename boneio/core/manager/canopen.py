@@ -23,6 +23,7 @@ from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
 from boneio.hardware.can.client import (
     BLACK_COVER_STATES,
     BLACK_INPUT_STATES,
+    BLACK_OUTPUT_BRIGHTNESS,
     BLACK_OUTPUT_STATES,
     BLACK_REVISION,
     CANOPEN_AVAILABLE,
@@ -1264,7 +1265,7 @@ class CANopenManager:
     async def _send_all_output_states(self) -> None:
         """Slave: tell the master the state of every output, once."""
         if self._client is not None:
-            self._client.set_output_states(self._current_output_states())
+            self._store_output_states()
         for index, (_, output) in self._can_outputs().items():
             await self.send_output_state(
                 index, 1 if getattr(output, "state", None) == "ON" else 0, self._brightness(output)
@@ -1321,7 +1322,7 @@ class CANopenManager:
         index, output = found
         state = 1 if event.state.state == "ON" else 0
         if self._client is not None:
-            self._client.set_output_states(self._current_output_states())
+            self._store_output_states()
         task = asyncio.create_task(self.send_output_state(index, state, self._brightness(output) if state else 0))
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
@@ -1813,6 +1814,13 @@ class CANopenManager:
         except canopen.SdoAbortedError:
             return
         node.outputs = {o.index: bits >> o.index & 1 for o in node.description.outputs}
+        if any(o.type == LED for o in node.description.outputs):
+            try:
+                raw = await self._client.sdo_upload(node.node_id, BLACK_OUTPUT_BRIGHTNESS, 0,
+                                                    timeout=self.CLASSIFY_SDO_TIMEOUT)
+                node.brightness = {raw[i]: raw[i + 1] for i in range(0, len(raw) - 1, 2)}
+            except canopen.SdoAbortedError:
+                pass  # a Black from before it said: known from its next change
         if node.description.covers:
             try:
                 raw = await self._client.sdo_upload(node.node_id, BLACK_COVER_STATES, 0,
@@ -2034,6 +2042,15 @@ class CANopenManager:
                 await device.control_cover(target[2], "TILT", tilt_position=int(float(message)))
         except ValueError:
             _LOGGER.warning("Cover command %s for %s: not a number (%s)", command, key, message)
+
+    def _store_output_states(self) -> None:
+        """Slave: output states (0x2112) and LED brightness (0x2114), for a master that starts later."""
+        assert self._client is not None
+        self._client.set_output_states(self._current_output_states())
+        self._client.set_output_brightness(bytes(
+            b for index, (_, output) in sorted(self._can_outputs().items())
+            if getattr(output, "output_type", None) == LED for b in (index, self._brightness(output))
+        ))
 
     def _current_output_states(self) -> int:
         """Slave: outputs that are on, bit n = CAN index n."""

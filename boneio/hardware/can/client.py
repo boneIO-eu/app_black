@@ -67,6 +67,9 @@ BLACK_REVISION = 2
 # 0x2112:1-2: output states by CAN index (bit 0 = index 0), for a master
 # that starts after the slave: TPDO1 only comes on a change.
 BLACK_OUTPUT_STATES = 0x2112
+# 0x2114: [CAN index, brightness 0-255] of each LED output, read with them:
+# TPDO1 carries a brightness only on a change.
+BLACK_OUTPUT_BRIGHTNESS = 0x2114
 
 # RPDO1 byte 1: what to do with the output. Toggle only from revision 2 on.
 OUTPUT_OFF, OUTPUT_ON, OUTPUT_TOGGLE = 0, 1, 2
@@ -595,6 +598,11 @@ class CANopenClient:
             outputs.add_member(var)
         od.add_object(outputs)
 
+        brightness = Variable("Output brightness", BLACK_OUTPUT_BRIGHTNESS, 0)
+        brightness.data_type = 15  # DOMAIN: 2 bytes per LED output
+        brightness.access_type = "ro"
+        od.add_object(brightness)
+
         covers = Variable("Cover states", BLACK_COVER_STATES, 0)
         covers.data_type = 15  # DOMAIN: 4 bytes per cover
         covers.access_type = "ro"
@@ -649,6 +657,12 @@ class CANopenClient:
         for sub in (1, 2):
             word = (states >> (32 * (sub - 1))) & 0xFFFFFFFF
             self._local_node.set_data(BLACK_OUTPUT_STATES, sub, word.to_bytes(4, "little"))
+
+    def set_output_brightness(self, raw: bytes) -> None:
+        """This Black's LED outputs, [CAN index, brightness] each, for a master to read (0x2114)."""
+        if self._local_node is None:
+            return
+        self._local_node.set_data(BLACK_OUTPUT_BRIGHTNESS, 0, raw)
 
     def set_input_states(self, states: int) -> None:
         """This Black's input states, bit 0 = IN_01, for a master to read (0x2110)."""

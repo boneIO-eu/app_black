@@ -226,14 +226,20 @@ async def test_a_slaves_inputs_are_on_the_slaves_device(monkeypatch, channel):
             await manager.canopen.stop()
 
 
+def add_strip(slave, state="OFF", brightness=0):
+    """A LED on OUT_02 of the slave (CAN number 1)."""
+    strip = SimpleNamespace(id="strip", name="Taśma", boneio_output="out_02", output_type="led", state=state,
+                            brightness=brightness, check_interlock=lambda: True, async_send_state=AsyncMock(),
+                            async_turn_off=AsyncMock())
+    strip.set_brightness = lambda value: setattr(strip, "brightness", value)
+    slave._manager.outputs.get_all_outputs.return_value["strip"] = strip
+    return strip
+
+
 async def test_a_slaves_led_dims_from_ha_and_reports_its_brightness(monkeypatch, channel):
     """Home Assistant's scale is the local LED's (0-65535); CAN carries 0-255."""
     manager, slave = master(monkeypatch, channel), make_slave(channel)
-    outputs = slave._manager.outputs.get_all_outputs.return_value
-    strip = SimpleNamespace(id="strip", name="Taśma", boneio_output="out_02", output_type="led", state="OFF",
-                            brightness=0, check_interlock=lambda: True, async_send_state=AsyncMock())
-    strip.set_brightness = lambda value: setattr(strip, "brightness", value)
-    outputs["strip"] = strip
+    strip = add_strip(slave)
     key = entity_key("salon", "strip")
     try:
         await started(manager, slave)
@@ -254,6 +260,20 @@ async def test_a_slaves_led_dims_from_ha_and_reports_its_brightness(monkeypatch,
         slave._on_output_event(SimpleNamespace(entity_id="strip", state=SimpleNamespace(state="ON")))
         await wait_for(lambda: sent(manager).get(f"boneio/test/can_output/{key}")
                        == json.dumps({"state": "ON", "brightness": 257}))
+    finally:
+        await slave.stop()
+        if manager.canopen is not None:
+            await manager.canopen.stop()
+
+
+async def test_a_master_started_after_the_slave_knows_its_leds_brightness(monkeypatch, channel):
+    """TPDO1 carries a brightness only on a change; the master reads it (0x2114) when it recognises the slave."""
+    manager, slave = master(monkeypatch, channel), make_slave(channel)
+    add_strip(slave, state="ON", brightness=200 * 257)
+    try:
+        await started(manager, slave)
+        await wait_for(lambda: sent(manager).get(f"boneio/test/can_output/{entity_key('salon', 'strip')}")
+                       == json.dumps({"state": "ON", "brightness": 200 * 257}))
     finally:
         await slave.stop()
         if manager.canopen is not None:
