@@ -312,6 +312,21 @@ def test_a_read_key_sees_the_devices_around_the_controller(device, monkeypatch):
     assert "zeroconf" in scanned["wled_on_network"]["error"]
 
 
+def test_a_read_key_sees_the_modules_on_can(device):
+    device.state.manager.remote_devices.autodiscovered_to_dict.return_value = {}
+    device.state.manager.remote_devices.get_managed_by_devices.return_value = {}
+    device.state.manager.canopen.nodes_view.return_value = [
+        {"node_id": 11, "kind": "black", "serial": "cc123456", "online": True, "configured": False,
+         "io": {"inputs": 2, "outputs": 2, "covers": 1, "own_network": False}},
+        {"node_id": 20, "kind": "edge_input4", "serial": "a83c6b64", "online": True, "configured": True},
+        {"node_id": 30, "kind": "unknown", "serial": "", "online": True, "configured": False},
+    ]
+    found = json.loads(_text(_call(device, _key(device, KeyScope.READ), "boneio_discover_devices")))
+    assert [(m["kind"], m["serial"], m["configured"]) for m in found["on_can"]] == [
+        ("can_black", "cc123456", False), ("edge_input4", "a83c6b64", True)]
+    assert found["on_can"][0]["io"]["outputs"] == 2
+
+
 # ------------------------------------------------- adding a discovered device
 
 AGENT_REQUEST = type("Req", (), {"state": type("S", (), {"user": "pawel"})()})()
@@ -391,6 +406,20 @@ async def test_approving_a_proposed_device_puts_the_masked_password_back(neighbo
 def test_what_cannot_be_added_says_why(neighbours, args, says):
     reply = _call(neighbours, _key(neighbours, KeyScope.WRITE), "boneio_add_discovered_device", **args)
     assert reply["result"]["isError"] is True and says in _text(reply)
+
+
+def test_a_slave_black_on_can_is_added_by_its_serial(neighbours):
+    from boneio.hardware.can.description import DescribedInput, SlaveDescription
+
+    node = SimpleNamespace(kind="black", serial="cc123456", description=SlaveDescription(
+        inputs=(DescribedInput(7, "door", "Drzwi", "binary_sensor", "door"),)))
+    neighbours.state.manager.canopen.nodes = {11: node}
+    reply = _call(neighbours, _key(neighbours, KeyScope.WRITE), "boneio_add_discovered_device",
+                  kind="can_black", serial="CC123456")
+    assert reply["result"]["isError"] is False, _text(reply)
+    stored = yaml.safe_load(neighbours.config_file.read_text(encoding="utf-8"))
+    assert stored["remote_devices"][-1]["can"] == {"serial": "cc123456"}
+    assert stored["remote_inputs"][0]["name"] == "Drzwi"
 
 
 def test_a_read_key_cannot_add_a_device(neighbours):

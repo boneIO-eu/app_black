@@ -234,6 +234,15 @@ async def _discover(request: Request, args: dict) -> Any:
         for device in remote.autodiscovered_to_dict().values():
             found["boneio_over_mqtt"].append({**device, "configured": device.get("id") in configured})
         found["managing_this_controller"] = list(remote.get_managed_by_devices().values())
+    canopen = getattr(config_core._get_app_state().manager, "canopen", None)
+    if canopen is not None and canopen.handles_modules:
+        # Edge Input 4 modules and slave Blacks the CAN master found, by serial.
+        found["on_can"] = [
+            {"kind": "can_black" if n["kind"] == "black" else n["kind"], "serial": n["serial"],
+             "node_id": n["node_id"], "online": n["online"], "configured": n["configured"],
+             **({"io": n["io"]} if n.get("io") else {})}
+            for n in canopen.nodes_view() if n["kind"] in ("edge_input4", "black") and n["serial"]
+        ]
     if not (config.get("mqtt") or {}).get("receive_boneio_autodiscovery", True):
         found["note"] = "mqtt.receive_boneio_autodiscovery is off, so other boneIO controllers are not listened for."
     if args.get("scan_network"):
@@ -347,17 +356,20 @@ TOOLS = (
     Tool("boneio_discover_devices",
          "Other devices this controller can see: boneIO controllers announced over MQTT (with their "
          "outputs and covers, and whether they are configured here yet), controllers that manage this "
-         "one, and with scan_network also ESPHome and WLED devices found on the local network.",
+         "one, Edge Input 4 modules and slave boneIO Black controllers on CAN (on a CAN master), and "
+         "with scan_network also ESPHome and WLED devices found on the local network.",
          {"scan_network": {"type": "boolean",
                            "description": "Also look for ESPHome and WLED devices by mDNS; takes about 3 seconds."}},
          (), "GET", "/api/remote-devices/autodiscovered", _discover),
     Tool("boneio_add_discovered_device",
          "Add one device boneio_discover_devices found to remote_devices: a boneIO controller by its id, "
-         "or a WLED or ESPHome device by its host. The controller builds the entry itself; an ESPHome "
+         "a WLED or ESPHome device by its host, or a device on CAN by its serial (with its inputs in "
+         "remote_inputs). The controller builds the entry itself; an ESPHome "
          "device that needs an encryption key or password must be added in the panel. Filed for "
          "approval with a propose key, saved at once with a write key.",
-         {"kind": {"type": "string", "enum": ["boneio", "esphome", "wled"]},
+         {"kind": {"type": "string", "enum": ["boneio", "esphome", "wled", "edge_input4", "can_black"]},
           "device_id": {"type": "string", "description": "For a boneIO controller: its id from discovery."},
+          "serial": {"type": "string", "description": "For a device on CAN: its serial from discovery."},
           "host": {"type": "string", "description": "For ESPHome or WLED: the host or IP from discovery."},
           "port": {"type": "integer"},
           "name": {"type": "string", "description": "Display name; discovery's name if left out."},
