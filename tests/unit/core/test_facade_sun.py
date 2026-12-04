@@ -189,3 +189,12 @@ def test_a_schedule_naming_a_cover_without_a_facade_is_refused_on_save():
     assert len(errors) == 2
     assert "schedule[1]" in errors[0] and "no facade_azimuth" in errors[0]
     assert "schedule[2]" in errors[1] and "no cover 'attic'" in errors[1]
+
+
+def test_without_a_facade_the_sun_is_not_asked(facades):
+    # A controller with no location and no facade must not log that a
+    # sun-based feature lacks a location.
+    facades.manager.covers.get_all_covers.return_value = {"plain": _cover("plain", None)}
+    facades.update(0)
+    facades.manager.sun.ready.assert_not_called()
+    facades.manager.sun.position.assert_not_called()

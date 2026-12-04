@@ -45,13 +45,18 @@ class FacadeSun(AsyncUpdater):
                 if getattr(c, "facade_azimuth", None) is not None]
 
     def update(self, timestamp: float) -> None:
+        # Without a facade nothing here uses the Sun; asking anyway would
+        # report a missing location on every controller that has none.
+        facades = self._facades()
+        if not facades:
+            return None
         provider = self.manager.sun
         now = datetime.now().astimezone()
         position = provider.position(now) if provider.ready(now) else None
         if position is None:
             return None
         elevation, azimuth = position
-        for cover in self._facades():
+        for cover in facades:
             facade = cover.facade_azimuth
             on = sun_on_facade(elevation, azimuth, facade, getattr(cover, "facade_min_elevation", 0) or 0)
             self.manager.send_message(
