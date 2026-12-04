@@ -280,3 +280,10 @@ def test_without_a_board_the_slave_numbers_outputs_as_configured():
     mgr = slave_with_outputs("unused")
     mgr._manager.config_helper.device_type = None  # pins given by hand
     assert {i: oid for i, (oid, _) in mgr._can_outputs().items()} == {0: "out_b", 1: "out_a", 2: "spare"}
+
+
+def test_a_dimmed_led_never_goes_over_can_as_off():
+    led = SimpleNamespace(output_type="led", brightness=100)  # on (above 1), below 1/255 of the range
+    assert CANopenManager._brightness(led) == 1
+    led.brightness = 1  # off, as PWMOutput.is_active reads it
+    assert CANopenManager._brightness(led) == 0

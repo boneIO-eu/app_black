@@ -1277,7 +1277,9 @@ class CANopenManager:
         if getattr(output, "output_type", None) != LED:
             return 0
         try:
-            return max(0, min(255, round(int(output.brightness) / 257)))
+            value = int(output.brightness)
+            # Above 1 the LED is on (PWMOutput.is_active): never 0, which reads as off.
+            return max(1 if value > 1 else 0, min(255, round(value / 257)))
         except (AttributeError, TypeError, ValueError):
             return 0
 
