@@ -1399,6 +1399,7 @@ class CANopenManager:
             node.configured_device = None  # set again by _attach while it is still configured
             if node.kind in (NodeKind.EDGE_INPUT4, NodeKind.BLACK) and node.reported_online and self._attach(node):
                 attached.add(node.serial)
+                self._publish_availability(node.serial, True)  # configured after it was recognised
         if self._manager is None or self.slave_entities is None:
             return
         # Slaves not on the bus now keep their entities, from the description
@@ -1507,7 +1508,10 @@ class CANopenManager:
         if not online:
             _LOGGER.warning("%s %s (node %d) went silent", node.kind.value, node.serial, node.node_id)
         self._published_offline.discard(node.serial)
-        self._publish_availability(node.serial, online)
+        # Only a configured module has entities that read it; an unknown one
+        # would leave a retained message nothing uses.
+        if device is not None:
+            self._publish_availability(node.serial, online)
 
     def _publish_availability(self, serial: str, online: bool) -> None:
         if self._manager is None:

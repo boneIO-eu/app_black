@@ -157,3 +157,22 @@ async def test_resent_discovery_keeps_module_topic_and_triple():
     kwargs = im._publish_input_ha_discovery.call_args.kwargs
     assert kwargs["extra_availability_topic"] == TOPIC
     assert kwargs["enable_triple_click"] is True
+
+
+def test_a_module_not_configured_publishes_no_availability_until_added():
+    """Nothing reads the topic of a module not in remote_devices; once added, it is online."""
+    device = EdgeInput4Device(id="ein4_hall", name="Hall", serial=0xA83C6B64)
+    manager = MagicMock()
+    manager.config_helper.topic_prefix = "boneio"
+    manager.remote_devices.get_all_devices.return_value = {}
+    mgr = CANopenManager(manager=manager, config={"enabled": True, "node_id": 1, "mode": "master"})
+    mgr._on_heartbeat(3, "OPERATIONAL")
+    node = mgr.nodes[3]
+    node.serial, node.heartbeat_ms, node.input_states = "a83c6b64", 1000, [0, 0, 0, 0]
+    mgr._set_kind(node, NodeKind.EDGE_INPUT4)
+    send = manager.message_bus.send_message
+    assert published(send) == []
+
+    manager.remote_devices.get_all_devices.return_value = {"ein4_hall": device}
+    mgr.attach_configured_modules()
+    assert published(send) == [(TOPIC, "online")]
