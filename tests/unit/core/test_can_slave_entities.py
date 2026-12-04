@@ -224,3 +224,33 @@ async def test_a_slaves_inputs_are_on_the_slaves_device(monkeypatch, channel):
         await slave.stop()
         if manager.canopen is not None:
             await manager.canopen.stop()
+
+
+async def test_a_slaves_led_dims_from_ha_and_reports_its_brightness(monkeypatch, channel):
+    """Home Assistant's scale is the local LED's (0-65535); CAN carries 0-255."""
+    manager, slave = master(monkeypatch, channel), make_slave(channel)
+    outputs = slave._manager.outputs.get_all_outputs.return_value
+    strip = SimpleNamespace(id="strip", name="Taśma", boneio_output="out_02", output_type="led", state="OFF",
+                            brightness=0, check_interlock=lambda: True, async_send_state=AsyncMock())
+    strip.set_brightness = lambda value: setattr(strip, "brightness", value)
+    outputs["strip"] = strip
+    key = entity_key("salon", "strip")
+    try:
+        await started(manager, slave)
+        light = sent(manager)[discovery(manager, "light", "strip")]
+        assert light["brightness_command_topic"] == f"boneio/test/cmd/can_output/{key}/set_brightness"
+        assert light["brightness_state_topic"] == f"boneio/test/can_output/{key}"
+        assert light["brightness_scale"] == 65535
+
+        await manager.receive_message(f"boneio/test/cmd/can_output/{key}/set_brightness", "32896")
+        await wait_for(lambda: strip.async_send_state.await_count == 1)
+        assert strip.brightness == 128 * 257
+
+        strip.state = "ON"
+        slave._on_output_event(SimpleNamespace(entity_id="strip", state=SimpleNamespace(state="ON")))
+        await wait_for(lambda: sent(manager).get(f"boneio/test/can_output/{key}")
+                       == json.dumps({"state": "ON", "brightness": 128 * 257}))
+    finally:
+        await slave.stop()
+        if manager.canopen is not None:
+            await manager.canopen.stop()

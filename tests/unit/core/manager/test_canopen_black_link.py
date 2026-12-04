@@ -69,7 +69,7 @@ async def test_rpdo_from_master_runs():
     mgr = make_slave(master_node_id=10)
     mgr._on_pdo(0x20B, rpdo(2, 1, sender=10))
     await settle()
-    mgr._execute_local_output_command.assert_awaited_once_with(2, 1)
+    mgr._execute_local_output_command.assert_awaited_once_with(2, 1, 0)
 
 
 async def test_rpdo_from_other_sender_refused(caplog):
@@ -208,7 +208,7 @@ async def test_the_toggle_code_reaches_the_slave():
     mgr = make_slave(master_node_id=10)
     mgr._on_pdo(0x200 + 11, rpdo(0, 2, 10))
     await settle()
-    mgr._execute_local_output_command.assert_awaited_once_with(0, 2)
+    mgr._execute_local_output_command.assert_awaited_once_with(0, 2, 0)
 
 
 def bare(channel: str, node_id: int, mode: str) -> CANopenManager:

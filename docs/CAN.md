@@ -191,7 +191,8 @@ remote_devices:
   lists them. `can_<node-id>` stays for actions written with it.
 - **Home Assistant**: a slave without its own network has no way there but
   through the master, which shows its outputs as a device of its own, linked
-  to the master's (switch, light or valve as on the slave, its names). They
+  to the master's (switch, light or valve as on the slave, its names; a LED
+  output is a light with brightness). They
   are unavailable while the slave is silent, and kept - from the description
   read last time - when the master starts without the slave. A slave with
   `own_network: true` shows them itself; the master adds none. The slave's
@@ -208,9 +209,9 @@ remote_devices:
 
 | Frame                  | Direction       | Bytes                                    |
 | ---------------------- | --------------- | ---------------------------------------- |
-| RPDO1 `0x200 + slave`  | master -> slave | output, 0 off / 1 on / 2 toggle, -, sender |
+| RPDO1 `0x200 + slave`  | master -> slave | output, 0 off / 1 on / 2 toggle, brightness (LED, 1-255; 0 none), sender |
 | RPDO2 `0x300 + slave`  | master -> slave | cover, command, value, sender            |
-| TPDO1 `0x180 + slave`  | slave -> all    | output, state (8 bytes)                  |
+| TPDO1 `0x180 + slave`  | slave -> all    | output, state, brightness (LED, 0-255) (8 bytes) |
 | TPDO2 `0x280 + slave`  | slave -> all    | IN, click or state, sequence, flags      |
 | TPDO3 `0x380 + slave`  | slave -> all    | cover, 0 idle / 1 opening / 2 closing, position, tilt (255 none) |
 | TPDO4 `0x480 + slave`  | slave -> all    | description CRC (u32)                    |

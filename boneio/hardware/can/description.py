@@ -30,7 +30,7 @@ FORMAT = 1
 DESCRIPTION = 0x2120
 DESCRIPTION_CRC = 0x2121
 
-OUTPUT_TYPES = ("switch", "light", "valve")
+OUTPUT_TYPES = ("switch", "light", "valve", "led")  # led: a light with brightness
 INPUT_MODES = ("event", "binary_sensor")
 
 

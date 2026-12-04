@@ -378,6 +378,18 @@ class BlackDevice(CANInputDevice):
         return await self.canopen.send_command_to_node(target_node_id=node.node_id, output_index=command[0],
                                                        state=command[1])
 
+    async def set_brightness(self, output_id: str, brightness: int) -> bool:
+        """A dimmable output of the slave to ``brightness`` (0-255; 0 is off)."""
+        node = self._node()
+        if node is None or not self.is_online or self.canopen is None:
+            _LOGGER.warning("Cannot dim %s on '%s': the Black is not on the bus", output_id, self.name)
+            return False
+        command = output_command(node, output_id, "ON" if brightness else "OFF")
+        if command is None:
+            return False
+        return await self.canopen.send_command_to_node(target_node_id=node.node_id, output_index=command[0],
+                                                       state=command[1], brightness=brightness)
+
     async def control_cover(
         self, cover_id: str, action: str, message_bus: MessageBus | None = None, **kwargs: Any
     ) -> bool:

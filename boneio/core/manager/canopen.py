@@ -17,7 +17,7 @@ from collections import deque
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from boneio.const import INPUT_SENSOR
+from boneio.const import INPUT_SENSOR, LED
 from boneio.core.atomic_file import write_atomically
 from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
 from boneio.hardware.can.client import (
@@ -1024,6 +1024,7 @@ class CANopenManager:
         if cob_id == 0x200 + int(self._node_id) and len(data) >= 3:
             output_index = data[0]
             state = data[1] & 0x03
+            brightness = data[2]
             sender_id = data[3] if len(data) > 3 else 0
             if not self._command_allowed(sender_id):
                 return
@@ -1035,7 +1036,9 @@ class CANopenManager:
             )
             # Execute locally via Manager
             if self._manager is not None:
-                asyncio.get_event_loop().create_task(self._execute_local_output_command(output_index, state))
+                asyncio.get_event_loop().create_task(
+                    self._execute_local_output_command(output_index, state, brightness)
+                )
             return
 
         if cob_id == 0x300 + int(self._node_id) and len(data) >= 4:
@@ -1092,6 +1095,7 @@ class CANopenManager:
                 # Update node state
                 if node_id in self._nodes:
                     self._nodes[node_id].update_output(msg.output_index, msg.state)
+                    self._nodes[node_id].brightness[msg.output_index] = msg.brightness
                 self._slave_output_state(node, msg.output_index, msg.state)
 
                 # Call registered callbacks
@@ -1262,7 +1266,19 @@ class CANopenManager:
         if self._client is not None:
             self._client.set_output_states(self._current_output_states())
         for index, (_, output) in self._can_outputs().items():
-            await self.send_output_state(index, 1 if getattr(output, "state", None) == "ON" else 0)
+            await self.send_output_state(
+                index, 1 if getattr(output, "state", None) == "ON" else 0, self._brightness(output)
+            )
+
+    @staticmethod
+    def _brightness(output: Any) -> int:
+        """A dimmable output's brightness as CAN carries it (0-255; the output's is 0-65535), else 0."""
+        if getattr(output, "output_type", None) != LED:
+            return 0
+        try:
+            return max(0, min(255, round(int(output.brightness) / 257)))
+        except (AttributeError, TypeError, ValueError):
+            return 0
 
     def _can_outputs(self) -> dict[int, tuple[str, Any]]:
         """Slave: outputs by CAN index - their place in the board's output list.
@@ -1299,13 +1315,14 @@ class CANopenManager:
 
     def _on_output_event(self, event: Any) -> None:
         """Slave: an output changed - send its state in TPDO1 (its CAN index)."""
-        index = next((i for i, (oid, _) in self._can_outputs().items() if oid == event.entity_id), None)
-        if index is None:
+        found = next(((i, o) for i, (oid, o) in self._can_outputs().items() if oid == event.entity_id), None)
+        if found is None:
             return
+        index, output = found
         state = 1 if event.state.state == "ON" else 0
         if self._client is not None:
             self._client.set_output_states(self._current_output_states())
-        task = asyncio.create_task(self.send_output_state(index, state))
+        task = asyncio.create_task(self.send_output_state(index, state, self._brightness(output) if state else 0))
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
 
@@ -1381,7 +1398,8 @@ class CANopenManager:
             return
         for output in device.description.outputs:
             if output.index in node.outputs:
-                self.slave_entities.output_state(device.id, output.id, bool(node.outputs[output.index]))
+                self.slave_entities.output_state(device.id, output.id, bool(node.outputs[output.index]),
+                                                 self._known_brightness(node, output))
         for cover in device.description.covers:
             if cover.index in node.covers:
                 self.slave_entities.cover_state(device.id, cover.id, *node.covers[cover.index])
@@ -1671,7 +1689,7 @@ class CANopenManager:
         if device is not None and 1 <= input_no <= 4:
             device.feed_event(input_no, code)
 
-    async def _execute_local_output_command(self, output_index: int, state: int) -> None:
+    async def _execute_local_output_command(self, output_index: int, state: int, brightness: int = 0) -> None:
         """Execute output command locally (slave receiving RPDO from master).
 
         Finds the output by its place in the board's output list (see
@@ -1680,6 +1698,8 @@ class CANopenManager:
         Args:
             output_index: Output index (0-47).
             state: 0 off, 1 on, 2 toggle.
+            brightness: With "on", a dimmable output's brightness (1-255);
+                0 turns it on as a switch does.
         """
         if self._manager is None:
             return
@@ -1698,7 +1718,13 @@ class CANopenManager:
             if state > OUTPUT_TOGGLE:
                 _LOGGER.warning("CAN command for output %d: unknown state %d", output_index, state)
                 return
-            if state == OUTPUT_TOGGLE:
+            if state == 1 and brightness and getattr(output, "output_type", None) == LED:
+                if not output.check_interlock():
+                    _LOGGER.warning("CAN brightness for output %d refused: interlock", output_index)
+                    return
+                output.set_brightness(round(brightness * 257))
+                await output.async_send_state()  # setting brightness sends no state of itself
+            elif state == OUTPUT_TOGGLE:
                 await output.async_toggle()
             elif state == 1:
                 await output.async_turn_on()
@@ -1726,8 +1752,7 @@ class CANopenManager:
             kind = str(getattr(output, "output_type", "switch") or "switch").lower()
             if kind in ("cover", "none"):
                 continue
-            outputs.append(DescribedOutput(index, output_id, str(getattr(output, "name", output_id)),
-                                           "light" if kind == "led" else kind))
+            outputs.append(DescribedOutput(index, output_id, str(getattr(output, "name", output_id)), kind))
         covers = [
             DescribedCover(index, cover_id, str(getattr(cover, "name", cover_id)),
                            getattr(cover, "device_class", None), hasattr(cover, "tilt_position"))
@@ -1857,11 +1882,17 @@ class CANopenManager:
         device = self._module_device(node)
         output = next((o for o in node.description.outputs if o.index == index), None)
         if device is not None and output is not None:
-            self.slave_entities.output_state(device.id, output.id, bool(state))
+            self.slave_entities.output_state(device.id, output.id, bool(state), self._known_brightness(node, output))
+
+    @staticmethod
+    def _known_brightness(node: BoneIOCANNode, output: Any) -> int | None:
+        """A dimmable output's brightness, once the slave reported it."""
+        return node.brightness.get(output.index) if output.type == LED else None
 
     async def ha_command(self, key: str, command: str, message: str) -> None:
-        """Master: Home Assistant switched a slave's output (``<prefix>/cmd/can_output/<key>/set``)."""
-        if self.slave_entities is None or self._manager is None or command != "set":
+        """Master: Home Assistant switched a slave's output (``<prefix>/cmd/can_output/<key>/set``,
+        ``/set_brightness`` for a dimmable one)."""
+        if self.slave_entities is None or self._manager is None or command not in ("set", "set_brightness"):
             return
         target = self.slave_entities.keys.get(key)
         if target is None:
@@ -1869,8 +1900,18 @@ class CANopenManager:
             return
         device_id, _, output_id = target
         device = self._manager.remote_devices.get_device(device_id)
-        if device is not None:
+        if device is None:
+            return
+        if command == "set":
             await device.control_output(output_id, message)
+            return
+        try:
+            # Home Assistant's scale is the local LED's, 0-65535; CAN carries 0-255.
+            value = max(0, min(255, round(int(message) / 257)))
+        except ValueError:
+            _LOGGER.warning("Invalid brightness '%s' for %s", message, key)
+            return
+        await device.set_brightness(output_id, value)
 
     def _can_covers(self, relay_index: dict[str, int] | None = None) -> dict[int, tuple[str, Any]]:
         """Slave: covers by CAN number - that of their open relay, so it stays when covers are added."""

@@ -261,12 +261,13 @@ def ha_light_availabilty_message(id: str, config_helper: ConfigHelper, device_ty
     return msg
 
 
-def ha_led_availabilty_message(id: str, config_helper: ConfigHelper, **kwargs):
+def ha_led_availabilty_message(id: str, config_helper: ConfigHelper, device_type: str = OUTPUT, **kwargs):
     """Create LED availability topic for HA."""
-    msg = ha_availabilty_message(device_type=OUTPUT, config_helper=config_helper, entity_type="light", id=id, **kwargs)
-    msg["command_topic"] = f"{config_helper.topic_prefix}/cmd/{OUTPUT}/{id}/set"
-    msg["brightness_state_topic"] = f"{config_helper.topic_prefix}/{OUTPUT}/{id}"
-    msg["brightness_command_topic"] = f"{config_helper.topic_prefix}/cmd/{OUTPUT}/{id}/set_brightness"
+    msg = ha_availabilty_message(device_type=device_type, config_helper=config_helper, entity_type="light", id=id,
+                                 **kwargs)
+    msg["command_topic"] = f"{config_helper.topic_prefix}/cmd/{device_type}/{id}/set"
+    msg["brightness_state_topic"] = f"{config_helper.topic_prefix}/{device_type}/{id}"
+    msg["brightness_command_topic"] = f"{config_helper.topic_prefix}/cmd/{device_type}/{id}/set_brightness"
     msg["brightness_scale"] = 65535
     msg["payload_off"] = OFF
     msg["payload_on"] = ON

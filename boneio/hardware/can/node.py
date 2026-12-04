@@ -172,6 +172,8 @@ class BoneIOCANNode:
     last_seen: float | None = None
     nmt_state: NMTState = NMTState.PRE_OPERATIONAL
     outputs: dict[int, int] = field(default_factory=dict)
+    # A slave Black's dimmable outputs: brightness (0-255) it last reported.
+    brightness: dict[int, int] = field(default_factory=dict)
     kind: NodeKind = NodeKind.UNKNOWN
     vendor: int | None = None
     fw_version: str | None = None

@@ -26,6 +26,7 @@ from boneio.const import CLOSED, CLOSING, COVER, LIGHT, OFF, ON, OPEN, OPENING, 
 from boneio.integration.homeassistant import (
     ha_cover_availabilty_message,
     ha_cover_with_tilt_availabilty_message,
+    ha_led_availabilty_message,
     ha_light_availabilty_message,
     ha_switch_availabilty_message,
     ha_valve_availabilty_message,
@@ -44,6 +45,7 @@ _OUTPUT_MESSAGES = {
     "switch": (SWITCH, ha_switch_availabilty_message),
     "light": (LIGHT, ha_light_availabilty_message),
     "valve": (VALVE, ha_valve_availabilty_message),
+    "led": (LIGHT, ha_led_availabilty_message),
 }
 
 
@@ -119,13 +121,17 @@ class CANSlaveEntities:
             for ha_type, key in self._published.pop(device_id):
                 self._remove(ha_type, key)
 
-    def output_state(self, device_id: str, output_id: str, on: bool) -> None:
+    def output_state(self, device_id: str, output_id: str, on: bool, brightness: int | None = None) -> None:
+        """An output's state; a dimmable one's brightness (0-255 from CAN) on the local LED's 0-65535."""
         key = entity_key(device_id, output_id)
         if self.keys.get(key) != (device_id, CAN_OUTPUT, output_id):
             return
+        payload: dict[str, Any] = {"state": ON if on else OFF}
+        if brightness is not None:
+            payload["brightness"] = brightness * 257 if on else 0
         self._manager.send_message(
             topic=f"{self._helper.topic_prefix}/{CAN_OUTPUT}/{key}",
-            payload=json.dumps({"state": ON if on else OFF}),
+            payload=json.dumps(payload),
             retain=True,
         )
 
