@@ -1907,7 +1907,9 @@ class CANopenManager:
             return
         try:
             # Home Assistant's scale is the local LED's, 0-65535; CAN carries 0-255.
-            value = max(0, min(255, round(int(message) / 257)))
+            wanted = int(message)
+            # The lowest steps of HA's scale round to 0 - dim, not off.
+            value = max(1, min(255, round(wanted / 257))) if wanted > 0 else 0
         except ValueError:
             _LOGGER.warning("Invalid brightness '%s' for %s", message, key)
             return

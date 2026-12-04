@@ -245,11 +245,15 @@ async def test_a_slaves_led_dims_from_ha_and_reports_its_brightness(monkeypatch,
         await manager.receive_message(f"boneio/test/cmd/can_output/{key}/set_brightness", "32896")
         await wait_for(lambda: strip.async_send_state.await_count == 1)
         assert strip.brightness == 128 * 257
+        # The bottom of HA's scale is dim, not off.
+        await manager.receive_message(f"boneio/test/cmd/can_output/{key}/set_brightness", "100")
+        await wait_for(lambda: strip.async_send_state.await_count == 2)
+        assert strip.brightness == 257
 
         strip.state = "ON"
         slave._on_output_event(SimpleNamespace(entity_id="strip", state=SimpleNamespace(state="ON")))
         await wait_for(lambda: sent(manager).get(f"boneio/test/can_output/{key}")
-                       == json.dumps({"state": "ON", "brightness": 128 * 257}))
+                       == json.dumps({"state": "ON", "brightness": 257}))
     finally:
         await slave.stop()
         if manager.canopen is not None:
