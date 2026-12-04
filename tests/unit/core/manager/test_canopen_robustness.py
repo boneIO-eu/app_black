@@ -351,6 +351,9 @@ def test_node_without_heartbeat_does_not_time_out(caplog):
 async def test_sweep_leaves_no_answer_in_a_nodes_sdo_queue(rig, channel, caplog):
     """The module answers the sweep; that answer greeted its next SDO with a warning."""
     fake = FakeEdgeInput4(channel, serial=SERIAL, node_id=3).start()
+    # Already in the rig's modes: the master writes none, so no write of its
+    # (under the bus lock) answers the read below, which goes around that lock.
+    fake.event_masks = [0, 0, 0, 0]
     try:
         fake.send_heartbeat()
         await wait_for(lambda: rig.device.node_id == 3)
