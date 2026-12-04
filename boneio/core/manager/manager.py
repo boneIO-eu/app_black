@@ -2191,6 +2191,7 @@ class Manager:
                     )
                     return
                 target_device.set_brightness(brightness_val)
+                await target_device.async_send_state()  # setting brightness sends no state of itself
             else:
                 _LOGGER.debug("Target device not found %s.", device_id)
             return

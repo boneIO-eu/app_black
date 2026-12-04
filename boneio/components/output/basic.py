@@ -145,7 +145,7 @@ class BasicOutput(BasicMqtt):
         if self.output_type not in (COVER, NONE):
             self._message_bus.send_message(
                 topic=self._send_topic,
-                payload={STATE: state},
+                payload={**self.payload(), STATE: state},  # a LED's brightness with it
                 retain=True,
             )
         if optimized_value:
