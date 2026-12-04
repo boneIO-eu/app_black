@@ -203,3 +203,20 @@ def test_an_unchanged_description_does_not_rewrite_the_state_file():
     master._manager.state_manager.get.return_value = EXPECTED.to_dict()
     master._keep_description(node)
     master._manager.state_manager.save_attribute.assert_not_called()
+
+
+async def test_a_cover_that_cannot_say_where_it_is_does_not_keep_can_down(channel, caplog):
+    slave = make_slave(channel)
+    covers = slave._manager.covers.get_all_covers.return_value
+
+    class Lost(SimpleNamespace):
+        @property
+        def position(self):
+            raise RuntimeError("position not restored yet")
+
+    covers["salon_blind"] = Lost(**{k: v for k, v in vars(covers["salon_blind"]).items() if k != "position"})
+    try:
+        assert await slave.start()
+        assert "Could not send the covers' states over CAN" in caplog.text
+    finally:
+        await slave.stop()

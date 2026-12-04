@@ -1903,12 +1903,22 @@ class CANopenManager:
         return b"".join(self._cover_frame(index, cover) for index, (_, cover) in sorted(self._can_covers().items()))
 
     def _send_all_cover_states(self) -> None:
-        """Slave: every cover's state in 0x2113 and TPDO3, once (at start)."""
+        """Slave: every cover's state in 0x2113 and TPDO3, once (at start).
+
+        A cover that cannot say where it is must not keep CAN down: the
+        outputs and inputs work without it, and its next move sends it.
+        """
         if self._client is None:
             return
-        self._client.set_cover_states(self._cover_states())
-        for index, (_, cover) in self._can_covers().items():
-            self._send_tpdo(3, self._cover_frame(index, cover))
+        try:
+            covers = self._can_covers()
+            self._client.set_cover_states(self._cover_states())
+            frames = [self._cover_frame(index, cover) for index, (_, cover) in covers.items()]
+        except Exception as e:
+            _LOGGER.error("Could not send the covers' states over CAN: %s", e)
+            return
+        for frame in frames:
+            self._send_tpdo(3, frame)
 
     def _on_cover_event(self, event: Any) -> None:
         """Slave: a cover moved or stopped - its state to the master (TPDO3) and 0x2113."""
