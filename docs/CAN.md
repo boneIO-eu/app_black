@@ -194,7 +194,8 @@ remote_devices:
   to the master's (switch, light or valve as on the slave, its names). They
   are unavailable while the slave is silent, and kept - from the description
   read last time - when the master starts without the slave. A slave with
-  `own_network: true` shows them itself; the master adds none.
+  `own_network: true` shows them itself; the master adds none. The slave's
+  inputs added with "Add" are on that device too, unless given an area.
   Topics: `<topic_prefix>/can_output/can_<device>_<output>` (JSON state) and
   `<topic_prefix>/cmd/can_output/can_<device>_<output>/set`.
 - **Covers** move through the slave's cover - its timing, positions and

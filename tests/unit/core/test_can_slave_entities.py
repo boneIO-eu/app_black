@@ -33,8 +33,8 @@ class StateFile:
         self.stored.setdefault(attr_type, {})[attribute] = value
 
 
-def master(monkeypatch, channel, state=None):
-    manager, _ = _master(monkeypatch, channel, [DEVICE], [])
+def master(monkeypatch, channel, state=None, inputs=()):
+    manager, _ = _master(monkeypatch, channel, [DEVICE], list(inputs))
     helper = manager.config_helper
     helper.ha_discovery = True
     helper.ha_discovery_prefix = "homeassistant"
@@ -205,3 +205,22 @@ async def test_a_slave_runs_no_cover_command_from_another_sender(monkeypatch, ch
     await wait_for(lambda: blind.open.await_count == 1)
     await asyncio.sleep(0.05)
     assert blind.open.await_count == 1
+
+
+async def test_a_slaves_inputs_are_on_the_slaves_device(monkeypatch, channel):
+    """Its outputs are on the slave's device in Home Assistant; its inputs belong there too."""
+    door = {"id": "salon_door", "name": "Drzwi", "remote_source": "can", "device_id": "salon",
+            "input_id": "7", "mode": "binary_sensor", "show_in_ha": True}
+    manager, slave = master(monkeypatch, channel, inputs=[door]), make_slave(channel)
+    try:
+        await started(manager, slave)
+        msgs = sent(manager)
+        sensor = msgs["homeassistant/binary_sensor/master1/salon_door/config"]
+        light = msgs[discovery(manager, "light", "hall")]
+        assert sensor["device"]["identifiers"] == light["device"]["identifiers"]
+        assert sensor["name"] == "Drzwi"
+        assert {"topic": f"boneio/test/can/{SLAVE_SERIAL}/state"} in sensor["availability"]
+    finally:
+        await slave.stop()
+        if manager.canopen is not None:
+            await manager.canopen.stop()

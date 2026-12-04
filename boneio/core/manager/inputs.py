@@ -1034,6 +1034,7 @@ class InputManager:
                         mqtt_sequences=getattr(input_device, "mqtt_sequences", None),
                         enable_triple_click=getattr(input_device, "_enable_triple_click", False),
                         extra_availability_topic=getattr(input_device, "availability_topic", None),
+                        ha_device=getattr(input_device, "ha_device", None),
                     )
                 elif isinstance(input_device, GpioInputBinarySensor):
                     self._publish_input_ha_discovery(
@@ -1088,6 +1089,7 @@ class InputManager:
         mqtt_sequences: dict | None = None,
         enable_triple_click: bool = False,
         extra_availability_topic: str | None = None,
+        ha_device: dict | None = None,
     ) -> None:
         """Build and publish HA autodiscovery payload for an input.
 
@@ -1105,6 +1107,9 @@ class InputManager:
             enable_triple_click: Event-mode only — whether triple click is on.
             extra_availability_topic: A second topic the entity also needs
                 "online" on - the CAN module the input is on.
+            ha_device: The device the input is on instead of this
+                controller (a slave Black's input). An input given an area
+                stays in the area's sub-device.
         """
         extra: dict = {}
         if extra_availability_topic:
@@ -1135,6 +1140,9 @@ class InputManager:
                 area=area,
                 **extra,
             )
+        if ha_device and not area:
+            payload["device"] = ha_device
+            payload["name"] = name  # child-device mode names the entity after its device
         self._manager.publish_ha_discovery(
             id=input_id,
             ha_type=ha_type,

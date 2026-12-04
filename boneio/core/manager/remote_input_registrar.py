@@ -223,7 +223,8 @@ class RemoteInputRegistrar:
             remote_input = MqttBinarySensorInput(topic=topic, **common)
             self._mqtt_inputs.append(remote_input)
         elif remote_source == "can":
-            from boneio.core.remote.can import CANInputDevice
+            from boneio.core.manager.can_slave_ha import slave_device
+            from boneio.core.remote.can import BlackDevice, CANInputDevice
 
             canopen = getattr(self._manager, "canopen", None)
             if canopen is None or not canopen.handles_modules:
@@ -252,8 +253,11 @@ class RemoteInputRegistrar:
             for key in ("double_click_duration", "long_press_duration", "mqtt_sequences", "sequence_mode",
                         "long_press_mqtt_mode"):
                 common.pop(key, None)
+            prefix = self._manager.config_helper.topic_prefix
             remote_input = CANInput(
-                availability_topic=f"{self._manager.config_helper.topic_prefix}/can/{device.serial:08x}/state",
+                availability_topic=f"{prefix}/can/{device.serial:08x}/state",
+                ha_device=slave_device(prefix, device, f"{device.serial:08x}")
+                if isinstance(device, BlackDevice) else None,
                 **common,
             )
             device.register_input_callback(str(input_id), remote_input.on_state, remote_input.on_event, mode=mode)
@@ -284,7 +288,8 @@ class RemoteInputRegistrar:
             extra = {}
             if remote_source == "can":
                 # Unavailable in HA while the module is silent; no sequences on a module.
-                extra = {"extra_availability_topic": remote_input.availability_topic}
+                extra = {"extra_availability_topic": remote_input.availability_topic,
+                         "ha_device": remote_input.ha_device}
             self._ha_discovery_fn(
                 ha_type=ha_type,
                 input_id=custom_id,

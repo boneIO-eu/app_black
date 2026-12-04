@@ -36,6 +36,8 @@ class CANInput(RemoteInputBase):
         event_bus: EventBus.
         actions: Parsed actions, keyed by click type.
         availability_topic: The module's ``<prefix>/can/<serial>/state``.
+        ha_device: The Home Assistant device the input belongs to, when it
+            is not the master's (a slave Black's inputs are on the slave).
         **kwargs: Forwarded to :class:`RemoteInputBase`.
     """
 
@@ -49,12 +51,14 @@ class CANInput(RemoteInputBase):
         event_bus: EventBus,
         actions: dict,
         availability_topic: str | None = None,
+        ha_device: dict | None = None,
         **kwargs,
     ) -> None:
         self._device_id = device_id
         self._sensor_id = sensor_id
         #: The module's online/offline topic, a second availability in HA.
         self.availability_topic = availability_topic
+        self.ha_device = ha_device
         super().__init__(
             id=id,
             name=name,

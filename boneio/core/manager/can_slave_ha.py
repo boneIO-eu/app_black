@@ -56,6 +56,19 @@ def _own_topics(payload: dict[str, Any], key: str) -> dict[str, Any]:
     }
 
 
+def slave_device(prefix: str, device: Any, serial: str, fw: str | None = None) -> dict[str, Any]:
+    """The slave's own device in Home Assistant, linked to the master's (``prefix``)."""
+    return {
+        "identifiers": [f"{prefix}_can_{serial}"],
+        "manufacturer": "boneIO",
+        "model": "boneIO Black",
+        "name": device.name,
+        "serial_number": serial,
+        "via_device": prefix,
+        **({"sw_version": fw} if fw else {}),
+    }
+
+
 def entity_key(device_id: str, entity_id: str) -> str:
     """The id of a slave's entity on the master: a discovery object_id ([a-zA-Z0-9_-])."""
     return re.sub(r"[^a-zA-Z0-9_-]", "_", f"can_{device_id}_{entity_id}")
@@ -136,15 +149,7 @@ class CANSlaveEntities:
         """Put an entity under the slave's own device, unavailable while the slave is silent."""
         prefix = self._helper.topic_prefix
         payload = dict(payload)
-        payload["device"] = {
-            "identifiers": [f"{prefix}_can_{serial}"],
-            "manufacturer": "boneIO",
-            "model": "boneIO Black",
-            "name": device.name,
-            "serial_number": serial,
-            "via_device": prefix,
-            **({"sw_version": fw} if fw else {}),
-        }
+        payload["device"] = slave_device(prefix, device, serial, fw)
         payload["name"] = name
         payload["availability"] = [{"topic": f"{prefix}/state"}, {"topic": f"{prefix}/can/{serial}/state"}]
         payload["availability_mode"] = "all"
