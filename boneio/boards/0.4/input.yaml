@@ -50,11 +50,11 @@ input_mapping:
   in_25:
     pin: P9_14
   in_26:
-    pin: P9_13
+    pin: P8_7
   in_27:
-    pin: P9_12
+    pin: P8_8
   in_28:
-    pin: P9_11
+    pin: P8_9
   in_29:
     pin: P8_36
   in_30:
@@ -97,9 +97,3 @@ input_mapping:
     pin: P8_11
   in_49:
     pin: P8_10
-  in_50:
-    pin: P8_9
-  in_51:
-    pin: P8_8
-  in_52:
-    pin: P8_7
