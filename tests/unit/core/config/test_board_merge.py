@@ -61,3 +61,31 @@ def test_a_board_without_a_version_is_a_configuration_error_not_a_crash():
 
     with pytest.raises(ConfigurationException, match="boneio.version"):
         merge_board_config({"boneio": {"name": "t", "device_type": "24x16A"}})
+
+
+class TestBoardExpanders:
+    """The board's own MCP23017s stay, whatever the section adds."""
+
+    @staticmethod
+    def _mcps(section):
+        config = {"boneio": dict(BONEIO)}
+        if section is not None:
+            config["mcp23017"] = section
+        return {e["id"]: e["address"] for e in merge_board_config(config)["mcp23017"]}
+
+    def test_no_section_gives_the_board_pair(self):
+        assert self._mcps(None) == {"mcp_left": 35, "mcp_right": 36}
+
+    def test_an_added_expander_keeps_the_board_pair(self):
+        # Writing one external expander used to drop both, and every OUT_xx with them.
+        assert self._mcps([{"id": "mcp_ext_1", "address": 32}]) == {
+            "mcp_left": 35, "mcp_right": 36, "mcp_ext_1": 32,
+        }
+
+    def test_an_entry_with_a_board_id_replaces_it(self):
+        assert self._mcps([{"id": "mcp_left", "address": 39}]) == {"mcp_left": 39, "mcp_right": 36}
+
+    @pytest.mark.parametrize("address", [35, "0x23"])
+    def test_an_entry_at_a_board_address_replaces_it(self, address):
+        # An older file may name the board's expander its own way.
+        assert self._mcps([{"id": "mcp1", "address": address}]) == {"mcp_right": 36, "mcp1": address}

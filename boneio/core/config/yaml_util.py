@@ -338,6 +338,16 @@ def get_board_config_path(board_name: str, version: str) -> str:
     )
 
 
+def _i2c_address(value: Any) -> Any:
+    """An I2C address as an int, whether written 35 or "0x23"; anything else as it is."""
+    if isinstance(value, str):
+        try:
+            return int(value, 0)
+        except ValueError:
+            return value
+    return value
+
+
 def normalize_board_name(name: str) -> str:
     """Normalize board name to a standard format.
 
@@ -449,9 +459,17 @@ def merge_board_config(config: dict) -> dict:
         raise ConfigurationException(f"Board configuration for {board_name} version {version} not found") from None
     _LOGGER.debug(f"Loaded board configuration: {board_name}")
 
-    # Copy MCP configuration if not already defined
-    if "mcp23017" not in config and "mcp23017" in board_config:
-        config["mcp23017"] = board_config["mcp23017"]
+    # The board's expanders are always there; the section adds its own and
+    # replaces a board one it names by id or puts at the same address.
+    if "mcp23017" in board_config:
+        own = config.get("mcp23017") or []
+        if isinstance(own, list):
+            own_ids = {e.get("id") for e in own if isinstance(e, dict)}
+            own_addresses = {_i2c_address(e.get("address")) for e in own if isinstance(e, dict)}
+            config["mcp23017"] = [
+                e for e in board_config["mcp23017"]
+                if e["id"] not in own_ids and e["address"] not in own_addresses
+            ] + own
 
     # Remove deprecated ds2482 section (kernel modules handle 1-Wire now)
     if "ds2482" in config:
