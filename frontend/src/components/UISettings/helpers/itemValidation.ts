@@ -39,6 +39,9 @@ interface ItemToValidate {
   pulse_output?: unknown;
   pin?: unknown;
   port?: unknown;
+  kind?: unknown;
+  mcp_id?: unknown;
+  output_type?: unknown;
 }
 
 /** An input entry as areAllItemsUsed counts it. */
@@ -49,11 +52,6 @@ interface InputEntry {
 /** Same truthiness test as before, spelled as a type guard. */
 const hasBoneioInput = (entry: InputEntry): entry is InputEntry & { boneio_input: string } =>
   !!entry.boneio_input;
-
-/** An output entry as areAllItemsUsed counts it. */
-interface OutputEntry {
-  boneio_output?: unknown;
-}
 
 /**
  * Validate an item before saving based on section type.
@@ -82,8 +80,20 @@ export function validateItem(
       // Remote inputs only require an ID (entity name)
       return { isValid: !!(dataToSave.id || dataToSave.name), errorMessage: t('array_table_widget.id_required') };
 
-    case 'output':
-      return { isValid: !!dataToSave.boneio_output, errorMessage: t('array_table_widget.boneio_output_required') };
+    case 'output': {
+      if (dataToSave.boneio_output) return { isValid: true, errorMessage: '' };
+      // On an MCP expander there is no board mapping to fill anything in.
+      if (dataToSave.kind === 'mcp') {
+        const hasPin = dataToSave.pin !== undefined && dataToSave.pin !== null && dataToSave.pin !== '';
+        return {
+          isValid: !!dataToSave.mcp_id && hasPin && !!dataToSave.output_type && !!dataToSave.id,
+          errorMessage: t('outputs.expander_fields_required'),
+        };
+      }
+      // Another kind, set up in YAML: the panel leaves its wiring alone.
+      if (dataToSave.kind) return { isValid: !!dataToSave.id, errorMessage: t('array_table_widget.id_required') };
+      return { isValid: false, errorMessage: t('array_table_widget.boneio_output_required') };
+    }
 
     case 'output_group': {
       const hasId = !!dataToSave.id;
@@ -192,24 +202,14 @@ export function validateItem(
  */
 export function areAllItemsUsed(
   sectionType: string,
-  value: readonly unknown[],
+  _value: readonly unknown[],
   schema: unknown,
-  deviceType: string | undefined,
+  _deviceType: string | undefined,
   allBinarySensors: readonly InputEntry[],
   allEvents: readonly InputEntry[],
 ): boolean {
-  if (sectionType === 'output') {
-    const type = deviceType?.toLowerCase() || '';
-    let outputCount: number;
-    if (type.includes('32') || type.includes('cm')) {
-      outputCount = 32;
-    } else if (type.includes('24')) {
-      outputCount = 24;
-    } else {
-      outputCount = 49;
-    }
-    return value.filter(o => (o as OutputEntry).boneio_output).length >= outputCount;
-  }
+  // Never full: once the board's outputs are taken, more go on an expander.
+  if (sectionType === 'output') return false;
 
   if (sectionType === 'binary_sensor' || sectionType === 'event' || sectionType === 'local_inputs') {
     const usedFromBS = allBinarySensors.filter(hasBoneioInput).map(s => s.boneio_input.toUpperCase());

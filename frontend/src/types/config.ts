@@ -290,7 +290,7 @@ export interface CoverEntity {
 // ============================================
 
 /** Output kind */
-export type OutputKind = 'light' | 'switch';
+export type OutputKind = 'gpio' | 'mcp' | 'pca' | 'pcf' | 'buzzer';
 
 /** Output entity configuration */
 export interface OutputEntity {
@@ -298,10 +298,14 @@ export interface OutputEntity {
   name?: string;
   /** Unique ID for MQTT topic */
   id?: string;
-  /** GPIO pin or MCP address */
-  pin?: string;
-  /** Output kind (light or switch) */
+  /** Pin on the chip `kind` names (0-15 on an MCP23017) */
+  pin?: string | number;
+  /** Chip that drives the output; the board mapping fills it in for boneio_output */
   kind?: OutputKind;
+  /** Expander id from the mcp23017 / pcf8575 / pca9685 section */
+  mcp_id?: string;
+  pcf_id?: string;
+  pca_id?: string;
   /** Show entity in Home Assistant */
   show_in_ha?: boolean;
   /** Area/Room assignment */

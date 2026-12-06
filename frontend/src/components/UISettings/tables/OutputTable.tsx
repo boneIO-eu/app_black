@@ -13,6 +13,14 @@ interface Area {
   name: string;
 }
 
+/** Where the relay is: the board output, or the expander and pin it is wired to. */
+const hardwareLabel = (item: OutputEntity): string | undefined => {
+  if (item.boneio_output) return item.boneio_output.toUpperCase();
+  if (!item.kind) return undefined;
+  const chip = item.mcp_id || item.pcf_id || item.pca_id || item.kind;
+  return item.pin !== undefined && item.pin !== null ? `${chip} · pin ${item.pin}` : chip;
+};
+
 interface OutputTableProps {
   items: OutputEntity[];
   allAreas: Area[];
@@ -44,7 +52,7 @@ const OutputTable: React.FC<OutputTableProps> = ({ items, allAreas, onEdit, onDe
   const sortedItems = useMemo(() => {
     return sortItems(filteredItems, {
       name: (item) => (item.name || item.id || item.boneio_output || '').toLowerCase(),
-      boneio_output: (item) => (item.boneio_output || '').toLowerCase(),
+      boneio_output: (item) => (hardwareLabel(item) || '').toLowerCase(),
       output_type: (item) => (item.output_type || '').toLowerCase(),
       area: (item) => {
         const area = allAreas.find(a => a.id === item.area);
@@ -85,7 +93,7 @@ const OutputTable: React.FC<OutputTableProps> = ({ items, allAreas, onEdit, onDe
             <MobileCard
               key={originalIndex}
               title={displayName}
-              subtitle={item.boneio_output ? item.boneio_output.toUpperCase() : undefined}
+              subtitle={hardwareLabel(item)}
               onEdit={() => onEdit(originalIndex)}
               onDelete={() => onDelete(originalIndex)}
               fields={[
@@ -134,7 +142,7 @@ const OutputTable: React.FC<OutputTableProps> = ({ items, allAreas, onEdit, onDe
                       )}
                     </div>
                   </Td>
-                  <Td className="uppercase">{item.boneio_output || '-'}</Td>
+                  <Td>{hardwareLabel(item) || '-'}</Td>
                   <Td>
                     {item.output_type ? (
                       <span className="badge badge-info badge-sm">{item.output_type}</span>

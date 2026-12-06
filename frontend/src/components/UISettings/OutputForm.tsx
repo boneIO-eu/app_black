@@ -5,6 +5,7 @@ import AreaSelect from './widgets/AreaSelect';
 import PinAvailabilityHint from './widgets/PinAvailabilityHint';
 import SettingsToggleGroup from './widgets/SettingsToggleGroup';
 import { sanitizeId } from './helpers/idValidation';
+import { boardOutputs } from './helpers/boardOutputs';
 import { useTranslation } from '@/hooks/useTranslation';
 import { TabsBox } from '@/components/ui/tabs-box';
 import {
@@ -56,7 +57,17 @@ interface OutputFormProps {
   interlockGroups?: string[];
   onInterlockGroupCreated?: (groupName: string) => void;
   allCovers?: CoverEntity[];
+  /** The mcp23017 section: expanders an output can sit on. */
+  expanders?: { id?: string }[];
 }
+
+/** Where an output's relay is: a board output, an MCP pin, or set up in YAML. */
+type Source = 'board' | 'mcp' | 'yaml';
+
+/** Keys that wire an output to a chip directly, cleared when it moves to a board output. */
+const CHIP_KEYS = ['kind', 'mcp_id', 'pcf_id', 'pca_id', 'pin'] as const;
+
+const MCP_PINS = Array.from({ length: 16 }, (_, i) => i);
 
 const OutputForm: React.FC<OutputFormProps> = ({ 
   data, 
@@ -69,7 +80,8 @@ const OutputForm: React.FC<OutputFormProps> = ({
   editingIndex,
   interlockGroups = [],
   onInterlockGroupCreated,
-  allCovers = []
+  allCovers = [],
+  expanders = []
 }) => {
   const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<'basic' | 'advanced'>('basic');
@@ -91,52 +103,7 @@ const OutputForm: React.FC<OutputFormProps> = ({
   const usedInCover = getUsedInCover();
   const isUsedInCover = usedInCover !== null;
 
-  // Generate output names based on device type
-  const generateBoneioOutputs = (deviceType: string) => {
-    const type = deviceType?.toLowerCase() || '';
-    
-    // Cover type: 01_up, 01_down, 02_up, 02_down ... 16_up, 16_down
-    if (type === 'cover') {
-      const outputs: string[] = [];
-      for (let i = 1; i <= 16; i++) {
-        const num = i.toString().padStart(2, '0');
-        outputs.push(`${num}_up`);
-        outputs.push(`${num}_down`);
-      }
-      return outputs;
-    }
-    
-    // Cover Mix type: 01_up, 01_down, 02_up, 02_down ... 08_up, 08_down
-    if (type === 'cover mix') {
-      const outputs: string[] = [];
-      for (let i = 1; i <= 8; i++) {
-        const num = i.toString().padStart(2, '0');
-        outputs.push(`${num}_up`);
-        outputs.push(`${num}_down`);
-      }
-      return outputs;
-    }
-    
-    // 24x16A: OUT_01 - OUT_24
-    if (type.includes('24')) {
-      return Array.from({ length: 24 }, (_, i) => i + 1).map(num => `OUT_${num.toString().padStart(2, '0')}`);
-    }
-    
-    // 32x10A: OUT_01 - OUT_32
-    if (type.includes('32')) {
-      return Array.from({ length: 32 }, (_, i) => i + 1).map(num => `OUT_${num.toString().padStart(2, '0')}`);
-    }
-    
-    // 48x4A: OUT_01 - OUT_48 (DISCONTINUED)
-    if (type.includes('48')) {
-      return Array.from({ length: 48 }, (_, i) => i + 1).map(num => `OUT_${num.toString().padStart(2, '0')}`);
-    }
-    
-    // Default fallback: OUT_01 - OUT_49
-    return Array.from({ length: 49 }, (_, i) => i + 1).map(num => `OUT_${num.toString().padStart(2, '0')}`);
-  };
-
-  const allBoneioOutputs = generateBoneioOutputs(deviceType || '');
+  const allBoneioOutputs = boardOutputs(deviceType);
   
   // Filter out already used outputs (except current one)
   const usedOutputs = allOutputs
@@ -157,6 +124,52 @@ const OutputForm: React.FC<OutputFormProps> = ({
   const boneioOutputOptions = currentOutput
     ? [...new Set([currentOutput, ...availableOutputs])].sort()
     : availableOutputs;
+
+  // A new output starts on the board when the board has outputs to give.
+  const [chosenSource, setChosenSource] = useState<Source>(allBoneioOutputs.length > 0 ? 'board' : 'mcp');
+  // boneio_output first: the loaded config carries the board's kind/pin on those too.
+  const source: Source = data.boneio_output
+    ? 'board'
+    : data.kind === 'mcp' ? 'mcp' : data.kind ? 'yaml' : chosenSource;
+
+  const expanderIds = [...new Set([
+    ...expanders.map(e => e.id).filter((id): id is string => !!id),
+    ...(data.mcp_id ? [data.mcp_id] : []),
+  ])];
+  // Any other output on this expander holds its pin, board-mapped ones included.
+  const takenPins = new Set(
+    allOutputs
+      .filter((o, i) => !(editingIndex !== null && i === editingIndex) && o !== data)
+      .filter(o => o.kind === 'mcp' && o.mcp_id === data.mcp_id && o.pin !== undefined && o.pin !== null)
+      .map(o => Number(o.pin)),
+  );
+  const freePins = MCP_PINS.filter(p => !takenPins.has(p) || Number(data.pin) === p);
+
+  const changeSource = (next: Source) => {
+    setChosenSource(next);
+    const newData = { ...data };
+    if (next === 'board') {
+      // A stale kind/pin would win over the board mapping and drive the wrong relay.
+      CHIP_KEYS.forEach(k => delete newData[k]);
+    } else {
+      // A stale boneio_output fails to load if the board has no such output.
+      delete newData.boneio_output;
+      delete newData.pcf_id;
+      delete newData.pca_id;
+      newData.kind = 'mcp';
+      // A board output carries its mapped mcp_id/pin; those are not this output's.
+      if (source !== 'mcp') {
+        delete newData.mcp_id;
+        delete newData.pin;
+      }
+    }
+    onChange(newData);
+  };
+
+  const chipLabel = () => {
+    const chip = data.mcp_id || data.pcf_id || data.pca_id;
+    return [data.kind, chip, data.pin !== undefined ? `pin ${data.pin}` : undefined].filter(Boolean).join(' ');
+  };
 
   const outputTypeOptions = (schema?.items?.properties?.output_type?.enum as string[] | undefined) || [];
 
@@ -212,6 +225,114 @@ const OutputForm: React.FC<OutputFormProps> = ({
     return uiSchema?.[fieldName]?.['ui:description'] || '';
   };
 
+  const hardwareFields = source === 'yaml' ? (
+    <div className="form-control md:col-span-2">
+      <NoticeCallout variant="info" message={t('outputs.yaml_only_source', { source: chipLabel() })} />
+    </div>
+  ) : (
+    <>
+      <div className="form-control">
+        <label className="label">
+          <span className="label-text font-medium">{t('outputs.source')}</span>
+        </label>
+        <Select value={source} onValueChange={(v) => changeSource(v as Source)} disabled={isUsedInCover}>
+          <SelectTrigger className={`w-full ${isUsedInCover ? 'opacity-50 cursor-not-allowed' : ''}`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {(allBoneioOutputs.length > 0 || source === 'board') && (
+              <SelectItem value="board">{t('outputs.source_board')}</SelectItem>
+            )}
+            <SelectItem value="mcp">{t('outputs.source_mcp')}</SelectItem>
+          </SelectContent>
+        </Select>
+        {allBoneioOutputs.length === 0 && !deviceType && (
+          <label className="label">
+            <span className="label-text-alt whitespace-normal wrap-break-word">{t('outputs.no_device_type')}</span>
+          </label>
+        )}
+      </div>
+
+      {source === 'board' ? (
+        <div className="form-control">
+          <label className="label">
+            <span className="label-text font-medium">{t('outputs.boneio_output')}</span>
+          </label>
+          <Select
+            value={data.boneio_output || ''}
+            onValueChange={(value) => updateField('boneio_output', value)}
+            disabled={isUsedInCover}
+          >
+            <SelectTrigger className={`w-full uppercase ${!data.boneio_output && boneioOutputOptions.length === 0 ? 'border-warning' : ''} ${isUsedInCover ? 'opacity-50 cursor-not-allowed' : ''}`}>
+              <SelectValue placeholder={t('outputs.select_output')} />
+            </SelectTrigger>
+            <SelectContent>
+              {boneioOutputOptions.map((output: string) => (
+                <SelectItem key={output} value={output}>
+                  {output}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <label className="label">
+            <span className="label-text-alt whitespace-normal wrap-break-word">{getFieldDescription('boneio_output')}</span>
+          </label>
+          <PinAvailabilityHint
+            available={availableOutputs}
+            total={allBoneioOutputs.length}
+            current={data.boneio_output}
+            allUsedMessage={t('outputs.all_outputs_used')}
+          />
+        </div>
+      ) : (
+        <div className="form-control">
+          <label className="label">
+            <span className="label-text font-medium">{t('outputs.expander')} / {t('outputs.expander_pin')}</span>
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <Select
+              value={data.mcp_id || ''}
+              onValueChange={(value) => onChange({ ...data, kind: 'mcp', mcp_id: value, pin: undefined })}
+              disabled={isUsedInCover || expanderIds.length === 0}
+            >
+              <SelectTrigger className={`w-full ${!data.mcp_id ? 'border-warning' : ''}`}>
+                <SelectValue placeholder={t('outputs.select_expander')} />
+              </SelectTrigger>
+              <SelectContent>
+                {expanderIds.map(id => (
+                  <SelectItem key={id} value={id}>{id}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={data.pin !== undefined && data.pin !== null ? String(data.pin) : ''}
+              onValueChange={(value) => updateField('pin', Number(value))}
+              disabled={isUsedInCover || !data.mcp_id}
+            >
+              <SelectTrigger className={`w-full ${data.mcp_id && (data.pin === undefined || data.pin === null) ? 'border-warning' : ''}`}>
+                <SelectValue placeholder={t('outputs.select_pin')} />
+              </SelectTrigger>
+              <SelectContent>
+                {freePins.map(p => (
+                  <SelectItem key={p} value={String(p)}>{p}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <label className="label">
+            <span className="label-text-alt whitespace-normal wrap-break-word">
+              {expanderIds.length === 0
+                ? t('outputs.no_expanders')
+                : data.mcp_id && freePins.length === 0
+                  ? t('outputs.all_pins_used')
+                  : t('outputs.expander_fields_required')}
+            </span>
+          </label>
+        </div>
+      )}
+    </>
+  );
+
   return (
     <div className="space-y-4">
       {/* Warning alert when output is used in a cover */}
@@ -233,31 +354,7 @@ const OutputForm: React.FC<OutputFormProps> = ({
         // Cover type - only basic settings, no tabs needed
         <div className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* BoneIO Output - Primary field */}
-            <div className="form-control">
-              <label className="label">
-                <span className="label-text font-medium">{t('outputs.boneio_output')}</span>
-              </label>
-              <Select
-                value={data.boneio_output || ''}
-                onValueChange={(value) => updateField('boneio_output', value)}
-                disabled={isUsedInCover}
-              >
-                <SelectTrigger className={`w-full uppercase ${!data.boneio_output && boneioOutputOptions.length === 0 ? 'border-warning' : ''} ${isUsedInCover ? 'opacity-50 cursor-not-allowed' : ''}`}>
-                  <SelectValue placeholder={t('outputs.select_output')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {boneioOutputOptions.map((output: string) => (
-                    <SelectItem key={output} value={output}>
-                      {output}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <label className="label">
-                <span className="label-text-alt whitespace-normal wrap-break-word">{getFieldDescription('boneio_output')}</span>
-              </label>
-            </div>
+            {hardwareFields}
 
             {/* Output Type */}
             <div className="form-control">
@@ -334,39 +431,9 @@ const OutputForm: React.FC<OutputFormProps> = ({
               content: (
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {/* BoneIO Output - Primary field */}
-                    <div className="form-control">
-                      <label className="label">
-                        <span className="label-text font-medium">{t('outputs.boneio_output')}</span>
-                      </label>
-                      <Select
-                        value={data.boneio_output || ''}
-                        onValueChange={(value) => updateField('boneio_output', value)}
-                        disabled={isUsedInCover}
-                      >
-                        <SelectTrigger className={`w-full uppercase ${!data.boneio_output && boneioOutputOptions.length === 0 ? 'border-warning' : ''} ${isUsedInCover ? 'opacity-50 cursor-not-allowed' : ''}`}>
-                          <SelectValue placeholder={t('outputs.select_output')} />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {boneioOutputOptions.map((output: string) => (
-                            <SelectItem key={output} value={output}>
-                              {output}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <label className="label">
-                        <span className="label-text-alt whitespace-normal wrap-break-word">{getFieldDescription('boneio_output')}</span>
-                      </label>
-                      <PinAvailabilityHint
-                        available={availableOutputs}
-                        total={allBoneioOutputs.length}
-                        current={data.boneio_output}
-                        allUsedMessage={t('outputs.all_outputs_used')}
-                      />
-                    </div>
+                    {hardwareFields}
 
-                    {/* Output Type */}
+            {/* Output Type */}
                     <div className="form-control">
                       <label className="label">
                         <span className="label-text font-medium">{t('outputs.output_type')}</span>

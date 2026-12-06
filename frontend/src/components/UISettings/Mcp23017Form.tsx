@@ -19,6 +19,8 @@ interface McpRuntimeStatus {
 interface Mcp23017FormProps {
   data: Mcp23017Data[];
   onChange: (data: Mcp23017Data[]) => void;
+  /** The `output` section, to tell which expanders still drive an output. */
+  outputs?: { id?: string; mcp_id?: string; kind?: string; boneio_output?: string }[];
 }
 
 /**
@@ -50,6 +52,12 @@ const DESCRIPTION_KEYS: Record<string, string> = {
   mcp_right: 'mcp.right_description',
 };
 
+/** The controller's own expanders: always present, never removed here. */
+const isBoardMcp = (id: string): boolean => id in DESCRIPTION_KEYS;
+
+/** MCP23017 address range (A0-A2 straps). */
+const ADDRESSES = ['0x20', '0x21', '0x22', '0x23', '0x24', '0x25', '0x26', '0x27'];
+
 /**
  * Form for editing MCP23017 I2C expander configuration.
  *
@@ -59,7 +67,7 @@ const DESCRIPTION_KEYS: Record<string, string> = {
  * drops an expander the form does not know by name.
  * Fetches runtime status from the backend to show auto-detected inverted state.
  */
-const Mcp23017Form: React.FC<Mcp23017FormProps> = ({ data, onChange }) => {
+const Mcp23017Form: React.FC<Mcp23017FormProps> = ({ data, onChange, outputs = [] }) => {
   const { t } = useTranslation();
   const [runtimeStatus, setRuntimeStatus] = useState<Record<string, McpRuntimeStatus>>({});
 
@@ -86,28 +94,31 @@ const Mcp23017Form: React.FC<Mcp23017FormProps> = ({ data, onChange }) => {
     }));
   };
 
-  // An empty section starts from the usual left/right pair; otherwise every
-  // configured expander is shown as it is.
-  const mcpEntries: Mcp23017Data[] = data && data.length > 0
-    ? normalizeEntries(data)
-    : [{ id: 'mcp_left', address: '0x20' }, { id: 'mcp_right', address: '0x21' }];
+  // The section as loaded already holds the board's expanders (merged in by
+  // the backend), so nothing is invented here: a made-up left/right pair at
+  // 0x20/0x21 would be written over the board's real addresses.
+  const mcpEntries: Mcp23017Data[] = normalizeEntries(data || []);
+  const usedAddresses = new Set(mcpEntries.map(e => String(e.address)));
+  const freeAddress = ADDRESSES.find(a => !usedAddresses.has(a));
+
+  /** Outputs wired to this expander by `mcp_id` (not the board's mapped ones). */
+  const outputsOn = (id: string) =>
+    outputs.filter(o => !o.boneio_output && o.kind === 'mcp' && o.mcp_id === id);
+
+  const addEntry = () => {
+    if (!freeAddress) return;
+    const ids = new Set(mcpEntries.map(e => e.id));
+    let n = 1;
+    while (ids.has(`mcp_ext_${n}`)) n++;
+    onChange([...mcpEntries, { id: `mcp_ext_${n}`, address: freeAddress }]);
+  };
+
+  const removeEntry = (id: string) => onChange(mcpEntries.filter(e => e.id !== id));
 
   /** Update one field of one expander, keeping every other entry and field. */
   const updateEntry = (id: string, field: keyof Mcp23017Data, value: string | number | boolean) => {
     onChange(mcpEntries.map(entry => (entry.id === id ? { ...entry, [field]: value } : entry)));
   };
-
-  // Common I2C addresses for MCP23017
-  const commonAddresses = [
-    { value: '0x20', label: '0x20' },
-    { value: '0x21', label: '0x21' },
-    { value: '0x22', label: '0x22' },
-    { value: '0x23', label: '0x23' },
-    { value: '0x24', label: '0x24' },
-    { value: '0x25', label: '0x25' },
-    { value: '0x26', label: '0x26' },
-    { value: '0x27', label: '0x27' },
-  ];
 
   /** Render a single MCP card with address + inverted toggle. */
   const renderMcpCard = (entry: Mcp23017Data, variant: 'primary' | 'secondary' | 'accent') => {
@@ -116,6 +127,8 @@ const Mcp23017Form: React.FC<Mcp23017FormProps> = ({ data, onChange }) => {
     const runtimeInverted = runtime?.inverted ?? false;
     // Show detected badge when runtime detected inverted but config doesn't have it set
     const showDetectedBadge = runtime && !configHasInverted;
+    const own = !isBoardMcp(entry.id);
+    const wired = own ? outputsOn(entry.id) : [];
 
     return (
       <div key={entry.id} className="stg-card">
@@ -133,6 +146,11 @@ const Mcp23017Form: React.FC<Mcp23017FormProps> = ({ data, onChange }) => {
               {t(DESCRIPTION_KEYS[entry.id])}
             </p>
           )}
+          {own && (
+            <p className="text-sm text-base-content/70 wrap-break-word">
+              {t('mcp.external_description')}
+            </p>
+          )}
 
           {/* Address select */}
           <div className="mt-4 form-control">
@@ -144,9 +162,13 @@ const Mcp23017Form: React.FC<Mcp23017FormProps> = ({ data, onChange }) => {
               value={String(entry.address)}
               onChange={(e) => updateEntry(entry.id, 'address', e.target.value)}
             >
-              {commonAddresses.map(addr => (
-                <option key={addr.value} value={addr.value}>
-                  {addr.label}
+              {ADDRESSES.map(addr => (
+                <option
+                  key={addr}
+                  value={addr}
+                  disabled={addr !== String(entry.address) && usedAddresses.has(addr)}
+                >
+                  {addr}
                 </option>
               ))}
             </select>
@@ -180,6 +202,24 @@ const Mcp23017Form: React.FC<Mcp23017FormProps> = ({ data, onChange }) => {
               </div>
             )}
           </div>
+
+          {own && (
+            <div className="mt-2 card-actions items-center justify-end">
+              {wired.length > 0 && (
+                <span className="text-xs text-base-content/60 wrap-break-word">
+                  {t('mcp.remove_blocked', { outputs: wired.map(o => o.id).filter(Boolean).join(', ') })}
+                </span>
+              )}
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm text-error"
+                disabled={wired.length > 0}
+                onClick={() => removeEntry(entry.id)}
+              >
+                {t('mcp.remove')}
+              </button>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -196,6 +236,15 @@ const Mcp23017Form: React.FC<Mcp23017FormProps> = ({ data, onChange }) => {
       <div className="gap-6 grid grid-cols-1 md:grid-cols-2">
         {mcpEntries.map((entry, i) =>
           renderMcpCard(entry, (['primary', 'secondary', 'accent'] as const)[i % 3]))}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" className="btn btn-outline btn-sm" onClick={addEntry} disabled={!freeAddress}>
+          + {t('mcp.add')}
+        </button>
+        <span className="text-sm text-base-content/60">
+          {freeAddress ? t('mcp.add_hint') : t('mcp.add_no_address')}
+        </span>
       </div>
     </div>
   );

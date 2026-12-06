@@ -126,6 +126,7 @@ function ArraySectionContent({
       allOutputs={[...(formData.output || []), ...(formData.remote_outputs || [])]}
       allOutputGroups={formData.output_group || []}
       allCovers={formData.cover || []}
+      expanders={(formData.mcp23017 || []) as { id?: string }[]}
       allAreas={formData.areas || []}
       allSensors={[
         ...(formData.sensor || []),
@@ -217,6 +218,7 @@ function CustomFormContent({
         <Mcp23017Form
           data={(formData[activeSection] || []) as ComponentProps<typeof Mcp23017Form>['data']}
           onChange={handleChange}
+          outputs={(formData.output || []) as ComponentProps<typeof Mcp23017Form>['outputs']}
         />
       );
     case 'oled':

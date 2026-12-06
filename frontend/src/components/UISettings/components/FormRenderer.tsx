@@ -59,6 +59,7 @@ interface FormRendererProps {
   allOutputs: OutputEntity[];
   allOutputGroups: OutputGroupRecord[];
   allCovers: CoverEntity[];
+  expanders?: { id?: string }[];
   allAreas: AreaEntity[];
   allSensors: ConfigRecord[];
   allModbusDevices: ConfigRecord[];
@@ -231,6 +232,7 @@ const FormRenderer: React.FC<FormRendererProps> = (props) => {
           interlockGroups={props.interlockGroups}
           onInterlockGroupCreated={props.onInterlockGroupCreated}
           allCovers={props.allCovers}
+          expanders={props.expanders}
         />
       );
 

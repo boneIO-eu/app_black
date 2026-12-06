@@ -127,7 +127,19 @@
     "device_label": "Device",
     "area_label": "Area",
     "copy_ha_dashboard": "HA Dashboard",
-    "dashboard_copied": "Copied!"
+    "dashboard_copied": "Copied!",
+    "source": "Source",
+    "source_board": "Controller output",
+    "source_mcp": "MCP expander",
+    "expander": "Expander",
+    "select_expander": "Select expander...",
+    "expander_pin": "Pin",
+    "select_pin": "Select pin...",
+    "no_expanders": "No expanders of your own. Add them under Advanced → MCP23017.",
+    "expander_fields_required": "An expander output needs an expander, a pin, an output type and its own ID.",
+    "no_device_type": "No controller type is set (Settings → boneIO), so the output list is empty.",
+    "yaml_only_source": "This output is set up in YAML ({{source}}) and cannot be changed here.",
+    "all_pins_used": "Every pin of this expander is taken."
   },
   "inputs": {
     "title": "Inputs",
@@ -842,7 +854,13 @@
     "inverted_hint": "Enable for relay boards with active-LOW control (new v1.0 boards). Relays turn ON with LOW signal.",
     "active_low": "Active-LOW",
     "detected_inverted": "Auto-detected: this expander uses active-LOW (inverted) relay board. Consider enabling the toggle above to persist this in config.",
-    "detected_normal": "Auto-detected: this expander uses standard active-HIGH relay board."
+    "detected_normal": "Auto-detected: this expander uses standard active-HIGH relay board.",
+    "external_description": "Your own I2C expander, e.g. a relay board. Assign its pins in Outputs: Source → MCP expander.",
+    "add": "Add expander",
+    "add_hint": "For an external MCP23017 relay board. Set its address with the A0–A2 jumpers on the board.",
+    "add_no_address": "All addresses 0x20–0x27 are taken.",
+    "remove": "Remove",
+    "remove_blocked": "Used by outputs: {{outputs}}"
   },
   "oled": {
     "enabled": "OLED Display Enabled",

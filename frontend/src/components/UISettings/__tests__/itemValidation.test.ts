@@ -28,6 +28,25 @@ describe('validateItem', () => {
     expect(validateItem('remote_inputs', { name: 'PIR Sensor' }, t).isValid).toBe(true);
   });
 
+  it('output on the controller needs boneio_output', () => {
+    expect(validateItem('output', {}, t).isValid).toBe(false);
+    expect(validateItem('output', { boneio_output: 'OUT_01' }, t).isValid).toBe(true);
+  });
+
+  it('output on an MCP expander needs expander, pin, type and id', () => {
+    const full = { kind: 'mcp', mcp_id: 'mcp_ext_1', pin: 0, output_type: 'switch', id: 'pump' };
+    expect(validateItem('output', full, t).isValid).toBe(true);
+    for (const key of ['mcp_id', 'pin', 'output_type', 'id'] as const) {
+      const { [key]: _dropped, ...rest } = full;
+      expect(validateItem('output', rest, t).isValid).toBe(false);
+    }
+  });
+
+  it('output of another kind set up in YAML saves with its id', () => {
+    expect(validateItem('output', { kind: 'pcf', pin: 3, id: 'x' }, t).isValid).toBe(true);
+    expect(validateItem('output', { kind: 'pcf', pin: 3 }, t).isValid).toBe(false);
+  });
+
   it('output requires boneio_output', () => {
     expect(validateItem('output', {}, t).isValid).toBe(false);
     expect(validateItem('output', { boneio_output: 'rel_01' }, t).isValid).toBe(true);
@@ -91,6 +110,11 @@ describe('areAllItemsUsed', () => {
       [{ boneio_input: 'IN_01' }, { boneio_input: 'IN_02' }, { boneio_input: 'IN_03' }], [],
     );
     expect(result).toBe(true);
+  });
+
+  it('never blocks adding an output: one may go on an expander', () => {
+    const used = Array.from({ length: 32 }, (_, i) => ({ boneio_output: `OUT_${i + 1}` }));
+    expect(areAllItemsUsed('output', used, schema, '32x10A', [], [])).toBe(false);
   });
 
   it('returns false for non-input sections', () => {

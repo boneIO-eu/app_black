@@ -127,7 +127,19 @@
     "device_label": "Urządzenie",
     "area_label": "Strefa",
     "copy_ha_dashboard": "Dashboard HA",
-    "dashboard_copied": "Skopiowano!"
+    "dashboard_copied": "Skopiowano!",
+    "source": "Źródło",
+    "source_board": "Wyjście sterownika",
+    "source_mcp": "Ekspander MCP",
+    "expander": "Ekspander",
+    "select_expander": "Wybierz ekspander...",
+    "expander_pin": "Pin",
+    "select_pin": "Wybierz pin...",
+    "no_expanders": "Brak własnych ekspanderów. Dodaj je w Zaawansowane → MCP23017.",
+    "expander_fields_required": "Wyjście z ekspandera musi mieć ekspander, pin, typ wyjścia i własne ID.",
+    "no_device_type": "Nie ustawiono typu sterownika (Ustawienia → boneIO), więc lista wyjść jest pusta.",
+    "yaml_only_source": "To wyjście jest ustawione w YAML ({{source}}) i tu go nie zmienisz.",
+    "all_pins_used": "Wszystkie piny tego ekspandera są zajęte."
   },
   "inputs": {
     "title": "Wejścia",
@@ -785,7 +797,13 @@
     "inverted_hint": "Włącz dla płytek przekaźnikowych ze sterowaniem stanem niskim (nowe płytki v1.0). Przekaźniki załączają się sygnałem LOW.",
     "active_low": "Active-LOW",
     "detected_inverted": "Wykryto automatycznie: ten expander używa płytki przekaźnikowej active-LOW (odwrócone). Rozważ włączenie przełącznika powyżej, aby zapisać to w konfiguracji.",
-    "detected_normal": "Wykryto automatycznie: ten expander używa standardowej płytki przekaźnikowej active-HIGH."
+    "detected_normal": "Wykryto automatycznie: ten expander używa standardowej płytki przekaźnikowej active-HIGH.",
+    "external_description": "Własny ekspander na I2C, np. płytka przekaźników. Jego piny przypiszesz w Wyjściach: Źródło → Ekspander MCP.",
+    "add": "Dodaj ekspander",
+    "add_hint": "Dla zewnętrznej płytki przekaźników na MCP23017. Adres ustaw zworkami A0–A2 na płytce.",
+    "add_no_address": "Wszystkie adresy 0x20–0x27 są zajęte.",
+    "remove": "Usuń",
+    "remove_blocked": "Używają go wyjścia: {{outputs}}"
   },
   "oled": {
     "enabled": "Wyświetlacz OLED włączony",

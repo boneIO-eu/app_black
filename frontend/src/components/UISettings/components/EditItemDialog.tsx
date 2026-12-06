@@ -62,6 +62,8 @@ export interface EditItemDialogProps {
   allOutputGroups?: OutputGroupRecord[];
   /** All covers for form dropdowns. */
   allCovers?: CoverEntity[];
+  /** The mcp23017 section, for outputs placed on an expander. */
+  expanders?: { id?: string }[];
   /** All areas for area select. */
   allAreas?: AreaEntity[];
   /** All sensors. */
@@ -128,6 +130,7 @@ const EditItemDialog: React.FC<EditItemDialogProps> = ({
   allOutputs = [],
   allOutputGroups = [],
   allCovers = [],
+  expanders = [],
   allAreas = [],
   allSensors = [],
   allModbusDevices = [],
@@ -202,6 +205,7 @@ const EditItemDialog: React.FC<EditItemDialogProps> = ({
                 allOutputs={allOutputs}
                 allOutputGroups={allOutputGroups}
                 allCovers={allCovers}
+                expanders={expanders}
                 allAreas={allAreas}
                 allSensors={allSensors}
                 allModbusDevices={allModbusDevices}

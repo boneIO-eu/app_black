@@ -40,9 +40,34 @@ describe('Mcp23017Form', () => {
     ]);
   });
 
-  it('starts an empty section from the left/right pair', () => {
+  it('invents no expanders for an empty section', () => {
+    // A made-up pair at 0x20/0x21 would be saved over the board's real addresses.
     render(<Mcp23017Form data={[]} onChange={() => {}} />);
-    expect(screen.getByText('mcp_left')).toBeTruthy();
-    expect(screen.getByText('mcp_right')).toBeTruthy();
+    expect(screen.queryByText('mcp_left')).toBeNull();
+  });
+
+  it('adds an external expander at the first free address', () => {
+    const onChange = vi.fn();
+    render(<Mcp23017Form data={MCP_48X4.slice(0, 2)} onChange={onChange} />);
+    fireEvent.click(screen.getByText('+ mcp.add'));
+    const added = onChange.mock.calls[0][0];
+    expect(added[added.length - 1]).toEqual({ id: 'mcp_ext_1', address: '0x20' });
+  });
+
+  it('removes an external expander, never a board one', () => {
+    const onChange = vi.fn();
+    const data = [...MCP_48X4.slice(0, 2), { id: 'mcp_ext_1', address: 32 }];
+    render(<Mcp23017Form data={data} onChange={onChange} />);
+    const remove = screen.getAllByText('mcp.remove');
+    expect(remove).toHaveLength(1);
+    fireEvent.click(remove[0]);
+    expect(onChange.mock.calls[0][0].map((e: { id: string }) => e.id)).toEqual(['mcp_left', 'mcp_middle']);
+  });
+
+  it('will not remove an expander an output still uses', () => {
+    const data = [{ id: 'mcp2_left', address: 32 }];
+    const outputs = [{ id: 'roleta_01_up', kind: 'mcp', mcp_id: 'mcp2_left' }];
+    render(<Mcp23017Form data={data} onChange={() => {}} outputs={outputs} />);
+    expect((screen.getByText('mcp.remove') as HTMLButtonElement).disabled).toBe(true);
   });
 });
