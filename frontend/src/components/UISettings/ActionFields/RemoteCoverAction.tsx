@@ -184,7 +184,9 @@ const RemoteCoverAction: React.FC<RemoteCoverActionProps> = ({
         </div>
       )}
 
-      {(action.action_cover === 'TILT_STEP_OPEN' || action.action_cover === 'TILT_STEP_CLOSE') && (
+      {/* MQTT sends the other boneIO only the action name, which then turns its own default step */}
+      {(action.action_cover === 'TILT_STEP_OPEN' || action.action_cover === 'TILT_STEP_CLOSE')
+        && (selectedDevice?.protocol === 'esphome_api' || selectedDevice?.protocol === 'can') && (
         <TiltStepField data={action.data} onChange={(data) => onUpdate('data', data)} t={t} />
       )}
 
