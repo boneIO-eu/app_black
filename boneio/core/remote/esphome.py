@@ -1232,6 +1232,9 @@ class ESPHomeRemoteDevice(RemoteDevice):
                     self._client.cover_command(cover_key, stop=True, device_id=cover_dev_id)
                 else:
                     self._client.cover_command(cover_key, position=0.0, device_id=cover_dev_id)
+            elif action_upper in ("TILT_OPEN", "TILT_CLOSE"):
+                tilt = 1.0 if action_upper == "TILT_OPEN" else 0.0
+                self._client.cover_command(cover_key, tilt=tilt, device_id=cover_dev_id)
             else:
                 _LOGGER.error("Invalid cover action: %s", action)
                 return False
