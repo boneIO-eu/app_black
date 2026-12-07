@@ -39,7 +39,7 @@ export type OutputAction = 'TOGGLE' | 'ON' | 'OFF';
 export type CoverAction =
   | 'TOGGLE' | 'OPEN' | 'CLOSE' | 'STOP'
   | 'TOGGLE_OPEN' | 'TOGGLE_CLOSE' | 'SMART_TOGGLE' | 'SET_POSITION'
-  | 'TILT' | 'TILT_OPEN' | 'TILT_CLOSE';
+  | 'TILT' | 'TILT_OPEN' | 'TILT_CLOSE' | 'TILT_STEP_OPEN' | 'TILT_STEP_CLOSE';
 
 /** BoneIO input pin identifiers (IN_01 to IN_49 on boards 0.5+, IN_01 to IN_52 on boards 0.2–0.4) */
 export type BoneioInput = string;
@@ -54,6 +54,8 @@ export interface ActionData {
   position?: number;
   /** Tilt position to set cover to (0-100) */
   tilt_position?: number;
+  /** Percent the slats turn per TILT_STEP_OPEN / TILT_STEP_CLOSE (default 10) */
+  tilt_step?: number;
   /** Smart toggle threshold (0-100%) - cover opens if position <= this value */
   always_open_till?: number;
 }

@@ -585,12 +585,8 @@ describe('filterCoverActionsByTilt', () => {
 // ---------------------------------------------------------------------------
 
 describe('TILT_ACTIONS', () => {
-  it('contains exactly TILT, TILT_OPEN, TILT_CLOSE', () => {
-    expect(TILT_ACTIONS).toEqual(['TILT', 'TILT_OPEN', 'TILT_CLOSE']);
-  });
-
-  it('has 3 entries', () => {
-    expect(TILT_ACTIONS).toHaveLength(3);
+  it('holds every tilt command', () => {
+    expect(TILT_ACTIONS).toEqual(['TILT', 'TILT_OPEN', 'TILT_CLOSE', 'TILT_STEP_OPEN', 'TILT_STEP_CLOSE']);
   });
 });
 
@@ -616,6 +612,11 @@ describe('SET_POSITION', () => {
 });
 
 describe('coverDataForAction', () => {
+  it('keeps the step from one step command to the other', () => {
+    expect(coverDataForAction({ tilt_step: 15 }, 'TILT_STEP_CLOSE')).toEqual({ tilt_step: 15 });
+    expect(coverDataForAction({ tilt_step: 15 }, 'TILT_OPEN')).toBeUndefined();
+  });
+
   it('keeps only the key the new action reads', () => {
     const data = { position: 40, tilt_position: 20, always_open_till: 60 };
     expect(coverDataForAction(data, 'SET_POSITION')).toEqual({ position: 40 });

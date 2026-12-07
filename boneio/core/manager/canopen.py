@@ -2004,7 +2004,7 @@ class CANopenManager:
             _LOGGER.warning("CAN cover command %s: cover %s cannot do it", COVER_COMMANDS[command], cover_id)
             return
         kwargs = filter_cover_extra_data(
-            method, {"position": value, "tilt_position": value, "always_open_till": value}
+            method, {"position": value, "tilt_position": value, "always_open_till": value, "tilt_step": value}
         )
         _LOGGER.info("Executing CAN cover command: %s %s %s", cover_id, COVER_COMMANDS[command], kwargs or "")
         try:

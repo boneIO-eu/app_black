@@ -10,6 +10,7 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from boneio.const import DEFAULT_TILT_STEP
 from boneio.core.remote.base import (
     RemoteDevice,
     RemoteDeviceProtocol,
@@ -71,8 +72,10 @@ def cover_command(node: BoneIOCANNode, cover_id: str, action: str, **kwargs: Any
     if action not in COVER_COMMANDS:
         _LOGGER.warning("Cover action %s does not go over CAN", action)
         return None
+    step = kwargs.get("tilt_step") or DEFAULT_TILT_STEP
     value = {"SET_POSITION": kwargs.get("position"), "TILT": kwargs.get("tilt_position"),
-             "SMART_TOGGLE": kwargs.get("always_open_till", 50)}.get(action, 0)
+             "SMART_TOGGLE": kwargs.get("always_open_till", 50),
+             "TILT_STEP_OPEN": step, "TILT_STEP_CLOSE": step}.get(action, 0)
     if value is None:
         _LOGGER.warning("Cover action %s needs a value", action)
         return None

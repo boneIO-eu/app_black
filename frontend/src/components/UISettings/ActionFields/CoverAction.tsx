@@ -11,10 +11,8 @@ import { normalizeCovers } from '../helpers/coverUtils';
 import SearchableEntityPicker from '../SearchableEntityPicker';
 import type { EntityItem } from '../EntitySelectDropdown';
 import type { CoverActionProps } from './types';
-import { coverDataForAction, formatActionLabel } from './helpers';
-
-/** Tilt-related cover actions that only apply to venetian covers. */
-const TILT_ACTIONS = ['TILT', 'TILT_OPEN', 'TILT_CLOSE'];
+import { TILT_ACTIONS, coverDataForAction, formatActionLabel } from './helpers';
+import TiltStepField from './TiltStepField';
 
 /**
  * Cover Action component - handles local boneIO covers.
@@ -170,6 +168,10 @@ const CoverAction: React.FC<CoverActionProps> = ({
             <span className="label-text-alt">{t('event_form.tilt_position_hint')}</span>
           </label>
         </div>
+      )}
+
+      {(action.action_cover === 'TILT_STEP_OPEN' || action.action_cover === 'TILT_STEP_CLOSE') && (
+        <TiltStepField data={action.data} onChange={(data) => onUpdate('data', data)} t={t} />
       )}
 
       {action.action_cover === 'SMART_TOGGLE' && (

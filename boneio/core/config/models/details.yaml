@@ -72,6 +72,13 @@ sections:
     can arm a mode that other inputs then obey.
 
 fields:
+  _Action.action_cover: |
+    Tilt commands, for venetian covers only:
+    - TILT: Set the slats to data.tilt_position
+    - TILT_OPEN / TILT_CLOSE: Turn the slats fully open / fully shut
+    - TILT_STEP_OPEN / TILT_STEP_CLOSE: Turn the slats data.tilt_step percent
+      (default 10) further open / shut on each press, for a short press on a
+      blind's up / down button
   _Action.action_output: |
     Reused by the virtual_switch action, which takes the same three verbs:
     ON, OFF and TOGGLE. One concept, not two near-identical fields.
@@ -170,6 +177,9 @@ fields:
     Position threshold for SMART_TOGGLE action.
     If cover position is at or below this value, it will always open.
     Above this value, normal toggle behavior applies.
+  ActionData.tilt_step: |
+    Percent the slats turn per TILT_STEP_OPEN / TILT_STEP_CLOSE. Left out, 10.
+    With a tilt_duration of 2s, a step of 10 runs the motor for 0.2s.
   Adc.area: |
     Reference to area ID defined in 'areas' section.
     Creates a sub-device linked to the main BoneIO device.

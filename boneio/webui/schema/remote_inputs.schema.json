@@ -454,6 +454,7 @@
                       "action_cover": {
                         "default": "TOGGLE",
                         "description": "If cover action chosen then what action to perform.",
+                        "markdownDescription": "If cover action chosen then what action to perform.\n\nTilt commands, for venetian covers only:\n- TILT: Set the slats to data.tilt_position\n- TILT_OPEN / TILT_CLOSE: Turn the slats fully open / fully shut\n- TILT_STEP_OPEN / TILT_STEP_CLOSE: Turn the slats data.tilt_step percent\n  (default 10) further open / shut on each press, for a short press on a\n  blind's up / down button",
                         "type": "string",
                         "enum": [
                           "CLOSE",
@@ -469,12 +470,16 @@
                           "TILT",
                           "TILT_CLOSE",
                           "TILT_OPEN",
+                          "TILT_STEP_CLOSE",
+                          "TILT_STEP_OPEN",
                           "TOGGLE",
                           "TOGGLE_CLOSE",
                           "TOGGLE_OPEN",
                           "Tilt",
                           "Tilt_Close",
                           "Tilt_Open",
+                          "Tilt_Step_Close",
+                          "Tilt_Step_Open",
                           "Toggle",
                           "Toggle_Close",
                           "Toggle_Open",
@@ -486,6 +491,8 @@
                           "tilt",
                           "tilt_close",
                           "tilt_open",
+                          "tilt_step_close",
+                          "tilt_step_open",
                           "toggle",
                           "toggle_close",
                           "toggle_open"
@@ -945,6 +952,7 @@
                       "action_cover": {
                         "default": "TOGGLE",
                         "description": "If cover action chosen then what action to perform.",
+                        "markdownDescription": "If cover action chosen then what action to perform.\n\nTilt commands, for venetian covers only:\n- TILT: Set the slats to data.tilt_position\n- TILT_OPEN / TILT_CLOSE: Turn the slats fully open / fully shut\n- TILT_STEP_OPEN / TILT_STEP_CLOSE: Turn the slats data.tilt_step percent\n  (default 10) further open / shut on each press, for a short press on a\n  blind's up / down button",
                         "type": "string",
                         "enum": [
                           "CLOSE",
@@ -960,12 +968,16 @@
                           "TILT",
                           "TILT_CLOSE",
                           "TILT_OPEN",
+                          "TILT_STEP_CLOSE",
+                          "TILT_STEP_OPEN",
                           "TOGGLE",
                           "TOGGLE_CLOSE",
                           "TOGGLE_OPEN",
                           "Tilt",
                           "Tilt_Close",
                           "Tilt_Open",
+                          "Tilt_Step_Close",
+                          "Tilt_Step_Open",
                           "Toggle",
                           "Toggle_Close",
                           "Toggle_Open",
@@ -977,6 +989,8 @@
                           "tilt",
                           "tilt_close",
                           "tilt_open",
+                          "tilt_step_close",
+                          "tilt_step_open",
                           "toggle",
                           "toggle_close",
                           "toggle_open"
@@ -1539,6 +1553,7 @@
                       "action_cover": {
                         "default": "TOGGLE",
                         "description": "If cover action chosen then what action to perform.",
+                        "markdownDescription": "If cover action chosen then what action to perform.\n\nTilt commands, for venetian covers only:\n- TILT: Set the slats to data.tilt_position\n- TILT_OPEN / TILT_CLOSE: Turn the slats fully open / fully shut\n- TILT_STEP_OPEN / TILT_STEP_CLOSE: Turn the slats data.tilt_step percent\n  (default 10) further open / shut on each press, for a short press on a\n  blind's up / down button",
                         "type": "string",
                         "enum": [
                           "CLOSE",
@@ -1554,12 +1569,16 @@
                           "TILT",
                           "TILT_CLOSE",
                           "TILT_OPEN",
+                          "TILT_STEP_CLOSE",
+                          "TILT_STEP_OPEN",
                           "TOGGLE",
                           "TOGGLE_CLOSE",
                           "TOGGLE_OPEN",
                           "Tilt",
                           "Tilt_Close",
                           "Tilt_Open",
+                          "Tilt_Step_Close",
+                          "Tilt_Step_Open",
                           "Toggle",
                           "Toggle_Close",
                           "Toggle_Open",
@@ -1571,6 +1590,8 @@
                           "tilt",
                           "tilt_close",
                           "tilt_open",
+                          "tilt_step_close",
+                          "tilt_step_open",
                           "toggle",
                           "toggle_close",
                           "toggle_open"
@@ -2085,6 +2106,7 @@
                       "action_cover": {
                         "default": "TOGGLE",
                         "description": "If cover action chosen then what action to perform.",
+                        "markdownDescription": "If cover action chosen then what action to perform.\n\nTilt commands, for venetian covers only:\n- TILT: Set the slats to data.tilt_position\n- TILT_OPEN / TILT_CLOSE: Turn the slats fully open / fully shut\n- TILT_STEP_OPEN / TILT_STEP_CLOSE: Turn the slats data.tilt_step percent\n  (default 10) further open / shut on each press, for a short press on a\n  blind's up / down button",
                         "type": "string",
                         "enum": [
                           "CLOSE",
@@ -2100,12 +2122,16 @@
                           "TILT",
                           "TILT_CLOSE",
                           "TILT_OPEN",
+                          "TILT_STEP_CLOSE",
+                          "TILT_STEP_OPEN",
                           "TOGGLE",
                           "TOGGLE_CLOSE",
                           "TOGGLE_OPEN",
                           "Tilt",
                           "Tilt_Close",
                           "Tilt_Open",
+                          "Tilt_Step_Close",
+                          "Tilt_Step_Open",
                           "Toggle",
                           "Toggle_Close",
                           "Toggle_Open",
@@ -2117,6 +2143,8 @@
                           "tilt",
                           "tilt_close",
                           "tilt_open",
+                          "tilt_step_close",
+                          "tilt_step_open",
                           "toggle",
                           "toggle_close",
                           "toggle_open"
@@ -2397,6 +2425,17 @@
           "description": "Smart toggle threshold (0-100%).",
           "markdownDescription": "Smart toggle threshold (0-100%).\n\nPosition threshold for SMART_TOGGLE action.\nIf cover position is at or below this value, it will always open.\nAbove this value, normal toggle behavior applies.",
           "title": "Always open till"
+        },
+        "tilt_step": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Percent the slats turn per TILT_STEP_OPEN / TILT_STEP_CLOSE (default 10).",
+          "markdownDescription": "Percent the slats turn per TILT_STEP_OPEN / TILT_STEP_CLOSE (default 10).\n\nPercent the slats turn per TILT_STEP_OPEN / TILT_STEP_CLOSE. Left out, 10.\nWith a tilt_duration of 2s, a step of 10 runs the motor for 0.2s.",
+          "title": "Tilt step"
         }
       },
       "type": [

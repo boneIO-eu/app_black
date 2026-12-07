@@ -254,7 +254,7 @@ export const hexToRgb = (hex: string): number[] => {
 // ---------------------------------------------------------------------------
 
 /** Tilt-related cover actions that only apply to covers with tilt support. */
-export const TILT_ACTIONS = ['TILT', 'TILT_OPEN', 'TILT_CLOSE'];
+export const TILT_ACTIONS = ['TILT', 'TILT_OPEN', 'TILT_CLOSE', 'TILT_STEP_OPEN', 'TILT_STEP_CLOSE'];
 
 /**
  * Determines if a cover supports tilt based on discovery data.
@@ -277,6 +277,8 @@ export const coverSupportsTilt = (cover: object | null | undefined): boolean => 
 const COVER_DATA_KEY_BY_ACTION: Record<string, keyof CoverActionData> = {
   SET_POSITION: 'position',
   TILT: 'tilt_position',
+  TILT_STEP_OPEN: 'tilt_step',
+  TILT_STEP_CLOSE: 'tilt_step',
   SMART_TOGGLE: 'always_open_till',
 };
 
@@ -315,7 +317,7 @@ export const filterCoverActionsByPosition = (
 
 /**
  * Filters cover action options based on tilt support.
- * Removes TILT, TILT_OPEN, TILT_CLOSE when cover does not support tilt.
+ * Removes the TILT_ACTIONS when cover does not support tilt.
  * @param actionOptions - Full list of cover action option strings
  * @param selectedCover - Currently selected cover object (or null/undefined)
  * @returns Filtered list of action options

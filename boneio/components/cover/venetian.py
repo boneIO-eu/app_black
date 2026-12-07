@@ -6,7 +6,7 @@ import threading
 import time
 
 from boneio.components.cover.cover import BaseCover, BaseVenetianCoverABC
-from boneio.const import CLOSE, CLOSING, IDLE, OPEN, OPENING, STOP
+from boneio.const import CLOSE, CLOSING, DEFAULT_TILT_STEP, IDLE, OPEN, OPENING, STOP
 from boneio.core.utils import TimePeriod
 from boneio.core.utils.timeperiod import ensure_time_period
 from boneio.models import PositionDict, SavedPositionDict
@@ -259,6 +259,16 @@ class VenetianCover(BaseCover, BaseVenetianCoverABC):
             self._tilt_duration,
         )
         await self.set_tilt(tilt_position=0)
+
+    async def tilt_step_open(self, tilt_step: int | None = None) -> None:
+        """Turn the slats tilt_step percent (default 10) further open, stopping at fully open."""
+        step = tilt_step or DEFAULT_TILT_STEP
+        await self.set_tilt(tilt_position=min(100, round(self._tilt_position) + step))
+
+    async def tilt_step_close(self, tilt_step: int | None = None) -> None:
+        """Turn the slats tilt_step percent (default 10) further shut, stopping at fully shut."""
+        step = tilt_step or DEFAULT_TILT_STEP
+        await self.set_tilt(tilt_position=max(0, round(self._tilt_position) - step))
 
     def _is_fully_closed(self) -> bool:
         """Closed means down at 0% *and* the slats shut, not just 0%."""

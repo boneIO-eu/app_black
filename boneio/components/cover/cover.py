@@ -157,6 +157,16 @@ class BaseVenetianCoverABC:
         """Close cover tilt."""
         pass
 
+    @abstractmethod
+    async def tilt_step_open(self, tilt_step: int | None = None) -> None:
+        """Open cover tilt by a step."""
+        pass
+
+    @abstractmethod
+    async def tilt_step_close(self, tilt_step: int | None = None) -> None:
+        """Close cover tilt by a step."""
+        pass
+
 
 class BaseCover(BaseCoverABC, BasicMqtt):
     def __init__(

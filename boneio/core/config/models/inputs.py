@@ -49,7 +49,7 @@ OutputCommand = Annotated[
 ]
 CoverCommand = Annotated[
     Literal["TOGGLE", "OPEN", "CLOSE", "STOP", "TOGGLE_OPEN", "TOGGLE_CLOSE", "SMART_TOGGLE",
-            "SET_POSITION", "TILT", "TILT_OPEN", "TILT_CLOSE"],
+            "SET_POSITION", "TILT", "TILT_OPEN", "TILT_CLOSE", "TILT_STEP_OPEN", "TILT_STEP_CLOSE"],
     BeforeValidator(_upper),
     Field(json_schema_extra=ANY_CASE),
 ]
@@ -118,6 +118,9 @@ class ActionData(Model):
     )
     always_open_till: Annotated[int, Field(ge=0, le=100)] | None = Field(
         None, description="Smart toggle threshold (0-100%).",
+    )
+    tilt_step: Annotated[int, Field(ge=1, le=100)] | None = Field(
+        None, description="Percent the slats turn per TILT_STEP_OPEN / TILT_STEP_CLOSE (default 10).",
     )
 
 

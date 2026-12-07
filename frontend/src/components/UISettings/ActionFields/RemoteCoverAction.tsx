@@ -12,6 +12,7 @@ import type { RemoteCoverActionProps, RemoteCoverEntity } from './types';
 import {
   TILT_ACTIONS, coverDataForAction, coverSupportsTilt, filterCoverActionsByPosition, filterCoverActionsByTilt, formatActionLabel, getDeviceCovers,
 } from './helpers';
+import TiltStepField from './TiltStepField';
 
 /**
  * Remote Cover Action component - handles ESPHome and MQTT remote covers.
@@ -181,6 +182,10 @@ const RemoteCoverAction: React.FC<RemoteCoverActionProps> = ({
             <span className="label-text-alt">{t('event_form.tilt_position_hint')}</span>
           </label>
         </div>
+      )}
+
+      {(action.action_cover === 'TILT_STEP_OPEN' || action.action_cover === 'TILT_STEP_CLOSE') && (
+        <TiltStepField data={action.data} onChange={(data) => onUpdate('data', data)} t={t} />
       )}
 
       {action.action_cover === 'SMART_TOGGLE' && (

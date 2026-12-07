@@ -44,6 +44,7 @@ export type ActionConditionGroup = {
 export type CoverActionData = {
   position?: number | '' | null;
   tilt_position?: number | '' | null;
+  tilt_step?: number;
   always_open_till?: number;
 };
 

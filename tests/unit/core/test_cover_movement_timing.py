@@ -116,6 +116,37 @@ class TestPositionFollowsRelayOnTime:
         on_ms = _on_time_ms(cover._open_relay)
         assert cover._position == pytest.approx(on_ms / 1000 * 100, abs=1.0)
 
+    async def test_tilt_steps_go_from_the_current_tilt_and_stop_at_the_ends(self):
+        """TILT_STEP_*: each press turns the slats by the step, never past 0 or 100."""
+        cover = _venetian(position=50, tilt=50)
+
+        await cover.tilt_step_open()
+        await _finish(cover)
+        assert cover.tilt == pytest.approx(60, abs=1)
+
+        await cover.tilt_step_close(tilt_step=30)
+        await _finish(cover)
+        assert cover.tilt == pytest.approx(30, abs=1)
+
+        cover._tilt_position = 95.0
+        cover._initial_tilt_position = 95.0
+        await cover.tilt_step_open(tilt_step=20)
+        await _finish(cover)
+        assert cover.tilt == 100
+
+    @pytest.mark.parametrize("data", [None, {}, {"tilt_step": None}, {"tilt_step": 10, "tilt_position": 90}])
+    async def test_a_tilt_step_action_without_a_step_turns_ten_percent(self, data):
+        """The action path: data left out or null is the default step, other keys are dropped."""
+        from boneio.core.manager.covers import CoverManager
+
+        cover = _venetian(position=50, tilt=50)
+        manager = object.__new__(CoverManager)
+        manager._covers = {"cover_test": cover}
+
+        await manager.handle_cover_action("cover_test", "TILT_STEP_CLOSE", data)
+        await _finish(cover)
+        assert cover.tilt == pytest.approx(40, abs=1)
+
     async def test_venetian_turns_slats_before_travelling(self):
         """From tilt 0, reaching position 30 takes the full tilt plus 30% of travel."""
         cover = _venetian(position=0, tilt=0)

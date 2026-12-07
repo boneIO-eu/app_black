@@ -14,7 +14,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 
 from boneio.components.output.basic import BasicOutput
-from boneio.const import COVER, OUTPUT
+from boneio.const import COVER, DEFAULT_TILT_STEP, OUTPUT
 from boneio.core.manager import Manager
 
 _LOGGER = logging.getLogger(__name__)
@@ -175,6 +175,13 @@ def _build_cover_reference(
             "payload": "0-100",
             "description": "Set tilt position (0=closed, 100=open)",
         })
+        for payload, way in (("TILT_STEP_OPEN", "open"), ("TILT_STEP_CLOSE", "shut")):
+            publish.append({
+                "action": payload.lower(),
+                "topic": f"{topic_prefix}/cmd/cover/{entity_id}/set",
+                "payload": payload,
+                "description": f"Turn the slats {DEFAULT_TILT_STEP}% further {way}",
+            })
 
     subscribe: list[dict[str, str]] = [
         {

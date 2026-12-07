@@ -201,7 +201,12 @@ cover_actions = {
     "TILT": "set_tilt",
     "TILT_OPEN": "tilt_open",
     "TILT_CLOSE": "tilt_close",
+    "TILT_STEP_OPEN": "tilt_step_open",
+    "TILT_STEP_CLOSE": "tilt_step_close",
 }
+
+#: Percent the slats turn per TILT_STEP_OPEN / TILT_STEP_CLOSE when the action sets no tilt_step.
+DEFAULT_TILT_STEP = 10
 
 # Map of cover action method name -> accepted extra_data keys.
 # Actions not listed here (open, close, toggle, stop, etc.) accept no extra params.
@@ -210,6 +215,8 @@ _COVER_ACTION_PARAMS: dict[str, set[str]] = {
     "set_cover_position": {"position"},
     "set_tilt": {"tilt_position"},
     "set_cover_tilt_position": {"tilt_position"},
+    "tilt_step_open": {"tilt_step"},
+    "tilt_step_close": {"tilt_step"},
 }
 
 

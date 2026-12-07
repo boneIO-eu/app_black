@@ -10,6 +10,7 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
+from boneio.const import DEFAULT_TILT_STEP
 from boneio.core.remote.base import (
     RemoteDevice,
     RemoteDeviceProtocol,
@@ -1234,6 +1235,14 @@ class ESPHomeRemoteDevice(RemoteDevice):
                     self._client.cover_command(cover_key, position=0.0, device_id=cover_dev_id)
             elif action_upper in ("TILT_OPEN", "TILT_CLOSE"):
                 tilt = 1.0 if action_upper == "TILT_OPEN" else 0.0
+                self._client.cover_command(cover_key, tilt=tilt, device_id=cover_dev_id)
+            elif action_upper in ("TILT_STEP_OPEN", "TILT_STEP_CLOSE"):
+                tilt = self._cover_states.get(cover_id, {}).get("tilt")
+                if tilt is None:
+                    _LOGGER.warning("Cover '%s' reports no tilt yet, %s skipped", cover_id, action_upper)
+                    return False
+                step = (kwargs.get("tilt_step") or DEFAULT_TILT_STEP) / 100
+                tilt = min(1.0, tilt + step) if action_upper == "TILT_STEP_OPEN" else max(0.0, tilt - step)
                 self._client.cover_command(cover_key, tilt=tilt, device_id=cover_dev_id)
             else:
                 _LOGGER.error("Invalid cover action: %s", action)
