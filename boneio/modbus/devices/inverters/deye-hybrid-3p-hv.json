@@ -1564,6 +1564,20 @@
   ],
   "additional_entities": [
     {
+      "name": "PV Power",
+      "entity_type": "sensor",
+      "source": [
+        "pv1_power",
+        "pv2_power",
+        "pv3_power",
+        "pv4_power"
+      ],
+      "operation": "sum",
+      "unit_of_measurement": "W",
+      "device_class": "power",
+      "state_class": "measurement"
+    },
+    {
       "name": "Battery Grid Charging",
       "source": "battery_grid_charging_state",
       "entity_type": "switch",

@@ -11,12 +11,13 @@ from boneio.modbus.definition import load_definition
 from tests.unit.modbus.test_modbus_coils import _coordinator
 
 
-def _sofar():
-    d = load_definition("sofar")
+def _sofar(model: str = "sofar"):
+    d = load_definition(model)
     coordinator = _coordinator([b.model_dump() for b in d.registers_base])
     coordinator._definition = d
     coordinator._additional_entities_by_name = {}
     coordinator._additional_entities_by_source_name = {}
+    coordinator._entity_visibility = {}
     coordinator._modbus.decode_value = lambda payload, value_type: Modbus.decode_value(None, payload, value_type)
     coordinator.__init_derived_sensors__()
     return coordinator
@@ -59,4 +60,18 @@ def test_sum_does_not_take_the_visibility_of_a_source():
     total = coordinator._additional_entities_by_name["ac_current_total"]
 
     assert coordinator.visible(total, "panel")
+    assert coordinator.visible(total, "ha")
+
+
+@pytest.mark.parametrize("model", ["deye-hybrid-3p-lv", "deye-hybrid-3p-hv", "deye-hybrid-1p", "deye-hybrid-1p-x10"])
+def test_deye_pv_power_is_the_sum_of_the_strings(model):
+    coordinator = _sofar(model)
+    entities = {name: e for block in coordinator._modbus_entities for name, e in block.items()}
+    strings = [entities[f"pv{i}power"] for i in range(1, 5)]
+    total = coordinator._additional_entities_by_name["pvpower"]
+
+    output = _read_block(coordinator, total.base_address, {strings[0].address: 150, strings[1].address: 50})
+
+    assert output["pvpower"] == strings[0].get_value() + strings[1].get_value() > 0
+    # PV3 and PV4 are hidden by default; the total of all strings is not.
     assert coordinator.visible(total, "ha")
