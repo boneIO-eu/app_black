@@ -769,9 +769,16 @@ class ModbusCoordinator(BasicMqtt, AsyncUpdater, Filter):
             retain=True,
         )
 
+    @staticmethod
+    def _source_of(entity) -> str | None:
+        """Source register of a derived entity; a sum has several, so none."""
+        if isinstance(entity, ModbusDerivedSumSensor):
+            return None
+        return getattr(entity, "source_sensor_decoded_name", None)
+
     def _register_of(self, entity):
         """Register an entity is read from; a derived entity has its source's."""
-        name = getattr(entity, "source_sensor_decoded_name", None) or entity.decoded_name
+        name = self._source_of(entity) or entity.decoded_name
         return self._registers_by_name.get(name)
 
     def visible(self, entity, where: Literal["panel", "ha"]) -> bool:
@@ -782,7 +789,7 @@ class ModbusCoordinator(BasicMqtt, AsyncUpdater, Filter):
         entry first. Visibility never limits writes.
         """
         names = [entity.decoded_name]
-        source = getattr(entity, "source_sensor_decoded_name", None)
+        source = self._source_of(entity)
         if source:
             names.append(source)
         for name in names:

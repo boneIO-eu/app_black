@@ -49,3 +49,14 @@ def test_sum_adds_the_sources_and_is_unknown_while_one_is():
     coordinator._modbus.decode_value = lambda payload, value_type: 1 / 0
     output = _read_block(coordinator, 1156, {})
     assert output["ac_current_total"] is None
+
+
+def test_sum_does_not_take_the_visibility_of_a_source():
+    coordinator = _sofar()
+    coordinator._entity_visibility = {"l1_current": {"ha": False}}
+    registers = coordinator._registers_by_name
+    registers["l3_current"] = registers["l3_current"].model_copy(update={"hidden": True})
+    total = coordinator._additional_entities_by_name["ac_current_total"]
+
+    assert coordinator.visible(total, "panel")
+    assert coordinator.visible(total, "ha")
