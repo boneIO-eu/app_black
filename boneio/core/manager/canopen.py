@@ -177,6 +177,9 @@ class CANopenManager:
     CLIENT_INTERFACE = "socketcan"
     # How long start() listens for another node on our own node-id.
     COLLISION_LISTEN_SECONDS = 3.0
+    # How long start() waits for the CAN interface to appear, and how often it looks.
+    INTERFACE_WAIT_SECONDS = 180.0
+    INTERFACE_POLL_SECONDS = 1.0
     # SDO timeout of each read while recognising a node.
     CLASSIFY_SDO_TIMEOUT = 1.0
     # LSS: answer timeout (each 1 bit of a module's revision and serial costs
@@ -347,9 +350,17 @@ class CANopenManager:
                     setup_can_interface,
                 )
 
-                if not interface_exists(self._channel):
-                    _LOGGER.error("CAN interface %s does not exist in the system", self._channel)
-                    return False
+                # On a BeagleBone the c_can driver can register can0 well after
+                # boneIO starts (82 s into boot against boneIO's check at 78 s).
+                waited = 0.0
+                while not interface_exists(self._channel):
+                    if waited >= self.INTERFACE_WAIT_SECONDS:
+                        _LOGGER.error("CAN interface %s does not exist in the system", self._channel)
+                        return False
+                    if waited == 0:
+                        _LOGGER.info("Waiting for CAN interface %s to appear", self._channel)
+                    await asyncio.sleep(self.INTERFACE_POLL_SECONDS)
+                    waited += self.INTERFACE_POLL_SECONDS
                 if not await setup_can_interface(self._channel, self._bitrate):
                     _LOGGER.error("Failed to auto-setup CAN interface %s", self._channel)
                     return False

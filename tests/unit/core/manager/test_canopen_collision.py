@@ -94,3 +94,35 @@ async def test_no_one_on_own_id_starts(channel):
         assert await mgr.start()
     finally:
         await mgr.stop()
+
+
+async def test_start_waits_for_an_interface_the_driver_registers_late(channel, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from boneio.hardware.can import interface
+
+    looks = iter([False, False, True])
+    monkeypatch.setattr(interface, "interface_exists", lambda _channel: next(looks))
+    monkeypatch.setattr(interface, "setup_can_interface", AsyncMock(return_value=True))
+    monkeypatch.setattr(CANopenManager, "INTERFACE_POLL_SECONDS", 0.01)
+    mgr = CANopenManager(
+        manager=MagicMock(),
+        config={"enabled": True, "channel": channel, "node_id": 1, "auto_setup": True, "restart_on_error": False},
+    )
+    try:
+        assert await mgr.start()
+    finally:
+        await mgr.stop()
+
+
+async def test_start_gives_up_on_an_interface_that_never_appears(channel, monkeypatch):
+    from boneio.hardware.can import interface
+
+    monkeypatch.setattr(interface, "interface_exists", lambda _channel: False)
+    monkeypatch.setattr(CANopenManager, "INTERFACE_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(CANopenManager, "INTERFACE_WAIT_SECONDS", 0.05)
+    mgr = CANopenManager(
+        manager=MagicMock(),
+        config={"enabled": True, "channel": channel, "node_id": 1, "auto_setup": True, "restart_on_error": False},
+    )
+    assert not await mgr.start()
