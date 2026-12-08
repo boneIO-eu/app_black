@@ -104,6 +104,8 @@ export interface EditItemDialogProps {
   attemptedSubmit?: boolean;
   /** Whether the save button should be disabled (externally). */
   saveDisabled?: boolean;
+  /** Why saving is off, shown on the button; validation errors when not given. */
+  saveDisabledTitle?: string;
   /** Whether a save is in progress. */
   isSaving?: boolean;
   /** Optional initial tab for EventForm. */
@@ -151,6 +153,7 @@ const EditItemDialog: React.FC<EditItemDialogProps> = ({
   onInterlockGroupCreated,
   attemptedSubmit = false,
   saveDisabled = false,
+  saveDisabledTitle,
   isSaving = false,
   initialTab,
 }) => {
@@ -238,7 +241,7 @@ const EditItemDialog: React.FC<EditItemDialogProps> = ({
               type="submit"
               className="btn btn-primary"
               disabled={saveDisabled || isSaving}
-              title={saveDisabled ? t('settings.fix_validation_errors') : ''}
+              title={saveDisabled ? (saveDisabledTitle ?? t('settings.fix_validation_errors')) : ''}
             >
               {isSaving ? (
                 <><span className="loading loading-spinner loading-xs" /> {t('settings.saving')}</>

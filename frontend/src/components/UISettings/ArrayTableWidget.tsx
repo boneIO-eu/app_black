@@ -644,6 +644,7 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
         onInterlockGroupCreated={handleInterlockGroupCreated}
         attemptedSubmit={attemptedSubmit}
         saveDisabled={hasValidationErrors || (editingIndex !== null && originalItemRef.current !== null && JSON.stringify(editingItem) === originalItemRef.current)}
+        saveDisabledTitle={hasValidationErrors ? undefined : t('settings.no_changes_to_save')}
       />
 
       {/* Delete Confirmation */}

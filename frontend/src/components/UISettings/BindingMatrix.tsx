@@ -1493,6 +1493,7 @@ const BindingMatrix: React.FC<BindingMatrixProps> = ({ formData, sections, onSav
         onCancel={handleCancelEdit}
         onValidationChange={setHasValidationErrors}
         saveDisabled={hasValidationErrors || !isInputDirty}
+        saveDisabledTitle={hasValidationErrors ? undefined : t('settings.no_changes_to_save')}
         isSaving={isSaving}
         initialTab={editingInitialTab}
       />
@@ -1513,6 +1514,7 @@ const BindingMatrix: React.FC<BindingMatrixProps> = ({ formData, sections, onSav
         onSave={handleSaveOutput}
         onCancel={handleCancelOutputEdit}
         saveDisabled={!isOutputDirty}
+        saveDisabledTitle={t('settings.no_changes_to_save')}
         isSaving={isSavingOutput}
       />
     </SettingsPage>

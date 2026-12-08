@@ -369,6 +369,7 @@
     "save_changes": "Zapisz Zmiany",
     "add_item": "Dodaj Element",
     "fix_validation_errors": "Napraw błędy walidacji przed zapisaniem",
+    "no_changes_to_save": "Nie ma zmian do zapisania",
     "confirm_turn_off": "Czy na pewno chcesz wyłączyć wszystkie wyjścia?",
     "no_outputs_to_turn_off": "Brak wyjść do wyłączenia",
     "delete_warning_title": "Uwaga: Element jest używany",

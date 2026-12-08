@@ -369,6 +369,7 @@
     "save_changes": "Save Changes",
     "add_item": "Add Item",
     "fix_validation_errors": "Please fix validation errors before saving",
+    "no_changes_to_save": "No changes to save",
     "confirm_turn_off": "Are you sure you want to turn off all outputs?",
     "no_outputs_to_turn_off": "No outputs to turn off",
     "delete_warning_title": "Warning: Item is in use",

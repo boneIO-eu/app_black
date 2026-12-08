@@ -28,6 +28,8 @@ vi.mock('../components/EditItemDialog', () => ({
   default: (props: {
     open: boolean;
     isSaving?: boolean;
+    saveDisabled?: boolean;
+    saveDisabledTitle?: string;
     editingItem: ConfigRecord | null;
     onSave: (e?: { formData?: ConfigRecord }) => void;
     onOpenChange: (open: boolean) => void;
@@ -35,6 +37,7 @@ vi.mock('../components/EditItemDialog', () => ({
     props.open ? (
       <div>
         <span>{props.isSaving ? 'saving' : 'idle'}</span>
+        <span data-testid="why-off">{props.saveDisabled ? props.saveDisabledTitle ?? 'validation' : ''}</span>
         <button type="button" onClick={() => props.onSave({ formData: { ...props.editingItem, name: 'Hall' } })}>
           save item
         </button>
@@ -86,6 +89,14 @@ describe('ArrayTableWidget input save', () => {
 
     finish();
     await waitFor(() => expect(screen.queryByText('save item')).toBeNull());
+  });
+
+  it('says an unchanged item has nothing to save, not that it has errors', async () => {
+    const user = userEvent.setup();
+    render(<Host sectionType="output" onSaveSection={vi.fn(() => Promise.resolve())} />);
+
+    await user.click(screen.getByText('edit first'));
+    expect(screen.getByTestId('why-off').textContent).toBe('settings.no_changes_to_save');
   });
 
   it('leaves other sections to the section bar', async () => {
