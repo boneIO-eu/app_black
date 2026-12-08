@@ -11,6 +11,7 @@ interface RemoteDevice {
   id: string;
   name?: string;
   protocol?: string;
+  device_type?: string;
 }
 
 interface RemoteDeviceSelectProps {
@@ -31,7 +32,8 @@ interface RemoteDeviceSelectProps {
 /**
  * RemoteDeviceSelect - Reusable widget for selecting a remote device.
  * 
- * Shows device name, ID, and protocol badge (ESPHome / WLED / MQTT).
+ * Shows device name, ID, and protocol badge (ESPHome / WLED / CAN / MQTT).
+ * An input module on CAN is left out: it has no outputs or covers.
  * Used in RemoteOutputAction and RemoteCoverAction forms.
  */
 const RemoteDeviceSelect: React.FC<RemoteDeviceSelectProps> = ({
@@ -43,7 +45,7 @@ const RemoteDeviceSelect: React.FC<RemoteDeviceSelectProps> = ({
   protocolFilter,
 }) => {
   const filteredDevices = allRemoteDevices.filter((device) => {
-    if (!device.id) return false;
+    if (!device.id || device.device_type === 'edge_input4') return false;
     if (protocolFilter && protocolFilter.length > 0) {
       return protocolFilter.includes(device.protocol || '');
     }
@@ -54,6 +56,7 @@ const RemoteDeviceSelect: React.FC<RemoteDeviceSelectProps> = ({
     switch (protocol) {
       case 'esphome_api': return 'ESPHome';
       case 'wled': return 'WLED';
+      case 'can': return 'CAN';
       default: return 'MQTT';
     }
   };
