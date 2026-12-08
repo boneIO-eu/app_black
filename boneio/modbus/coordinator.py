@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 from boneio.modbus.entities.derived import (
     ModbusDerivedNumericSensor,
     ModbusDerivedSelect,
+    ModbusDerivedSumSensor,
     ModbusDerivedSwitch,
     ModbusDerivedTextSensor,
 )
@@ -349,14 +350,21 @@ class ModbusCoordinator(BasicMqtt, AsyncUpdater, Filter):
                 if block.register_type == "coil":
                     self._coil_entities.add(single_sensor)
 
+    def _find_register(self, name: str):
+        """Register entity by name, ignoring case, spaces and underscores."""
+        wanted = name.replace(" ", "").replace("_", "").lower()
+        for sensors in self._modbus_entities:
+            for s in sensors.values():
+                if s.decoded_name.replace("_", "") == wanted:
+                    return s
+        return None
+
     def _find_source_sensor(self, additional: AdditionalEntity):
         """Register entity an additional entity is derived from, if any."""
         if isinstance(additional.source, str):
-            wanted = additional.source.replace("_", "")
-            for sensors in self._modbus_entities:
-                for s in sensors.values():
-                    if s.decoded_name == wanted:
-                        return s
+            found = self._find_register(additional.source)
+            if found:
+                return found
         _LOGGER.warning(
             "Source sensor '%s' for additional entity '%s' not found.",
             additional.source,
@@ -402,6 +410,36 @@ class ModbusCoordinator(BasicMqtt, AsyncUpdater, Filter):
             context_config={
                 k: v for k, v in self._additional_data.items() if k in config_keys
             },
+        )
+
+    def __init_derived_sum(
+        self, additional: AdditionalSensor
+    ) -> ModbusDerivedSumSensor | None:
+        sources = [self._find_register(name) for name in additional.source]
+        if any(s is None for s in sources) or len({s.base_address for s in sources}) > 1:
+            _LOGGER.warning(
+                "Sources %s of '%s' must all be registers of one block.",
+                additional.source,
+                additional.name,
+            )
+            return None
+        # Keyed on the source read last in the block, so the sum is taken
+        # once per read, from fresh values only.
+        block = next(b for b in self._modbus_entities if sources[0].decoded_name in b)
+        order = list(block.values())
+        last = max(sources, key=order.index)
+        return ModbusDerivedSumSensor(
+            sources=sources,
+            name=additional.name,
+            parent=self._parent_info(),
+            source_sensor_base_address=last.base_address,
+            source_sensor_decoded_name=last.decoded_name,
+            unit_of_measurement=additional.unit_of_measurement,
+            state_class=additional.state_class or "measurement",
+            device_class=additional.device_class,
+            entity_category=additional.entity_category,
+            message_bus=self._message_bus,
+            config_helper=self.manager.config_helper,
         )
 
     def __init_derived_text_sensor(
@@ -468,6 +506,8 @@ class ModbusCoordinator(BasicMqtt, AsyncUpdater, Filter):
             derived_sensor = None
             if entity_type == TEXT_SENSOR:
                 derived_sensor = self.__init_derived_text_sensor(additional)
+            elif entity_type == SENSOR and additional.operation == "sum" and isinstance(additional.source, list):
+                derived_sensor = self.__init_derived_sum(additional)
             elif entity_type == SENSOR:
                 derived_sensor = self.__init_derived_numeric(additional)
             elif entity_type == SELECT:
@@ -1362,12 +1402,14 @@ class ModbusCoordinator(BasicMqtt, AsyncUpdater, Filter):
         sensor_value = sensor.get_value()
         if (
             self._additional_entities
-            and sensor_value is not None
             and sensor.decoded_name in self._additional_entities_by_source_name
         ):
             for additional_entity in self._additional_entities_by_source_name[
                 sensor.decoded_name
             ]:
+                # A sum reads its sources itself and goes unknown with any of them.
+                if sensor_value is None and not isinstance(additional_entity, ModbusDerivedSumSensor):
+                    continue
                 additional_entity.evaluate_state(
                     sensor_value, timestamp
                 )

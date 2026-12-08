@@ -72,3 +72,19 @@ class ModbusDerivedNumericSensor(ModbusDerivedEntity):
         code = compile(self.formula, "<string>", "eval")
         value = eval(code, {"__builtins__": {}}, context)
         self.set_value(value, timestamp)
+
+
+class ModbusDerivedSumSensor(ModbusDerivedEntity):
+    """Sum of registers read in one block; unknown while any of them is."""
+
+    def __init__(self, sources: list, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._sources = sources
+
+    @property
+    def state(self) -> float | int | None:
+        return self._value
+
+    def evaluate_state(self, source_value, timestamp: float) -> None:
+        values = [s.get_value() for s in self._sources]
+        self.set_value(None if any(v is None for v in values) else sum(values), timestamp)
