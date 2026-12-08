@@ -2437,6 +2437,12 @@
     "cwt": {
       "description": "Czujnik wilgotności, temperatury i zasolenia gleby CWT"
     },
+    "deye-hybrid-1p": {
+      "description": "Falownik hybrydowy Deye jednofazowy (SG0xLP1), moc w watach"
+    },
+    "deye-hybrid-1p-x10": {
+      "description": "Falownik hybrydowy Deye jednofazowy (SG0xLP1) z AC Power Ratio 10, np. SUN-10K-SG02LP1"
+    },
     "deye-hybrid-3p-hv": {
       "description": "Falownik hybrydowy Deye trójfazowy, bateria wysokonapięciowa (SG01HP3, SG02HP3)"
     },

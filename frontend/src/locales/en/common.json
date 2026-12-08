@@ -2438,6 +2438,12 @@
     "cwt": {
       "description": "CWT Soil moisture, temperature and EC sensor"
     },
+    "deye-hybrid-1p": {
+      "description": "Deye single-phase hybrid inverter (SG0xLP1), power in watts"
+    },
+    "deye-hybrid-1p-x10": {
+      "description": "Deye single-phase hybrid inverter (SG0xLP1) with AC Power Ratio 10, e.g. SUN-10K-SG02LP1"
+    },
     "deye-hybrid-3p-hv": {
       "description": "Deye three-phase hybrid inverter, high-voltage battery (SG01HP3, SG02HP3)"
     },

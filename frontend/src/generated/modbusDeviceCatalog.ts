@@ -184,6 +184,26 @@ export const MODBUS_DEVICE_CATALOG: Record<string, ModbusDeviceInfo> = {
     "defaultUpdateInterval": "30s",
     "hasSetBase": false
   },
+  "deye-hybrid-1p-x10": {
+    "modelKey": "deye-hybrid-1p-x10",
+    "displayName": "Deye Hybrid 1P x10",
+    "manufacturer": "Deye",
+    "description": "Deye single-phase hybrid inverter SG0xLP1 whose AC Power Ratio reads 10 (e.g. SUN-10K-SG02LP1): grid, CT and load power in tens of watts. Modbus RTU on the BMS/RS485 port, 9600 baud.",
+    "category": "inverters",
+    "defaultAddress": 1,
+    "defaultUpdateInterval": "10s",
+    "hasSetBase": false
+  },
+  "deye-hybrid-1p": {
+    "modelKey": "deye-hybrid-1p",
+    "displayName": "Deye Hybrid 1P",
+    "manufacturer": "Deye",
+    "description": "Deye single-phase hybrid inverter SG0xLP1 (low-voltage battery). If AC Power Ratio reads 10, use Deye Hybrid 1P x10. Modbus RTU on the BMS/RS485 port, 9600 baud.",
+    "category": "inverters",
+    "defaultAddress": 1,
+    "defaultUpdateInterval": "10s",
+    "hasSetBase": false
+  },
   "deye-hybrid-3p-hv": {
     "modelKey": "deye-hybrid-3p-hv",
     "displayName": "Deye Hybrid 3P HV",

@@ -1,0 +1,1135 @@
+{
+  "model": "Deye Hybrid 1P x10",
+  "manufacturer": "Deye",
+  "description": "Deye single-phase hybrid inverter SG0xLP1 whose AC Power Ratio reads 10 (e.g. SUN-10K-SG02LP1): grid, CT and load power in tens of watts. Modbus RTU on the BMS/RS485 port, 9600 baud.",
+  "category": "inverters",
+  "default_address": 1,
+  "default_update_interval": "10s",
+  "write_multiple": true,
+  "registers_base": [
+    {
+      "base": 54,
+      "length": 63,
+      "register_type": "holding",
+      "registers": [
+        {
+          "name": "AC Power Ratio",
+          "address": 54,
+          "value_type": "U_WORD",
+          "entity_category": "diagnostic"
+        },
+        {
+          "name": "Running Status",
+          "address": 59,
+          "entity_type": "text_sensor",
+          "value_type": "U_WORD",
+          "x_mapping": {
+            "0": "Standby",
+            "1": "Self-check",
+            "2": "Normal",
+            "3": "Alarm",
+            "4": "Fault"
+          }
+        },
+        {
+          "name": "Daily Generator Production",
+          "address": 62,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "kWh",
+          "device_class": "energy",
+          "state_class": "total_increasing",
+          "filters": [
+            {
+              "multiply": 0.1
+            },
+            {
+              "round": 1
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "Daily Battery Charge",
+          "address": 70,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "kWh",
+          "device_class": "energy",
+          "state_class": "total_increasing",
+          "filters": [
+            {
+              "multiply": 0.1
+            },
+            {
+              "round": 1
+            }
+          ]
+        },
+        {
+          "name": "Daily Battery Discharge",
+          "address": 71,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "kWh",
+          "device_class": "energy",
+          "state_class": "total_increasing",
+          "filters": [
+            {
+              "multiply": 0.1
+            },
+            {
+              "round": 1
+            }
+          ]
+        },
+        {
+          "name": "Total Battery Charge",
+          "address": 72,
+          "value_type": "U_DWORD_R",
+          "unit_of_measurement": "kWh",
+          "device_class": "energy",
+          "state_class": "total_increasing",
+          "filters": [
+            {
+              "multiply": 0.1
+            },
+            {
+              "round": 1
+            }
+          ]
+        },
+        {
+          "name": "Total Battery Discharge",
+          "address": 74,
+          "value_type": "U_DWORD_R",
+          "unit_of_measurement": "kWh",
+          "device_class": "energy",
+          "state_class": "total_increasing",
+          "filters": [
+            {
+              "multiply": 0.1
+            },
+            {
+              "round": 1
+            }
+          ]
+        },
+        {
+          "name": "Daily Energy Bought",
+          "address": 76,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "kWh",
+          "device_class": "energy",
+          "state_class": "total_increasing",
+          "filters": [
+            {
+              "multiply": 0.1
+            },
+            {
+              "round": 1
+            }
+          ]
+        },
+        {
+          "name": "Daily Energy Sold",
+          "address": 77,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "kWh",
+          "device_class": "energy",
+          "state_class": "total_increasing",
+          "filters": [
+            {
+              "multiply": 0.1
+            },
+            {
+              "round": 1
+            }
+          ]
+        },
+        {
+          "name": "Grid Frequency",
+          "address": 79,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "Hz",
+          "device_class": "frequency",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.01
+            }
+          ]
+        },
+        {
+          "name": "Total Energy Sold",
+          "address": 81,
+          "value_type": "U_DWORD_R",
+          "unit_of_measurement": "kWh",
+          "device_class": "energy",
+          "state_class": "total_increasing",
+          "filters": [
+            {
+              "multiply": 0.1
+            },
+            {
+              "round": 1
+            }
+          ]
+        },
+        {
+          "name": "Daily Load Consumption",
+          "address": 84,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "kWh",
+          "device_class": "energy",
+          "state_class": "total_increasing",
+          "filters": [
+            {
+              "multiply": 0.1
+            },
+            {
+              "round": 1
+            }
+          ]
+        },
+        {
+          "name": "Total Load Consumption",
+          "address": 85,
+          "value_type": "U_DWORD_R",
+          "unit_of_measurement": "kWh",
+          "device_class": "energy",
+          "state_class": "total_increasing",
+          "filters": [
+            {
+              "multiply": 0.1
+            },
+            {
+              "round": 1
+            }
+          ]
+        },
+        {
+          "name": "DC Temperature",
+          "address": 90,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "°C",
+          "device_class": "temperature",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "offset": -1000
+            },
+            {
+              "multiply": 0.1
+            },
+            {
+              "round": 1
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "AC Temperature",
+          "address": 91,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "°C",
+          "device_class": "temperature",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "offset": -1000
+            },
+            {
+              "multiply": 0.1
+            },
+            {
+              "round": 1
+            }
+          ]
+        },
+        {
+          "name": "Total Generator Production",
+          "address": 92,
+          "value_type": "U_DWORD_R",
+          "unit_of_measurement": "kWh",
+          "device_class": "energy",
+          "state_class": "total_increasing",
+          "filters": [
+            {
+              "multiply": 0.1
+            },
+            {
+              "round": 1
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "Total PV Production",
+          "address": 96,
+          "value_type": "U_DWORD_R",
+          "unit_of_measurement": "kWh",
+          "device_class": "energy",
+          "state_class": "total_increasing",
+          "filters": [
+            {
+              "multiply": 0.1
+            },
+            {
+              "round": 1
+            }
+          ]
+        },
+        {
+          "name": "Daily PV Production",
+          "address": 108,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "kWh",
+          "device_class": "energy",
+          "state_class": "total_increasing",
+          "filters": [
+            {
+              "multiply": 0.1
+            },
+            {
+              "round": 1
+            }
+          ]
+        },
+        {
+          "name": "PV1 Voltage",
+          "address": 109,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "V",
+          "device_class": "voltage",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.1
+            }
+          ]
+        },
+        {
+          "name": "PV1 Current",
+          "address": 110,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "A",
+          "device_class": "current",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.1
+            }
+          ]
+        },
+        {
+          "name": "PV2 Voltage",
+          "address": 111,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "V",
+          "device_class": "voltage",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.1
+            }
+          ]
+        },
+        {
+          "name": "PV2 Current",
+          "address": 112,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "A",
+          "device_class": "current",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.1
+            }
+          ]
+        },
+        {
+          "name": "PV3 Voltage",
+          "address": 113,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "V",
+          "device_class": "voltage",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.1
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "PV3 Current",
+          "address": 114,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "A",
+          "device_class": "current",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.1
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "PV4 Voltage",
+          "address": 115,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "V",
+          "device_class": "voltage",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.1
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "PV4 Current",
+          "address": 116,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "A",
+          "device_class": "current",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.1
+            }
+          ],
+          "hidden": true
+        }
+      ]
+    },
+    {
+      "base": 150,
+      "length": 47,
+      "register_type": "holding",
+      "registers": [
+        {
+          "name": "Grid L1 Voltage",
+          "address": 150,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "V",
+          "device_class": "voltage",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.1
+            }
+          ]
+        },
+        {
+          "name": "Grid L2 Voltage",
+          "address": 151,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "V",
+          "device_class": "voltage",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.1
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "Grid L1-L2 Voltage",
+          "address": 152,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "V",
+          "device_class": "voltage",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.1
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "Output L1 Voltage",
+          "address": 154,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "V",
+          "device_class": "voltage",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.1
+            }
+          ]
+        },
+        {
+          "name": "Output L2 Voltage",
+          "address": 155,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "V",
+          "device_class": "voltage",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.1
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "Load L1 Voltage",
+          "address": 157,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "V",
+          "device_class": "voltage",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.1
+            }
+          ]
+        },
+        {
+          "name": "Load L2 Voltage",
+          "address": 158,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "V",
+          "device_class": "voltage",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.1
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "External CT L1 Current",
+          "address": 162,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "A",
+          "device_class": "current",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.01
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "External CT L2 Current",
+          "address": 163,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "A",
+          "device_class": "current",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.01
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "Output L1 Current",
+          "address": 164,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "A",
+          "device_class": "current",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.01
+            }
+          ]
+        },
+        {
+          "name": "Output L2 Current",
+          "address": 165,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "A",
+          "device_class": "current",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.01
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "Generator Power",
+          "address": 166,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "state_class": "measurement",
+          "hidden": true
+        },
+        {
+          "name": "Grid L1 Power",
+          "address": 167,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 10
+            }
+          ]
+        },
+        {
+          "name": "Grid L2 Power",
+          "address": 168,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 10
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "Grid Power",
+          "address": 169,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 10
+            }
+          ]
+        },
+        {
+          "name": "External CT L1 Power",
+          "address": 170,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 10
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "External CT L2 Power",
+          "address": 171,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 10
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "External CT Power",
+          "address": 172,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 10
+            }
+          ]
+        },
+        {
+          "name": "Output L1 Power",
+          "address": 173,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "state_class": "measurement"
+        },
+        {
+          "name": "Output L2 Power",
+          "address": 174,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "state_class": "measurement",
+          "hidden": true
+        },
+        {
+          "name": "Output Power",
+          "address": 175,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "state_class": "measurement"
+        },
+        {
+          "name": "Load L1 Power",
+          "address": 176,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 10
+            }
+          ]
+        },
+        {
+          "name": "Load L2 Power",
+          "address": 177,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 10
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "Load Power",
+          "address": 178,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 10
+            }
+          ]
+        },
+        {
+          "name": "Load L1 Current",
+          "address": 179,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "A",
+          "device_class": "current",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.01
+            }
+          ]
+        },
+        {
+          "name": "Load L2 Current",
+          "address": 180,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "A",
+          "device_class": "current",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.01
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "Generator L1 Voltage",
+          "address": 181,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "V",
+          "device_class": "voltage",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.1
+            }
+          ],
+          "hidden": true
+        },
+        {
+          "name": "Battery Temperature",
+          "address": 182,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "°C",
+          "device_class": "temperature",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "offset": -1000
+            },
+            {
+              "multiply": 0.1
+            },
+            {
+              "round": 1
+            }
+          ]
+        },
+        {
+          "name": "Battery Voltage",
+          "address": 183,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "V",
+          "device_class": "voltage",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.01
+            }
+          ]
+        },
+        {
+          "name": "Battery SOC",
+          "address": 184,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "%",
+          "device_class": "battery",
+          "state_class": "measurement"
+        },
+        {
+          "name": "PV1 Power",
+          "address": 186,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "state_class": "measurement"
+        },
+        {
+          "name": "PV2 Power",
+          "address": 187,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "state_class": "measurement"
+        },
+        {
+          "name": "PV3 Power",
+          "address": 188,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "state_class": "measurement",
+          "hidden": true
+        },
+        {
+          "name": "PV4 Power",
+          "address": 189,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "state_class": "measurement",
+          "hidden": true
+        },
+        {
+          "name": "Battery Power",
+          "address": 190,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "state_class": "measurement"
+        },
+        {
+          "name": "Battery Current",
+          "address": 191,
+          "value_type": "S_WORD",
+          "unit_of_measurement": "A",
+          "device_class": "current",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.1
+            }
+          ]
+        },
+        {
+          "name": "Load Frequency",
+          "address": 192,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "Hz",
+          "device_class": "frequency",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.01
+            }
+          ]
+        },
+        {
+          "name": "Output Frequency",
+          "address": 193,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "Hz",
+          "device_class": "frequency",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.01
+            }
+          ]
+        },
+        {
+          "name": "Grid Connected",
+          "address": 194,
+          "entity_type": "binary_sensor",
+          "value_type": "U_WORD",
+          "filters": [
+            {
+              "bit": 0
+            }
+          ],
+          "payload_on": "1",
+          "payload_off": "0",
+          "device_class": "connectivity"
+        },
+        {
+          "name": "Generator Connected",
+          "address": 195,
+          "entity_type": "binary_sensor",
+          "value_type": "U_WORD",
+          "filters": [
+            {
+              "bit": 0
+            }
+          ],
+          "payload_on": "1",
+          "payload_off": "0",
+          "device_class": "connectivity",
+          "hidden": true
+        },
+        {
+          "name": "Generator Frequency",
+          "address": 196,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "Hz",
+          "device_class": "frequency",
+          "state_class": "measurement",
+          "filters": [
+            {
+              "multiply": 0.01
+            }
+          ],
+          "hidden": true
+        }
+      ]
+    },
+    {
+      "base": 206,
+      "length": 42,
+      "register_type": "holding",
+      "update_every_n": 6,
+      "registers": [
+        {
+          "name": "Zero Export Power",
+          "address": 206,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "entity_type": "writeable_sensor",
+          "write_address": 206,
+          "entity_category": "config",
+          "min": 20,
+          "max": 500,
+          "step": 1
+        },
+        {
+          "name": "Maximum Battery Charge Current",
+          "address": 210,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "A",
+          "device_class": "current",
+          "entity_type": "writeable_sensor",
+          "write_address": 210,
+          "entity_category": "config",
+          "min": 0,
+          "max": 240,
+          "step": 1
+        },
+        {
+          "name": "Maximum Battery Discharge Current",
+          "address": 211,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "A",
+          "device_class": "current",
+          "entity_type": "writeable_sensor",
+          "write_address": 211,
+          "entity_category": "config",
+          "min": 0,
+          "max": 240,
+          "step": 1
+        },
+        {
+          "name": "Battery Shutdown SOC",
+          "address": 217,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "%",
+          "entity_type": "writeable_sensor",
+          "write_address": 217,
+          "entity_category": "config",
+          "min": 0,
+          "max": 100,
+          "step": 1,
+          "confirm": true
+        },
+        {
+          "name": "Battery Restart SOC",
+          "address": 218,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "%",
+          "entity_type": "writeable_sensor",
+          "write_address": 218,
+          "entity_category": "config",
+          "min": 0,
+          "max": 100,
+          "step": 1
+        },
+        {
+          "name": "Battery Low SOC",
+          "address": 219,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "%",
+          "entity_type": "writeable_sensor",
+          "write_address": 219,
+          "entity_category": "config",
+          "min": 0,
+          "max": 100,
+          "step": 1
+        },
+        {
+          "name": "Battery Grid Charging Start SOC",
+          "address": 229,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "%",
+          "entity_type": "writeable_sensor",
+          "write_address": 229,
+          "entity_category": "config",
+          "min": 0,
+          "max": 100,
+          "step": 1
+        },
+        {
+          "name": "Maximum Battery Grid Charge Current",
+          "address": 230,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "A",
+          "device_class": "current",
+          "entity_type": "writeable_sensor",
+          "write_address": 230,
+          "entity_category": "config",
+          "min": 0,
+          "max": 240,
+          "step": 1
+        },
+        {
+          "name": "Battery Grid Charging State",
+          "address": 232,
+          "write_address": 232,
+          "entity_type": "writeable_binary_sensor_discrete",
+          "entity_category": "config",
+          "value_type": "U_WORD",
+          "payload_on": "1",
+          "payload_off": "0"
+        },
+        {
+          "name": "Energy Management Priority Value",
+          "address": 243,
+          "write_address": 243,
+          "entity_type": "writeable_sensor_discrete",
+          "entity_category": "config",
+          "value_type": "U_WORD",
+          "x_mapping": {
+            "0": "Battery First",
+            "1": "Load First"
+          }
+        },
+        {
+          "name": "System Work Mode Value",
+          "address": 244,
+          "write_address": 244,
+          "entity_type": "writeable_sensor_discrete",
+          "entity_category": "config",
+          "value_type": "U_WORD",
+          "x_mapping": {
+            "0": "Selling First",
+            "1": "Zero Export To Load",
+            "2": "Zero Export To CT"
+          }
+        },
+        {
+          "name": "Max Sell Power",
+          "address": 245,
+          "value_type": "U_WORD",
+          "unit_of_measurement": "W",
+          "device_class": "power",
+          "entity_type": "writeable_sensor",
+          "write_address": 245,
+          "entity_category": "config",
+          "min": 0,
+          "max": 16000,
+          "step": 1
+        },
+        {
+          "name": "Solar Sell State",
+          "address": 247,
+          "write_address": 247,
+          "entity_type": "writeable_binary_sensor_discrete",
+          "entity_category": "config",
+          "value_type": "U_WORD",
+          "payload_on": "1",
+          "payload_off": "0"
+        }
+      ]
+    }
+  ],
+  "additional_entities": [
+    {
+      "name": "Battery Grid Charging",
+      "source": "battery_grid_charging_state",
+      "entity_type": "switch",
+      "entity_category": "config",
+      "x_mapping": {
+        "0": "OFF",
+        "1": "ON"
+      },
+      "payload_off": "OFF",
+      "payload_on": "ON"
+    },
+    {
+      "name": "Solar Sell",
+      "source": "solar_sell_state",
+      "entity_type": "switch",
+      "x_mapping": {
+        "0": "OFF",
+        "1": "ON"
+      },
+      "payload_off": "OFF",
+      "payload_on": "ON"
+    },
+    {
+      "name": "Energy Management Priority",
+      "source": "energy_management_priority_value",
+      "entity_type": "select",
+      "x_mapping": {
+        "0": "Battery First",
+        "1": "Load First"
+      }
+    },
+    {
+      "name": "System Work Mode",
+      "source": "system_work_mode_value",
+      "entity_type": "select",
+      "x_mapping": {
+        "0": "Selling First",
+        "1": "Zero Export To Load",
+        "2": "Zero Export To CT"
+      }
+    }
+  ]
+}
