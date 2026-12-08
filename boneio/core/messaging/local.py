@@ -65,11 +65,15 @@ class LocalMessageBus(MessageBus):
         return self._state
         
     async def start_client(self) -> None:
-        """Keep the event loop alive and process any periodic tasks."""
+        """Connect once, as MQTT does when the broker answers, then stay up.
+
+        A local bus never drops, so it never reconnects: the callback resends
+        every state, and a CAN slave forwards those to its master.
+        """
+        if self._manager and hasattr(self._manager, 'reconnect_callback'):
+            await self._manager.reconnect_callback()
         while self._running:
-            if self._manager and hasattr(self._manager, 'reconnect_callback'):
-                await self._manager.reconnect_callback()
-            await asyncio.sleep(60)  # Run reconnect callback every minute like MQTT
+            await asyncio.sleep(60)
             
 
     def set_manager(self, manager: Manager) -> None:
