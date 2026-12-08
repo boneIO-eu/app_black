@@ -772,10 +772,12 @@ class CANopenManager:
                     self._update_description()
 
                 # Check for bus-off and auto-restart
+                # The state needs an `ip` process, too dear every second on
+                # a BeagleBone; carrier is a file read and drops at bus-off.
                 if self._restart_on_error:
-                    from boneio.hardware.can.interface import get_can_state
+                    from boneio.hardware.can.interface import carrier_is_up, get_can_state
 
-                    can_state = await get_can_state(self._channel)
+                    can_state = "UP" if carrier_is_up(self._channel) else await get_can_state(self._channel)
                     await self._handle_bus_state(can_state, time.monotonic())
 
                 await asyncio.sleep(1.0)

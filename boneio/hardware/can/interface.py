@@ -97,6 +97,15 @@ def interface_is_up(channel: str) -> bool:
         return False
 
 
+def carrier_is_up(channel: str) -> bool:
+    """Whether the interface has carrier. The kernel drops it at bus-off."""
+    try:
+        with open(f"/sys/class/net/{channel}/carrier") as f:
+            return f.read().strip() == "1"
+    except (OSError, ValueError):
+        return False
+
+
 async def _helper_or_none(verb: str, *arguments: str) -> tuple[bool, str] | None:
     """Try the privileged helper.
 

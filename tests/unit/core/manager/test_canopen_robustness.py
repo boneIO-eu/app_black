@@ -415,3 +415,35 @@ async def test_an_interface_left_down_is_brought_up_with_auto_setup(rig, monkeyp
     rig.mgr._auto_setup = True
     await rig.mgr._keep_receiving(rig.mgr.RECEIVE_RETRY_SECONDS)
     assert brought_up == [rig.mgr._channel] and rig.mgr._client.receiving
+
+
+async def test_bus_state_is_asked_of_ip_only_once_carrier_is_gone(rig, monkeypatch):
+    from boneio.hardware.can import interface
+
+    carrier = {"up": True}
+    asked, restarted = [], []
+
+    async def state(channel):
+        asked.append(channel)
+        return "BUS-OFF"
+
+    async def restart(channel, bitrate):
+        restarted.append(channel)
+        return True
+
+    monkeypatch.setattr(interface, "carrier_is_up", lambda channel: carrier["up"])
+    monkeypatch.setattr(interface, "get_can_state", state)
+    monkeypatch.setattr(interface, "restart_can_interface", restart)
+    rig.mgr._restart_on_error = True
+
+    async def one_round() -> None:
+        task = asyncio.create_task(rig.mgr._monitor_loop())
+        await asyncio.sleep(0.1)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    await one_round()
+    assert asked == [] and restarted == []
+    carrier["up"] = False
+    await one_round()
+    assert asked == [rig.mgr._channel] and restarted == [rig.mgr._channel]
