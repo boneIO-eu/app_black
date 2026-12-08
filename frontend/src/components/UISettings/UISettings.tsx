@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
 import { CONFIG_SAVED_ELSEWHERE } from '@/components/canNodes';
 import axios from '@/api/axios';
-import { fetchConfig } from '@/api/configCache';
+import { fetchConfig, invalidateConfigCache } from '@/api/configCache';
 import { enrichRemoteDevicesWithCan, enrichRemoteDevicesWithWled } from '@/hooks/useActionEditorData';
 import { fetchSchema } from '@/api/schemaCache';
 import { buildLocalInputsSchema, withFilteredInputs } from './helpers/inputSchema';
@@ -1212,7 +1212,8 @@ export default function UISettings() {
   // Input 4 writes remote_devices and remote_inputs): reload, so a later save
   // here does not write the stale copy back over it.
   useEffect(() => {
-    const reload = () => { void loadConfiguration(); };
+    // The cached copy is from before that save.
+    const reload = () => { invalidateConfigCache(); void loadConfiguration(); };
     window.addEventListener(CONFIG_SAVED_ELSEWHERE, reload);
     return () => window.removeEventListener(CONFIG_SAVED_ELSEWHERE, reload);
   }, [loadConfiguration]);
