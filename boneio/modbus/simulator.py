@@ -85,12 +85,15 @@ def _start_words(register, value: float) -> list[int]:
     fmt = spec["byteorder"] + spec["format"]
     raw = value if register.value_type.startswith("FP") else round(value)
     data = struct.pack(fmt, raw)
-    return [int.from_bytes(data[i : i + 2], "big") for i in range(0, len(data), 2)]
+    words = [int.from_bytes(data[i : i + 2], "big") for i in range(0, len(data), 2)]
+    return words[::-1] if spec.get("word_swap") else words
 
 
 def _decode(register, words: list[int]) -> float:
     """Inverse of :func:`_start_words`."""
     spec = VALUE_TYPES[register.value_type]
+    if spec.get("word_swap"):
+        words = words[::-1]
     data = b"".join(w.to_bytes(2, "big") for w in words)
     value = struct.unpack(spec["byteorder"] + spec["format"], data)[0]
     for f in register.filters:

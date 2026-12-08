@@ -47,13 +47,15 @@ VALUE_TYPES = {
     },
     "U_DWORD_R": {
         "format": "I",  # unsigned int
-        "byteorder": "<",  # Little endian
+        "byteorder": ">",
+        "word_swap": True,  # Low word first
         "count": 2,
         "size": 4,
     },
     "S_DWORD_R": {
         "format": "i",  # signed int
-        "byteorder": "<",  # Little endian
+        "byteorder": ">",
+        "word_swap": True,  # Low word first
         "count": 2,
         "size": 4,
     },
@@ -71,7 +73,8 @@ VALUE_TYPES = {
     },
     "U_QWORD_R": {
         "format": "Q",  # unsigned long long
-        "byteorder": "<",  # Little endian
+        "byteorder": ">",
+        "word_swap": True,  # Low word first
         "count": 4,
         "size": 8,
     },
@@ -83,7 +86,8 @@ VALUE_TYPES = {
     },
     "FP32_R": {
         "format": "f",  # float
-        "byteorder": "<",  # Little endian
+        "byteorder": ">",
+        "word_swap": True,  # Low word first
         "count": 2,
         "size": 4,
     },
@@ -751,6 +755,8 @@ class Modbus:
         We decode here for convenience.
         """
         _payload_type = VALUE_TYPES[value_type]
+        if _payload_type.get("word_swap"):
+            payload = payload[: _payload_type["count"]][::-1]
 
         # Convert registers (16-bit values) to bytes
         byte_list = []

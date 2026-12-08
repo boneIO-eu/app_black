@@ -13,7 +13,7 @@ from boneio.modbus.heat_pump import REQUIRED_ROLES, ROLE_KINDS
 
 DEVICES_DIR = Path(__file__).parent / "devices"
 
-ValueType = Literal["FP32", "U_WORD", "S_WORD", "U_DWORD", "S_DWORD"]
+ValueType = Literal["FP32", "U_WORD", "S_WORD", "U_DWORD", "S_DWORD", "U_DWORD_R", "S_DWORD_R"]
 
 
 class _Frozen(BaseModel):
