@@ -237,8 +237,12 @@ async def add_discovered_device(body: NewDevice, request: Request):
     changes = {SECTION: [*current, entry]}
     if body.kind in ("edge_input4", "can_black"):
         new_inputs = _edge_input4_inputs(entry) if body.kind == "edge_input4" else _can_black_inputs(body, entry)
+        inputs = copy.deepcopy(await proposal_routes._current(INPUTS_SECTION) or [])
+        # Removing a device leaves its inputs: added again, it gets them back
+        # as they were, actions included, and only the missing ones are new.
+        taken = {i.get("id") for i in inputs}
+        new_inputs = [i for i in new_inputs if i["id"] not in taken]
         if new_inputs:
-            inputs = copy.deepcopy(await proposal_routes._current(INPUTS_SECTION) or [])
             changes[INPUTS_SECTION] = [*inputs, *new_inputs]
     for section, data in changes.items():
         errors = await asyncio.to_thread(validate_section, section, data, boneio)

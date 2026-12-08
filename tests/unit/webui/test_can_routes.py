@@ -205,6 +205,17 @@ def test_a_slave_with_its_own_network_keeps_its_inputs_out_of_ha_here(saved, mon
     assert [i["show_in_ha"] for i in saved["remote_inputs"]] == [False, False]
 
 
+def test_a_slave_removed_and_added_again_gets_its_inputs_back_not_twice(saved, monkeypatch):
+    mgr, manager = with_slave(SLAVE)
+    kept = {"id": "black_cc123456_hall_button", "name": "Hol", "remote_source": "can",
+            "device_id": "black_cc123456", "input_id": "5", "mode": "event",
+            "actions": {"single": [{"action": "mqtt", "topic": "hall/click", "action_mqtt_msg": "x"}]}}
+    saved["remote_inputs"] = [kept]  # left behind when the device was removed
+    add({"kind": "can_black", "serial": "cc123456"}, monkeypatch, manager)
+    assert [i["id"] for i in saved["remote_inputs"]] == ["black_cc123456_hall_button", "black_cc123456_door"]
+    assert saved["remote_inputs"][0] == kept
+
+
 def test_an_older_slave_black_is_added_without_inputs(saved, monkeypatch):
     mgr, manager = with_slave(None)
     add({"kind": "can_black", "serial": "cc123456"}, monkeypatch, manager)
