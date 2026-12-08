@@ -180,6 +180,8 @@ class CANopenManager:
     # How long start() waits for the CAN interface to appear, and how often it looks.
     INTERFACE_WAIT_SECONDS = 180.0
     INTERFACE_POLL_SECONDS = 1.0
+    # While receiving has stopped, the interface is looked at this often.
+    RECEIVE_RETRY_SECONDS = 5.0
     # SDO timeout of each read while recognising a node.
     CLASSIFY_SDO_TIMEOUT = 1.0
     # LSS: answer timeout (each 1 bit of a module's revision and serial costs
@@ -234,6 +236,8 @@ class CANopenManager:
         self._bus_off_restarts = 0
         self._last_bus_off_restart = 0.0
         self._next_bus_off_restart = 0.0
+        self._next_receive_retry = 0.0
+        self._receive_lost = False
 
         self._client: CANopenClient | None = None
         self._nodes: dict[int, BoneIOCANNode] = {}
@@ -471,6 +475,43 @@ class CANopenManager:
             _LOGGER.info("CAN interface %s restarted successfully", self._channel)
         else:
             _LOGGER.error("Failed to restart CAN interface %s", self._channel)
+
+    async def _keep_receiving(self, now: float) -> None:
+        """Listen again once the interface is back after going down.
+
+        python-can's receive thread ends for good when the interface goes
+        down under it - a full restart out of bus-off, the panel bringing it
+        up again, ``ip link set down``: this controller would hear nothing
+        and fail every send until boneIO restarts. Once the interface is up
+        (brought up here, with auto_setup) the bus is opened again, and the
+        node announces itself; a slave sends its states, as after a start.
+
+        ``now`` is monotonic.
+        """
+        client = self._client
+        if client is None or client.receiving:
+            self._receive_lost = False
+            return
+        if not self._receive_lost:
+            self._receive_lost = True
+            _LOGGER.warning("CAN %s stopped receiving (the interface went down?); waiting for it", self._channel)
+        if now < self._next_receive_retry:
+            return
+        self._next_receive_retry = now + self.RECEIVE_RETRY_SECONDS
+        from boneio.hardware.can.interface import interface_is_up, setup_can_interface
+
+        if not interface_is_up(self._channel) and not (
+            self._auto_setup and await setup_can_interface(self._channel, self._bitrate)
+        ):
+            return
+        if not client.reopen():
+            return
+        self._receive_lost = False
+        _LOGGER.warning("CAN %s is receiving again", self._channel)
+        await client.send_heartbeat(NMTState.BOOT_UP)
+        if self._mode == "slave":
+            await self._send_all_output_states()
+            self._send_all_cover_states()
 
     async def _check_node_id_collision(self, listen_seconds: float = 3.0) -> bool:
         """Check if another node on the bus uses the same node_id.
@@ -724,6 +765,7 @@ class CANopenManager:
 
         while self._running:
             try:
+                await self._keep_receiving(time.monotonic())
                 self._check_node_timeouts(self._now())
                 self._check_module_availability(self._now())
                 if self._mode == "slave" and self._now() - self._described_at >= self.DESCRIBE_SECONDS:

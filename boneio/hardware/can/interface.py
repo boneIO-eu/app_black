@@ -88,6 +88,15 @@ def interface_exists(channel: str) -> bool:
     return os.path.exists(f"/sys/class/net/{channel}")
 
 
+def interface_is_up(channel: str) -> bool:
+    """Whether the interface is administratively up (IFF_UP)."""
+    try:
+        with open(f"/sys/class/net/{channel}/flags") as f:
+            return bool(int(f.read().strip(), 16) & 0x1)
+    except (OSError, ValueError):
+        return False
+
+
 async def _helper_or_none(verb: str, *arguments: str) -> tuple[bool, str] | None:
     """Try the privileged helper.
 

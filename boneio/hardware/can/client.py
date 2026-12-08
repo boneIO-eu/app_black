@@ -217,6 +217,46 @@ class CANopenClient:
             self._running = False
             return False
 
+    @property
+    def receiving(self) -> bool:
+        """False once python-can's receive thread has stopped on an error.
+
+        It stops for good when the interface goes down under it (ENETDOWN):
+        from then on nothing is received, and canopen raises that error on
+        every send.
+        """
+        network = self._network
+        if network is None:
+            return True  # not connected: nothing to listen with
+        notifier = network.notifier
+        return network.bus is not None and notifier is not None and notifier.exception is None
+
+    def reopen(self) -> bool:
+        """A new bus and receive thread under the same network.
+
+        The local node, its object dictionary (the states a master reads) and
+        every subscription stay as they are.
+        """
+        network = self._network
+        if network is None:
+            return False
+        notifier, bus = network.notifier, network.bus
+        # Network.disconnect() would raise the stored error and keep the dead notifier.
+        network.notifier = None
+        network.bus = None
+        if notifier is not None:
+            with contextlib.suppress(Exception):
+                notifier.stop(network.NOTIFIER_SHUTDOWN_TIMEOUT)
+        if bus is not None:
+            with contextlib.suppress(Exception):
+                bus.shutdown()
+        try:
+            network.connect(interface=self._interface, channel=self._channel, bitrate=self._bitrate, loop=self._loop)
+        except Exception as e:
+            _LOGGER.warning("Could not reopen CAN bus %s: %s", self._channel, e)
+            return False
+        return True
+
     async def disconnect(self) -> None:
         """Disconnect from CAN bus."""
         if not self._running:
@@ -224,17 +264,14 @@ class CANopenClient:
 
         # Frames still in flight on the notifier thread are dropped from here.
         self._running = False
-        try:
-            if self._network:
-                self._network.disconnect()
-                self._network = None
-            self._sdo_clients.clear()
-
-            self._running = False
-            _LOGGER.info("CANopen client disconnected from %s", self._channel)
-
-        except Exception as e:
-            _LOGGER.error("Error disconnecting from CAN bus: %s", e)
+        network, self._network = self._network, None
+        self._sdo_clients.clear()
+        if network is not None:
+            try:
+                network.disconnect()
+            except Exception as e:  # also the error that stopped receiving, raised again here
+                _LOGGER.warning("Error disconnecting from CAN bus %s: %s", self._channel, e)
+        _LOGGER.info("CANopen client disconnected from %s", self._channel)
 
     async def send_heartbeat(self, state: int = 0x05) -> bool:
         """Send heartbeat message.

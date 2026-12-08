@@ -364,3 +364,54 @@ async def test_sweep_leaves_no_answer_in_a_nodes_sdo_queue(rig, channel, caplog)
         assert "unexpected messages" not in caplog.text
     finally:
         fake.stop()
+
+
+# The interface went down under the receive thread ----------------------------
+
+
+def kill_receiving(mgr: CANopenManager) -> None:
+    """What ENETDOWN does: python-can's receive thread ends and keeps the error."""
+    notifier = mgr._client.network.notifier
+    notifier.stop()
+    notifier.exception = OSError(100, "Network is down")
+
+
+async def test_a_controller_hears_the_bus_again_once_the_interface_is_back(rig, channel, monkeypatch):
+    from boneio.hardware.can import interface
+
+    kill_receiving(rig.mgr)
+    assert not rig.mgr._client.receiving
+    fake = FakeEdgeInput4(channel, serial=SERIAL, node_id=3).start()
+    fake.event_masks = [0, 0, 0, 0]
+    try:
+        monkeypatch.setattr(interface, "interface_is_up", lambda channel: False)
+        await rig.mgr._keep_receiving(0.0)
+        assert not rig.mgr._client.receiving  # still down: nothing to open yet
+
+        monkeypatch.setattr(interface, "interface_is_up", lambda channel: True)
+        await rig.mgr._keep_receiving(rig.mgr.RECEIVE_RETRY_SECONDS)
+        assert rig.mgr._client.receiving
+        fake.send_heartbeat()
+        await wait_for(lambda: rig.device.node_id == 3)
+    finally:
+        fake.stop()
+
+
+async def test_an_interface_left_down_is_brought_up_with_auto_setup(rig, monkeypatch):
+    from boneio.hardware.can import interface
+
+    brought_up = []
+
+    async def setup(channel, bitrate):
+        brought_up.append(channel)
+        return True
+
+    monkeypatch.setattr(interface, "interface_is_up", lambda channel: False)
+    monkeypatch.setattr(interface, "setup_can_interface", setup)
+    kill_receiving(rig.mgr)
+    rig.mgr._auto_setup = False
+    await rig.mgr._keep_receiving(0.0)
+    assert brought_up == [] and not rig.mgr._client.receiving
+    rig.mgr._auto_setup = True
+    await rig.mgr._keep_receiving(rig.mgr.RECEIVE_RETRY_SECONDS)
+    assert brought_up == [rig.mgr._channel] and rig.mgr._client.receiving
