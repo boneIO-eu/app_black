@@ -198,7 +198,7 @@ class RemoteDeviceManager:
         device_id = config.get("id")
         name = config.get("name") or device_id or "unknown"
         protocol_str = config.get("protocol", "mqtt")
-        device_type_str = config.get("device_type", "generic")
+        device_type_str = config.get("device_type", "boneio_black")  # the schema default
 
         if not device_id:
             _LOGGER.error("Remote device config missing 'id'")

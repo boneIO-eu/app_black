@@ -249,7 +249,7 @@ const RemoteDeviceForm: React.FC<RemoteDeviceFormProps> = ({ data, onChange }) =
             <span className="label-text font-medium">{t('remote_devices.device_type')}</span>
           </label>
           <Select
-            value={data?.device_type === 'boneio_black' ? 'boneio_black' : 'edge_input4'}
+            value={data?.device_type === 'edge_input4' ? 'edge_input4' : 'boneio_black'}
             onValueChange={(v) => handleChange('device_type', v)}
           >
             <SelectTrigger className="w-full">

@@ -457,3 +457,13 @@ const stripHiddenAndDefaultsValue = (
     
     return result;
   }
+/**
+ * Remove the keys of a list item that are for display only: those starting
+ * with '_' (a CAN slave's live outputs, a remote input's device name). They
+ * never go to the file. `_type` stays: composite sections split by it.
+ */
+export const dropDisplayOnlyKeys = (item: Record<string, unknown>): void => {
+  for (const key of Object.keys(item)) {
+    if (key.startsWith('_') && key !== '_type') delete item[key];
+  }
+};

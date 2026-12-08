@@ -10,6 +10,7 @@ import {
   convertFormDataToOriginalTypes,
   convertTimeperiodToMilliseconds,
   stripHiddenAndDefaults,
+  dropDisplayOnlyKeys,
 } from '@/components/UISettings/helpers/configSchemaUtils';
 import {
   ALL_SECTIONS,
@@ -650,6 +651,7 @@ export default function UISettings() {
     if (Array.isArray(filtered)) {
       return filtered.map((item: unknown) => {
         if (isRecord(item)) {
+          dropDisplayOnlyKeys(item);
           // If boneio_output exists, remove auto-generated fields
           if (item.boneio_output) {
             const { kind, mcp_id, pca_id, pcf_id, pin, ...rest } = item;

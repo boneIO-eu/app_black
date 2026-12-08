@@ -119,7 +119,9 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
   // A device on CAN detects clicks itself: an Edge Input 4 with fixed
   // timings, a slave Black with its own settings. No timings or sequences here.
   const isCan = data.remote_source === 'can';
-  const canBlack = isCan && allRemoteDevices.find((d) => d.id === data.device_id)?.device_type === 'boneio_black';
+  // No device_type is the schema default, boneio_black.
+  const canDevice = allRemoteDevices.find((d) => d.id === data.device_id);
+  const canBlack = isCan && !!canDevice && canDevice.device_type !== 'edge_input4';
 
   // Determine mode from data (binary_sensor vs event)
   const mode: 'binary_sensor' | 'event' =

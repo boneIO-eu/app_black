@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 from boneio.core.manager.remote import RemoteDeviceManager
 from boneio.core.remote.base import RemoteDeviceProtocol, RemoteDeviceType
-from boneio.core.remote.can import EdgeInput4Device
+from boneio.core.remote.can import BlackDevice, EdgeInput4Device
 
 
 def make_device() -> EdgeInput4Device:
@@ -25,6 +25,16 @@ def test_create_device_from_config_without_bus():
     assert device.device_type is RemoteDeviceType.EDGE_INPUT4
     assert device.node_id is None
     assert not device.is_online
+
+
+def test_a_can_device_without_device_type_is_a_black_as_the_schema_says():
+    # The settings form leaves out a field at its schema default; a slave
+    # Black renamed there came back as an input module and lost its inputs.
+    mgr = RemoteDeviceManager.__new__(RemoteDeviceManager)
+    device = mgr._create_device(
+        {"id": "black_22fda742", "name": "Floor", "protocol": "can", "can": {"serial": "22fda742"}}
+    )
+    assert isinstance(device, BlackDevice)
 
 
 def test_feed_states_calls_registered_inputs():
