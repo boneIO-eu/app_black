@@ -2438,6 +2438,12 @@
     "cwt": {
       "description": "CWT Soil moisture, temperature and EC sensor"
     },
+    "deye-hybrid-3p-hv": {
+      "description": "Deye three-phase hybrid inverter, high-voltage battery (SG01HP3, SG02HP3)"
+    },
+    "deye-hybrid-3p-lv": {
+      "description": "Deye three-phase hybrid inverter, low-voltage battery (SG04LP3, SG05LP3)"
+    },
     "dts1964_3f": {
       "description": "DTS1964 3-phase power & energy meter"
     },

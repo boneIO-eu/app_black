@@ -31,7 +31,7 @@ installed: power it up, open the panel, pick the board type, done.
   when Home Assistant or the network does not.
 - **Covers** — time-based roller blinds, venetian blinds with tilt, gates.
 - **Modbus** — ready definitions for energy meters, inverters, HVAC units and
-  sensors (SDM630, ORNO, Socomec, Sofar, SHT30, PT100 and more).
+  sensors (SDM630, ORNO, Socomec, Sofar, Deye, SHT30, PT100 and more).
 - **Templates** — thermostats, alarm panel, irrigation, schedules, presence
   simulation, sunrise / sunset triggers, virtual switches and energy sensors.
 - **Remote devices** — ESPHome, WLED and other controllers over MQTT or CAN,

@@ -184,6 +184,26 @@ export const MODBUS_DEVICE_CATALOG: Record<string, ModbusDeviceInfo> = {
     "defaultUpdateInterval": "30s",
     "hasSetBase": false
   },
+  "deye-hybrid-3p-hv": {
+    "modelKey": "deye-hybrid-3p-hv",
+    "displayName": "Deye Hybrid 3P HV",
+    "manufacturer": "Deye",
+    "description": "Deye three-phase hybrid inverter SG01HP3, SG02HP3 (high-voltage battery), Modbus RTU on the BMS/RS485 port, 9600 baud.",
+    "category": "inverters",
+    "defaultAddress": 1,
+    "defaultUpdateInterval": "10s",
+    "hasSetBase": false
+  },
+  "deye-hybrid-3p-lv": {
+    "modelKey": "deye-hybrid-3p-lv",
+    "displayName": "Deye Hybrid 3P LV",
+    "manufacturer": "Deye",
+    "description": "Deye three-phase hybrid inverter SG04LP3, SG05LP3 (low-voltage battery), Modbus RTU on the BMS/RS485 port, 9600 baud.",
+    "category": "inverters",
+    "defaultAddress": 1,
+    "defaultUpdateInterval": "10s",
+    "hasSetBase": false
+  },
   "sofar": {
     "modelKey": "sofar",
     "displayName": "Sofar Solar Inverter",

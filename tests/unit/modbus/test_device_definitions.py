@@ -90,7 +90,7 @@ def test_names_sources_and_addresses_are_consistent(model):
             assert _key(src) in keys
 
 
-_WORDS = {"FP32": 2, "U_DWORD": 2, "S_DWORD": 2, "U_WORD": 1, "S_WORD": 1}
+_WORDS = {"FP32": 2, "U_DWORD": 2, "S_DWORD": 2, "U_DWORD_R": 2, "S_DWORD_R": 2, "U_WORD": 1, "S_WORD": 1}
 
 
 @pytest.mark.parametrize("model", device_models())
