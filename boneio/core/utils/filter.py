@@ -17,6 +17,8 @@ FILTERS = {
     "encode_temperature": lambda x, y: (int(x * y) << 1) | 1,
     # Sign-and-magnitude above a threshold: raw y+n reads as -n.
     "negative_above": lambda x, y: -(x - y) if x > y else x,
+    # One bit of a status word: 1 or 0.
+    "bit": lambda x, y: (int(x) >> int(y)) & 1,
     "firmware_version": lambda x, y: f"v{int(x) >> 8}.{int(x) & 0xFF}",
 }
 

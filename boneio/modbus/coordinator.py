@@ -999,6 +999,15 @@ class ModbusCoordinator(BasicMqtt, AsyncUpdater, Filter):
             await self.write_register(target, entity)
         self._publish_heat_pump_state()
 
+    async def _write_word(self, address: int, value: float | int, coil: bool):
+        if self._definition.write_multiple:
+            return await self._modbus.write_register(
+                unit=self._address, address=address, value=value, multiple=True
+            )
+        return await self._modbus.write_register(
+            unit=self._address, address=address, value=value, coil=coil
+        )
+
     async def _write_derived_sensor(
         self, 
         value: str | float | int, 
@@ -1021,11 +1030,8 @@ class ModbusCoordinator(BasicMqtt, AsyncUpdater, Filter):
         encoded_value = entity.encode_value(value)
         
         # Write to modbus
-        status = await self._modbus.write_register(
-            unit=self._address,
-            address=source_sensor.write_address,
-            value=encoded_value,
-            coil=source_sensor in self._coil_entities,
+        status = await self._write_word(
+            source_sensor.write_address, encoded_value, coil=source_sensor in self._coil_entities
         )
         if status is None:
             raise ModbusWriteFailed(f"{self._name}: writing {entity.name} failed")
@@ -1072,11 +1078,8 @@ class ModbusCoordinator(BasicMqtt, AsyncUpdater, Filter):
         encoded_value = entity.encode_value(numeric_value) # 169
         
         # Write to modbus
-        status = await self._modbus.write_register(
-            unit=self._address,
-            address=entity.write_address,
-            value=encoded_value,
-            coil=entity in self._coil_entities,
+        status = await self._write_word(
+            entity.write_address, encoded_value, coil=entity in self._coil_entities
         )
         if status is None:
             raise ModbusWriteFailed(f"{self._name}: writing {entity.name} failed")

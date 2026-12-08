@@ -201,6 +201,8 @@ class DeviceDefinition(_Frozen):
     additional_entities: list[AdditionalEntity] = []
     set_base: SetBase | None = None
     heat_pump: HeatPumpSpec | None = None
+    # The device takes register writes only as FC16 (Deye refuses FC06).
+    write_multiple: bool = False
 
     @model_validator(mode="after")
     def _heat_pump_roles_fit_entities(self) -> DeviceDefinition:

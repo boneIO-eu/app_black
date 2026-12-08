@@ -534,8 +534,13 @@ class Modbus:
             )
         return result
 
-    def write_register_blocking(self, unit: int | str, address: int, value: int | float, coil: bool = False):
+    def write_register_blocking(
+        self, unit: int | str, address: int, value: int | float, coil: bool = False, multiple: bool = False
+    ):
         """Write register (FC06) or, with ``coil``, a single coil (FC05), blocking.
+
+        With ``multiple`` the one word goes out as FC16, for devices that
+        refuse FC06.
 
         An FC06 value outside -32768..65535 does not fit the 16-bit word and
         is refused with None, nothing sent; a negative one in range goes out
@@ -575,6 +580,10 @@ class Modbus:
             if coil:
                 result = self._client.write_coil(
                     address=address, value=bool(value), device_id=int(unit), no_response_expected=broadcast
+                )
+            elif multiple:
+                result = self._client.write_registers(
+                    address=address, values=[int(value) & 0xFFFF], device_id=int(unit), no_response_expected=broadcast
                 )
             else:
                 result = self._client.write_register(
@@ -772,7 +781,9 @@ class Modbus:
 
         return value
 
-    async def write_register(self, unit: int | str, address: int, value: int | float, coil: bool = False):
+    async def write_register(
+        self, unit: int | str, address: int, value: int | float, coil: bool = False, multiple: bool = False
+    ):
         """Write register async.
 
         Returns None immediately when suspended.
@@ -781,7 +792,7 @@ class Modbus:
             return None
         async with self._lock:
             result = await self._loop.run_in_executor(
-                self._executor, self.write_register_blocking, unit, address, value, coil
+                self._executor, self.write_register_blocking, unit, address, value, coil, multiple
             )
             if self._inter_device_delay > 0:
                 await asyncio.sleep(self._inter_device_delay)
