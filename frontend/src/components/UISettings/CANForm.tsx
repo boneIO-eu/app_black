@@ -27,7 +27,7 @@ interface CANFormProps {
  * Fields: enabled, channel, bitrate, node_id, mode, master_node_id, own_network, auto_setup, restart_on_error
  */
 const CANForm: React.FC<CANFormProps> = ({ data, onChange }) => {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const [canInterfaces, setCanInterfaces] = useState<string[]>([]);
 
   useEffect(() => {
@@ -150,6 +150,21 @@ const CANForm: React.FC<CANFormProps> = ({ data, onChange }) => {
             onChange={(checked) => handleChange('restart_on_error', checked)}
             help={t('can_config.restart_on_error_help')}
           />
+
+          {/* What to do next: adding happens on the master */}
+          <div className="alert alert-info text-sm" role="note">
+            <span>
+              {t(data?.mode === 'slave' ? 'can_config.next_slave' : 'can_config.next_master')}{' '}
+              <a
+                className="link"
+                href={`https://boneio.eu${language === 'pl' ? '/pl' : ''}/docs/black/sbs-can-bus`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {t('can_config.guide_link')}
+              </a>
+            </span>
+          </div>
         </>
       )}
     </div>

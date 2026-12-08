@@ -52,6 +52,11 @@ interface RemoteDeviceTableProps {
 const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, onDelete, onAddFromDiscovery, onUpdateItem }) => {
   const { t } = useTranslation();
   const { sortConfig, toggleSort, resetSort, sortItems, isSorted } = useTableSort('remote_devices');
+  const typeLabel = (type: string | undefined) =>
+    type === 'boneio_black' ? 'boneIO Black'
+      : type === 'esphome' ? 'ESPHome'
+      : type === 'edge_input4' ? t('can.kind_edge_input4')
+      : type || 'generic';
   const [autodiscoveredDevices, setAutodiscoveredDevices] = useState<AutodiscoveredDevice[]>([]);
   const [managedByDevices, setManagedByDevices] = useState<ManagedByDevice[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -696,9 +701,7 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
       {/* Mobile card view */}
       <div className="sm:hidden space-y-2">
         {sortedItems.map(({ item, originalIndex: index }) => {
-          const deviceTypeLabel = item.device_type === 'boneio_black' ? 'boneIO Black' : 
-            item.device_type === 'esphome' ? 'ESPHome' : 
-            item.device_type || 'generic';
+          const deviceTypeLabel = typeLabel(item.device_type);
 
           return (
             <MobileCard
@@ -757,9 +760,7 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
                 </Td>
                 <Td>
                   <span className="badge badge-outline badge-sm">
-                    {item.device_type === 'boneio_black' ? 'boneIO Black' : 
-                     item.device_type === 'esphome' ? 'ESPHome' : 
-                     item.device_type || 'generic'}
+                    {typeLabel(item.device_type)}
                   </span>
                 </Td>
                 <Td>

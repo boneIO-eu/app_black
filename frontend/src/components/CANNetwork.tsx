@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
-import { FaServer, FaPlus, FaSave, FaEdit, FaCheck, FaExclamationTriangle, FaSearch } from 'react-icons/fa';
+import { FaServer, FaPlus, FaExclamationTriangle, FaSearch } from 'react-icons/fa';
 import axios from '@/api/axios';
 import type { AxiosError } from 'axios';
 import { NumericInput } from '@/components/ui/NumericInput';
@@ -22,11 +22,7 @@ export default function CANNetwork() {
   const [assigningId, setAssigningId] = useState<number | null>(null);
   const [newNodeId, setNewNodeId] = useState<number>(2);
 
-  const [editingNode, setEditingNode] = useState<number | null>(null);
-  const [configYaml, setConfigYaml] = useState<string>('');
-  const [savingConfig, setSavingConfig] = useState(false);
   const [otherMaster, setOtherMaster] = useState(false);
-  const [saveResult, setSaveResult] = useState<{ status: string; message: string } | null>(null);
 
   const fetchNodes = useCallback(async () => {
     setLoading(true);
@@ -77,27 +73,9 @@ export default function CANNetwork() {
       fetchNodes();
     } catch (err: unknown) {
       const apiErr = err as ApiError;
-      alert('Failed to assign ID: ' + (apiErr.response?.data?.detail || apiErr.message));
+      alert(t('can.pending_assign_failed') + ' ' + (apiErr.response?.data?.detail || apiErr.message));
     } finally {
       setAssigningId(null);
-    }
-  };
-
-  const handleSaveConfig = async () => {
-    if (editingNode === null) return;
-    setSavingConfig(true);
-    setSaveResult(null);
-    try {
-      const { data } = await axios.post(`/api/can/nodes/${editingNode}/config`, {
-        config_yaml: configYaml,
-      });
-      setSaveResult({ status: 'success', message: data.message });
-      setTimeout(() => setSaveResult(null), 3000);
-    } catch (err: unknown) {
-      const apiErr = err as ApiError;
-      setSaveResult({ status: 'error', message: apiErr.response?.data?.detail || apiErr.message });
-    } finally {
-      setSavingConfig(false);
     }
   };
 
@@ -145,62 +123,59 @@ export default function CANNetwork() {
       )}
 
       {/* Unconfigured Nodes */}
-      <div className="stg-card">
-        <div className="card-body">
-          <h2 className="card-title text-lg text-warning">
-            <FaPlus /> Pending Devices (Unconfigured)
-          </h2>
-          <p className="text-sm text-base-content/70">
-            Devices with Node ID 127 waiting to be assigned a permanent ID.
-          </p>
+      {unconfiguredNodes.length > 0 && (
+        <div className="stg-card">
+          <div className="card-body">
+            <h2 className="card-title text-lg text-warning">
+              <FaPlus /> {t('can.pending_title')}
+            </h2>
+            <p className="text-sm text-base-content/70">{t('can.pending_hint')}</p>
 
-          {unconfiguredNodes.length === 0 ? (
-            <p className="text-sm italic opacity-50">No pending devices found.</p>
-          ) : (
             <div className="overflow-x-auto mt-4">
-              <table className="table table-sm">
-                <thead>
-                  <tr>
-                    <th>Current ID</th>
-                    <th>State</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {unconfiguredNodes.map((node) => (
-                    <tr key={node.node_id}>
-                      <td>{node.node_id}</td>
-                      <td>
-                        <div className={`badge ${node.online ? 'badge-success' : 'badge-error'}`}>
-                          {node.nmt_state}
-                        </div>
-                      </td>
-                      <td>
-                        <div className="flex items-center gap-2">
-                          <NumericInput
-                            className="input-sm w-20"
-                            value={newNodeId}
-                            onChange={(v) => setNewNodeId(v === '' ? 2 : v)}
-                            min={2}
-                            max={126}
-                          />
-                          <button
-                            className={`btn btn-sm btn-primary ${assigningId === node.node_id ? 'loading' : ''}`}
-                            onClick={() => handleAssignId(node.node_id)}
-                            disabled={assigningId !== null}
-                          >
-                            Assign ID
-                          </button>
-                        </div>
-                      </td>
+                <table className="table table-sm">
+                  <thead>
+                    <tr>
+                      <th scope="col">{t('can.node_id')}</th>
+                      <th scope="col">{t('can.state')}</th>
+                      <th scope="col"><span className="sr-only">{t('can.actions')}</span></th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                  </thead>
+                  <tbody>
+                    {unconfiguredNodes.map((node) => (
+                      <tr key={node.node_id}>
+                        <td>{node.node_id}</td>
+                        <td>
+                          <div className={`badge ${node.online ? 'badge-success' : 'badge-error'}`}>
+                            {node.nmt_state}
+                          </div>
+                        </td>
+                        <td>
+                          <div className="flex items-center gap-2">
+                            <NumericInput
+                              aria-label={t('can.pending_new_id')}
+                              className="input-sm w-20"
+                              value={newNodeId}
+                              onChange={(v) => setNewNodeId(v === '' ? 2 : v)}
+                              min={2}
+                              max={126}
+                            />
+                            <button
+                              className={`btn btn-sm btn-primary ${assigningId === node.node_id ? 'loading' : ''}`}
+                              onClick={() => handleAssignId(node.node_id)}
+                              disabled={assigningId !== null}
+                            >
+                              {t('can.pending_assign')}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Nodes on the bus */}
       <div className="stg-card">
@@ -223,7 +198,6 @@ export default function CANNetwork() {
                     <th scope="col">{t('can.state')}</th>
                     <th scope="col">{t('can.configured')}</th>
                     <th scope="col">{t('can.lost_events')}</th>
-                    <th scope="col"><span className="sr-only">{t('can.actions')}</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -246,24 +220,11 @@ export default function CANNetwork() {
                         </div>
                       </td>
                       <td>
-                        {node.kind === 'edge_input4'
+                        {node.kind === 'edge_input4' || node.kind === 'black'
                           ? (node.configured ? node.device_id : t('can.not_configured'))
                           : '—'}
                       </td>
                       <td>{node.kind === 'edge_input4' ? node.lost_events : '—'}</td>
-                      <td>
-                        {node.kind === 'black' && (
-                          <button
-                            className="btn btn-sm btn-outline gap-2"
-                            onClick={() => {
-                              setEditingNode(node.node_id);
-                              setConfigYaml('# Write YAML configuration here for Node ' + node.node_id + '\n');
-                            }}
-                          >
-                            <FaEdit /> Edit Config
-                          </button>
-                        )}
-                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -294,50 +255,6 @@ export default function CANNetwork() {
         </div>
       </div>
 
-      {/* YAML Editor Modal */}
-      {editingNode !== null && (
-        <div className="modal modal-open">
-          <div className="modal-box w-11/12 max-w-5xl">
-            <h3 className="font-bold text-lg mb-4">Edit Configuration for Node {editingNode}</h3>
-            
-            <div className="form-control mb-4">
-              <textarea
-                className="textarea textarea-bordered font-mono h-64"
-                value={configYaml}
-                onChange={(e) => setConfigYaml(e.target.value)}
-                placeholder="event:\n  - id: IN_01\n..."
-              />
-            </div>
-
-            {saveResult && (
-              <div className={`alert ${saveResult.status === 'success' ? 'alert-success' : 'alert-error'} mb-4`}>
-                {saveResult.status === 'success' ? <FaCheck /> : <FaExclamationTriangle />}
-                <span>{saveResult.message}</span>
-              </div>
-            )}
-
-            <div className="modal-action">
-              <button
-                className={`btn btn-primary gap-2 ${savingConfig ? 'loading' : ''}`}
-                onClick={handleSaveConfig}
-                disabled={savingConfig}
-              >
-                {!savingConfig && <FaSave />} Save & Push to Slave
-              </button>
-              <button
-                className="btn btn-ghost"
-                onClick={() => {
-                  setEditingNode(null);
-                  setSaveResult(null);
-                }}
-                disabled={savingConfig}
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
