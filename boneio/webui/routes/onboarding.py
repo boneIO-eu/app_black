@@ -316,6 +316,7 @@ def _install_board_config(template: Path, config_dir: Path) -> None:
 
 async def _restart() -> None:
     """Exit for systemd to start boneIO on the new configuration."""
+    _LOGGER.info("Restarting on the configuration set up in the wizard")
     await asyncio.sleep(0.1)
     # Held, never released, as in /api/restart: no save starts after this.
     await asyncio.to_thread(CONFIG_WRITE_LOCK.acquire)

@@ -209,6 +209,9 @@ async def restart_service(background_tasks: BackgroundTasks):
 
     async def shutdown_and_restart():
         if _app_state and _app_state.web_server:
+            # The exit below writes nothing: without this line a restart
+            # from the panel reads in the journal like a crash nobody saw.
+            _LOGGER.info("Restarting on a request from the panel or the API")
             await asyncio.sleep(0.1)
             # Held, never released: every save takes it, so none is cut off
             # halfway and none starts after this point.
