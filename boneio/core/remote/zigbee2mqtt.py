@@ -60,6 +60,14 @@ _NUMBER_FEATURES = ("brightness", "color_temp", "position", "tilt")
 _CONTROL_FEATURES = ("brightness", "color_temp", "color", "position", "tilt")
 
 
+def _is_door_lock(entity: Z2MEntity) -> bool:
+    """A lock whose own state is locked/unlocked: shown, never set from here.
+
+    Other properties exposed as a lock (a head's ``child_lock``) are settings.
+    """
+    return entity.kind == "lock" and entity.property == "state"
+
+
 def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
@@ -226,8 +234,9 @@ class Zigbee2MQTTDevice(RemoteDevice):
 
         Every entity Zigbee2MQTT marks settable, and the features (brightness,
         colour, position, tilt) of a settable light or cover, which come as
-        features of the light or cover, not as entities of their own. A lock
-        is shown, never set from here: opening a door is not a panel toggle.
+        features of the light or cover, not as entities of their own. A door
+        lock is shown, never set from here: opening a door is not a panel
+        toggle. Other lock-typed properties (child lock) are settings.
         """
         device = self._by_ieee.get(ieee)
         if device is None:
@@ -237,7 +246,7 @@ class Zigbee2MQTTDevice(RemoteDevice):
         }
         out: dict[str, Setting] = {}
         for e in device.entities:
-            if not e.access & _SETTABLE or e.kind == "lock":
+            if not e.access & _SETTABLE or _is_door_lock(e):
                 continue
             control = e.kind in _CONTROL_KINDS or (e.kind == "numeric" and e.property in setpoints)
             out[e.property] = Setting(control, e)
@@ -577,7 +586,7 @@ class Zigbee2MQTTDevice(RemoteDevice):
                         "label": e.label,
                         "unit": e.unit,
                         "controllable": e.controllable,
-                        "settable": bool(e.access & _SETTABLE) and e.kind != "lock",
+                        "settable": bool(e.access & _SETTABLE) and not _is_door_lock(e),
                         "diagnostic": e.diagnostic,
                         "endpoint": e.endpoint,
                         "values": list(e.values),

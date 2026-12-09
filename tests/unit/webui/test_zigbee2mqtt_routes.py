@@ -396,6 +396,15 @@ def test_an_entity_says_whether_it_can_be_set(api):
     assert _entity(element, PLUG, "power")["settable"] is False
 
 
+def test_a_lock_typed_setting_such_as_a_heads_child_lock_is_for_an_administrator(api):
+    """Zigbee2MQTT exposes a head's child lock as a lock on property child_lock:
+    a setting of the device, not a door. Only a door lock (property state) is read-only."""
+    assert _entity(_bridge(api), TRV, "child_lock")["settable"] is True
+    assert _entity(_bridge(api), LOCK, "state")["settable"] is False
+    assert _set(api, TRV, {"child_lock": "LOCK"}).json() == {"ok": True}
+    assert api.bridge.bus.sent[-1] == ("zigbee2mqtt/trv/set", {"child_lock": "LOCK"})
+
+
 def test_a_lock_is_not_set_through_zigbee_set(api):
     reply = _set(api, LOCK, {"state": "UNLOCK"})
     assert reply.status_code == 422, reply.text

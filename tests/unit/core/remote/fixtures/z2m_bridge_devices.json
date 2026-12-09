@@ -477,12 +477,18 @@
           ]
         },
         {
-          "type": "binary",
-          "name": "child_lock",
-          "property": "child_lock",
-          "access": 7,
-          "value_on": "LOCK",
-          "value_off": "UNLOCK"
+          "type": "lock",
+          "features": [
+            {
+              "type": "binary",
+              "name": "state",
+              "property": "child_lock",
+              "access": 7,
+              "value_on": "LOCK",
+              "value_off": "UNLOCK",
+              "description": "Enables/disables physical input on the device"
+            }
+          ]
         },
         {
           "type": "numeric",

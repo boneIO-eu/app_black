@@ -100,7 +100,7 @@ def test_climate(devices):
     sp = ent(devices, "trv", "current_heating_setpoint")
     assert sp.kind == "numeric" and sp.access & 2
     assert (sp.value_min, sp.value_max) == (5, 30)
-    assert ent(devices, "trv", "child_lock").kind == "other"
+    assert ent(devices, "trv", "child_lock").kind == "lock"  # e.child_lock() is a Lock expose
 
 
 def test_lock(devices):

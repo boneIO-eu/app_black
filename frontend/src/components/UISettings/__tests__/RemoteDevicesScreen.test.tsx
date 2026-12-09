@@ -20,7 +20,7 @@ const bridge = {
       { key: '0xa/state', kind: 'switch', property: 'state', label: 'State', controllable: true, settable: true, diagnostic: false, value: 'ON', value_on: 'ON', value_off: 'OFF', entry: null },
       { key: '0xa/power', kind: 'numeric', property: 'power', label: 'Power', unit: 'W', controllable: false, settable: false, diagnostic: false, value: 12.5, entry: null },
       // As the controller lists a plug's child lock: a binary setting, settable, not an output.
-      { key: '0xa/child_lock', kind: 'other', property: 'child_lock', label: 'Child lock', controllable: false, settable: true, diagnostic: false, value: 'UNLOCK', value_on: 'LOCK', value_off: 'UNLOCK', entry: null },
+      { key: '0xa/child_lock', kind: 'lock', property: 'child_lock', label: 'Child lock', controllable: false, settable: true, diagnostic: false, value: 'UNLOCK', value_on: 'LOCK', value_off: 'UNLOCK', entry: null },
       { key: '0xa/linkquality', kind: 'numeric', property: 'linkquality', label: 'Linkquality', controllable: false, settable: false, diagnostic: true, value: 87, entry: null },
     ],
   }, {
