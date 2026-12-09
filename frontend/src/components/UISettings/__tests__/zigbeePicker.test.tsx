@@ -41,6 +41,7 @@ import {
   pickZigbeeTarget,
 } from '../helpers/pendingRemoteOutputs';
 import OutputAction from '../ActionFields/OutputAction';
+import { TILT_ACTIONS, filterCoverActionsByPosition, remoteCoverEntities } from '../ActionFields/helpers';
 import RemoteOutputFields from '../ActionFields/RemoteOutputFields';
 
 const entity = (over: Record<string, unknown>) => ({
@@ -251,5 +252,28 @@ describe('an output action on a Zigbee entry', () => {
   it('only switches a plug', () => {
     renderOn('switch', []);
     expect(screen.queryByText('event_form.brightness')).toBeNull();
+  });
+});
+
+describe('a Zigbee cover in the cover picker', () => {
+  const blind = (features: string[]) => ({
+    id: 'zigbee', protocol: 'zigbee2mqtt', devices: [{
+      ieee: '0xc', friendly_name: 'Roleta', available: true,
+      entities: [entity({ key: '0xc/state', kind: 'cover', features })],
+    }],
+  }) as unknown as ZigbeeBridge;
+  const entry = { id: 'roleta', name: 'Roleta', device_id: 'zigbee', output_id: '0xc/state', output_type: 'cover' };
+  const options = ['OPEN', 'SET_POSITION', 'TILT_OPEN'];
+  const offered = (features: string[]) => {
+    const [cover] = remoteCoverEntities([entry] as never, [{ id: 'zigbee', protocol: 'zigbee2mqtt' }] as never, [blind(features)]);
+    // As CoverAction filters them: tilt for a venetian cover only.
+    const tilt = cover.platform === 'venetian' ? options : options.filter((o) => !TILT_ACTIONS.includes(o));
+    return filterCoverActionsByPosition(tilt, cover);
+  };
+
+  it('is offered a position and tilt only when it has them', () => {
+    expect(offered([])).toEqual(['OPEN']);
+    expect(offered(['position'])).toEqual(['OPEN', 'SET_POSITION']);
+    expect(offered(['position', 'tilt'])).toEqual(options);
   });
 });

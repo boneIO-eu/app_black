@@ -133,9 +133,9 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
   const pending = (usePendingRemoteOutputs() as OutputEntity[]).filter((p) => remoteOutputId(p) === action.boneio_cover && !known.has(remoteOutputId(p)));
   const withPending = [...allOutputs, ...pending];
   const coverCandidates = outputCandidates(zigbeeBridges, COVER_KINDS, withPending);
-  const covers = [...allCovers, ...remoteCoverEntities(withPending, allRemoteDevices)];
+  const covers = [...allCovers, ...remoteCoverEntities(withPending, allRemoteDevices, zigbeeBridges)];
   const coversSaved = savedCovers
-    && [...savedCovers, ...remoteCoverEntities([...(savedOutputs ?? allOutputs), ...pending], allRemoteDevices)];
+    && [...savedCovers, ...remoteCoverEntities([...(savedOutputs ?? allOutputs), ...pending], allRemoteDevices, zigbeeBridges)];
   const takenIds = [
     ...withPending.map((o) => o.id || o.boneio_output || remoteOutputId(o)),
     ...normalizeCovers(covers).map((c) => c.id),

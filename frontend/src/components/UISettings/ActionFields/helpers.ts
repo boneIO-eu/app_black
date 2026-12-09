@@ -1,5 +1,6 @@
 import { convertTimeperiodToMilliseconds } from '../helpers/configSchemaUtils';
 import type { OutputEntity } from '@/types/config';
+import { findZigbeeTarget, type ZigbeeBridge } from '../helpers/zigbeeEntries';
 import type { ActionCondition, ActionDef, ActionInput, CoverActionData, PickerCover, RemoteCoverEntity, RemoteDevice, RemoteOutputEntity } from './types';
 
 /** What a remote light takes besides the command, as boneio/const.py LIGHT_FIELDS. */
@@ -403,14 +404,22 @@ export const getDeviceCovers = (device: RemoteDevice | undefined): RemoteCoverEn
 
 /**
  * The remote_outputs entries that are covers, as the cover picker lists them:
- * under their registered id, venetian when their device reports tilt.
+ * under their registered id, venetian when their device reports tilt. A
+ * Zigbee cover reports tilt and positioning as features of its live entity.
  */
-export const remoteCoverEntities = (outputs: OutputEntity[], devices: RemoteDevice[]): PickerCover[] =>
+export const remoteCoverEntities = (
+  outputs: OutputEntity[],
+  devices: RemoteDevice[],
+  zigbeeBridges: ZigbeeBridge[] = [],
+): PickerCover[] =>
   outputs
     .filter((o) => !!o.device_id && o.output_type?.toLowerCase() === 'cover' && !!remoteOutputId(o))
     .map((o) => {
       const device = devices.find((d) => d.id === o.device_id);
-      const reported = getDeviceCovers(device).find((c) => c.id === o.output_id);
+      const zigbee = findZigbeeTarget(zigbeeBridges, o.device_id, o.output_id)?.entity;
+      const reported = zigbee
+        ? { supports_tilt: !!zigbee.features?.includes('tilt'), supports_position: !!zigbee.features?.includes('position') }
+        : getDeviceCovers(device).find((c) => c.id === o.output_id);
       const cover: PickerCover = {
         id: remoteOutputId(o),
         name: o.name,
