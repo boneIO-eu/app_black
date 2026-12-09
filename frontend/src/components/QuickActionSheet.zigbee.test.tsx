@@ -58,23 +58,26 @@ describe('QuickActionSheet on a picked Zigbee entity', () => {
     clearPendingRemoteOutputs();
     pickZigbeeTarget({ bridgeId: 'zigbee', device: plug, entity: plug.entities[0] }, []);
     put.mockReset().mockImplementation(async (url: string) => { calls.push(`PUT ${url}`); return { status: 200, data: {} }; });
-    post.mockReset().mockImplementation(async (url: string) => { calls.push(`POST ${url}`); return { status: 200, data: {} }; });
+    post.mockReset().mockImplementation(async (url: string) => {
+      calls.push(`POST ${url}`);
+      return { status: 200, data: url.endsWith('/append') ? { written: true, reloaded: true } : {} };
+    });
   });
   afterEach(() => cleanup());
 
   it('writes remote_outputs, then the action', async () => {
     await saveOnce();
     await waitFor(() => expect(calls).toContain('POST /api/config/quick-action'));
-    expect(calls).toEqual(['PUT /api/config/remote_outputs', 'POST /api/config/reload', 'POST /api/config/quick-action']);
+    expect(calls).toEqual(['POST /api/config/remote_outputs/append', 'POST /api/config/quick-action']);
     expect(post.mock.calls[1][1]).toEqual(expect.objectContaining({
       action_def: expect.objectContaining({ boneio_output: 'plug_state' }),
     }));
   });
 
   it('saves no action when remote_outputs is refused', async () => {
-    put.mockRejectedValueOnce(new Error('refused'));
+    post.mockRejectedValueOnce(new Error('refused'));
     await saveOnce();
-    await waitFor(() => expect(put).toHaveBeenCalled());
+    await waitFor(() => expect(post).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 20));
     expect(calls).not.toContain('POST /api/config/quick-action');
   });

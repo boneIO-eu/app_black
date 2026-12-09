@@ -27,6 +27,7 @@ from boneio.core.config.sections import AGENT_SECRET_KEYS, RESTART_REQUIRED_SECT
 from boneio.core.config.yaml_util import (
     _strip_empty_strings_deep,
     clear_config_cache,
+    edit_config_section,
     load_config_from_file,
     load_yaml_file,
     merge_board_config,
@@ -1025,6 +1026,90 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
     except Exception as e:
         _LOGGER.error(f"Error saving section '{section}': {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error saving section: {str(e)}") from e
+
+
+#: Sections the panel adds entries to one at a time, from the remote devices.
+APPENDABLE_SECTIONS = ("remote_outputs", "remote_inputs")
+
+
+class _EntryClash(Exception):
+    def __init__(self, entry_id: str) -> None:
+        super().__init__(entry_id)
+        self.entry_id = entry_id
+
+
+class _EntriesRefused(Exception):
+    def __init__(self, errors: list[str]) -> None:
+        super().__init__("; ".join(errors))
+        self.errors = errors
+
+
+@router.post("/config/{section}/append")
+async def append_section_entries(section: str, entries: list[dict] = Body(...)):
+    """Add entries at the end of remote_outputs or remote_inputs and apply them.
+
+    The section is read from the file, not from the running config, and
+    written back under the write lock: entries already there stay as they
+    are, and a save from elsewhere in between is not lost. An entry already
+    there as it is (same id, same entity) is skipped; one whose id or entity
+    is taken by another entry refuses the whole append. The reload failing is
+    not an error: the file is written, ``reloaded`` says whether the
+    controller runs it.
+
+    Raises:
+        HTTPException: 404 for another section; 409 with code
+            ``entry_clash`` and the entry's id for a clash; 422 when the
+            section would not validate; 500 when it could not be written.
+    """
+    if section not in APPENDABLE_SECTIONS:
+        raise HTTPException(status_code=404, detail=f"Entries are not appended to '{section}'")
+    entries = _strip_empty_strings_deep(plain_time_periods(entries))
+    key = "output_id" if section == "remote_outputs" else "input_id"
+    boneio = await _stored_boneio()
+
+    def target(entry: dict) -> tuple[str, str]:
+        return str(entry.get("device_id")), str(entry.get(key))
+
+    def append(config: dict) -> tuple[str | None, None]:
+        current = [e for e in config.get(section) or [] if isinstance(e, dict)]
+        fresh = [e for e in entries if not any(c.get("id") == e.get("id") and target(c) == target(e) for c in current)]
+        if not fresh:
+            return None, None
+        ids = {c.get("id") for c in current if c.get("id")}
+        targets = {target(c) for c in current}
+        clash = next((e for e in fresh if e.get("id") in ids or target(e) in targets), None)
+        if clash is not None:
+            raise _EntryClash(str(clash.get("id")))
+        appended = [*(config.get(section) or []), *fresh]
+        errors = validate_section(section, appended, boneio)
+        if errors:
+            raise _EntriesRefused(errors)
+        config[section] = appended
+        return section, None
+
+    try:
+        written, _, _ = await asyncio.to_thread(edit_config_section, _get_app_state().yaml_config_file, append)
+    except _EntryClash as clash:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "entry_clash", "id": clash.entry_id,
+                    "message": f"'{clash.entry_id}' or its entity is already in {section}"},
+        ) from None
+    except _EntriesRefused as refused:
+        raise HTTPException(
+            status_code=422, detail={"message": f"Invalid {section} configuration", "errors": refused.errors}
+        ) from None
+    except Exception as err:  # noqa: BLE001 - nothing was written; say why
+        _LOGGER.error("Could not append to %s: %s", section, err)
+        raise HTTPException(status_code=500, detail=f"Error saving section: {err}") from err
+    if written is None:
+        return {"written": False, "reloaded": True}
+    invalidate_config_cache()
+    try:
+        await reload_configuration([section])
+    except HTTPException:
+        return {"written": True, "reloaded": False}
+    return {"written": True, "reloaded": True}
 
 
 @router.post("/config/reload")

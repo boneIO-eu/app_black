@@ -5,7 +5,7 @@
  */
 import { useEffect, useState } from 'react';
 import axios from '@/api/axios';
-import { fetchConfig, invalidateConfigCache } from '@/api/configCache';
+import { invalidateConfigCache } from '@/api/configCache';
 import { zigbeeBridgesOf, type ZigbeeBridge } from '@/components/UISettings/helpers/zigbeeEntries';
 
 /** One element of `/api/remote-devices/all`; Zigbee bridges carry more (see ZigbeeBridge). */
@@ -58,34 +58,31 @@ export class EntryClashError extends Error {
 /**
  * Append entries to `remote_outputs` or `remote_inputs` and apply them.
  *
- * The list is read fresh from the controller, so whatever else is in it
- * stays; an entry already there as it is is skipped, one whose id or entity
- * is already taken is refused rather than written twice. Throws when the save
- * is refused; the reload failing is not an error, the file is written.
- * Returns whether the controller runs what is in the file (false: the
- * reload failed, worth telling the user).
+ * The controller adds them to the file as it is, so whatever else is in the
+ * section stays as written; an entry already there as it is is skipped, one
+ * whose id or entity is already taken is refused rather than written twice.
+ * Throws when the save is refused; the reload failing is not an error, the
+ * file is written. Returns whether the controller runs what is in the file
+ * (false: the reload failed, worth telling the user).
  */
 export async function appendSectionEntries(
   section: 'remote_outputs' | 'remote_inputs',
   entries: Record<string, unknown>[],
 ): Promise<boolean> {
-  invalidateConfigCache();
-  const { config } = (await fetchConfig()) as { config?: Record<string, unknown> };
-  const current = Array.isArray(config?.[section]) ? (config![section] as Record<string, unknown>[]) : [];
-  // One entry per entity: a second one on the same key would leave one of them deaf.
-  const target = (e: Record<string, unknown>) => `${String(e.device_id)}\n${String(e.output_id ?? e.input_id)}`;
-  const ids = new Set(current.map((e) => e.id).filter(Boolean));
-  const targets = new Set(current.map(target));
-  // Already there as it is (written from another editor or tab): nothing to write.
-  const present = (e: Record<string, unknown>) => current.some((c) => c.id === e.id && target(c) === target(e));
-  const fresh = entries.filter((e) => !present(e));
-  if (fresh.length === 0) return true;
-  const clash = fresh.find((e) => ids.has(e.id) || targets.has(target(e)));
-  if (clash) throw new EntryClashError(String(clash.id), section);
-  const next = [...current, ...fresh];
-  await axios.put(`/api/config/${section}`, next, { timeout: 30_000 });
-  const reloaded = await axios.post('/api/config/reload', [section], { timeout: 30_000 }).then(() => true, () => false);
-  invalidateConfigCache();
-  cached = null;
-  return reloaded;
+  try {
+    const { data } = await axios.post<{ written: boolean; reloaded: boolean }>(
+      `/api/config/${section}/append`, entries, { timeout: 30_000 },
+    );
+    return data.reloaded;
+  } catch (err) {
+    const detail = (err as { response?: { status?: number; data?: { detail?: { code?: string; id?: string } } } })
+      .response;
+    if (detail?.status === 409 && detail.data?.detail?.code === 'entry_clash') {
+      throw new EntryClashError(String(detail.data.detail.id), section);
+    }
+    throw err;
+  } finally {
+    invalidateConfigCache();
+    cached = null;
+  }
 }

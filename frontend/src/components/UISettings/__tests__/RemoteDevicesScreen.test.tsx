@@ -64,7 +64,7 @@ describe('RemoteDevicesScreen', () => {
   beforeEach(() => {
     auth.isAdmin = true;
     put.mockReset().mockResolvedValue({ status: 200, data: {} });
-    post.mockReset().mockResolvedValue({ status: 200, data: { ok: true } });
+    post.mockReset().mockResolvedValue({ status: 200, data: { ok: true, written: true, reloaded: true } });
   });
   afterEach(() => cleanup());
 
@@ -85,12 +85,10 @@ describe('RemoteDevicesScreen', () => {
     await openPlug();
     fireEvent.click(screen.getByText('remote_screen.use_as_output'));
 
-    await waitFor(() => expect(put).toHaveBeenCalled());
-    expect(put.mock.calls[0][0]).toBe('/api/config/remote_outputs');
-    expect(put.mock.calls[0][1]).toEqual([
-      { id: 'esp_relay', device_id: 'esp', output_id: 'relay' },
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/api/config/remote_outputs/append', [
       { id: 'gniazdko_salon_state', name: 'Gniazdko salon', remote_source: 'zigbee2mqtt', device_id: 'zigbee', output_id: '0xa/state', output_type: 'switch' },
-    ]);
+    ], expect.anything()));
+    expect(put).not.toHaveBeenCalled();
   });
 
   it('switches the plug from its row', async () => {
