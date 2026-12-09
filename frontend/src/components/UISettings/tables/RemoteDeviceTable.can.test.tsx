@@ -88,3 +88,26 @@ describe('RemoteDeviceTable - adding when the settings page holds unsaved change
     }
   });
 });
+
+describe('RemoteDeviceTable - a Zigbee2MQTT bridge found on the broker', () => {
+  beforeEach(() => {
+    get.mockImplementation((url: string) => {
+      if (url === '/api/remote-devices/autodiscovered') {
+        return Promise.resolve({ data: { devices: [], zigbee2mqtt: [{ base_topic: 'zigbee2mqtt', online: true }] } });
+      }
+      return Promise.resolve({ data: { devices: [] } });
+    });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it('is not followed by "nothing found"', async () => {
+    render(<RemoteDeviceTable items={[]} onEdit={vi.fn()} onDelete={vi.fn()} onAddFromDiscovery={vi.fn()} />);
+    expect(await screen.findByText('zigbee2mqtt')).toBeTruthy();
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText('remote_devices.no_discovered')).toBeNull();
+  });
+});

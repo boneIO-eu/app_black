@@ -323,6 +323,8 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
 
   // Check if we have any discovered devices (BoneIO, ESPHome, WLED, or CAN)
   const hasDiscoveredDevices = availableAutodiscovered.length > 0 || availableEsphomeDevices.length > 0 || availableWledDevices.length > 0 || availableCanNodes.length > 0;
+  // A found bridge is listed above the table, so it counts as something found too.
+  const foundAnything = hasDiscoveredDevices || zigbeeBridges.length > 0;
   const totalDiscovered = availableAutodiscovered.length + availableEsphomeDevices.length + availableWledDevices.length + availableCanNodes.length + zigbeeBridges.length;
 
   // Sort configured devices
@@ -404,7 +406,7 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
           </div>
         ))}
         
-        {(isLoading || scanningNetwork || scanningCan) && !hasDiscoveredDevices && (
+        {(isLoading || scanningNetwork || scanningCan) && !foundAnything && (
           <div className="flex items-center gap-2 text-base-content/50 py-4">
             <span className="loading loading-spinner loading-sm"></span>
             {t('remote_devices.scanning')}
@@ -724,7 +726,7 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
           </>
         )}
 
-        {!isLoading && !scanningNetwork && !scanningWled && !scanningCan && !hasDiscoveredDevices && (
+        {!isLoading && !scanningNetwork && !scanningWled && !scanningCan && !foundAnything && (
           <p className="text-sm text-base-content/50 py-2">
             {t('remote_devices.no_discovered') || 'No devices discovered. boneIO devices appear automatically, click "Scan ESPHome", "Scan WLED" or "Scan CAN" to find devices.'}
           </p>
