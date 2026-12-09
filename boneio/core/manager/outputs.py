@@ -44,6 +44,7 @@ from boneio.const import (
     output_actions,
 )
 from boneio.core.utils import TimePeriod, strip_accents
+from boneio.core.utils.util import registered_id
 from boneio.core.utils.util import sanitize_string
 from boneio.hardware.gpio.expanders import MCP23017, PCA9685, PCF8575
 from boneio.integration.homeassistant import (
@@ -266,7 +267,7 @@ class OutputManager:
         def get_outputs(output_list):
             outputs = []
             for x in output_list:
-                x = strip_accents(x)
+                x = registered_id(x, self._outputs.get)
                 if x in self._outputs:
                     output = self._outputs[x]
                     if output.output_type == COVER:

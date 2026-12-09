@@ -400,3 +400,23 @@ def test_one_entry_that_cannot_be_built_does_not_drop_the_others(caplog) -> None
     assert manager.outputs.get_output("good") is not None
     assert manager.outputs.get_output("bad") is None
     assert "bad" in caplog.text
+
+
+def test_an_output_group_finds_a_member_by_its_id_as_written_or_by_its_name() -> None:
+    """A remote entry keeps its id as written; a local output named only by
+    its name is under the name without accents and spaces. A group finds both."""
+    outputs = OutputManager.__new__(OutputManager)
+    outputs._manager = MagicMock()
+    outputs._configured_output_groups = {}
+    remote = SimpleNamespace(id="Gniazdko łazienka", output_type="switch")
+    local = SimpleNamespace(id="Lampakuchnia", output_type="switch")
+    outputs._outputs = {"Gniazdko łazienka": remote, "Lampakuchnia": local}
+    outputs._outputs_group = [{"id": "grupa", "outputs": ["Gniazdko łazienka", "Lampa kuchnia"]}]
+    built = {}
+    outputs._create_output_group = lambda **kw: built.setdefault("group", SimpleNamespace(output_type="switch", **kw))
+    outputs._publish_discovery = MagicMock()
+    outputs._delayed_send_state = MagicMock()
+
+    outputs._configure_output_groups()
+
+    assert built["group"].members == [remote, local]

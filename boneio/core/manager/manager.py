@@ -63,7 +63,7 @@ from boneio.core.manager.virtual_switches import VirtualSwitchManager
 from boneio.core.messaging import MessageBus
 from boneio.core.state import StateManager
 from boneio.core.utils.timeperiod import parse_time_to_ms, parse_time_to_seconds
-from boneio.core.utils.util import strip_accents
+from boneio.core.utils.util import registered_id
 from boneio.hardware.i2c.bus import SMBus2I2C
 from boneio.migrations import MigrationRunner
 from boneio.modbus.coordinator import ModbusWriteFailed, ModbusWriteRejected
@@ -723,16 +723,6 @@ class Manager:
         _LOGGER.info("Received update install command: %s", payload)
         await self.update_manager.handle_install_command(payload)
 
-    @staticmethod
-    def _registered_id(entity_id: str, find: Callable[[str], Any]) -> str:
-        """The id an action's target is registered under.
-
-        An entry is registered under its id as written; an output known only
-        by its name, under the name with accents and spaces taken out. The id
-        as written wins when something is registered under it.
-        """
-        return entity_id if find(entity_id) else strip_accents(entity_id)
-
     def parse_actions(self, pin: str, actions: dict) -> dict:
         """Parse actions configuration.
 
@@ -796,7 +786,7 @@ class Manager:
                 if action == OUTPUT:
                     # Support both new 'boneio_output' and legacy 'pin' for backward compatibility
                     entity_id = action_definition.get("boneio_output") or action_definition.get("pin")
-                    stripped_entity_id = self._registered_id(
+                    stripped_entity_id = registered_id(
                         entity_id, lambda i: self.outputs.get_output(i) or self.outputs.get_output_group(i)
                     )
                     action_output = str(action_definition.get("action_output") or TOGGLE).upper()
@@ -866,7 +856,7 @@ class Manager:
                 elif action == COVER:
                     # Support both new 'boneio_cover' and legacy 'pin' for backward compatibility
                     entity_id = action_definition.get("boneio_cover") or action_definition.get("pin")
-                    stripped_entity_id = self._registered_id(entity_id, self.covers.get_cover)
+                    stripped_entity_id = registered_id(entity_id, self.covers.get_cover)
                     action_cover = action_definition.get("action_cover", TOGGLE)
                     extra_data = action_definition.get("data", {})
                     cover = self.covers.get_cover(stripped_entity_id)

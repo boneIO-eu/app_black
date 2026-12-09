@@ -28,6 +28,16 @@ def strip_accents(s):
     )
 
 
+def registered_id(entity_id: str, find: Callable[[str], Any]) -> str:
+    """The id an output, group or cover named in the config is registered under.
+
+    An entry is registered under its id as written; an output known only by
+    its name, under the name with accents and spaces taken out. The id as
+    written wins when ``find`` has something under it.
+    """
+    return entity_id if find(entity_id) else strip_accents(entity_id)
+
+
 def sanitize_string(s: str) -> str:
     import re
     s = strip_accents(s.replace(' ', '_'))
