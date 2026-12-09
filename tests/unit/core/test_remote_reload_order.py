@@ -371,3 +371,32 @@ async def test_an_entry_id_with_spaces_and_accents_is_found_by_an_action_naming_
     output.async_toggle = AsyncMock()
     await manager._execute_single_action(action, 0)
     output.async_toggle.assert_awaited_once()
+
+
+def test_a_momentary_time_without_a_unit_reads_the_same_at_start_and_after_a_hot_reload() -> None:
+    """At start the model reads a bare number as milliseconds; a hot reload
+    hands the raw value over, and it must read the same."""
+    from boneio.core.config.models.remote_outputs import RemoteOutput
+
+    base = CONFIG["remote_outputs"][0]
+    at_start = RemoteOutput.model_validate({**base, "momentary_turn_on": 500}).momentary_turn_on
+    for raw in (500, "500", at_start):
+        manager, _ = _manager()
+        manager._config_helper.get_config.return_value = {
+            **CONFIG, "remote_outputs": [{**base, "momentary_turn_on": raw}]}
+        manager.register_remote_outputs()
+        output = manager.outputs.get_output("slave_out_01")
+        assert output._momentary_turn_on.total_milliseconds == at_start.total_milliseconds == 500, raw
+
+
+def test_one_entry_that_cannot_be_built_does_not_drop_the_others(caplog) -> None:
+    manager, _ = _manager()
+    base = CONFIG["remote_outputs"][0]
+    manager._config_helper.get_config.return_value = {**CONFIG, "remote_outputs": [
+        {**base, "id": "bad", "momentary_turn_on": "soon"},
+        {**base, "id": "good", "output_id": "1"},
+    ]}
+    manager.register_remote_outputs()
+    assert manager.outputs.get_output("good") is not None
+    assert manager.outputs.get_output("bad") is None
+    assert "bad" in caplog.text

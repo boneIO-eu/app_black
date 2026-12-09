@@ -1583,198 +1583,11 @@ class Manager:
         replaced = replaced or {}
 
         for out_cfg in remote_outputs_config:
-            device_id = out_cfg.get("device_id", "")
-            output_id = out_cfg.get("output_id", "")
-            remote_source = out_cfg.get("remote_source", "esphome_api")
-
-            if not device_id or not output_id:
-                _LOGGER.error("Remote output config missing device_id or output_id: %s", out_cfg)
-                continue
-
-            if remote_source == "zigbee2mqtt":
-                from boneio.core.remote.zigbee2mqtt import Zigbee2MQTTDevice
-
-                device = self.remote_devices.get_device(device_id)
-                if device is not None and not isinstance(device, Zigbee2MQTTDevice):
-                    _LOGGER.error(
-                        "Remote output '%s' uses remote_source 'zigbee2mqtt', but device '%s' is not a "
-                        "Zigbee2MQTT bridge (protocol: zigbee2mqtt). Skipping.",
-                        out_cfg.get("id") or output_id,
-                        device_id,
-                    )
-                    continue
-
-            # Build entity ID
-            entity_id = out_cfg.get("id", "").strip()
-            if not entity_id:
-                entity_id = f"{device_id}_{output_id}".replace("-", "_")
-
-            name = str(out_cfg.get("name") or entity_id)
-            output_type = str(out_cfg.get("output_type", "switch"))
-            show_in_ha = bool(out_cfg.get("show_in_ha", False))
-            area = out_cfg.get("area")
-            on_disconnect = str(out_cfg.get("on_disconnect", "ignore"))
-
-            # Interlock configuration
-            interlock_groups = out_cfg.get("interlock_group", [])
-            if isinstance(interlock_groups, str):
-                interlock_groups = [interlock_groups]
-            enforce_interlock = bool(out_cfg.get("enforce_interlock", False))
-
-            # Momentary actions
-            momentary_turn_on = out_cfg.get("momentary_turn_on")
-            momentary_turn_off = out_cfg.get("momentary_turn_off")
-
-            # Adjustable duration
-            adjustable_duration_enabled = bool(out_cfg.get("adjustable_duration", False))
-
-            dur_default = parse_time_to_seconds(out_cfg.get("duration_default"), 60.0)
-            dur_min = max(1.0, parse_time_to_seconds(out_cfg.get("duration_min"), 1.0))
-            dur_max = max(dur_min, parse_time_to_seconds(out_cfg.get("duration_max"), 3600.0))
-            dur_unit = str(out_cfg.get("duration_unit", "s"))
-
-            # Check for duplicates
-            if output_type == "cover":
-                if self.covers.get_cover(entity_id) is not None:
-                    _LOGGER.warning(
-                        "Remote cover '%s' conflicts with existing cover, skipping",
-                        entity_id,
-                    )
-                    continue
-            elif self.outputs.get_output(entity_id) is not None:
-                _LOGGER.warning(
-                    "Remote output '%s' conflicts with existing output, skipping",
-                    entity_id,
-                )
-                continue
-
-            if output_type == "cover":
-                # ── Cover path ──────────────────────────────────────────
-                # Determine cover kind from device entity data
-                cover_kind = "cover"
-                device = self.remote_devices.get_device(device_id)
-                if device is not None:
-                    covers_list: list[dict] = getattr(device, "_covers_list", [])
-                    for cv in covers_list:
-                        if cv.get("id") == output_id:
-                            cover_kind = cv.get("kind", "cover") or "cover"
-                            break
-
-                remote_cover = RemoteCoverOutput(
-                    id=entity_id,
-                    name=name,
-                    device_id=device_id,
-                    cover_id=output_id,
-                    remote_source=remote_source,
-                    event_bus=self._event_bus,
-                    message_bus=self._message_bus,
-                    topic_prefix=self._topic_prefix,
-                    kind=cover_kind,
-                    show_in_ha=show_in_ha,
-                    area=area,
-                )
-
-                # Set the device manager reference if the device is already loaded.
-                device = self.remote_devices.get_device(device_id)
-                if device is not None:
-                    remote_cover._device_manager = device
-                    remote_cover._register_state_callback()
-                else:
-                    remote_cover._remote_devices_ref = self.remote_devices
-                    _LOGGER.debug(
-                        "Remote cover '%s': device '%s' not yet available, will resolve lazily",
-                        entity_id,
-                        device_id,
-                    )
-
-                # Register in CoverManager so conditions and UI work
-                self.covers._covers[entity_id] = remote_cover  # type: ignore[assignment]
-                _LOGGER.info(
-                    "Registered remote cover: id='%s' device='%s' cover='%s' kind='%s'",
-                    entity_id,
-                    device_id,
-                    output_id,
-                    cover_kind,
-                )
-
-            else:
-                # ── Output path (switch / light / valve) ────────────────
-                # Determine brightness support. Read from the config, not the
-                # live device: remote devices are set up in the background,
-                # after this runs at startup.
-                sup_brightness = False
-                if output_type == "light" and remote_source == "zigbee2mqtt":
-                    # Not built or not listed by the bridge yet (always at start): dimmable.
-                    device = self.remote_devices.get_device(device_id)
-                    z2m_entity = cast(Any, device).entity(output_id) if device is not None else None
-                    sup_brightness = z2m_entity is None or "brightness" in z2m_entity.features
-                elif output_type == "light":
-                    sup_brightness = _remote_light_dims(config, device_id, output_id)
-
-                remote_output = RemoteOutputBase(
-                    id=entity_id,
-                    name=name,
-                    device_id=device_id,
-                    output_id=output_id,
-                    remote_source=remote_source,
-                    event_bus=self._event_bus,
-                    message_bus=self._message_bus,
-                    topic_prefix=self._topic_prefix,
-                    output_type=output_type,
-                    show_in_ha=show_in_ha,
-                    area=area,
-                    on_disconnect=on_disconnect,
-                    interlock_manager=self.outputs._interlock_manager,
-                    interlock_groups=interlock_groups,
-                    enforce_interlock=enforce_interlock,
-                    momentary_turn_on=momentary_turn_on,
-                    momentary_turn_off=momentary_turn_off,
-                    adjustable_duration=adjustable_duration_enabled,
-                    duration_default=dur_default,
-                    duration_min=dur_min,
-                    duration_max=dur_max,
-                    duration_unit=dur_unit,
-                    supports_brightness=sup_brightness,
-                )
-
-                previous = replaced.get(entity_id)
-                if previous is not None:
-                    remote_output._state = previous.state
-                    remote_output._brightness = previous._brightness
-                    remote_output.take_over_momentary(previous)
-
-                # Register in shared interlock manager
-                if interlock_groups:
-                    self.outputs._interlock_manager.register(remote_output, interlock_groups)
-
-                # Set the device manager reference if the device is already loaded.
-                # ESPHome devices may not be in _devices yet (loaded in background),
-                # so _device_manager may remain None — resolved lazily in
-                # RemoteOutputBase.control_output() or when the device connects.
-                device = self.remote_devices.get_device(device_id)
-                if device is not None:
-                    remote_output._device_manager = device
-                    remote_output._register_state_callback()
-                else:
-                    # Store reference to remote_devices so the output can
-                    # resolve its device manager lazily when needed.
-                    remote_output._remote_devices_ref = self.remote_devices
-                    _LOGGER.debug(
-                        "Remote output '%s': device '%s' not yet available, will resolve lazily",
-                        entity_id,
-                        device_id,
-                    )
-
-                # Register in OutputManager so it's available everywhere
-                self.outputs._outputs[entity_id] = remote_output  # type: ignore[assignment]
-                _LOGGER.info(
-                    "Registered remote output: id='%s' device='%s' output='%s' type='%s' interlock=%s",
-                    entity_id,
-                    device_id,
-                    output_id,
-                    output_type,
-                    interlock_groups or "none",
-                )
+            # One entry that cannot be built must not cost the others theirs.
+            try:
+                self._register_remote_output(out_cfg, config, replaced)
+            except Exception:  # noqa: BLE001 - logged, and the next entry is built
+                _LOGGER.exception("Remote output %s could not be set up; skipped", out_cfg.get("id") or out_cfg)
 
         outputs = self.outputs._outputs
         for members in self.outputs._interlock_manager.groups.values():
@@ -1787,6 +1600,202 @@ class Manager:
             remote_output_count,
             remote_cover_count,
         )
+
+    def _register_remote_output(self, out_cfg: dict, config: dict, replaced: dict[str, Any]) -> None:
+        """Build one ``remote_outputs`` entry and register it; see ``register_remote_outputs``."""
+        device_id = out_cfg.get("device_id", "")
+        output_id = out_cfg.get("output_id", "")
+        remote_source = out_cfg.get("remote_source", "esphome_api")
+
+        if not device_id or not output_id:
+            _LOGGER.error("Remote output config missing device_id or output_id: %s", out_cfg)
+            return
+
+        if remote_source == "zigbee2mqtt":
+            from boneio.core.remote.zigbee2mqtt import Zigbee2MQTTDevice
+
+            device = self.remote_devices.get_device(device_id)
+            if device is not None and not isinstance(device, Zigbee2MQTTDevice):
+                _LOGGER.error(
+                    "Remote output '%s' uses remote_source 'zigbee2mqtt', but device '%s' is not a "
+                    "Zigbee2MQTT bridge (protocol: zigbee2mqtt). Skipping.",
+                    out_cfg.get("id") or output_id,
+                    device_id,
+                )
+                return
+
+        # Build entity ID
+        entity_id = out_cfg.get("id", "").strip()
+        if not entity_id:
+            entity_id = f"{device_id}_{output_id}".replace("-", "_")
+
+        name = str(out_cfg.get("name") or entity_id)
+        output_type = str(out_cfg.get("output_type", "switch"))
+        show_in_ha = bool(out_cfg.get("show_in_ha", False))
+        area = out_cfg.get("area")
+        on_disconnect = str(out_cfg.get("on_disconnect", "ignore"))
+
+        # Interlock configuration
+        interlock_groups = out_cfg.get("interlock_group", [])
+        if isinstance(interlock_groups, str):
+            interlock_groups = [interlock_groups]
+        enforce_interlock = bool(out_cfg.get("enforce_interlock", False))
+
+        # Momentary actions
+        momentary_turn_on = out_cfg.get("momentary_turn_on")
+        momentary_turn_off = out_cfg.get("momentary_turn_off")
+
+        # Adjustable duration
+        adjustable_duration_enabled = bool(out_cfg.get("adjustable_duration", False))
+
+        dur_default = parse_time_to_seconds(out_cfg.get("duration_default"), 60.0)
+        dur_min = max(1.0, parse_time_to_seconds(out_cfg.get("duration_min"), 1.0))
+        dur_max = max(dur_min, parse_time_to_seconds(out_cfg.get("duration_max"), 3600.0))
+        dur_unit = str(out_cfg.get("duration_unit", "s"))
+
+        # Check for duplicates
+        if output_type == "cover":
+            if self.covers.get_cover(entity_id) is not None:
+                _LOGGER.warning(
+                    "Remote cover '%s' conflicts with existing cover, skipping",
+                    entity_id,
+                )
+                return
+        elif self.outputs.get_output(entity_id) is not None:
+            _LOGGER.warning(
+                "Remote output '%s' conflicts with existing output, skipping",
+                entity_id,
+            )
+            return
+
+        if output_type == "cover":
+            # ── Cover path ──────────────────────────────────────────
+            # Determine cover kind from device entity data
+            cover_kind = "cover"
+            device = self.remote_devices.get_device(device_id)
+            if device is not None:
+                covers_list: list[dict] = getattr(device, "_covers_list", [])
+                for cv in covers_list:
+                    if cv.get("id") == output_id:
+                        cover_kind = cv.get("kind", "cover") or "cover"
+                        break
+
+            remote_cover = RemoteCoverOutput(
+                id=entity_id,
+                name=name,
+                device_id=device_id,
+                cover_id=output_id,
+                remote_source=remote_source,
+                event_bus=self._event_bus,
+                message_bus=self._message_bus,
+                topic_prefix=self._topic_prefix,
+                kind=cover_kind,
+                show_in_ha=show_in_ha,
+                area=area,
+            )
+
+            # Set the device manager reference if the device is already loaded.
+            device = self.remote_devices.get_device(device_id)
+            if device is not None:
+                remote_cover._device_manager = device
+                remote_cover._register_state_callback()
+            else:
+                remote_cover._remote_devices_ref = self.remote_devices
+                _LOGGER.debug(
+                    "Remote cover '%s': device '%s' not yet available, will resolve lazily",
+                    entity_id,
+                    device_id,
+                )
+
+            # Register in CoverManager so conditions and UI work
+            self.covers._covers[entity_id] = remote_cover  # type: ignore[assignment]
+            _LOGGER.info(
+                "Registered remote cover: id='%s' device='%s' cover='%s' kind='%s'",
+                entity_id,
+                device_id,
+                output_id,
+                cover_kind,
+            )
+
+        else:
+            # ── Output path (switch / light / valve) ────────────────
+            # Determine brightness support. Read from the config, not the
+            # live device: remote devices are set up in the background,
+            # after this runs at startup.
+            sup_brightness = False
+            if output_type == "light" and remote_source == "zigbee2mqtt":
+                # Not built or not listed by the bridge yet (always at start): dimmable.
+                device = self.remote_devices.get_device(device_id)
+                z2m_entity = cast(Any, device).entity(output_id) if device is not None else None
+                sup_brightness = z2m_entity is None or "brightness" in z2m_entity.features
+            elif output_type == "light":
+                sup_brightness = _remote_light_dims(config, device_id, output_id)
+
+            remote_output = RemoteOutputBase(
+                id=entity_id,
+                name=name,
+                device_id=device_id,
+                output_id=output_id,
+                remote_source=remote_source,
+                event_bus=self._event_bus,
+                message_bus=self._message_bus,
+                topic_prefix=self._topic_prefix,
+                output_type=output_type,
+                show_in_ha=show_in_ha,
+                area=area,
+                on_disconnect=on_disconnect,
+                interlock_manager=self.outputs._interlock_manager,
+                interlock_groups=interlock_groups,
+                enforce_interlock=enforce_interlock,
+                momentary_turn_on=momentary_turn_on,
+                momentary_turn_off=momentary_turn_off,
+                adjustable_duration=adjustable_duration_enabled,
+                duration_default=dur_default,
+                duration_min=dur_min,
+                duration_max=dur_max,
+                duration_unit=dur_unit,
+                supports_brightness=sup_brightness,
+            )
+
+            previous = replaced.get(entity_id)
+            if previous is not None:
+                remote_output._state = previous.state
+                remote_output._brightness = previous._brightness
+                remote_output.take_over_momentary(previous)
+
+            # Register in shared interlock manager
+            if interlock_groups:
+                self.outputs._interlock_manager.register(remote_output, interlock_groups)
+
+            # Set the device manager reference if the device is already loaded.
+            # ESPHome devices may not be in _devices yet (loaded in background),
+            # so _device_manager may remain None — resolved lazily in
+            # RemoteOutputBase.control_output() or when the device connects.
+            device = self.remote_devices.get_device(device_id)
+            if device is not None:
+                remote_output._device_manager = device
+                remote_output._register_state_callback()
+            else:
+                # Store reference to remote_devices so the output can
+                # resolve its device manager lazily when needed.
+                remote_output._remote_devices_ref = self.remote_devices
+                _LOGGER.debug(
+                    "Remote output '%s': device '%s' not yet available, will resolve lazily",
+                    entity_id,
+                    device_id,
+                )
+
+            # Register in OutputManager so it's available everywhere
+            self.outputs._outputs[entity_id] = remote_output  # type: ignore[assignment]
+            _LOGGER.info(
+                "Registered remote output: id='%s' device='%s' output='%s' type='%s' interlock=%s",
+                entity_id,
+                device_id,
+                output_id,
+                output_type,
+                interlock_groups or "none",
+            )
+
 
     def unregister_remote_outputs(self) -> dict[str, Any]:
         """Remove all remote outputs and covers from their managers.
