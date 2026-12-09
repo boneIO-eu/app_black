@@ -22,6 +22,7 @@ from boneio.components.template.thermostat import BoneIOThermostat  # noqa: E402
 from boneio.core.manager.manager import Manager  # noqa: E402
 from boneio.core.manager.outputs import OutputManager  # noqa: E402
 from boneio.core.manager.templates import TemplateManager  # noqa: E402
+from boneio.integration.interlock import SoftwareInterlockManager  # noqa: E402
 
 CONFIG = {
     "remote_outputs": [{"id": "slave_out_01", "name": "Slave OUT_01", "remote_source": "can",
@@ -160,3 +161,18 @@ async def test_a_thermostat_and_a_gate_follow_a_remote_output_across_a_remote_de
     assert gate._pulse_output is current
     assert gate._open_output is None
 
+
+async def test_a_reloaded_remote_output_leaves_no_stale_copy_in_its_interlock_group() -> None:
+    """The old object's state is frozen once it is unregistered; left in the group it would block."""
+    manager, _ = _manager()
+    manager.outputs._interlock_manager = SoftwareInterlockManager()
+    manager._config_helper.get_config.return_value = {
+        "remote_outputs": [{**CONFIG["remote_outputs"][0], "interlock_group": "brama"}]}
+    manager.register_remote_outputs()
+    manager.outputs.get_output("slave_out_01")._state = "ON"
+
+    await manager._reload_remote_outputs()
+
+    current = manager.outputs.get_output("slave_out_01")
+    assert manager.outputs._interlock_manager.groups["brama"] == {current}
+    assert current.check_interlock()

@@ -1757,12 +1757,16 @@ class Manager:
 
         A Zigbee2MQTT bridge keeps every callback registered on a property, so
         theirs are taken off it: a removed entry must stop following its device.
+        A removed output also leaves its interlock groups, where its frozen
+        state would otherwise block the other members.
         """
         from boneio.core.remote.zigbee2mqtt import Zigbee2MQTTDevice
 
         remote_ids = [oid for oid, o in self.outputs._outputs.items() if getattr(o, "is_remote", False)]
         for oid in remote_ids:
             output = self.outputs._outputs.pop(oid)
+            for members in self.outputs._interlock_manager.groups.values():
+                members.discard(output)
             device = getattr(output, "_device_manager", None)
             if isinstance(device, Zigbee2MQTTDevice):
                 device.unregister_output_callback(output.output_id_on_device, output.on_remote_state_change)
