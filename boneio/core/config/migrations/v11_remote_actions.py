@@ -46,7 +46,8 @@ the config has a ``can`` section; otherwise, or when the target cannot be
 told without a guess, it is removed with a warning (it never ran).
 
 The files are edited on lines, so comments, ``!include`` and ``!secret``
-survive; each changed file is copied to ``backups/<name>.pre-v11`` first.
+survive; each changed file is copied to ``backups/<path>.pre-v11`` first, its path
+under the config folder with ``__`` for each ``/``.
 Either every edit is made or none: when one cannot be made safely, or the
 files do not read back as intended, they stay (or are put back) as they were
 and keep their config_version, so each start migrates the config again in
@@ -382,6 +383,16 @@ def _at(doc: Any, path: tuple) -> Any:
     return doc
 
 
+def _backup_name(file: Path, config_dir: Path) -> str:
+    """The backup's file name: the path under the config folder, so two
+    includes of one name in different folders keep a copy each."""
+    try:
+        parts = file.relative_to(config_dir).parts
+    except ValueError:
+        parts = (file.name,)
+    return "__".join(parts) + ".pre-v11"
+
+
 def _persist_v11(config_file: str) -> bool | None:
     """Write the migration into the files; False when they are left as they were.
 
@@ -415,7 +426,7 @@ def _persist_v11(config_file: str) -> bool | None:
                 lines[start:end] = replacement
             if file_edits.tail and lines and not lines[-1].endswith("\n"):
                 lines[-1] += "\n"
-            backup = main.parent / "backups" / f"{file.name}.pre-v11"
+            backup = main.parent / "backups" / _backup_name(file, main.parent)
             backup.parent.mkdir(exist_ok=True)
             shutil.copy2(file, backup)
             originals[file] = file.read_text(encoding="utf-8")
@@ -430,8 +441,8 @@ def _persist_v11(config_file: str) -> bool | None:
             try:
                 write_atomically(file, text)
             except Exception:  # noqa: BLE001 - the copy in backups/ is what is left
-                _LOGGER.exception("Config migration v11 could not put %s back; it is in backups/%s.pre-v11",
-                                  file.name, file.name)
+                _LOGGER.exception("Config migration v11 could not put %s back; it is in backups/%s",
+                                  file.name, _backup_name(file, main.parent))
         _LOGGER.warning("Config migration v11: %s did not read back as intended; the files are as they were and "
                         "config_version is left as it is", main.name)
         return False

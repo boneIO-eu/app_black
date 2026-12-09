@@ -370,6 +370,25 @@ def test_v11_file_with_include_and_secret_keeps_them(tmp_path):
     assert not (tmp_path / "backups" / "remote_devices.yaml.pre-v11").exists()
 
 
+def test_v11_backups_of_same_name_includes_do_not_overwrite_each_other(tmp_path):
+    (tmp_path / "secrets.yaml").write_text("esp_key: c2VjcmV0\n")
+    (tmp_path / "remote_devices.yaml").write_text(DEVICES)
+    for folder in ("inputs", "outputs"):
+        (tmp_path / folder).mkdir()
+    events = EVENT.removeprefix("event:\n")
+    existing = "- id: hall\n  remote_source: wled\n  device_id: strip\n  output_id: main\n"
+    (tmp_path / "inputs" / "list.yaml").write_text(events)
+    (tmp_path / "outputs" / "list.yaml").write_text(existing)
+    (tmp_path / "config.yaml").write_text(
+        BONEIO + "remote_devices: !include remote_devices.yaml\n"
+        "event: !include inputs/list.yaml\nremote_outputs: !include outputs/list.yaml\n"
+    )
+    _persist_v11(str(tmp_path / "config.yaml"))
+
+    assert (tmp_path / "backups" / "inputs__list.yaml.pre-v11").read_text() == events
+    assert (tmp_path / "backups" / "outputs__list.yaml.pre-v11").read_text() == existing
+
+
 def test_v11_device_appended_to_an_included_file_with_secret(tmp_path):
     event = "event:\n  - boneio_input: in_01\n    actions:\n      single:\n" \
             "        - action: output_over_mqtt\n          boneio_id: boneio/blk_abc\n" \
