@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import glob
 import ipaddress
 import logging
@@ -42,7 +43,7 @@ router = APIRouter(prefix="/api", tags=["update"])
 # ── GitHub releases cache ────────────────────────────────────────────────
 # Unauthenticated GitHub API allows 60 req/h per IP.
 # With multiple boneIO devices behind the same IP this is easily exceeded.
-# Cache the raw releases list with a 15-minute TTL.
+# Cache the releases list (trimmed, see _RELEASE_FIELDS) with a 15-minute TTL.
 _GITHUB_RELEASES_CACHE: dict = {
     "data": None,
     "fetched_at": 0.0,
@@ -53,6 +54,11 @@ _GITHUB_RELEASES_TTL = 900  # 15 minutes in seconds
 # latest stable release and stable devices are never offered an update. 100 is
 # the API maximum.
 _GITHUB_RELEASES_PER_PAGE = 100
+# What the update check and the version list read. A page of 100 is 3 MB of
+# JSON and 23 MB once parsed (dev release notes carry the whole changelog), so
+# only these fields are kept and the notes are cut to what HA takes.
+_RELEASE_FIELDS = ("tag_name", "prerelease", "html_url", "published_at", "name")
+_RELEASE_NOTES_CHARS = 255
 _fetch_lock: asyncio.Lock | None = None
 _fetch_lock_loop: asyncio.AbstractEventLoop | None = None
 
@@ -82,6 +88,19 @@ def _get_cached_releases() -> list | None:
     return None
 
 
+def _release_freed_memory() -> None:
+    """Hand the parse's freed memory back to the system.
+
+    The parse runs in a worker thread, and glibc keeps what a thread's arena
+    freed: each check left the process 3-10 MB bigger on a BeagleBone, about
+    1 MB/h for good. No-op off glibc.
+    """
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
 def _fetch_github_releases(repo: str = "boneIO-eu/app_black") -> tuple[list | None, str | None]:
     """Fetch releases from GitHub API with caching.
 
@@ -96,7 +115,16 @@ def _fetch_github_releases(repo: str = "boneIO-eu/app_black") -> tuple[list | No
     if cached is not None:
         _LOGGER.debug("Using cached GitHub releases (%d entries)", len(cached))
         return cached, None
+    try:
+        return _download_releases(repo)
+    finally:
+        # Also after a timeout or a broken connection: what was read so far
+        # stays in the worker thread's arena just the same.
+        _release_freed_memory()
 
+
+def _download_releases(repo: str) -> tuple[list | None, str | None]:
+    """One GitHub round trip; the result goes to the cache on success."""
     try:
         import requests
     except ImportError:
@@ -113,7 +141,13 @@ def _fetch_github_releases(repo: str = "boneIO-eu/app_black") -> tuple[list | No
     if response.status_code != 200:
         return None, f"Failed to fetch releases: {response.text}"
 
-    releases = response.json()
+    releases = [
+        {
+            **{field: release.get(field) for field in _RELEASE_FIELDS},
+            "body": (release.get("body") or "")[:_RELEASE_NOTES_CHARS],
+        }
+        for release in response.json()
+    ]
 
     # Store in cache
     _GITHUB_RELEASES_CACHE["data"] = releases

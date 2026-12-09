@@ -116,6 +116,49 @@ def test_fetch_requests_the_largest_page(monkeypatch) -> None:
     assert seen["params"] == {"per_page": 100}
 
 
+
+def test_cache_keeps_only_what_the_callers_read(monkeypatch) -> None:
+    """A page of 100 releases is 3 MB of JSON, 23 MB once parsed: dev release
+    notes carry the whole changelog. Kept as is, it sat in the cache between
+    checks and every 4-hourly check left the process megabytes bigger.
+    """
+    import requests
+
+    release = {
+        "tag_name": "v1.7.0",
+        "prerelease": False,
+        "html_url": "https://example/v1.7.0",
+        "published_at": "2026-12-10T00:00:00Z",
+        "name": "1.7.0",
+        "body": "x" * 100_000,
+        "author": {"login": "someone"},
+        "assets": [{"name": "boneio.whl"}],
+    }
+
+    class _Response:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return [dict(release)]
+
+    monkeypatch.setattr(requests, "get", lambda url, params=None, timeout=None: _Response())
+
+    releases, error = update_routes._fetch_github_releases()
+
+    assert error is None
+    assert releases == [
+        {
+            "tag_name": "v1.7.0",
+            "prerelease": False,
+            "html_url": "https://example/v1.7.0",
+            "published_at": "2026-12-10T00:00:00Z",
+            "name": "1.7.0",
+            "body": "x" * 255,
+        }
+    ]
+    assert update_routes._GITHUB_RELEASES_CACHE["data"] == releases
+
 @pytest.mark.asyncio
 async def test_concurrent_callers_share_one_fetch(monkeypatch) -> None:
     """The update page asks for the check and the version list at once.
@@ -157,3 +200,22 @@ async def test_a_failed_fetch_lets_the_next_caller_try(monkeypatch) -> None:
 
     assert first[1] is not None
     assert second == ([{"tag_name": "v1"}], None)
+
+
+def test_memory_is_handed_back_when_the_download_breaks(monkeypatch) -> None:
+    """GitHub often times out mid-way through the 3 MB page; the part already
+    read was left in the worker thread's arena like a full parse."""
+    import requests
+
+    trims: list[int] = []
+    monkeypatch.setattr(update_routes, "_release_freed_memory", lambda: trims.append(1))
+
+    def broken(url, params=None, timeout=None):
+        raise requests.exceptions.ConnectionError("Read timed out.")
+
+    monkeypatch.setattr(requests, "get", broken)
+
+    releases, error = update_routes._fetch_github_releases()
+
+    assert releases is None and "Read timed out" in error
+    assert trims == [1]
