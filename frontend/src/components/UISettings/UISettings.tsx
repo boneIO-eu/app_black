@@ -946,8 +946,8 @@ export default function UISettings() {
         // In the form's types (durations in ms), as a load would give it.
         const schema = sections.find(s => s.name === 'remote_outputs')?.schema;
         const shown = (schema
-          ? convertDataToSchemaTypes({ remote_outputs: flushed } as ConfigRecord, { properties: { remote_outputs: schema } } as JsonSchema).remote_outputs
-          : flushed) as ConfigRecord[];
+          ? convertDataToSchemaTypes({ remote_outputs: flushed.entries } as ConfigRecord, { properties: { remote_outputs: schema } } as JsonSchema).remote_outputs
+          : flushed.entries) as ConfigRecord[];
         // Added to what the form holds, so its unsaved edits there stay.
         const merged = (list: unknown): ConfigRecord[] => {
           const held = Array.isArray(list) ? (list as ConfigRecord[]) : [];
@@ -956,6 +956,7 @@ export default function UISettings() {
         };
         setFormData(prev => ({ ...prev, remote_outputs: merged(prev.remote_outputs) }));
         setOriginalData(prev => ({ ...prev, remote_outputs: merged(prev.remote_outputs) }));
+        if (!flushed.reloaded) alert(t('zigbee.reload_failed'));
       }
     } catch (error) {
       console.error('Error saving the new remote output:', error);

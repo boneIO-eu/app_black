@@ -474,7 +474,8 @@ const TeachMode: React.FC<TeachModeProps> = ({ open, onClose }) => {
 
     try {
       // A remote output picked in the editor is written before the action naming it.
-      await flushPendingRemoteOutputs(draft);
+      const flushed = await flushPendingRemoteOutputs(draft);
+      if (flushed && !flushed.reloaded) alert(t('zigbee.reload_failed'));
       if (editing) {
         await axios.put('/api/config/quick-action', {
           entity_id: detectedInput.entity_id,

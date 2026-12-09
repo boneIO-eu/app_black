@@ -3791,7 +3791,8 @@
       "lock": "Blokada",
       "other": "Inne"
     },
-    "entry_clash": "„{{id}}” albo inny wpis na tej samej encji już jest na sterowniku. Odśwież stronę i wybierz istniejący wpis."
+    "entry_clash": "„{{id}}” albo inny wpis na tej samej encji już jest na sterowniku. Odśwież stronę i wybierz istniejący wpis.",
+    "reload_failed": "Wpis jest zapisany, ale sterownik go nie wczytał. Przeładuj konfigurację, zanim zaczniesz z niego korzystać."
   },
   "remote_screen": {
     "title": "Na żywo",

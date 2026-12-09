@@ -3792,7 +3792,8 @@
       "lock": "Lock",
       "other": "Other"
     },
-    "entry_clash": "'{{id}}', or another entry on the same entity, is already on the controller. Reload the page and pick the existing entry."
+    "entry_clash": "'{{id}}', or another entry on the same entity, is already on the controller. Reload the page and pick the existing entry.",
+    "reload_failed": "The entry is saved, but the controller did not load it. Reload the configuration before relying on it."
   },
   "remote_screen": {
     "title": "Live",

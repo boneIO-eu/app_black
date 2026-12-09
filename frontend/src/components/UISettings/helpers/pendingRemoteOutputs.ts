@@ -61,15 +61,16 @@ function referencedTargets(data: unknown, into = new Set<string>()): Set<string>
  * Call before saving it; a throw means nothing was written and the save
  * must not go ahead. One already on the controller as it is (written from
  * another editor or tab) is not written again. Returns the entries `data`
- * needed, all on the controller now, or null when it needed none.
+ * needed, all on the controller now, and whether the controller reloaded
+ * them; null when it needed none.
  */
-export async function flushPendingRemoteOutputs(data: unknown): Promise<Entry[] | null> {
+export async function flushPendingRemoteOutputs(data: unknown): Promise<{ entries: Entry[]; reloaded: boolean } | null> {
   const used = referencedTargets(data);
   const due = pending.filter((e) => used.has(e.id));
   if (due.length === 0) return null;
-  await appendSectionEntries('remote_outputs', due);
+  const reloaded = await appendSectionEntries('remote_outputs', due);
   changed(pending.filter((e) => !due.includes(e)));
-  return due;
+  return { entries: due, reloaded };
 }
 
 /** What a refused save says: the validation errors, else the message. */

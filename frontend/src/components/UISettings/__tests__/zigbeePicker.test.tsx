@@ -131,7 +131,7 @@ describe('saving an action on a picked Zigbee entity', () => {
 
     expect(calls).toEqual(['PUT /api/config/remote_outputs', 'POST /api/config/reload ["remote_outputs"]']);
     expect(put.mock.calls[0][1]).toEqual([...remoteOutputs, expect.objectContaining({ id: 'lazienka_gniazdko_state', output_id: '0xa/state' })]);
-    expect(saved).toEqual([expect.objectContaining({ id: 'lazienka_gniazdko_state' })]);
+    expect(saved).toEqual({ entries: [expect.objectContaining({ id: 'lazienka_gniazdko_state' })], reloaded: true });
     expect(pendingRemoteOutputs()).toHaveLength(0);
   });
 
@@ -142,7 +142,7 @@ describe('saving an action on a picked Zigbee entity', () => {
     calls.length = 0;
 
     expect(pickZigbeeTarget(target, [])).toBe(id);
-    expect(await flushPendingRemoteOutputs({ boneio_output: id })).toEqual([expect.objectContaining({ id })]);
+    expect(await flushPendingRemoteOutputs({ boneio_output: id })).toEqual({ entries: [expect.objectContaining({ id })], reloaded: true });
     expect(calls).toEqual([]);
     expect(pendingRemoteOutputs()).toHaveLength(0);
   });
@@ -152,7 +152,7 @@ describe('saving an action on a picked Zigbee entity', () => {
     const id = pickZigbeeTarget(target, []);
     server = [...remoteOutputs, { id, name: 'x', device_id: 'zigbee', output_id: '0xa/state' }];
 
-    await expect(flushPendingRemoteOutputs({ boneio_output: id })).resolves.toHaveLength(1);
+    expect((await flushPendingRemoteOutputs({ boneio_output: id }))?.entries).toHaveLength(1);
     expect(put).not.toHaveBeenCalled();
     expect(pendingRemoteOutputs()).toHaveLength(0);
   });
@@ -193,6 +193,13 @@ describe('saving an action on a picked Zigbee entity', () => {
     expect(put).not.toHaveBeenCalled();
     const t = vi.fn((key: string, params?: Record<string, string>) => `${key} ${params?.id}`);
     expect(describeSaveError(refused, t)).toBe('zigbee.entry_clash relay_state');
+  });
+
+  it('says when remote_outputs is written but the controller did not reload it', async () => {
+    post.mockRejectedValueOnce(new Error('500'));
+    pickZigbeeTarget({ bridgeId: 'zigbee', device: plug, entity: plug.entities[0] }, []);
+    expect(await flushPendingRemoteOutputs({ boneio_output: 'lazienka_gniazdko_state' })).toMatchObject({ reloaded: false });
+    expect(pendingRemoteOutputs()).toHaveLength(0);
   });
 
   it('writes nothing when the saved data does not use the picked entity', async () => {

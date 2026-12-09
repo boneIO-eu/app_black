@@ -88,7 +88,8 @@ const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
 
     try {
       // A remote output picked in the editor is written before the action naming it.
-      await flushPendingRemoteOutputs(action);
+      const flushed = await flushPendingRemoteOutputs(action);
+      if (flushed && !flushed.reloaded) alert(t('zigbee.reload_failed'));
       await axios.post('/api/config/quick-action', {
         entity_id: inputEvent.entity_id,
         click_type: clickType,
