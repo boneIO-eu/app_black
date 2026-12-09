@@ -111,3 +111,27 @@ def test_an_action_on_an_output_not_there_yet_tells_the_agent_to_add_the_entry_f
     text = _text(reply)
     assert "no output or output group 'gniazdko'" in text
     assert "remote_outputs entry first" in text and "approved" in text
+
+
+async def test_the_first_bridge_is_found_and_added_on_a_controller_with_no_remote_devices(neighbours):
+    from boneio.core.manager.remote import RemoteDeviceManager
+
+    class Bus:
+        def __init__(self):
+            self.listeners = {}
+
+        async def subscribe_and_listen(self, topic, callback, *, retain_aware=False):
+            self.listeners[topic] = callback
+
+    bus = Bus()
+    remote = RemoteDeviceManager(message_bus=bus)  # as the runner builds it with nothing configured
+    await remote.initialize(delay_seconds=0)
+    await bus.listeners["+/bridge/state"]("zigbee2mqtt/bridge/state", '{"state": "online"}')
+    neighbours.state.manager.remote_devices = remote
+    token = _key(neighbours, KeyScope.WRITE)
+    found = json.loads(_text(_call(neighbours, token, "boneio_discover_devices")))
+    assert found["zigbee2mqtt_bridges"] == [{"kind": "zigbee2mqtt", "base_topic": "zigbee2mqtt", "online": True}]
+    reply = _call(neighbours, token, "boneio_add_discovered_device", kind="zigbee2mqtt")
+    assert reply["result"]["isError"] is False, _text(reply)
+    stored = yaml.safe_load(neighbours.config_file.read_text(encoding="utf-8"))
+    assert stored["remote_devices"][-1]["zigbee2mqtt"] == {"base_topic": "zigbee2mqtt"}

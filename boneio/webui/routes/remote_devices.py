@@ -100,7 +100,7 @@ async def get_autodiscovered_devices(manager: Manager = Depends(get_manager)):
     """
     if not manager.remote_devices:
         _LOGGER.debug("No remote_devices manager")
-        return {"devices": []}
+        return {"devices": [], "zigbee2mqtt": []}
     
     devices = manager.remote_devices.autodiscovered_to_dict()
     _LOGGER.debug("Autodiscovered devices: %s", list(devices.keys()))
