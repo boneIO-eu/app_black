@@ -653,6 +653,20 @@ class RemoteOutputBase:
         self._momentary_action = None
         self._momentary_due = None
 
+    def unregister(self) -> None:
+        """Take this output off its device: it stops following the device,
+        can no longer bind to one lazily, and refuses to turn on."""
+        from boneio.core.remote.zigbee2mqtt import Zigbee2MQTTDevice
+
+        self.unregistered = True
+        self._remote_devices_ref = None
+        device = getattr(self, "_device_manager", None)
+        if isinstance(device, Zigbee2MQTTDevice):
+            device.unregister_output_callback(self.output_id_on_device, self.on_remote_state_change)
+            device.unregister_availability_callback(self.output_id_on_device, self.on_device_availability_change)
+        elif hasattr(device, "unregister_output_callback"):
+            device.unregister_output_callback(self.output_id_on_device)
+
     def take_over_momentary(self, previous: RemoteOutputBase) -> None:
         """Take the momentary turn the previous copy of this entry still has pending.
 

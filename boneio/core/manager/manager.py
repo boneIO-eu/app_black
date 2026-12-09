@@ -1797,17 +1797,8 @@ class Manager:
         removed: dict[str, Any] = {}
         remote_ids = [oid for oid, o in self.outputs._outputs.items() if getattr(o, "is_remote", False)]
         for oid in remote_ids:
-            output = removed[oid] = self.outputs._outputs.pop(oid)
-            output.unregistered = True
-            output._remote_devices_ref = None
-            device = getattr(output, "_device_manager", None)
-            if isinstance(device, Zigbee2MQTTDevice):
-                device.unregister_output_callback(output.output_id_on_device, output.on_remote_state_change)
-                device.unregister_availability_callback(
-                    output.output_id_on_device, output.on_device_availability_change
-                )
-            elif hasattr(device, "unregister_output_callback"):
-                device.unregister_output_callback(output.output_id_on_device)
+            removed[oid] = self.outputs._outputs.pop(oid)
+            removed[oid].unregister()
             _LOGGER.debug("Unregistered remote output: %s", oid)
 
         remote_cover_ids = [cid for cid, c in self.covers._covers.items() if getattr(c, "is_remote", False)]

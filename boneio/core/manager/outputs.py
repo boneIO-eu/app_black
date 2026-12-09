@@ -777,6 +777,7 @@ class OutputManager:
                 _LOGGER.warning(
                     "Remote output '%s' conflicts with existing output, dropping it", output_id
                 )
+                output.unregister()
                 continue
             self._outputs[output_id] = output
             if output.interlock_groups:

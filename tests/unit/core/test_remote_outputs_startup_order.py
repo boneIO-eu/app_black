@@ -93,3 +93,35 @@ def test_output_groups_are_built_after_the_remote_outputs_they_may_hold(monkeypa
     )
 
     assert order == ["remote", "groups"]
+
+
+def test_a_remote_output_an_output_reload_drops_for_a_local_id_stops_following_its_device():
+    """A local output added under a remote entry's id wins on an output
+    reload; the remote one is dropped as it is at startup, and like any
+    removed remote output it refuses to turn on and leaves its device."""
+    from boneio.core.manager.outputs import OutputManager
+    from boneio.core.remote.zigbee2mqtt import Zigbee2MQTTDevice
+
+    outputs = OutputManager.__new__(OutputManager)
+    outputs._manager = MagicMock()
+    outputs._interlock_manager = MagicMock()
+    outputs.grouped_outputs_by_expander = {}
+    remote = RemoteOutputBase.__new__(RemoteOutputBase)
+    remote.unregistered = False
+    remote._output_id = "0xa/state"
+    remote._output_type = "switch"
+    remote._interlock_groups = []
+    remote._remote_devices_ref = MagicMock()
+    device = MagicMock(spec=Zigbee2MQTTDevice)
+    remote._device_manager = device
+    outputs._outputs = {"lampa": remote}
+    local = MagicMock(output_type="none", adjustable_duration_enabled=False)
+    outputs._configure_relay = MagicMock(return_value=local)
+    outputs._delayed_send_state = MagicMock()
+
+    outputs._initialize_outputs([{"id": "lampa", "boneio_output": "out_01"}], reload_config=True)
+
+    assert outputs._outputs["lampa"] is local
+    assert remote.unregistered is True and remote._remote_devices_ref is None
+    device.unregister_output_callback.assert_called_once_with("0xa/state", remote.on_remote_state_change)
+    device.unregister_availability_callback.assert_called_once_with("0xa/state", remote.on_device_availability_change)
