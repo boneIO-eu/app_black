@@ -1,0 +1,570 @@
+[
+  {
+    "ieee_address": "0x00124b0000000001",
+    "friendly_name": "Coordinator",
+    "type": "Coordinator",
+    "supported": true,
+    "definition": null
+  },
+  {
+    "ieee_address": "0x00158d0001a2b3c4",
+    "friendly_name": "plug",
+    "type": "Router",
+    "supported": true,
+    "disabled": false,
+    "network_address": 1,
+    "definition": {
+      "model": "TS011F",
+      "vendor": "Tuya",
+      "description": "Smart plug",
+      "exposes": [
+        {
+          "type": "switch",
+          "features": [
+            {
+              "type": "binary",
+              "name": "state",
+              "property": "state",
+              "access": 7,
+              "value_on": "ON",
+              "value_off": "OFF",
+              "value_toggle": "TOGGLE"
+            }
+          ]
+        },
+        {
+          "type": "numeric",
+          "name": "power",
+          "property": "power",
+          "access": 1,
+          "unit": "W"
+        },
+        {
+          "type": "numeric",
+          "name": "energy",
+          "property": "energy",
+          "access": 1,
+          "unit": "kWh"
+        },
+        {
+          "type": "binary",
+          "name": "child_lock",
+          "label": "Child lock",
+          "property": "child_lock",
+          "access": 7,
+          "value_on": "LOCK",
+          "value_off": "UNLOCK"
+        },
+        {
+          "type": "numeric",
+          "name": "linkquality",
+          "property": "linkquality",
+          "access": 1,
+          "unit": "lqi",
+          "value_min": 0,
+          "value_max": 255,
+          "description": "Link quality"
+        }
+      ]
+    }
+  },
+  {
+    "ieee_address": "0x00158d0001a2b3c5",
+    "friendly_name": "double_switch",
+    "type": "Router",
+    "supported": true,
+    "disabled": false,
+    "network_address": 1,
+    "definition": {
+      "model": "TS0002",
+      "vendor": "Tuya",
+      "description": "2 gang switch",
+      "exposes": [
+        {
+          "type": "switch",
+          "endpoint": "l1",
+          "features": [
+            {
+              "type": "binary",
+              "name": "state",
+              "property": "state_l1",
+              "access": 7,
+              "value_on": "ON",
+              "value_off": "OFF",
+              "value_toggle": "TOGGLE",
+              "endpoint": "l1"
+            }
+          ]
+        },
+        {
+          "type": "switch",
+          "endpoint": "l2",
+          "features": [
+            {
+              "type": "binary",
+              "name": "state",
+              "property": "state_l2",
+              "access": 7,
+              "value_on": "ON",
+              "value_off": "OFF",
+              "value_toggle": "TOGGLE",
+              "endpoint": "l2"
+            }
+          ]
+        },
+        {
+          "type": "numeric",
+          "name": "linkquality",
+          "property": "linkquality",
+          "access": 1,
+          "unit": "lqi",
+          "value_min": 0,
+          "value_max": 255,
+          "description": "Link quality"
+        }
+      ]
+    }
+  },
+  {
+    "ieee_address": "0x00158d0001a2b3c6",
+    "friendly_name": "bulb",
+    "type": "Router",
+    "supported": true,
+    "disabled": false,
+    "network_address": 1,
+    "definition": {
+      "model": "LED1545G12",
+      "vendor": "IKEA",
+      "description": "TRADFRI bulb",
+      "exposes": [
+        {
+          "type": "light",
+          "features": [
+            {
+              "type": "binary",
+              "name": "state",
+              "property": "state",
+              "access": 7,
+              "value_on": "ON",
+              "value_off": "OFF",
+              "value_toggle": "TOGGLE"
+            },
+            {
+              "type": "numeric",
+              "name": "brightness",
+              "property": "brightness",
+              "access": 7,
+              "value_min": 0,
+              "value_max": 254
+            },
+            {
+              "type": "numeric",
+              "name": "color_temp",
+              "property": "color_temp",
+              "access": 7,
+              "unit": "mired",
+              "value_min": 250,
+              "value_max": 454
+            },
+            {
+              "type": "composite",
+              "name": "color_xy",
+              "property": "color",
+              "access": 7,
+              "features": [
+                {
+                  "type": "numeric",
+                  "name": "x",
+                  "property": "x",
+                  "access": 7
+                },
+                {
+                  "type": "numeric",
+                  "name": "y",
+                  "property": "y",
+                  "access": 7
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "numeric",
+          "name": "linkquality",
+          "property": "linkquality",
+          "access": 1,
+          "unit": "lqi",
+          "value_min": 0,
+          "value_max": 255,
+          "description": "Link quality"
+        }
+      ]
+    }
+  },
+  {
+    "ieee_address": "0x00158d0001a2b3c7",
+    "friendly_name": "door",
+    "type": "EndDevice",
+    "supported": true,
+    "disabled": false,
+    "network_address": 1,
+    "definition": {
+      "model": "MCCGQ11LM",
+      "vendor": "Aqara",
+      "description": "Door sensor",
+      "exposes": [
+        {
+          "type": "binary",
+          "name": "contact",
+          "property": "contact",
+          "access": 1,
+          "value_on": false,
+          "value_off": true
+        },
+        {
+          "type": "numeric",
+          "name": "battery",
+          "property": "battery",
+          "access": 1,
+          "unit": "%",
+          "value_min": 0,
+          "value_max": 100
+        },
+        {
+          "type": "numeric",
+          "name": "voltage",
+          "property": "voltage",
+          "access": 1,
+          "unit": "mV"
+        },
+        {
+          "type": "numeric",
+          "name": "linkquality",
+          "property": "linkquality",
+          "access": 1,
+          "unit": "lqi",
+          "value_min": 0,
+          "value_max": 255,
+          "description": "Link quality"
+        }
+      ]
+    }
+  },
+  {
+    "ieee_address": "0x00158d0001a2b3c8",
+    "friendly_name": "motion",
+    "type": "EndDevice",
+    "supported": true,
+    "disabled": false,
+    "network_address": 1,
+    "definition": {
+      "model": "RTCGQ11LM",
+      "vendor": "Aqara",
+      "description": "Motion sensor",
+      "exposes": [
+        {
+          "type": "binary",
+          "name": "occupancy",
+          "property": "occupancy",
+          "access": 1,
+          "value_on": true,
+          "value_off": false
+        },
+        {
+          "type": "numeric",
+          "name": "battery",
+          "property": "battery",
+          "access": 1,
+          "unit": "%"
+        },
+        {
+          "type": "numeric",
+          "name": "linkquality",
+          "property": "linkquality",
+          "access": 1,
+          "unit": "lqi",
+          "value_min": 0,
+          "value_max": 255,
+          "description": "Link quality"
+        }
+      ]
+    }
+  },
+  {
+    "ieee_address": "0x00158d0001a2b3c9",
+    "friendly_name": "remote",
+    "type": "EndDevice",
+    "supported": true,
+    "disabled": false,
+    "network_address": 1,
+    "definition": {
+      "model": "E1743",
+      "vendor": "IKEA",
+      "description": "TRADFRI on/off switch",
+      "exposes": [
+        {
+          "type": "enum",
+          "name": "action",
+          "property": "action",
+          "access": 1,
+          "values": [
+            "on",
+            "off",
+            "brightness_move_up",
+            "brightness_move_down",
+            "brightness_stop"
+          ]
+        },
+        {
+          "type": "numeric",
+          "name": "battery",
+          "property": "battery",
+          "access": 5,
+          "unit": "%"
+        },
+        {
+          "type": "numeric",
+          "name": "linkquality",
+          "property": "linkquality",
+          "access": 1,
+          "unit": "lqi",
+          "value_min": 0,
+          "value_max": 255,
+          "description": "Link quality"
+        }
+      ]
+    }
+  },
+  {
+    "ieee_address": "0x00158d0001a2b3ca",
+    "friendly_name": "climate_sensor",
+    "type": "EndDevice",
+    "supported": true,
+    "disabled": false,
+    "network_address": 1,
+    "definition": {
+      "model": "WSDCGQ11LM",
+      "vendor": "Aqara",
+      "description": "Temperature and humidity sensor",
+      "exposes": [
+        {
+          "type": "numeric",
+          "name": "temperature",
+          "property": "temperature",
+          "access": 1,
+          "unit": "°C"
+        },
+        {
+          "type": "numeric",
+          "name": "humidity",
+          "property": "humidity",
+          "access": 1,
+          "unit": "%"
+        },
+        {
+          "type": "numeric",
+          "name": "pressure",
+          "property": "pressure",
+          "access": 1,
+          "unit": "hPa"
+        },
+        {
+          "type": "numeric",
+          "name": "linkquality",
+          "property": "linkquality",
+          "access": 1,
+          "unit": "lqi",
+          "value_min": 0,
+          "value_max": 255,
+          "description": "Link quality"
+        }
+      ]
+    }
+  },
+  {
+    "ieee_address": "0x00158d0001a2b3cb",
+    "friendly_name": "blind",
+    "type": "Router",
+    "supported": true,
+    "disabled": false,
+    "network_address": 1,
+    "definition": {
+      "model": "ZNCLDJ11LM",
+      "vendor": "Aqara",
+      "description": "Curtain motor",
+      "exposes": [
+        {
+          "type": "cover",
+          "features": [
+            {
+              "type": "enum",
+              "name": "state",
+              "property": "state",
+              "access": 3,
+              "values": [
+                "OPEN",
+                "CLOSE",
+                "STOP"
+              ]
+            },
+            {
+              "type": "numeric",
+              "name": "position",
+              "property": "position",
+              "access": 7,
+              "unit": "%",
+              "value_min": 0,
+              "value_max": 100
+            }
+          ]
+        },
+        {
+          "type": "numeric",
+          "name": "linkquality",
+          "property": "linkquality",
+          "access": 1,
+          "unit": "lqi",
+          "value_min": 0,
+          "value_max": 255,
+          "description": "Link quality"
+        }
+      ]
+    }
+  },
+  {
+    "ieee_address": "0x00158d0001a2b3cc",
+    "friendly_name": "trv",
+    "type": "EndDevice",
+    "supported": true,
+    "disabled": false,
+    "network_address": 1,
+    "definition": {
+      "model": "TS0601_thermostat",
+      "vendor": "Tuya",
+      "description": "Radiator valve",
+      "exposes": [
+        {
+          "type": "climate",
+          "features": [
+            {
+              "type": "numeric",
+              "name": "local_temperature",
+              "property": "local_temperature",
+              "access": 5,
+              "unit": "°C"
+            },
+            {
+              "type": "numeric",
+              "name": "current_heating_setpoint",
+              "property": "current_heating_setpoint",
+              "access": 7,
+              "unit": "°C",
+              "value_min": 5,
+              "value_max": 30,
+              "value_step": 0.5
+            },
+            {
+              "type": "enum",
+              "name": "system_mode",
+              "property": "system_mode",
+              "access": 7,
+              "values": [
+                "off",
+                "heat",
+                "auto"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "binary",
+          "name": "child_lock",
+          "property": "child_lock",
+          "access": 7,
+          "value_on": "LOCK",
+          "value_off": "UNLOCK"
+        },
+        {
+          "type": "numeric",
+          "name": "battery",
+          "property": "battery",
+          "access": 1,
+          "unit": "%"
+        },
+        {
+          "type": "numeric",
+          "name": "linkquality",
+          "property": "linkquality",
+          "access": 1,
+          "unit": "lqi",
+          "value_min": 0,
+          "value_max": 255,
+          "description": "Link quality"
+        }
+      ]
+    }
+  },
+  {
+    "ieee_address": "0x00158d0001a2b3cd",
+    "friendly_name": "lock",
+    "type": "EndDevice",
+    "supported": true,
+    "disabled": false,
+    "network_address": 1,
+    "definition": {
+      "model": "YRD226",
+      "vendor": "Yale",
+      "description": "Smart lock",
+      "exposes": [
+        {
+          "type": "lock",
+          "features": [
+            {
+              "type": "binary",
+              "name": "state",
+              "property": "state",
+              "access": 7,
+              "value_on": "LOCK",
+              "value_off": "UNLOCK"
+            },
+            {
+              "type": "enum",
+              "name": "lock_state",
+              "property": "lock_state",
+              "access": 1,
+              "values": [
+                "locked",
+                "unlocked",
+                "not_fully_locked"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "numeric",
+          "name": "battery",
+          "property": "battery",
+          "access": 1,
+          "unit": "%"
+        },
+        {
+          "type": "numeric",
+          "name": "linkquality",
+          "property": "linkquality",
+          "access": 1,
+          "unit": "lqi",
+          "value_min": 0,
+          "value_max": 255,
+          "description": "Link quality"
+        }
+      ]
+    }
+  },
+  {
+    "ieee_address": "0x00158d0001a2b3ce",
+    "friendly_name": "unsupported",
+    "type": "EndDevice",
+    "supported": false,
+    "definition": null
+  }
+]
