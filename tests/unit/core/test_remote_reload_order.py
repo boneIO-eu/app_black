@@ -221,3 +221,48 @@ async def test_a_remote_and_a_local_output_stay_interlocked_across_an_output_rel
     assert not remote.check_interlock()
     local._state, remote._state = "OFF", "ON"
     assert not local.check_interlock()
+
+
+class _Relay:
+    """A local interlock member: hashable, as the interlock keeps them in sets."""
+
+    def __init__(self, output_id: str, state: str = "OFF"):
+        self.id = output_id
+        self.state = state
+
+
+def _interlocked(manager) -> _Relay:
+    manager.outputs._interlock_manager = SoftwareInterlockManager()
+    manager._config_helper.get_config.return_value = {
+        "remote_outputs": [{**CONFIG["remote_outputs"][0], "interlock_group": "brama"}]}
+    manager.register_remote_outputs()
+    local = _Relay("zamek")
+    manager.outputs._interlock_manager.register(local, ["brama"])
+    return local
+
+
+async def test_a_can_output_that_is_on_keeps_its_interlock_during_and_after_a_remote_devices_reload() -> None:
+    """A CAN output has no state cache: the new object starts from the old one, never blind."""
+    manager, _ = _manager()
+    local = _interlocked(manager)
+    manager.outputs.get_output("slave_out_01")._state = "ON"
+    interlock = manager.outputs._interlock_manager
+    during: list[bool] = []
+    manager.remote_devices.reload.side_effect = lambda _cfg: during.append(interlock.can_turn_on(local, ["brama"]))
+
+    await manager._reload_remote_devices()
+
+    assert during == [False]
+    assert manager.outputs.get_output("slave_out_01").state == "ON"
+    assert not interlock.can_turn_on(local, ["brama"])
+
+
+async def test_a_can_output_that_is_on_keeps_its_interlock_after_a_remote_outputs_reload() -> None:
+    manager, _ = _manager()
+    local = _interlocked(manager)
+    manager.outputs.get_output("slave_out_01")._state = "ON"
+
+    await manager._reload_remote_outputs()
+
+    assert not manager.outputs._interlock_manager.can_turn_on(local, ["brama"])
+

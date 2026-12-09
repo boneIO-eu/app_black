@@ -1464,11 +1464,11 @@ class Manager:
         # Clean up old remote inputs and outputs before reload
         await self.inputs._remote_registrar.stop()
         self.inputs.unregister_remote_inputs()
-        self.unregister_remote_outputs()
+        replaced = self.unregister_remote_outputs()
         await self.remote_devices.reload(remote_devices_config)
         # Outputs before inputs: a remote input's action finds its target
         # (possibly a remote output) when it is parsed, on registration.
-        self.register_remote_outputs()
+        self.register_remote_outputs(replaced)
         self.outputs._rebind_dependents()
         await self.register_remote_inputs()
         # Broadcast all input states so frontend picks up new/removed remote inputs
@@ -1529,18 +1529,25 @@ class Manager:
     # Keep backward-compatible alias
     register_esphome_binary_sensors = register_remote_inputs
 
-    def register_remote_outputs(self) -> None:
+    def register_remote_outputs(self, replaced: dict[str, Any] | None = None) -> None:
         """Register remote outputs from the ``remote_outputs`` config section.
 
         Creates ``RemoteOutputBase`` instances and registers them in
         :class:`OutputManager` so they are available for irrigation,
         output groups, and frontend display.
+
+        A new output starts in the state of the one it replaces under the
+        same id, unless its device reports one: a CAN or MQTT output has no
+        state cache, and starting OFF while its relay is ON would let an
+        interlocked member turn on. Only then do the replaced outputs leave
+        their interlock groups, so a group is never without them.
+
+        Args:
+            replaced: The outputs ``unregister_remote_outputs`` took out, by id.
         """
         config = self._config_helper.get_config()
         remote_outputs_config: list[dict] = config.get("remote_outputs", [])
-
-        if not remote_outputs_config:
-            return
+        replaced = replaced or {}
 
         for out_cfg in remote_outputs_config:
             device_id = out_cfg.get("device_id", "")
@@ -1711,6 +1718,11 @@ class Manager:
                     supports_brightness=sup_brightness,
                 )
 
+                previous = replaced.get(entity_id)
+                if previous is not None:
+                    remote_output._state = previous.state
+                    remote_output._brightness = previous._brightness
+
                 # Register in shared interlock manager
                 if interlock_groups:
                     self.outputs._interlock_manager.register(remote_output, interlock_groups)
@@ -1744,6 +1756,10 @@ class Manager:
                     interlock_groups or "none",
                 )
 
+        outputs = self.outputs._outputs
+        for members in self.outputs._interlock_manager.groups.values():
+            members -= {m for m in members if getattr(m, "is_remote", False) and outputs.get(m.id) is not m}
+
         remote_output_count = sum(1 for o in self.outputs._outputs.values() if getattr(o, "is_remote", False))
         remote_cover_count = sum(1 for c in self.covers._covers.values() if getattr(c, "is_remote", False))
         _LOGGER.info(
@@ -1752,21 +1768,23 @@ class Manager:
             remote_cover_count,
         )
 
-    def unregister_remote_outputs(self) -> None:
+    def unregister_remote_outputs(self) -> dict[str, Any]:
         """Remove all remote outputs and covers from their managers.
 
         A Zigbee2MQTT bridge keeps every callback registered on a property, so
         theirs are taken off it: a removed entry must stop following its device.
-        A removed output also leaves its interlock groups, where its frozen
-        state would otherwise block the other members.
+        A removed output stays in its interlock groups until
+        ``register_remote_outputs`` has put its successor there.
+
+        Returns:
+            The removed outputs by id, for ``register_remote_outputs``.
         """
         from boneio.core.remote.zigbee2mqtt import Zigbee2MQTTDevice
 
+        removed: dict[str, Any] = {}
         remote_ids = [oid for oid, o in self.outputs._outputs.items() if getattr(o, "is_remote", False)]
         for oid in remote_ids:
-            output = self.outputs._outputs.pop(oid)
-            for members in self.outputs._interlock_manager.groups.values():
-                members.discard(output)
+            output = removed[oid] = self.outputs._outputs.pop(oid)
             device = getattr(output, "_device_manager", None)
             if isinstance(device, Zigbee2MQTTDevice):
                 device.unregister_output_callback(output.output_id_on_device, output.on_remote_state_change)
@@ -1783,6 +1801,7 @@ class Manager:
                 device.unregister_cover_callback(cover.cover_id, cover.on_remote_state_change)
                 device.unregister_availability_callback(cover.cover_id, cover.on_device_availability_change)
             _LOGGER.debug("Unregistered remote cover: %s", cid)
+        return removed
 
     async def _reload_remote_outputs(self) -> None:
         """Reload only the remote_outputs section.
@@ -1793,8 +1812,7 @@ class Manager:
         one no longer follows its device.
         """
         _LOGGER.info("Reloading remote outputs configuration")
-        self.unregister_remote_outputs()
-        self.register_remote_outputs()
+        self.register_remote_outputs(self.unregister_remote_outputs())
         self.outputs._rebind_dependents()
 
     async def _reload_templates_and_irrigation(self) -> None:
