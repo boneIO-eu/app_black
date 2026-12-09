@@ -3,7 +3,7 @@
  * A threshold needs a bound: above, below, or both with below above above.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 vi.mock('@/api/axios', () => ({
   default: {
@@ -50,5 +50,20 @@ describe('ThresholdForm', () => {
     render(<ThresholdForm data={{ id: 'hot', sensor_id: 's' }} onChange={vi.fn()} onValidationChange={onValidationChange} attemptedSubmit />);
     expect(onValidationChange).toHaveBeenLastCalledWith(true);
     expect(screen.getByText('threshold.error_bound_required')).toBeTruthy();
+  });
+
+  it('keeps the id of a threshold being edited when it is renamed: actions and conditions use it', () => {
+    const onChange = vi.fn();
+    render(<ThresholdForm data={{ name: 'Za ciepło', sensor_id: 's', above: 25 }} onChange={onChange} editingIndex={0}
+      existingItems={[{ name: 'Za ciepło', sensor_id: 's', above: 25 }]} />);
+    fireEvent.change(screen.getByDisplayValue('Za ciepło'), { target: { value: 'Gorąco' } });
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'Gorąco', id: 'za_cieplo' }));
+  });
+
+  it('lets a new threshold\'s id follow its name', () => {
+    const onChange = vi.fn();
+    render(<ThresholdForm data={{ name: 'Za', sensor_id: 's', above: 25 }} onChange={onChange} />);
+    fireEvent.change(screen.getByDisplayValue('Za'), { target: { value: 'Gorąco' } });
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'Gorąco', id: 'goraco' }));
   });
 });

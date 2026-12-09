@@ -143,8 +143,15 @@ const ThresholdForm: React.FC<ThresholdFormProps> = ({
 
   const update = (changes: Partial<ThresholdEntry>) => onChange({ ...data, ...changes });
 
-  /** The id follows the name until it is given one of its own. */
+  /**
+   * A new threshold's id follows the name until it is given one of its own.
+   * A saved one keeps its id: actions and conditions name it by that.
+   */
   const setName = (name: string) => {
+    if (editingIndex !== null && editingIndex !== undefined) {
+      update({ name, id: data.id || slugifyId(data.name || '') });
+      return;
+    }
     const following = !data.id || data.id === slugifyId(data.name || '');
     update(following ? { name, id: slugifyId(name) } : { name });
   };
