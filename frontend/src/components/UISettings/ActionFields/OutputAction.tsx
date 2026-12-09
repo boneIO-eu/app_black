@@ -44,14 +44,15 @@ const OutputAction: React.FC<OutputActionProps> = ({
   allRemoteDevices = [],
   zigbeeBridges = [],
 }) => {
-  // Entries picked here and written by the save: outputs like any other.
+  const target = action.boneio_output || action.pin || '';
+  // The entry this action picked, written by its save: an output like any
+  // other. Picks no action holds any more stay candidates.
   const known = new Set(allOutputs.map(outputId));
-  const pending = (usePendingRemoteOutputs() as OutputEntity[]).filter((p) => !known.has(outputId(p)));
+  const pending = (usePendingRemoteOutputs() as OutputEntity[]).filter((p) => outputId(p) === target && !known.has(target));
   allOutputs = [...allOutputs, ...pending];
   if (savedOutputs) savedOutputs = [...savedOutputs, ...pending];
   const candidates = outputCandidates(zigbeeBridges, OUTPUT_KINDS, allOutputs);
 
-  const target = action.boneio_output || action.pin || '';
   const remoteEntry = allOutputs.find((o) => !!o.device_id && outputId(o) === target);
 
   /** A new target: drop the deprecated 'pin' and what only the old target took. */

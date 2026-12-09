@@ -10,6 +10,8 @@ const calls: string[] = [];
 const put = vi.fn();
 const post = vi.fn();
 const remoteOutputs: Record<string, unknown>[] = [{ id: 'old', device_id: 'esp', output_id: 'relay' }];
+/** remote_outputs as the controller has it. */
+let server: Record<string, unknown>[] = remoteOutputs;
 
 vi.mock('@/api/axios', () => ({
   default: {
@@ -19,7 +21,7 @@ vi.mock('@/api/axios', () => ({
   },
 }));
 vi.mock('@/api/configCache', () => ({
-  fetchConfig: vi.fn(async () => ({ config: { remote_outputs: remoteOutputs } })),
+  fetchConfig: vi.fn(async () => ({ config: { remote_outputs: server } })),
   invalidateConfigCache: vi.fn(),
 }));
 vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -37,7 +39,6 @@ import {
   flushPendingRemoteOutputs,
   pendingRemoteOutputs,
   pickZigbeeTarget,
-  unwrittenRemoteOutputs,
 } from '../helpers/pendingRemoteOutputs';
 import OutputAction from '../ActionFields/OutputAction';
 import RemoteOutputFields from '../ActionFields/RemoteOutputFields';
@@ -103,7 +104,12 @@ describe('saving an action on a picked Zigbee entity', () => {
   beforeEach(() => {
     calls.length = 0;
     clearPendingRemoteOutputs();
-    put.mockReset().mockImplementation(async (url: string) => { calls.push(`PUT ${url}`); return { status: 200, data: {} }; });
+    server = remoteOutputs;
+    put.mockReset().mockImplementation(async (url: string, body: Record<string, unknown>[]) => {
+      calls.push(`PUT ${url}`);
+      server = body;
+      return { status: 200, data: {} };
+    });
     post.mockReset().mockImplementation(async (url: string, body: unknown) => { calls.push(`POST ${url} ${JSON.stringify(body)}`); return { status: 200, data: {} }; });
   });
   afterEach(() => cleanup());
@@ -123,8 +129,8 @@ describe('saving an action on a picked Zigbee entity', () => {
 
     expect(calls).toEqual(['PUT /api/config/remote_outputs', 'POST /api/config/reload ["remote_outputs"]']);
     expect(put.mock.calls[0][1]).toEqual([...remoteOutputs, expect.objectContaining({ id: 'lazienka_gniazdko_state', output_id: '0xa/state' })]);
-    expect(saved).toHaveLength(2);
-    expect(unwrittenRemoteOutputs()).toHaveLength(0);
+    expect(saved).toEqual([expect.objectContaining({ id: 'lazienka_gniazdko_state' })]);
+    expect(pendingRemoteOutputs()).toHaveLength(0);
   });
 
   it('an editor still holding the list from before the write gets the same entry, written once', async () => {
@@ -134,8 +140,49 @@ describe('saving an action on a picked Zigbee entity', () => {
     calls.length = 0;
 
     expect(pickZigbeeTarget(target, [])).toBe(id);
-    expect(await flushPendingRemoteOutputs({ boneio_output: id })).toBeNull();
+    expect(await flushPendingRemoteOutputs({ boneio_output: id })).toEqual([expect.objectContaining({ id })]);
     expect(calls).toEqual([]);
+    expect(pendingRemoteOutputs()).toHaveLength(0);
+  });
+
+  it('a cancelled pick, written meanwhile from another editor or tab, does not block the save', async () => {
+    const target = { bridgeId: 'zigbee', device: plug, entity: plug.entities[0] };
+    const id = pickZigbeeTarget(target, []);
+    server = [...remoteOutputs, { id, name: 'x', device_id: 'zigbee', output_id: '0xa/state' }];
+
+    await expect(flushPendingRemoteOutputs({ boneio_output: id })).resolves.toHaveLength(1);
+    expect(put).not.toHaveBeenCalled();
+    expect(pendingRemoteOutputs()).toHaveLength(0);
+  });
+
+  it('an entry written and then deleted is not an output any more; picking it again writes it again', async () => {
+    const target = { bridgeId: 'zigbee', device: plug, entity: plug.entities[0] };
+    const id = pickZigbeeTarget(target, []);
+    await flushPendingRemoteOutputs({ boneio_output: id });
+    server = remoteOutputs;
+    expect(pendingRemoteOutputs()).toHaveLength(0);
+
+    expect(pickZigbeeTarget(target, [])).toBe(id);
+    await flushPendingRemoteOutputs({ boneio_output: id });
+    expect(put).toHaveBeenCalledTimes(2);
+  });
+
+  it('a pick the action no longer holds is offered as a candidate again, not as an output', () => {
+    pickZigbeeTarget({ bridgeId: 'zigbee', device: plug, entity: plug.entities[0] }, []);
+    render(
+      <OutputAction
+        action={{ action: 'output', boneio_output: '' }}
+        onUpdate={vi.fn()}
+        t={(key: string) => key}
+        allOutputs={[]}
+        allOutputGroups={[]}
+        actionOutputOptions={['TOGGLE', 'ON', 'OFF']}
+        zigbeeBridges={[bridge]}
+      />,
+    );
+    fireEvent.click(screen.getByText('event_form.select_output'));
+    expect(screen.getAllByText(/zigbee\.from_remote_devices/).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Łazienka gniazdko')).toBeNull();
   });
 
   it('refuses an entry on an entity that already has one on the controller', async () => {

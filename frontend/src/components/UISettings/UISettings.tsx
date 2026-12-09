@@ -946,8 +946,14 @@ export default function UISettings() {
         const shown = (schema
           ? convertDataToSchemaTypes({ remote_outputs: flushed } as ConfigRecord, { properties: { remote_outputs: schema } } as JsonSchema).remote_outputs
           : flushed) as ConfigRecord[];
-        setFormData(prev => ({ ...prev, remote_outputs: shown }));
-        setOriginalData(prev => ({ ...prev, remote_outputs: JSON.parse(JSON.stringify(shown)) }));
+        // Added to what the form holds, so its unsaved edits there stay.
+        const merged = (list: unknown): ConfigRecord[] => {
+          const held = Array.isArray(list) ? (list as ConfigRecord[]) : [];
+          const ids = new Set(held.map(e => e.id));
+          return [...held, ...JSON.parse(JSON.stringify(shown.filter(e => !ids.has(e.id))))];
+        };
+        setFormData(prev => ({ ...prev, remote_outputs: merged(prev.remote_outputs) }));
+        setOriginalData(prev => ({ ...prev, remote_outputs: merged(prev.remote_outputs) }));
       }
     } catch (error) {
       console.error('Error saving the new remote output:', error);

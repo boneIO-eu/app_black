@@ -126,10 +126,11 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
   // Action types that need something configured to aim at; the rest
   // (MQTT topics, outputs) always have a target.
   // Zigbee entities with no entry are offered as well; an entry picked here
-  // waits for the save (OutputAction merges those for outputs itself).
+  // waits for the save (OutputAction merges those for outputs itself). Only
+  // the cover this action holds is listed; other picks stay candidates.
   const zigbeeBridges = useZigbeeBridges();
   const known = new Set(allOutputs.map((o) => remoteOutputId(o)).filter(Boolean));
-  const pending = (usePendingRemoteOutputs() as OutputEntity[]).filter((p) => !known.has(remoteOutputId(p)));
+  const pending = (usePendingRemoteOutputs() as OutputEntity[]).filter((p) => remoteOutputId(p) === action.boneio_cover && !known.has(remoteOutputId(p)));
   const withPending = [...allOutputs, ...pending];
   const coverCandidates = outputCandidates(zigbeeBridges, COVER_KINDS, withPending);
   const covers = [...allCovers, ...remoteCoverEntities(withPending, allRemoteDevices)];
