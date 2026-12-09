@@ -350,3 +350,22 @@ async def test_a_kept_esphome_output_still_enforces_its_interlock_after_a_reload
     await _device_reports_on(device)
     device.control_output.assert_awaited_once()
     assert device.control_output.await_args.kwargs["action"] == "OFF"
+
+
+async def test_an_entry_id_with_spaces_and_accents_is_found_by_an_action_naming_it() -> None:
+    """Actions look an output up by its id with accents and spaces taken out;
+    a remote entry is registered under the same form, as a local output is."""
+    manager, _ = _manager()
+    entry = {**CONFIG["remote_outputs"][0], "id": "Gniazdko łazienka", "name": "Gniazdko łazienka"}
+    manager._config_helper.get_config.return_value = {**CONFIG, "remote_outputs": [entry]}
+    manager.register_remote_outputs()
+    parsed = manager.parse_actions("in_01", {"single": [
+        {"action": "output", "boneio_output": "Gniazdko łazienka", "action_output": "TOGGLE"},
+    ]})
+
+    (action,) = parsed["single"]
+    output = manager.outputs.get_output(action["pin"])
+    assert output is not None and output.name == "Gniazdko łazienka"
+    output.async_toggle = AsyncMock()
+    await manager._execute_single_action(action, 0)
+    output.async_toggle.assert_awaited_once()

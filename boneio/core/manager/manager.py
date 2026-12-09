@@ -63,6 +63,7 @@ from boneio.core.manager.virtual_switches import VirtualSwitchManager
 from boneio.core.messaging import MessageBus
 from boneio.core.state import StateManager
 from boneio.core.utils.timeperiod import parse_time_to_ms, parse_time_to_seconds
+from boneio.core.utils.util import strip_accents
 from boneio.hardware.i2c.bus import SMBus2I2C
 from boneio.migrations import MigrationRunner
 from boneio.modbus.coordinator import ModbusWriteFailed, ModbusWriteRejected
@@ -1592,8 +1593,9 @@ class Manager:
                     )
                     continue
 
-            # Build entity ID
-            entity_id = out_cfg.get("id", "").strip()
+            # Build entity ID: in the form actions look it up by, as local
+            # outputs and covers are registered.
+            entity_id = strip_accents(out_cfg.get("id", "").strip())
             if not entity_id:
                 entity_id = f"{device_id}_{output_id}".replace("-", "_")
 
