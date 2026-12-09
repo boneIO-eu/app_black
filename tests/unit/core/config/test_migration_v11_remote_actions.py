@@ -477,3 +477,34 @@ def test_v11_dropped_key_holding_the_dash_hands_it_on(tmp_path):
     _persist_v11(str(config))
     assert "        - action: output\n          boneio_output: esp_relay\n" in config.read_text()
     assert _single(load_yaml_file(str(config))) == [{"action": "output", "boneio_output": "esp_relay"}]
+
+
+FLOW = BONEIO + "remote_devices:\n  - id: esp\n    name: ESP\n    protocol: esphome_api\n" \
+    "    esphome_api:\n      host: 10.0.0.5\n" \
+    "event:\n  - boneio_input: in_01\n    actions:\n      single:\n" \
+    "        - {action: remote_output, remote_device: esp, output_id: relay}\n"
+
+
+def test_v11_that_cannot_edit_the_file_leaves_the_version_and_migrates_in_memory(tmp_path, caplog):
+    from boneio.core.config.yaml_util import load_config_from_file
+
+    config = tmp_path / "config.yaml"
+    config.write_text(FLOW)
+    for _ in range(2):  # the next start migrates again, in memory, the same way
+        with caplog.at_level(logging.WARNING):
+            loaded = load_config_from_file(str(config))
+        assert config.read_bytes() == FLOW.encode()
+        assert [(a["action"], a["boneio_output"]) for a in loaded["event"][0]["actions"]["single"]] == [
+            ("output", "esp_relay")]
+        assert [(e["id"], e["output_type"]) for e in loaded["remote_outputs"]] == [("esp_relay", "switch")]
+    assert "config.yaml" in caplog.text and "event[0].actions.single[0]" in caplog.text
+    assert not (tmp_path / "backups").exists()
+
+
+def test_v11_that_cannot_edit_the_file_is_not_stamped_by_run_migrations(tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text(FLOW)
+    doc, version = run_migrations(load_yaml_file(str(config)), config_file=str(config))
+    assert version == CURRENT_SCHEMA_VERSION
+    assert _single(doc) == [{"action": "output", "boneio_output": "esp_relay"}]
+    assert config.read_bytes() == FLOW.encode()

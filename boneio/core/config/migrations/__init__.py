@@ -48,12 +48,14 @@ class Migration:
         name: Human-readable description.
         migrate_dict: Transforms the raw config dict in memory.
         migrate_file: Optional — persists changes directly in the YAML file.
+            Returning False means the file was left as it was: config_version
+            then stays below this migration, so it runs again next start.
     """
 
     version: int
     name: str
     migrate_dict: Callable[[dict], dict]
-    migrate_file: Callable[[str], None] | None = None
+    migrate_file: Callable[[str], bool | None] | None = None
 
 
 # Global ordered registry of migrations
@@ -63,7 +65,7 @@ _MIGRATIONS: list[Migration] = []
 def register_migration(
     version: int,
     name: str,
-    migrate_file: Callable[[str], None] | None = None,
+    migrate_file: Callable[[str], bool | None] | None = None,
 ) -> Callable:
     """Decorator to register a dict migration function.
 
@@ -244,6 +246,9 @@ def run_migrations(
         return doc, CURRENT_SCHEMA_VERSION
 
     applied: list[str] = []
+    # The highest version the files are at: below any migration whose file
+    # step left them as they were.
+    persisted = CURRENT_SCHEMA_VERSION
 
     for migration in _MIGRATIONS:
         if migration.version <= from_version:
@@ -260,7 +265,8 @@ def run_migrations(
         # Persist file-level changes
         if config_file and migration.migrate_file:
             try:
-                migration.migrate_file(config_file)
+                if migration.migrate_file(config_file) is False:
+                    persisted = min(persisted, migration.version - 1)
             except Exception as e:
                 _LOGGER.error(
                     "Failed to persist migration v%d to file: %s",
@@ -274,9 +280,9 @@ def run_migrations(
         _LOGGER.info("Migrations applied: %s", ", ".join(applied))
 
         # Persist config_version to file
-        if config_file:
+        if config_file and persisted > from_version:
             try:
-                _persist_config_version(config_file, new_version)
+                _persist_config_version(config_file, persisted)
             except Exception as e:
                 _LOGGER.error("Failed to persist config_version: %s", e)
 

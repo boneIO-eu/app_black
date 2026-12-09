@@ -47,9 +47,10 @@ told without a guess, it is removed with a warning (it never ran).
 
 The files are edited on lines, so comments, ``!include`` and ``!secret``
 survive; each changed file is copied to ``backups/<name>.pre-v11`` first.
-Either every edit is made or none: when one cannot be made safely the files
-stay as they are, and when they do not read back as intended they are put
-back.
+Either every edit is made or none: when one cannot be made safely, or the
+files do not read back as intended, they stay (or are put back) as they were
+and keep their config_version, so each start migrates the config again in
+memory.
 """
 
 from __future__ import annotations
@@ -239,8 +240,7 @@ def migrate_v11_remote_actions(doc: dict) -> dict:
     """Make the in-memory config what the files will hold after _persist_v11."""
     plan = _plan(doc)
     for path, item, why in plan.dropped:
-        where = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in path).lstrip(".")
-        _LOGGER.warning("Config migration v11: %s (%s) removed: %s; it never ran", where, item, why)
+        _LOGGER.warning("Config migration v11: %s (%s) removed: %s; it never ran", _where(path), item, why)
     _apply(doc, plan)
     return doc
 
@@ -330,8 +330,12 @@ def _append(edits: dict[Path, _Edits], main: Path, roots: dict, doc: dict, secti
     return True
 
 
-def _file_edits(main: Path, doc: dict, plan: _Plan) -> dict[Path, _Edits] | None:
-    """Every edit the plan needs, by file; None when one cannot be made safely."""
+def _where(path: tuple) -> str:
+    return "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in path).lstrip(".")
+
+
+def _file_edits(main: Path, doc: dict, plan: _Plan) -> dict[Path, _Edits] | str:
+    """Every edit the plan needs, by file; why not, when one cannot be made safely."""
     roots = _section_roots(main)
     edits = {file: _Edits(file.read_text(encoding="utf-8").splitlines(keepends=True))
              for file in {main, *(f for f, _ in roots.values())}}
@@ -346,7 +350,7 @@ def _file_edits(main: Path, doc: dict, plan: _Plan) -> dict[Path, _Edits] | None
         node, key = _node_at(root, list_path[1:]) if root is not None else (None, None)
         change = _change(edits[file].lines, node, key, []) if node is not None else None
         if change is None:
-            return None
+            return f"{_where(list_path)} cannot be emptied on its lines"
         edits[file].changes.append(change)
     for path, ops in plan.actions:
         if path[:-1] in whole:
@@ -354,20 +358,20 @@ def _file_edits(main: Path, doc: dict, plan: _Plan) -> dict[Path, _Edits] | None
         file, root = roots.get(path[0], (None, None))
         node, key = _node_at(root, path[1:]) if root is not None else (None, None)
         if node is None:
-            return None
+            return f"{_where(path)} is behind a tag other than !include"
         lines = edits[file].lines
         change = _change(lines, node, key, _DROP) if ops is None else _rewrite(lines, node, ops)
         if change is None:
-            return None
+            return f"{_where(path)} in {file.name} is not an action written one key per line"
         edits[file].changes.append(change)
 
     for section, items in (("remote_outputs", plan.entries), ("remote_devices", plan.devices)):
         if items and not _append(edits, main, roots, doc, section, items):
-            return None
-    for file_edits in edits.values():
+            return f"{section} cannot be added to on its lines"
+    for file, file_edits in edits.items():
         ranges = sorted((c[0], c[1]) for c in file_edits.changes)
         if any(a[1] > b[0] for a, b in zip(ranges, ranges[1:])):
-            return None
+            return f"edits in {file.name} overlap"
     return {file: e for file, e in edits.items() if e.changes or e.tail}
 
 
@@ -377,45 +381,55 @@ def _at(doc: Any, path: tuple) -> Any:
     return doc
 
 
-def _persist_v11(config_file: str) -> None:
+def _persist_v11(config_file: str) -> bool | None:
+    """Write the migration into the files; False when they are left as they were.
+
+    The config then keeps its version, so every start migrates it again in
+    memory until the remote actions are rewritten by hand.
+    """
     from boneio.core.config.yaml_util import load_yaml_file
 
     main = Path(config_file)
     doc = load_yaml_file(str(main))
     plan = _plan(doc)
     if not plan.actions:
-        return
+        return None
     expected = copy.deepcopy(doc)
     _apply(expected, plan)
 
-    edits = _file_edits(main, doc, plan)
-    if edits is None:
-        _LOGGER.warning("Config migration v11: could not edit the files safely; the remote actions need "
-                        "rewriting by hand as remote_outputs entries with output and cover actions")
-        return
+    try:
+        edits = _file_edits(main, doc, plan)
+    except (OSError, yaml.YAMLError) as err:
+        edits = str(err)
+    if isinstance(edits, str):
+        _LOGGER.warning("Config migration v11: could not edit %s safely (%s); config_version is left as it is "
+                        "and every start migrates it again in memory until the remote actions are rewritten by "
+                        "hand as remote_outputs entries with output and cover actions", main.name, edits)
+        return False
 
     originals: dict[Path, str] = {}
-    for file, file_edits in edits.items():
-        lines = list(file_edits.lines)
-        for start, end, replacement in sorted(file_edits.changes, key=lambda c: (c[0], c[1]), reverse=True):
-            lines[start:end] = replacement
-        if file_edits.tail and lines and not lines[-1].endswith("\n"):
-            lines[-1] += "\n"
-        backup = main.parent / "backups" / f"{file.name}.pre-v11"
-        backup.parent.mkdir(exist_ok=True)
-        shutil.copy2(file, backup)
-        originals[file] = file.read_text(encoding="utf-8")
-        write_atomically(file, "".join(lines + file_edits.tail))
-
     try:
+        for file, file_edits in edits.items():
+            lines = list(file_edits.lines)
+            for start, end, replacement in sorted(file_edits.changes, key=lambda c: (c[0], c[1]), reverse=True):
+                lines[start:end] = replacement
+            if file_edits.tail and lines and not lines[-1].endswith("\n"):
+                lines[-1] += "\n"
+            backup = main.parent / "backups" / f"{file.name}.pre-v11"
+            backup.parent.mkdir(exist_ok=True)
+            shutil.copy2(file, backup)
+            originals[file] = file.read_text(encoding="utf-8")
+            write_atomically(file, "".join(lines + file_edits.tail))
         applied = load_yaml_file(str(main)) == expected
     except Exception:  # noqa: BLE001 - a file that does not load is as wrong as one that reads back otherwise
         applied = False
     if not applied:
-        # The files do not read back as intended: put them back and let the
-        # controller start on the config as it was.
+        # The files do not read back as intended: put them back; the config
+        # keeps its version and is migrated in memory at every start.
         for file, text in originals.items():
             write_atomically(file, text)
-        _LOGGER.error("Config migration v11 did not apply cleanly; the files are as they were")
-    else:
-        _LOGGER.warning("Config migration v11 changed %s (copies in backups/)", ", ".join(f.name for f in originals))
+        _LOGGER.warning("Config migration v11: %s did not read back as intended; the files are as they were and "
+                        "config_version is left as it is", main.name)
+        return False
+    _LOGGER.warning("Config migration v11 changed %s (copies in backups/)", ", ".join(f.name for f in originals))
+    return None
