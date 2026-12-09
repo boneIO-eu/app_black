@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Literal, Union
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from boneio.core.config.models.base import Model, Str, section
 
@@ -84,6 +84,15 @@ class Zigbee2mqttBlock(Model):
     base_topic: str = Field(
         "zigbee2mqtt", description="Base Topic", pattern=r"^[^#+/]([^#+]*[^#+/])?$"
     )
+
+    @field_validator("base_topic")
+    @classmethod
+    def _not_a_topic_someone_else_owns(cls, value: str) -> str:
+        # The bridge's <base>/# would take boneIO Black's own commands (boneio/...)
+        # or Home Assistant's discovery as its own; $ topics belong to the broker.
+        if value.startswith("$") or value.split("/", 1)[0] in ("boneio", "homeassistant"):
+            raise ValueError("must not be under boneio/, homeassistant/ or a $ topic")
+        return value
 
 
 class RemoteDevice(Model):

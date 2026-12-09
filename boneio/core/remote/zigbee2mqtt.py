@@ -213,6 +213,7 @@ class Zigbee2MQTTDevice(RemoteDevice):
             self.bridge_online = _state_word(payload) == "online"
             if not self.bridge_online:
                 self._asked.clear()
+                self._gets.clear()
             elif not was_online:
                 self._ask_for_state()
             self._notify_availability()
@@ -336,7 +337,8 @@ class Zigbee2MQTTDevice(RemoteDevice):
             "position": position / 100 if isinstance(position, (int, float))
             else {"OPEN": 1.0, "CLOSE": 0.0}.get(data.get(entity.property), previous.get("position")),
             "tilt": tilt / 100 if isinstance(tilt, (int, float)) else previous.get("tilt"),
-            "current_operation": _MOVING.get(data.get(moving_key)) or _MOTOR_STATE.get(data.get(motor_key), 0),
+            "current_operation": _MOVING.get(data.get(moving_key))
+            or _MOTOR_STATE.get(str(data.get(motor_key)).lower(), 0),
         }
         self._cover_states[entity.key] = state
         cb = self._cover_callbacks.get(entity.key)
@@ -372,6 +374,9 @@ class Zigbee2MQTTDevice(RemoteDevice):
         if self._bus is None or device is None:
             _LOGGER.warning("Zigbee2MQTT '%s': cannot reach %s (not started or unknown device)", self.id, ieee)
             return False
+        if not self.available(ieee):
+            _LOGGER.warning("Zigbee2MQTT '%s': %s is not available, command not sent", self.id, ieee)
+            return False
         self._bus.send_message(f"{self.base_topic}/{device.friendly_name}/set", json.dumps(payload))
         return True
 
@@ -379,9 +384,6 @@ class Zigbee2MQTTDevice(RemoteDevice):
         entity = self._entities.get(key)
         if entity is None or entity.kind not in kinds or not entity.controllable:
             _LOGGER.warning("Zigbee2MQTT '%s': '%s' is not a %s that can be set", self.id, key, "/".join(kinds))
-            return None
-        if not self.available(entity.ieee):
-            _LOGGER.warning("Zigbee2MQTT '%s': '%s' is not available, command not sent", self.id, key)
             return None
         return entity
 
@@ -403,7 +405,7 @@ class Zigbee2MQTTDevice(RemoteDevice):
             if action == "ON":
                 mode = next((m for m in ("heat", "auto") if m in entity.values), None)
             else:
-                mode = "off" if action == "OFF" else None
+                mode = "off" if action == "OFF" and "off" in entity.values else None
             if mode is None:
                 _LOGGER.warning("Zigbee2MQTT '%s': %s cannot be done on '%s'", self.id, action, output_id)
                 return False

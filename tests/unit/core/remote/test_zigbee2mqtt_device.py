@@ -484,3 +484,66 @@ async def test_cover_moving_still_counts_beside_motor_state(setup):
     device.register_cover_callback(f"{BLIND}/state", seen.append)
     await bus.feed("zigbee2mqtt/blind", {"position": 40, "moving": "UP", "motor_state": "stopped"})
     assert seen[-1]["current_operation"] == 1
+
+
+# --- commands a device cannot take --------------------------------------------
+
+async def test_set_property_refuses_an_unavailable_device(setup):
+    device, bus, _ = setup
+    await bus.feed("zigbee2mqtt/plug/availability", "offline")
+    assert await device.set_property(PLUG, {"state": "ON"}) is False
+    await bus.feed("zigbee2mqtt/plug/availability", "online")
+    await bus.feed("zigbee2mqtt/bridge/state", "offline")
+    assert await device.set_property(PLUG, {"state": "ON"}) is False
+    assert bus.sent == []
+
+
+async def test_requests_queued_before_the_bridge_went_offline_are_dropped(monkeypatch):
+    monkeypatch.setattr(Zigbee2MQTTDevice, "_GET_INTERVAL", 10)
+    bus = FakeBus()
+    device = Zigbee2MQTTDevice(id="zigbee", name="Zigbee")
+    await device.start(bus)
+    await bus.feed("zigbee2mqtt/bridge/devices", DEVICES)
+    await bus.feed("zigbee2mqtt/bridge/state", "online")
+    await asyncio.sleep(0)
+    assert len(bus.gets) == 1 and len(device._gets) == 3
+    await bus.feed("zigbee2mqtt/bridge/state", "offline")
+    assert len(device._gets) == 0
+    await bus.feed("zigbee2mqtt/bridge/state", "online")
+    assert len(device._gets) == 4  # one new round, not the old one plus a new one
+    await device.stop()
+
+
+async def test_climate_off_is_refused_when_the_device_has_no_off(setup):
+    device, bus, _ = setup
+    no_off = json.loads(json.dumps(DEVICES))
+    for d in no_off:
+        if d.get("ieee_address") == TRV:
+            for expose in d["definition"]["exposes"]:
+                for f in expose.get("features", []):
+                    if f.get("property") == "system_mode":
+                        f["values"] = ["heat", "auto"]
+    await bus.feed("zigbee2mqtt/bridge/devices", no_off)
+    assert await device.control_output(f"{TRV}/system_mode", "OFF") is False
+    assert bus.sent == []
+
+
+@pytest.mark.parametrize("motor, operation", [("OPENING", 1), ("Closing", 2), ("STOPPED", 0)])
+async def test_motor_state_in_any_case(setup, motor, operation):
+    device, bus, _ = setup
+    seen = []
+    device.register_cover_callback(f"{BLIND}/state", seen.append)
+    await bus.feed("zigbee2mqtt/blind", {"position": 40, "motor_state": motor})
+    assert seen[-1]["current_operation"] == operation
+
+
+@pytest.mark.parametrize("topic", ["boneio", "boneio/zigbee", "homeassistant", "homeassistant/z2m", "$SYS", "$share/x"])
+def test_model_rejects_a_base_topic_under_boneio_home_assistant_or_the_broker(topic):
+    with pytest.raises(ValidationError, match="base_topic"):
+        _validate({"id": "x", "name": "x", "protocol": "zigbee2mqtt", "zigbee2mqtt": {"base_topic": topic}})
+
+
+@pytest.mark.parametrize("topic", ["zigbee2mqtt", "boneio_zigbee", "z2m/homeassistant"])
+def test_model_accepts_a_base_topic_merely_resembling_those(topic):
+    (dev,) = _validate({"id": "x", "name": "x", "protocol": "zigbee2mqtt", "zigbee2mqtt": {"base_topic": topic}})
+    assert dev.zigbee2mqtt.base_topic == topic
