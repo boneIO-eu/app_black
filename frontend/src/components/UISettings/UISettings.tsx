@@ -236,13 +236,15 @@ export default function UISettings() {
 
   // Get edit item name from query param (for deep linking from InputsView/OutputsView)
   const editItemName = searchParams.get('edit');
+  // A remote device to add an entry for (from the Remote devices screen).
+  const addItemFor = searchParams.get('add');
 
   // Clear edit param after it's been used
   const clearEditParam = useCallback(() => {
-    if (editItemName) {
+    if (editItemName || addItemFor) {
       setSearchParams({});
     }
-  }, [editItemName, setSearchParams]);
+  }, [editItemName, addItemFor, setSearchParams]);
   const [sections, setSections] = useState<ConfigSection[]>([]);
   const [formData, setFormData] = useState<SettingsFormData>({});
   const [originalData, setOriginalData] = useState<SettingsFormData>({});
@@ -257,7 +259,7 @@ export default function UISettings() {
   // so content is immediately visible (e.g. from InputsView long-press → "Go to settings")
   const [isSidebarOpen, setIsSidebarOpen] = useState(() => {
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-      return !section && !searchParams.get('edit');
+      return !section && !searchParams.get('edit') && !searchParams.get('add');
     }
     return true;
   });
@@ -1559,6 +1561,7 @@ export default function UISettings() {
                 isDirty={sectionDirty}
                 schemaLoaded={schemaLoaded}
                 editItemName={editItemName || undefined}
+                addItemFor={addItemFor || undefined}
                 onEditItemOpened={clearEditParam}
                 onSectionChange={handleSectionChange}
                 onSaveSection={saveSection}

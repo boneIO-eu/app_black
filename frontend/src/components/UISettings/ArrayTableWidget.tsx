@@ -86,6 +86,8 @@ export interface ArrayTableWidgetProps {
   editItemName?: string;
   /** Callback when edit item has been opened (to clear URL query param) */
   onEditItemOpened?: () => void;
+  /** Remote device id: open a new remote_outputs/remote_inputs entry on it (from URL query param) */
+  addItemFor?: string;
 }
 
 /** Check if section is an input-type (binary_sensor, event, or merged local_inputs). */
@@ -96,7 +98,7 @@ const isInputSection = (s: string) => s === 'binary_sensor' || s === 'event' || 
  * Uses regular table with Edit buttons, @rjsf form only appears in modal.
  * This prevents automatic onChange calls during editing.
  */
-const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChange, schema, title: _title, uiSchema, sectionType = 'other', isDirty = false, extraActions, deviceType, allBinarySensors = [], allEvents = [], allOutputs = [], allOutputGroups = [], allCovers = [], expanders = [], allAreas = [], allSensors = [], allModbusDevices = [], modbusBusIds = [], allVirtualEnergySensors = [], allRemoteDevices = [], allRemoteInputs = [], allVirtualSwitches = [], savedOutputs, savedOutputGroups, savedCovers, onUpdateEvents, onUpdateBinarySensors, onSaveSection, editItemName, onEditItemOpened }) => {
+const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChange, schema, title: _title, uiSchema, sectionType = 'other', isDirty = false, extraActions, deviceType, allBinarySensors = [], allEvents = [], allOutputs = [], allOutputGroups = [], allCovers = [], expanders = [], allAreas = [], allSensors = [], allModbusDevices = [], modbusBusIds = [], allVirtualEnergySensors = [], allRemoteDevices = [], allRemoteInputs = [], allVirtualSwitches = [], savedOutputs, savedOutputGroups, savedCovers, onUpdateEvents, onUpdateBinarySensors, onSaveSection, editItemName, onEditItemOpened, addItemFor }) => {
   const { t } = useTranslation();
 
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
@@ -222,6 +224,22 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
       onEditItemOpened?.();
     }
   }, [editItemName, value, sectionType, onEditItemOpened]);
+
+  // A new entry on the device the Remote devices screen was showing.
+  useEffect(() => {
+    if (!addItemFor || (sectionType !== 'remote_outputs' && sectionType !== 'remote_inputs')) return;
+    if (editItemProcessedRef.current === `add:${addItemFor}`) return;
+    const device = allRemoteDevices.find((d) => d.id === addItemFor);
+    if (!device) return;
+    editItemProcessedRef.current = `add:${addItemFor}`;
+    setEditingIndex(null);
+    setEditingItem({ device_id: addItemFor, remote_source: device.protocol || 'esphome_api' });
+    originalItemRef.current = null;
+    setHasValidationErrors(false);
+    setAttemptedSubmit(false);
+    setIsModalOpen(true);
+    onEditItemOpened?.();
+  }, [addItemFor, allRemoteDevices, sectionType, onEditItemOpened]);
 
   // ─── CRUD Handlers ──────────────────────────────────────────────
 

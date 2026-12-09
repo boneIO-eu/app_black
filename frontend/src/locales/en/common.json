@@ -3808,7 +3808,9 @@
     "open_entry": "Go to entry",
     "entry_failed": "The entry could not be saved.",
     "unreachable": "The device is out of reach; nothing was sent.",
-    "overlap_warning": "These MQTT inputs listen to this Zigbee2MQTT bridge's topics and get every message twice: {{ids}}. Better replace them with inputs on the Zigbee entities."
+    "overlap_warning": "These MQTT inputs listen to this Zigbee2MQTT bridge's topics and get every message twice: {{ids}}. Better replace them with inputs on the Zigbee entities.",
+    "add_output": "Add output",
+    "add_input": "Add input"
   },
   "threshold": {
     "sensor": "Sensor",

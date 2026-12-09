@@ -3807,7 +3807,9 @@
     "open_entry": "Przejdź do wpisu",
     "entry_failed": "Nie udało się zapisać wpisu.",
     "unreachable": "Urządzenie jest poza zasięgiem — nic nie zostało wysłane.",
-    "overlap_warning": "Te wejścia MQTT nasłuchują tematów tego mostu Zigbee2MQTT i dostają każdą wiadomość podwójnie: {{ids}}. Lepiej zastąpić je wejściami na encjach Zigbee."
+    "overlap_warning": "Te wejścia MQTT nasłuchują tematów tego mostu Zigbee2MQTT i dostają każdą wiadomość podwójnie: {{ids}}. Lepiej zastąpić je wejściami na encjach Zigbee.",
+    "add_output": "Dodaj wyjście",
+    "add_input": "Dodaj wejście"
   },
   "threshold": {
     "sensor": "Czujnik",

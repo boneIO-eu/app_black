@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 
 const put = vi.fn();
 const post = vi.fn();
@@ -99,6 +99,29 @@ describe('RemoteDevicesScreen', () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith('/api/remote-devices/zigbee/zigbee/set', { ieee: '0xa', payload: { state: 'OFF' } }));
   });
 
+  it('opens the add form of a section on any remote device, a CAN module with no output', async () => {
+    const Where = () => { const l = useLocation(); return <span data-testid="at">{l.pathname + l.search}</span>; };
+    render(
+      <MemoryRouter>
+        <RemoteDevicesScreen
+          devices={[{ id: 'esp', name: 'ESP', protocol: 'esphome_api' }, { id: 'ein4', name: 'EIN4', protocol: 'can' }]}
+          remoteOutputs={[]}
+          remoteInputs={[]}
+          takenOutputIds={[]}
+        />
+        <Where />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByText('EIN4'));
+    expect(screen.queryByText('remote_screen.add_output')).toBeNull();
+    fireEvent.click(screen.getByText('remote_screen.add_input'));
+    expect(screen.getByTestId('at').textContent).toBe('/settings/remote_inputs?add=ein4');
+
+    fireEvent.click(screen.getByText('ESP'));
+    fireEvent.click(screen.getByText('remote_screen.add_output'));
+    expect(screen.getByTestId('at').textContent).toBe('/settings/remote_outputs?add=esp');
+  });
+
   it("gives a viewer the switch but not the device's settings, and makes no entries", async () => {
     auth.isAdmin = false;
     renderScreen();
@@ -106,5 +129,6 @@ describe('RemoteDevicesScreen', () => {
     expect(screen.getByLabelText('State')).toBeTruthy();
     expect(screen.queryByLabelText('Child lock')).toBeNull();
     expect(screen.queryByText('remote_screen.use_as_output')).toBeNull();
+    expect(screen.queryByText('remote_screen.add_input')).toBeNull();
   });
 });

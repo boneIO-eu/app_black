@@ -237,10 +237,29 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
     );
   };
 
-  const entryList = (deviceId: string) => {
+  /** The device's entries, and a new one on it in the section's own form. */
+  const entryList = (deviceId: string, protocol?: string) => {
     const outputs = remoteOutputs.filter((o) => o.device_id === deviceId);
     const inputs = remoteInputs.filter((i) => i.device_id === deviceId);
-    if (outputs.length + inputs.length === 0) return <p className="text-sm opacity-60">{t('remote_screen.no_entries')}</p>;
+    const add = (section: 'remote_outputs' | 'remote_inputs', label: string) => (
+      <button type="button" className="btn btn-xs btn-outline"
+        onClick={() => navigate(`/settings/${section}?add=${encodeURIComponent(deviceId)}`)}>
+        {t(label)}
+      </button>
+    );
+    const adders = isAdmin && (
+      <div className="flex flex-wrap gap-2 mt-2">
+        {/* A CAN module's outputs are not remote_outputs entries. */}
+        {protocol !== 'can' && add('remote_outputs', 'remote_screen.add_output')}
+        {add('remote_inputs', 'remote_screen.add_input')}
+      </div>
+    );
+    if (outputs.length + inputs.length === 0) {
+      return <>
+        <p className="text-sm opacity-60">{t('remote_screen.no_entries')}</p>
+        {adders}
+      </>;
+    }
     const item = (section: 'remote_outputs' | 'remote_inputs', id: string, name: unknown) => (
       <li key={`${section}:${id}`}>
         <button type="button" className="link link-hover text-sm" onClick={() => openEntry(section, id)}>
@@ -249,12 +268,13 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
         <span className="text-xs opacity-50 ml-2">{t(`sections.${section}`)}</span>
       </li>
     );
-    return (
+    return <>
       <ul className="space-y-1">
         {outputs.map((o) => item('remote_outputs', remoteOutputId(o), o.name))}
         {inputs.map((i) => item('remote_inputs', inputEntryId(i), i.name))}
       </ul>
-    );
+      {adders}
+    </>;
   };
 
   return (
@@ -287,7 +307,7 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
                 {bridge?.devices.map((d) => zigbeeDevice(bridge, d))}
                 <div>
                   <h4 className="text-sm font-medium mb-1">{t('remote_screen.entries')}</h4>
-                  {entryList(id)}
+                  {entryList(id, device.protocol)}
                 </div>
               </div>
             )}

@@ -33,6 +33,8 @@ interface SectionContentProps {
   isDirty: boolean;
   schemaLoaded: boolean;
   editItemName?: string;
+  /** A remote device to open a new remote_outputs/remote_inputs entry for (from the URL). */
+  addItemFor?: string;
   onEditItemOpened?: () => void;
   onSectionChange: (sectionName: string, data: unknown) => void;
   onSaveSection: (sectionName: string, data?: unknown) => Promise<void>;
@@ -79,6 +81,7 @@ function ArraySectionContent({
   originalData,
   isDirty,
   editItemName,
+  addItemFor,
   onEditItemOpened,
   onSectionChange,
   onSaveSection,
@@ -153,6 +156,7 @@ function ArraySectionContent({
       onUpdateBinarySensors={(newSensors) => onSectionChange('binary_sensor', newSensors)}
       onSaveSection={onSaveSection}
       editItemName={editItemName}
+      addItemFor={addItemFor}
       onEditItemOpened={onEditItemOpened}
       title={t(`sections.${activeSection}`)}
     />
@@ -253,6 +257,7 @@ export default function SectionContent({
   isDirty,
   schemaLoaded,
   editItemName,
+  addItemFor,
   onEditItemOpened,
   onSectionChange,
   onSaveSection,
@@ -281,6 +286,7 @@ export default function SectionContent({
             originalData={originalData}
             isDirty={isDirty}
             editItemName={editItemName}
+            addItemFor={addItemFor}
             onEditItemOpened={onEditItemOpened}
             onSectionChange={onSectionChange}
             onSaveSection={onSaveSection}
