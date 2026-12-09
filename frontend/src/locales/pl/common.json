@@ -712,12 +712,12 @@
     "descriptions": {
       "areas": "Zdefiniuj pokoje i obszary, aby uporządkować urządzenia w Home Assistant.",
       "local_inputs": "Wszystkie lokalne wejścia GPIO — czujniki binarne (wciśnięcie/puszczenie) i encje zdarzeń (pojedyncze/podwójne/długie kliknięcie). Każde wejście może działać w dowolnym trybie.",
-      "remote_inputs": "Czujniki binarne ze zdalnych urządzeń ESPHome i CAN. Skonfiguruj tryb (czujnik binarny lub zdarzenie) i akcje dla każdego zdalnego wejścia. Zdalne wejścia mogą być też używane jako warunki w akcjach innych wejść.",
+      "remote_inputs": "Wejścia ze zdalnych urządzeń: ESPHome, CAN i Zigbee. Skonfiguruj tryb (czujnik binarny lub zdarzenie) i akcje dla każdego zdalnego wejścia. Zdalne wejścia mogą być też używane jako warunki w akcjach innych wejść.",
       "output": "Skonfiguruj wyjścia przekaźnikowe do sterowania światłami, przełącznikami i innymi urządzeniami.",
-      "remote_outputs": "Przełączniki i światła ze zdalnych urządzeń ESPHome i CAN. Po zarejestrowaniu zdalne wyjścia mogą być używane w warunkach akcji, strefach nawadniania, grupach wyjść i szablonach.",
+      "remote_outputs": "Przełączniki, światła i rolety ze zdalnych urządzeń: ESPHome, WLED, CAN i Zigbee. Po zarejestrowaniu zdalne wyjścia mogą być używane w akcjach, warunkach, strefach nawadniania, grupach wyjść i szablonach.",
       "output_group": "Grupuj wiele wyjść razem, aby sterować nimi jako jedną encją.",
       "cover": "Skonfiguruj rolety, żaluzje i bramy garażowe z przekaźnikami otwierania/zamykania.",
-      "remote_devices": "Skonfiguruj zdalne urządzenia do sterowania.",
+      "remote_devices": "Inne sterowniki boneIO Black, urządzenia ESPHome, WLED, moduły CAN i mosty Zigbee2MQTT. Pod listą widać na żywo, co każde urządzenie ma; stamtąd encja staje się wyjściem albo dostaje akcje, a istniejące wpisy otwiera się do edycji.",
       "modbus_devices": "Dodaj urządzenia Modbus jak liczniki energii, czujniki temperatury i inne urządzenia RS485.",
       "sensor": "Skonfiguruj czujniki temperatury 1-Wire (DS18B20) podłączone do urządzenia.",
       "adc": "Skonfiguruj czujniki przetwornika analogowo-cyfrowego (ADC) na pinach BeagleBone Black.",
@@ -1758,7 +1758,10 @@
     "can_serial": "Serial modułu",
     "can_black": "boneIO Black (slave, jego wejścia)",
     "can_black_hint": "Slave boneIO Black na tej magistrali: jego wejścia IN stają się tu wejściami zdalnymi. Numer seryjny jest w panelu CAN w Diagnostyce; tryb wejścia na slave'ie decyduje, co wysyła (kliknięcia czy stan), więc ustaw tu ten sam tryb.",
-    "can_serial_hint": "8 znaków hex, jak pokazuje panel CAN w Diagnostyce (0x1018:4). Moduł zachowuje pod nim konfigurację, jaki by nie dostał numer węzła."
+    "can_serial_hint": "8 znaków hex, jak pokazuje panel CAN w Diagnostyce (0x1018:4). Moduł zachowuje pod nim konfigurację, jaki by nie dostał numer węzła.",
+    "zigbee_base_topic": "Temat bazowy",
+    "zigbee_base_topic_hint": "Temat, pod którym Zigbee2MQTT publikuje (ustawienie base_topic w Zigbee2MQTT). Domyślnie zigbee2mqtt.",
+    "zigbee_add_failed": "Nie udało się dodać mostu Zigbee2MQTT."
   },
   "remote_outputs": {
     "name_placeholder": "np. Remote Out 01",
@@ -3786,5 +3789,22 @@
       "lock": "Blokada",
       "other": "Inne"
     }
+  },
+  "remote_screen": {
+    "title": "Na żywo",
+    "entries": "Wpisy tego urządzenia",
+    "no_entries": "Żadne wejście ani wyjście nie korzysta jeszcze z tego urządzenia.",
+    "no_devices": "Brak skonfigurowanych urządzeń zdalnych.",
+    "no_zigbee_devices": "Most nie zgłosił jeszcze żadnych urządzeń Zigbee.",
+    "online": "Połączony",
+    "offline": "Niedostępny",
+    "unavailable": "Poza zasięgiem",
+    "diagnostics": "Diagnostyka",
+    "use_as_output": "Użyj jako wyjście",
+    "add_actions": "Dodaj akcje",
+    "open_entry": "Przejdź do wpisu",
+    "entry_failed": "Nie udało się zapisać wpisu.",
+    "unreachable": "Urządzenie jest poza zasięgiem — nic nie zostało wysłane.",
+    "overlap_warning": "Te wejścia MQTT nasłuchują tematów tego mostu Zigbee2MQTT i dostają każdą wiadomość podwójnie: {{ids}}. Lepiej zastąpić je wejściami na encjach Zigbee."
   }
 }

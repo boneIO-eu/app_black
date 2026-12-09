@@ -25,7 +25,7 @@ import type {
 } from '@/types/config';
 
 // Supported protocols
-const PROTOCOLS = ['mqtt', 'esphome_api', 'wled', 'can'] as const;
+const PROTOCOLS = ['mqtt', 'esphome_api', 'wled', 'can', 'zigbee2mqtt'] as const;
 
 const DEVICE_TYPES = ['boneio_black', 'esphome', 'wled', 'generic'] as const;
 
@@ -51,6 +51,7 @@ interface RemoteDeviceFormData {
   esphome_api?: Partial<ESPHomeApiConfig>;
   wled?: Partial<WLEDConfig>;
   can?: { serial?: string };
+  zigbee2mqtt?: { base_topic?: string };
 }
 
 interface RemoteDeviceFormProps {
@@ -83,6 +84,10 @@ const RemoteDeviceForm: React.FC<RemoteDeviceFormProps> = ({ data, onChange }) =
         // Black - not a boneio_black left from the MQTT default.
         newData.device_type = 'edge_input4';
         newData.can = newData.can || { serial: '' };
+      } else if (value === 'zigbee2mqtt') {
+        // A bridge: its devices come from the bridge itself, nothing to list here.
+        newData.device_type = 'zigbee2mqtt';
+        newData.zigbee2mqtt = newData.zigbee2mqtt || { base_topic: 'zigbee2mqtt' };
       } else if (!newData.device_type) {
         newData.device_type = 'boneio_black';
       }
@@ -286,8 +291,27 @@ const RemoteDeviceForm: React.FC<RemoteDeviceFormProps> = ({ data, onChange }) =
         </div>
       )}
 
-      {/* Device Type - hidden for ESPHome API, WLED and CAN protocols */}
-      {data?.protocol !== 'esphome_api' && data?.protocol !== 'wled' && data?.protocol !== 'can' && (
+      {/* A Zigbee2MQTT bridge is known by the topic it publishes under */}
+      {data?.protocol === 'zigbee2mqtt' && (
+        <div className="form-control">
+          <label className="label" htmlFor="remote-device-z2m-topic">
+            <span className="label-text font-medium">{t('remote_devices.zigbee_base_topic')}</span>
+          </label>
+          <input
+            id="remote-device-z2m-topic"
+            type="text"
+            className="input input-bordered w-full font-mono"
+            value={data?.zigbee2mqtt?.base_topic ?? 'zigbee2mqtt'}
+            onChange={(e) => handleChange('zigbee2mqtt', { base_topic: e.target.value.trim() })}
+            placeholder="zigbee2mqtt"
+            spellCheck={false}
+          />
+          <HelpLabel>{t('remote_devices.zigbee_base_topic_hint')}</HelpLabel>
+        </div>
+      )}
+
+      {/* Device Type - hidden for ESPHome API, WLED, CAN and Zigbee2MQTT */}
+      {data?.protocol !== 'esphome_api' && data?.protocol !== 'wled' && data?.protocol !== 'can' && data?.protocol !== 'zigbee2mqtt' && (
         <div className="form-control">
           <label className="label">
             <span className="label-text font-medium">{t('remote_devices.device_type')}</span>

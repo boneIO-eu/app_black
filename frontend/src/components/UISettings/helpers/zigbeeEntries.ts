@@ -184,3 +184,25 @@ export function outputCandidates(
   const used = new Set(outputs.filter((o) => o.device_id).map((o) => `${o.device_id}\n${o.output_id}`));
   return controllableTargets(bridges, kinds).filter((t) => !used.has(`${t.bridgeId}\n${t.entity.key}`));
 }
+
+/**
+ * What a remote_inputs entry on these bridges can listen to: each sensor,
+ * and each value of a button's action (one entry per press kind).
+ */
+export function zigbeeInputOptions(bridges: ZigbeeBridge[]): Array<{ id: string; name: string }> {
+  const out: Array<{ id: string; name: string }> = [];
+  for (const bridge of bridges) {
+    for (const device of bridge.devices) {
+      for (const entity of device.entities || []) {
+        if (entity.kind === 'binary') {
+          out.push({ id: entity.key, name: `${device.friendly_name} · ${entityLabel(entity)}` });
+        } else if (entity.kind === 'action') {
+          for (const value of entity.values || []) {
+            out.push({ id: `${device.ieee}/action/${value}`, name: `${device.friendly_name} · ${value}` });
+          }
+        }
+      }
+    }
+  }
+  return out;
+}

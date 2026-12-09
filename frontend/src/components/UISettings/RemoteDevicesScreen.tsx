@@ -1,0 +1,301 @@
+/**
+ * RemoteDevicesScreen — what the configured remote devices have, live.
+ *
+ * Under the device list of the Remote devices section. For a Zigbee2MQTT
+ * bridge: its devices and their entities with the current value, a switch for
+ * what can be operated, and from each entity the entry that uses it — made
+ * here ("Use as output", "Add actions") or opened when it exists. For every
+ * device: its remote_outputs and remote_inputs entries, each opened in its own
+ * form; the menu no longer lists those two sections.
+ */
+import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import axios from '@/api/axios';
+import { appendSectionEntries, useLiveRemoteDevices } from '@/api/zigbee';
+import { useAuth } from '@/hooks/useAuth';
+import { useTranslation } from '@/hooks/useTranslation';
+import { CONFIG_SAVED_ELSEWHERE } from '@/components/canNodes';
+import { NoticeCallout } from './ui';
+import { remoteOutputId } from './ActionFields/helpers';
+import { describeSaveError } from './helpers/pendingRemoteOutputs';
+import {
+  COVER_KINDS,
+  INPUT_KINDS,
+  OUTPUT_KINDS,
+  draftRemoteInput,
+  draftRemoteOutput,
+  entityLabel,
+  zigbeeBridgesOf,
+  type ZigbeeBridge,
+  type ZigbeeDevice,
+  type ZigbeeEntity,
+  type ZigbeeTarget,
+} from './helpers/zigbeeEntries';
+import type { ConfigRecord } from '@/types/jsonSchema';
+
+interface RemoteDevicesScreenProps {
+  /** remote_devices as configured. */
+  devices: Array<{ id: string; name?: string; protocol?: string }>;
+  remoteOutputs: Array<{ id?: string; name?: string; device_id?: string; output_id?: string }>;
+  remoteInputs: ConfigRecord[];
+  /** Every id an output, group or cover is reached by, so a new entry's id is free. */
+  takenOutputIds: string[];
+}
+
+/** The id a remote_inputs entry is registered under. */
+const inputEntryId = (e: ConfigRecord): string =>
+  (e.id as string) || `${e.device_id as string}_${e.input_id as string}`;
+
+/** What anyone may operate: switching, a cover, a head's mode and setpoint. The rest is a setting. */
+const isControl = (e: ZigbeeEntity): boolean =>
+  [...OUTPUT_KINDS, ...COVER_KINDS].includes(e.kind) || (e.kind === 'numeric' && e.property.includes('setpoint'));
+
+/** The value as read, with its unit. */
+function shownValue(e: ZigbeeEntity): string {
+  if (e.value === null || e.value === undefined) return '—';
+  const text = typeof e.value === 'object' ? JSON.stringify(e.value) : String(e.value);
+  return e.unit ? `${text} ${e.unit}` : text;
+}
+
+/** The control for a settable entity: a switch, a choice, or a number. */
+const EntityControl: React.FC<{ entity: ZigbeeEntity; onSet: (value: unknown) => void; label: string }> = ({ entity, onSet, label }) => {
+  const binary = entity.value_on !== undefined && entity.value_on !== null && entity.kind !== 'climate';
+  if (binary) {
+    return (
+      <input
+        type="checkbox"
+        className="toggle toggle-sm toggle-primary"
+        aria-label={label}
+        checked={entity.value === entity.value_on}
+        onChange={(ev) => onSet(ev.target.checked ? entity.value_on : entity.value_off)}
+      />
+    );
+  }
+  if (entity.values && entity.values.length > 0) {
+    return (
+      <select
+        className="select select-bordered select-sm"
+        aria-label={label}
+        value={typeof entity.value === 'string' ? entity.value : ''}
+        onChange={(ev) => onSet(ev.target.value)}
+      >
+        {typeof entity.value !== 'string' && <option value="">—</option>}
+        {entity.values.map((v) => <option key={v} value={v}>{v}</option>)}
+      </select>
+    );
+  }
+  if (entity.kind === 'numeric') {
+    const commit = (raw: string) => { if (raw !== '' && Number(raw) !== entity.value) onSet(Number(raw)); };
+    return (
+      <input
+        type="number"
+        className="input input-bordered input-sm w-24"
+        aria-label={label}
+        key={String(entity.value)}
+        defaultValue={typeof entity.value === 'number' ? entity.value : ''}
+        min={entity.value_min ?? undefined}
+        max={entity.value_max ?? undefined}
+        onBlur={(ev) => commit(ev.target.value)}
+        onKeyDown={(ev) => { if (ev.key === 'Enter') commit((ev.target as HTMLInputElement).value); }}
+      />
+    );
+  }
+  return null;
+};
+
+const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remoteOutputs, remoteInputs, takenOutputIds }) => {
+  const { t } = useTranslation();
+  const { isAdmin } = useAuth();
+  const navigate = useNavigate();
+  const { devices: live, refresh } = useLiveRemoteDevices(5000);
+  const bridges = zigbeeBridgesOf(live);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState(false);
+  const toggle = (key: string) => setOpen((o) => ({ ...o, [key]: !o[key] }));
+
+  const openEntry = (section: 'remote_outputs' | 'remote_inputs', id: string) =>
+    navigate(`/settings/${section}?edit=${encodeURIComponent(id)}`);
+
+  /** Write one entry, then let the settings page pick the change up. */
+  const addEntry = async (section: 'remote_outputs' | 'remote_inputs', entry: Record<string, string>) => {
+    setBusy(true);
+    try {
+      await appendSectionEntries(section, [entry]);
+      window.dispatchEvent(new Event(CONFIG_SAVED_ELSEWHERE));
+      refresh();
+      return true;
+    } catch (error) {
+      alert(`${t('remote_screen.entry_failed')}\n${describeSaveError(error)}`);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const useAsOutput = (target: ZigbeeTarget) =>
+    addEntry('remote_outputs', draftRemoteOutput(target, [...takenOutputIds, ...remoteOutputs.map((o) => remoteOutputId(o))]));
+
+  const addActions = async (target: ZigbeeTarget, actionValue?: string) => {
+    const entry = draftRemoteInput(target, remoteInputs.map(inputEntryId), actionValue);
+    if (await addEntry('remote_inputs', entry)) openEntry('remote_inputs', entry.id);
+  };
+
+  const setProperty = async (bridgeId: string, ieee: string, payload: Record<string, unknown>) => {
+    try {
+      const { data } = await axios.post<{ ok?: boolean }>(`/api/remote-devices/${encodeURIComponent(bridgeId)}/zigbee/set`, { ieee, payload });
+      if (data?.ok === false) alert(t('remote_screen.unreachable'));
+    } catch (error) {
+      alert(describeSaveError(error));
+    }
+    refresh();
+  };
+
+  /** What can be done from one entity: open its entry, or make one. */
+  const entityActions = (bridge: ZigbeeBridge, device: ZigbeeDevice, entity: ZigbeeEntity) => {
+    const target = { bridgeId: bridge.id, device, entity };
+    if (entity.kind === 'action') {
+      return (
+        <div className="flex flex-wrap gap-1">
+          {(entity.values || []).map((value) => {
+            const entry = entity.entries?.[value];
+            return entry ? (
+              <button key={value} type="button" className="btn btn-xs btn-ghost" onClick={() => openEntry('remote_inputs', entry)}>
+                {value} → {t('remote_screen.open_entry')}
+              </button>
+            ) : isAdmin ? (
+              <button key={value} type="button" className="btn btn-xs btn-outline" disabled={busy} onClick={() => void addActions(target, value)}>
+                {t('remote_screen.add_actions')}: {value}
+              </button>
+            ) : null;
+          })}
+        </div>
+      );
+    }
+    const isOutput = entity.controllable && [...OUTPUT_KINDS, ...COVER_KINDS].includes(entity.kind);
+    const isInput = INPUT_KINDS.includes(entity.kind);
+    if (!isOutput && !isInput) return null;
+    if (entity.entry) {
+      const ownSection = remoteOutputs.some((o) => remoteOutputId(o) === entity.entry) ? 'remote_outputs' : 'remote_inputs';
+      return (
+        <button type="button" className="btn btn-xs btn-ghost" onClick={() => openEntry(ownSection, entity.entry!)}>
+          {t('remote_screen.open_entry')}
+        </button>
+      );
+    }
+    if (!isAdmin) return null;
+    return isOutput ? (
+      <button type="button" className="btn btn-xs btn-outline" disabled={busy} onClick={() => void useAsOutput(target)}>
+        {t('remote_screen.use_as_output')}
+      </button>
+    ) : (
+      <button type="button" className="btn btn-xs btn-outline" disabled={busy} onClick={() => void addActions(target)}>
+        {t('remote_screen.add_actions')}
+      </button>
+    );
+  };
+
+  const entityRow = (bridge: ZigbeeBridge, device: ZigbeeDevice, entity: ZigbeeEntity) => {
+    const label = entityLabel(entity);
+    const settable = entity.controllable && (isAdmin || isControl(entity));
+    return (
+      <div key={entity.key} className="flex flex-wrap items-center gap-2 py-1 border-b border-base-200 last:border-0">
+        <span className="flex-1 min-w-32">{label}</span>
+        <span className="font-mono text-sm opacity-70">{shownValue(entity)}</span>
+        {settable && (
+          <EntityControl entity={entity} label={label} onSet={(value) => void setProperty(bridge.id, device.ieee, { [entity.property]: value })} />
+        )}
+        {entityActions(bridge, device, entity)}
+      </div>
+    );
+  };
+
+  const zigbeeDevice = (bridge: ZigbeeBridge, device: ZigbeeDevice) => {
+    const key = `${bridge.id}/${device.ieee}`;
+    const main = device.entities.filter((e) => !e.diagnostic);
+    const diagnostics = device.entities.filter((e) => e.diagnostic);
+    return (
+      <div key={key} className="stg-inset p-3">
+        <button type="button" className="w-full text-left flex flex-wrap items-center gap-2" onClick={() => toggle(key)} aria-expanded={!!open[key]}>
+          <span className="font-medium">{device.friendly_name}</span>
+          <span className="text-xs opacity-60">{[device.vendor, device.model].filter(Boolean).join(' ')}</span>
+          {!device.available && <span className="badge badge-sm badge-warning">{t('remote_screen.unavailable')}</span>}
+        </button>
+        {open[key] && (
+          <div className="mt-2">
+            {main.map((e) => entityRow(bridge, device, e))}
+            {diagnostics.length > 0 && (
+              <>
+                <button type="button" className="btn btn-xs btn-ghost mt-1" onClick={() => toggle(`${key}#diag`)} aria-expanded={!!open[`${key}#diag`]}>
+                  {t('remote_screen.diagnostics')} ({diagnostics.length})
+                </button>
+                {open[`${key}#diag`] && diagnostics.map((e) => entityRow(bridge, device, e))}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const entryList = (deviceId: string) => {
+    const outputs = remoteOutputs.filter((o) => o.device_id === deviceId);
+    const inputs = remoteInputs.filter((i) => i.device_id === deviceId);
+    if (outputs.length + inputs.length === 0) return <p className="text-sm opacity-60">{t('remote_screen.no_entries')}</p>;
+    const item = (section: 'remote_outputs' | 'remote_inputs', id: string, name: unknown) => (
+      <li key={`${section}:${id}`}>
+        <button type="button" className="link link-hover text-sm" onClick={() => openEntry(section, id)}>
+          {(name as string) || id}
+        </button>
+        <span className="text-xs opacity-50 ml-2">{t(`sections.${section}`)}</span>
+      </li>
+    );
+    return (
+      <ul className="space-y-1">
+        {outputs.map((o) => item('remote_outputs', remoteOutputId(o), o.name))}
+        {inputs.map((i) => item('remote_inputs', inputEntryId(i), i.name))}
+      </ul>
+    );
+  };
+
+  return (
+    <div className="space-y-3">
+      <h3 className="font-semibold">{t('remote_screen.title')}</h3>
+      {devices.length === 0 && <p className="text-sm opacity-60">{t('remote_screen.no_devices')}</p>}
+      {devices.map((device) => {
+        const id = device.id;
+        const bridge = bridges.find((b) => b.id === id);
+        return (
+          <div key={id} className="bg-base-200 rounded-lg p-3 space-y-2">
+            <button type="button" className="w-full text-left flex flex-wrap items-center gap-2" onClick={() => toggle(id)} aria-expanded={!!open[id]}>
+              <span className="font-semibold">{device.name || id}</span>
+              <span className="badge badge-sm badge-ghost">{device.protocol || 'mqtt'}</span>
+              {bridge && (
+                <span className={`badge badge-sm ${bridge.bridge_online ? 'badge-success' : 'badge-warning'}`}>
+                  {bridge.bridge_online ? t('remote_screen.online') : t('remote_screen.offline')}
+                </span>
+              )}
+            </button>
+            {open[id] && (
+              <div className="space-y-2">
+                {bridge && (bridge.overlapping_mqtt_inputs?.length ?? 0) > 0 && (
+                  <NoticeCallout
+                    variant="warning"
+                    message={t('remote_screen.overlap_warning', { ids: bridge.overlapping_mqtt_inputs!.join(', ') })}
+                  />
+                )}
+                {bridge && bridge.devices.length === 0 && <p className="text-sm opacity-60">{t('remote_screen.no_zigbee_devices')}</p>}
+                {bridge?.devices.map((d) => zigbeeDevice(bridge, d))}
+                <div>
+                  <h4 className="text-sm font-medium mb-1">{t('remote_screen.entries')}</h4>
+                  {entryList(id)}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+export default RemoteDevicesScreen;

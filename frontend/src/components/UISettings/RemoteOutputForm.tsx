@@ -19,6 +19,8 @@ import SettingsToggleGroup from './widgets/SettingsToggleGroup';
 import SimpleTimePeriodInput from './widgets/SimpleTimePeriodInput';
 import { sanitizeId } from './helpers/idValidation';
 import { TabsBox } from '@/components/ui/tabs-box';
+import { useZigbeeBridges } from '@/api/zigbee';
+import { COVER_KINDS, OUTPUT_KINDS, controllableTargets, entityLabel } from './helpers/zigbeeEntries';
 import {
   Select,
   SelectContent,
@@ -197,15 +199,28 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
   const isWledDevice = selectedDevice?.protocol === 'wled';
   const esphomeApi = selectedDevice?.esphome_api;
 
-  // ESPHome / MQTT switches & lights
-  const availableSwitches: Array<{ id: string; name?: string }> =
-    isWledDevice ? [] : (esphomeApi?.switches || selectedDevice?.mqtt?.outputs || []);
-  const availableLights: Array<{ id: string; name?: string; supports_brightness?: boolean }> =
-    isWledDevice ? [] : (esphomeApi?.lights || []);
+  // A Zigbee bridge lists what it has live; its entities are picked from that.
+  const zigbeeBridges = useZigbeeBridges();
+  const zigbeeTargets = selectedDevice?.protocol === 'zigbee2mqtt'
+    ? controllableTargets(zigbeeBridges.filter((b) => b.id === selectedDevice.id), [...OUTPUT_KINDS, ...COVER_KINDS])
+    : [];
+  const zigbeeOf = (kinds: string[]) => zigbeeTargets
+    .filter((z) => kinds.includes(z.entity.kind))
+    .map((z) => ({
+      id: z.entity.key,
+      name: `${z.device.friendly_name} · ${entityLabel(z.entity)}`,
+      supports_brightness: !!z.entity.features?.includes('brightness'),
+    }));
 
-  // ESPHome covers
+  // ESPHome / MQTT / Zigbee switches & lights
+  const availableSwitches: Array<{ id: string; name?: string }> =
+    isWledDevice ? [] : (esphomeApi?.switches || selectedDevice?.mqtt?.outputs || zigbeeOf(['switch', 'climate']));
+  const availableLights: Array<{ id: string; name?: string; supports_brightness?: boolean }> =
+    isWledDevice ? [] : (esphomeApi?.lights || zigbeeOf(['light']));
+
+  // ESPHome / Zigbee covers
   const availableCovers: Array<{ id: string; name?: string }> =
-    isWledDevice ? [] : (esphomeApi?.covers || []);
+    isWledDevice ? [] : (esphomeApi?.covers || zigbeeOf(['cover']));
 
   // WLED segments + "main" (whole device)
   // Segments come from config YAML (wled.segments) OR from the fetched WLED cache.
@@ -247,8 +262,8 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
 
   /* ---------- devices with outputs ---------- */
   const devicesWithOutputs = allRemoteDevices.filter((device) => {
-    // WLED devices always have at least "main" output
-    if (device.protocol === 'wled') return true;
+    // WLED devices always have at least "main" output; a Zigbee bridge lists its own live
+    if (device.protocol === 'wled' || device.protocol === 'zigbee2mqtt') return true;
     const sw = device.esphome_api?.switches || device.mqtt?.outputs || [];
     const li = device.esphome_api?.lights || [];
     const cv = device.esphome_api?.covers || [];
@@ -340,6 +355,7 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
                             esphome_api: 'ESPHome API',
                             wled: 'WLED',
                             mqtt: 'MQTT',
+                            zigbee2mqtt: 'Zigbee2MQTT',
                           };
                           const protocolLabel = device.protocol
                             ? (protocolLabels[device.protocol] || device.protocol)

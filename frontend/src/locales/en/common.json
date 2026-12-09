@@ -769,12 +769,12 @@
     "descriptions": {
       "areas": "Define rooms and areas to organize your devices in Home Assistant.",
       "local_inputs": "All local GPIO inputs — binary sensors (press/release) and event entities (single/double/long click). Each input can work in either mode.",
-      "remote_inputs": "Binary sensors from remote ESPHome and CAN devices. Configure mode (binary sensor or event) and actions for each remote input. Remote inputs can also be used as conditions in other input actions.",
+      "remote_inputs": "Inputs on remote devices: ESPHome, CAN and Zigbee. Set the mode (binary sensor or event) and the actions of each remote input. Remote inputs can also be used as conditions in other inputs' actions.",
       "output": "Configure relay outputs to control lights, switches, and other devices.",
-      "remote_outputs": "Switches and lights from remote ESPHome and CAN devices. Once registered, remote outputs can be used in action conditions, irrigation zones, output groups, and templates.",
+      "remote_outputs": "Switches, lights and covers on remote devices: ESPHome, WLED, CAN and Zigbee. Once registered, remote outputs can be used in actions, conditions, irrigation zones, output groups and templates.",
       "output_group": "Group multiple outputs together to control them as a single entity.",
       "cover": "Configure covers like blinds, shutters, and garage doors with open/close relays.",
-      "remote_devices": "Configure remote devices to control.",
+      "remote_devices": "Other boneIO Black controllers, ESPHome and WLED devices, CAN modules and Zigbee2MQTT bridges. Below the list is what each device has, live: from there an entity becomes an output or gets actions, and existing entries open for editing.",
       "modbus_devices": "Add Modbus devices like energy meters, temperature sensors, and other RS485 equipment.",
       "sensor": "Configure 1-Wire temperature sensors (DS18B20) connected to your device.",
       "adc": "Configure analog-to-digital converter (ADC) sensors on BeagleBone Black pins.",
@@ -1759,7 +1759,10 @@
     "can_serial": "Module serial",
     "can_black": "boneIO Black (slave, its inputs)",
     "can_black_hint": "A slave Black on this bus: its IN inputs become remote inputs here. Its serial is in the CAN panel in Diagnostics; on the slave, the input's mode decides what it sends (clicks or state), so give the input here the same mode.",
-    "can_serial_hint": "8 hex digits, as the CAN panel in Diagnostics lists it (0x1018:4). The module keeps its configuration under it whatever node-id it gets."
+    "can_serial_hint": "8 hex digits, as the CAN panel in Diagnostics lists it (0x1018:4). The module keeps its configuration under it whatever node-id it gets.",
+    "zigbee_base_topic": "Base topic",
+    "zigbee_base_topic_hint": "The topic Zigbee2MQTT publishes under (its base_topic setting). Defaults to zigbee2mqtt.",
+    "zigbee_add_failed": "The Zigbee2MQTT bridge could not be added."
   },
   "remote_outputs": {
     "name_placeholder": "e.g. Remote Out 01",
@@ -3787,5 +3790,22 @@
       "lock": "Lock",
       "other": "Other"
     }
+  },
+  "remote_screen": {
+    "title": "Live",
+    "entries": "Entries on this device",
+    "no_entries": "No input or output uses this device yet.",
+    "no_devices": "No remote devices configured.",
+    "no_zigbee_devices": "The bridge has not reported any Zigbee devices yet.",
+    "online": "Connected",
+    "offline": "Unavailable",
+    "unavailable": "Out of reach",
+    "diagnostics": "Diagnostics",
+    "use_as_output": "Use as output",
+    "add_actions": "Add actions",
+    "open_entry": "Go to entry",
+    "entry_failed": "The entry could not be saved.",
+    "unreachable": "The device is out of reach; nothing was sent.",
+    "overlap_warning": "These MQTT inputs listen to this Zigbee2MQTT bridge's topics and get every message twice: {{ids}}. Better replace them with inputs on the Zigbee entities."
   }
 }

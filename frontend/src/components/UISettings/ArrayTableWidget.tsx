@@ -35,6 +35,7 @@ interface ItemKeys {
   boneio_output?: string;
   device_id?: string;
   output_id?: string;
+  input_id?: string;
   open_relay?: string;
   close_relay?: string;
   address?: string | number;
@@ -51,7 +52,7 @@ export interface ArrayTableWidgetProps {
   isDirty?: boolean;
   /** Section-specific controls rendered next to "Add new", e.g. a wizard. */
   extraActions?: React.ReactNode;
-  sectionType?: 'binary_sensor' | 'event' | 'local_inputs' | 'remote_inputs' | 'remote_outputs' | 'output' | 'output_group' | 'cover' | 'modbus' | 'modbus_devices' | 'areas' | 'sensor' | 'virtual_energy_sensor' | 'remote_devices' | 'template' | 'adc' | 'board_sensors' | 'virtual_switch' | 'schedule' | 'other';
+  sectionType?: 'binary_sensor' | 'event' | 'local_inputs' | 'remote_inputs' | 'remote_outputs' | 'threshold' | 'output' | 'output_group' | 'cover' | 'modbus' | 'modbus_devices' | 'areas' | 'sensor' | 'virtual_energy_sensor' | 'remote_devices' | 'template' | 'adc' | 'board_sensors' | 'virtual_switch' | 'schedule' | 'other';
   deviceType?: string;
   allBinarySensors?: BinarySensorEntity[];
   allEvents?: EventEntity[];
@@ -193,6 +194,9 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
     const index = value.findIndex((item: ItemKeys) => {
       if (item.name === editItemName || item.id === editItemName) return true;
       if (item.boneio_input === editItemName || item.boneio_output === editItemName) return true;
+      // Opened from the Remote devices screen by the id the entry is registered under.
+      if (sectionType === 'remote_outputs' && remoteOutputId(item) === editItemName) return true;
+      if (sectionType === 'remote_inputs' && `${item.device_id}_${item.input_id}` === editItemName) return true;
       if (sectionType === 'cover' && item.open_relay && item.close_relay) {
         if (`cover_${item.open_relay}_${item.close_relay}`.toLowerCase().replace(/ /g, '_') === editItemName) return true;
       }

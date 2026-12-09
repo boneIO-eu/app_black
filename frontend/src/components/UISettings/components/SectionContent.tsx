@@ -22,6 +22,7 @@ import { busIdsOf } from '../helpers/modbusBus';
 import type { ConfigSection, SettingsFormData } from '../types/section';
 import type { ConfigRecord } from '@/types/jsonSchema';
 import UsageHistoryForm from '../UsageHistoryForm';
+import RemoteDevicesScreen from '../RemoteDevicesScreen';
 
 interface SectionContentProps {
   activeSection: string;
@@ -119,7 +120,7 @@ function ArraySectionContent({
       uiSchema={activeSectionData.uiSchema.items as ConfigRecord | undefined}
       onChange={(newData) => onSectionChange(activeSection, newData)}
       schema={activeSectionData.normalizedSchema}
-      sectionType={activeSection as 'binary_sensor' | 'event' | 'local_inputs' | 'remote_inputs' | 'output' | 'output_group' | 'cover' | 'modbus' | 'modbus_devices' | 'areas' | 'sensor' | 'virtual_energy_sensor' | 'remote_devices' | 'template' | 'adc' | 'board_sensors' | 'virtual_switch' | 'schedule' | 'other'}
+      sectionType={activeSection as 'binary_sensor' | 'event' | 'local_inputs' | 'remote_inputs' | 'remote_outputs' | 'threshold' | 'output' | 'output_group' | 'cover' | 'modbus' | 'modbus_devices' | 'areas' | 'sensor' | 'virtual_energy_sensor' | 'remote_devices' | 'template' | 'adc' | 'board_sensors' | 'virtual_switch' | 'schedule' | 'other'}
       deviceType={formData.boneio?.device_type}
       allBinarySensors={formData.binary_sensor || (formData.local_inputs || []).filter((i) => i._type === 'binary_sensor')}
       allEvents={formData.event || (formData.local_inputs || []).filter((i) => i._type === 'event')}
@@ -285,6 +286,21 @@ export default function SectionContent({
             onSaveSection={onSaveSection}
           />
         </SettingsCard>
+        {/* What the configured devices have, live, and the entries made from it. */}
+        {activeSection === 'remote_devices' && (
+          <SettingsCard>
+            <RemoteDevicesScreen
+              devices={formData.remote_devices || []}
+              remoteOutputs={formData.remote_outputs || []}
+              remoteInputs={formData.remote_inputs || []}
+              takenOutputIds={[
+                ...(formData.output || []).map((o) => (o.id || o.boneio_output) as string),
+                ...(formData.output_group || []).map((g) => g.id as string),
+                ...normalizeCovers(formData.cover || []).map((c) => c.id),
+              ].filter(Boolean)}
+            />
+          </SettingsCard>
+        )}
       </SettingsPage>
     );
   }

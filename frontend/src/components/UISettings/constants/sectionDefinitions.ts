@@ -26,6 +26,8 @@ export interface SectionDefinition {
   badge?: string;
   /** Which sidebar group this belongs to. */
   group?: SectionGroup;
+  /** False for a section reached from another screen, not from the menu. */
+  menu?: false;
 }
 
 export type SectionGroup =
@@ -83,8 +85,10 @@ export const RELOAD_SECTIONS: SectionDefinition[] = [
 
   { name: 'modbus_devices', icon: '📱', translationKey: 'sections.modbus_devices', group: 'connections' },
   { name: 'remote_devices', icon: '🌐', translationKey: 'sections.remote_devices', group: 'connections' },
-  { name: 'remote_inputs', icon: '🔌', translationKey: 'sections.remote_inputs', group: 'connections' },
-  { name: 'remote_outputs', icon: '📡', translationKey: 'sections.remote_outputs', group: 'connections' },
+  // The entries on a remote device are opened from the Remote devices screen,
+  // next to the device they belong to; the menu has that one screen.
+  { name: 'remote_inputs', icon: '🔌', translationKey: 'sections.remote_inputs', group: 'connections', menu: false },
+  { name: 'remote_outputs', icon: '📡', translationKey: 'sections.remote_outputs', group: 'connections', menu: false },
 
   { name: 'security', icon: '🛡️', translationKey: 'sections.security', group: 'access' },
   { name: 'accounts', icon: '👥', translationKey: 'sections.accounts', group: 'access' },

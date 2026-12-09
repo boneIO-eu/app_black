@@ -20,6 +20,8 @@ interface SectionConfig {
   translationKey: string;
   badge?: string;
   group?: string;
+  /** False: reached from another screen, not listed here. */
+  menu?: false;
 }
 
 interface SettingsSidebarProps {
@@ -230,12 +232,12 @@ function SidebarContent({
 
   const grouped = SECTION_GROUPS.map(group => ({
     ...group,
-    entries: configSections.filter(section => section.group === group.name),
+    entries: configSections.filter(section => section.group === group.name && section.menu !== false),
   })).filter(group => group.entries.length > 0);
 
   const query = filter.trim().toLowerCase();
   const matches = query
-    ? configSections.filter(section => section.title.toLowerCase().includes(query))
+    ? configSections.filter(section => section.menu !== false && section.title.toLowerCase().includes(query))
     : [];
 
   const isLoading = sections.length === 0;

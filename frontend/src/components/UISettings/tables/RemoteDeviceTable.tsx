@@ -56,8 +56,12 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
     type === 'boneio_black' ? 'boneIO Black'
       : type === 'esphome' ? 'ESPHome'
       : type === 'edge_input4' ? t('can.kind_edge_input4')
+      : type === 'zigbee2mqtt' ? 'Zigbee2MQTT'
       : type || 'generic';
   const [autodiscoveredDevices, setAutodiscoveredDevices] = useState<AutodiscoveredDevice[]>([]);
+  // Zigbee2MQTT bridges announcing themselves on the broker, not configured yet.
+  const [zigbeeBridges, setZigbeeBridges] = useState<{ base_topic: string; online: boolean }[]>([]);
+  const [addingBridge, setAddingBridge] = useState<string | null>(null);
   const [managedByDevices, setManagedByDevices] = useState<ManagedByDevice[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [discoveringIndex, setDiscoveringIndex] = useState<number | null>(null);
@@ -78,6 +82,7 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
       try {
         const { data } = await axios.get('/api/remote-devices/autodiscovered');
         setAutodiscoveredDevices(data.devices || []);
+        setZigbeeBridges(Array.isArray(data.zigbee2mqtt) ? data.zigbee2mqtt : []);
       } catch (error) {
         console.error('Failed to fetch autodiscovered devices:', error);
       } finally {
@@ -185,6 +190,21 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
       console.error('Failed to add CAN device:', error);
     } finally {
       setAddingSerial(null);
+    }
+  };
+
+  /** Add a found Zigbee2MQTT bridge: the server writes it, the page reloads. */
+  const addZigbeeBridge = async (baseTopic: string) => {
+    setAddingBridge(baseTopic);
+    try {
+      await axios.post('/api/remote-devices/add-discovered', { kind: 'zigbee2mqtt', base_topic: baseTopic });
+      window.dispatchEvent(new Event(CONFIG_SAVED_ELSEWHERE));
+      setZigbeeBridges((bridges) => bridges.filter((b) => b.base_topic !== baseTopic));
+    } catch (error) {
+      console.error('Failed to add Zigbee2MQTT bridge:', error);
+      alert(t('remote_devices.zigbee_add_failed'));
+    } finally {
+      setAddingBridge(null);
     }
   };
 
@@ -301,7 +321,7 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
 
   // Check if we have any discovered devices (BoneIO, ESPHome, WLED, or CAN)
   const hasDiscoveredDevices = availableAutodiscovered.length > 0 || availableEsphomeDevices.length > 0 || availableWledDevices.length > 0 || availableCanNodes.length > 0;
-  const totalDiscovered = availableAutodiscovered.length + availableEsphomeDevices.length + availableWledDevices.length + availableCanNodes.length;
+  const totalDiscovered = availableAutodiscovered.length + availableEsphomeDevices.length + availableWledDevices.length + availableCanNodes.length + zigbeeBridges.length;
 
   // Sort configured devices
   const indexedItems = useMemo(() =>
@@ -364,6 +384,23 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
         <p className="text-sm text-base-content/70 mb-3">
           {t('remote_devices.autodiscovered_hint')}
         </p>
+
+        {zigbeeBridges.map((bridge) => (
+          <div key={bridge.base_topic} className="flex flex-wrap items-center gap-2 bg-base-100 rounded-lg p-3 mb-2">
+            <span className="font-medium text-sm">Zigbee2MQTT</span>
+            <span className="text-xs font-mono text-base-content/60">{bridge.base_topic}</span>
+            <span className="badge badge-sm badge-info">Zigbee</span>
+            <div className="grow" />
+            <button
+              className="btn btn-success btn-sm gap-1"
+              onClick={() => void addZigbeeBridge(bridge.base_topic)}
+              disabled={addingBridge === bridge.base_topic}
+            >
+              <FaPlus className="w-3 h-3" />
+              {t('remote_devices.add')}
+            </button>
+          </div>
+        ))}
         
         {(isLoading || scanningNetwork || scanningCan) && !hasDiscoveredDevices && (
           <div className="flex items-center gap-2 text-base-content/50 py-4">

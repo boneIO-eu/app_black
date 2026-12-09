@@ -13,6 +13,8 @@ import React, { useState } from 'react';
 import { FaPlus } from 'react-icons/fa';
 import { useTranslation } from '@/hooks/useTranslation';
 import { canInputOptions } from '@/components/canNodes';
+import { useZigbeeBridges } from '@/api/zigbee';
+import { zigbeeInputOptions } from './helpers/zigbeeEntries';
 import ActionFields, { validateAction, cleanActionFields } from './ActionFields';
 import AiConfigAssistant from './AiConfigAssistant';
 import AreaSelect from './widgets/AreaSelect';
@@ -115,6 +117,7 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
   initialTab,
 }) => {
   const { t } = useTranslation();
+  const zigbeeBridges = useZigbeeBridges();
 
   // A device on CAN detects clicks itself: an Edge Input 4 with fixed
   // timings, a slave Black with its own settings. No timings or sequences here.
@@ -345,8 +348,8 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
               <SelectItem value="_none_">{t('remote_devices.select_device')}</SelectItem>
               {allRemoteDevices
                 .filter((device) => {
-                  // Only show devices that have inputs to pick from
-                  if (device.protocol === 'can') return true;
+                  // Only show devices that have inputs to pick from; a Zigbee bridge lists its own live
+                  if (device.protocol === 'can' || device.protocol === 'zigbee2mqtt') return true;
                   const bs = device.esphome_api?.binary_sensors || device.esphome_api?._discovered_binary_sensors;
                   return bs && bs.length > 0;
                 })
@@ -356,6 +359,7 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
                     device.protocol === 'wled' ? 'WLED' :
                     device.protocol === 'mqtt' ? 'MQTT' :
                     device.protocol === 'can' ? 'CAN' :
+                    device.protocol === 'zigbee2mqtt' ? 'Zigbee2MQTT' :
                     device.protocol || '';
                   return (
                     <SelectItem key={device.id} value={device.id}>
@@ -382,6 +386,8 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
             const availableInputs: Array<{ id: string; name?: string }> =
               selectedDevice?.protocol === 'can'
                 ? canInputOptions(selectedDevice?.device_type)
+                : selectedDevice?.protocol === 'zigbee2mqtt'
+                ? zigbeeInputOptions(zigbeeBridges.filter((b) => b.id === selectedDevice.id))
                 : selectedDevice?.esphome_api?.binary_sensors ||
                   selectedDevice?.esphome_api?._discovered_binary_sensors ||
                   [];
@@ -406,7 +412,15 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
             return (
               <Select
                 value={data.input_id || '_none_'}
-                onValueChange={(v) => updateField('input_id', v === '_none_' ? '' : v)}
+                onValueChange={(v) => {
+                  const inputId = v === '_none_' ? '' : v;
+                  // A Zigbee button press is an event; a Zigbee sensor a binary sensor.
+                  if (data.remote_source === 'zigbee2mqtt') {
+                    onChange({ ...data, input_id: inputId, mode: inputId.includes('/action/') ? 'event' : undefined });
+                  } else {
+                    updateField('input_id', inputId);
+                  }
+                }}
                 disabled={!data.device_id}
               >
                 <SelectTrigger className="w-full">
