@@ -29,6 +29,8 @@ export interface ActionEditorData {
   allBinarySensors: BinarySensorEntity[];
   allRemoteInputs: Record<string, unknown>[];
   allVirtualSwitches: Record<string, unknown>[];
+  /** The `threshold` entries, which a state condition reads as binary sensors. */
+  allThresholds: Record<string, unknown>[];
 }
 
 const EMPTY: ActionEditorData = {
@@ -40,6 +42,7 @@ const EMPTY: ActionEditorData = {
   allBinarySensors: [],
   allRemoteInputs: [],
   allVirtualSwitches: [],
+  allThresholds: [],
 };
 
 const list = <T,>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
@@ -138,6 +141,7 @@ export function useActionEditorData(enabled: boolean): { data: ActionEditorData;
         allBinarySensors: list<BinarySensorEntity>(config.binary_sensor),
         allRemoteInputs: list(config.remote_inputs),
         allVirtualSwitches: list(config.virtual_switch),
+        allThresholds: list(config.threshold),
       });
       setLoaded(true);
     })().catch(() => {

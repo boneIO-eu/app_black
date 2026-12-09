@@ -1,6 +1,7 @@
 import React, { useCallback } from 'react';
 import ActionFields, { cleanActionFields } from '@/components/UISettings/ActionFields';
 import { applyActionUpdate } from '@/components/UISettings/ActionFields/helpers';
+import { ThresholdsContext } from '@/components/UISettings/ActionFields/thresholdsContext';
 import type { ActionEntry } from '@/components/UISettings/helpers/actionSummary';
 import {
   ACTION_COVER_OPTIONS,
@@ -59,6 +60,7 @@ const InputActionEditor: React.FC<InputActionEditorProps> = ({
   }, [action, onChange]);
 
   return (
+    <ThresholdsContext.Provider value={data.allThresholds ?? []}>
     <ActionFields
       action={action}
       index={0}
@@ -80,6 +82,7 @@ const InputActionEditor: React.FC<InputActionEditorProps> = ({
       excludeEntityId={excludeEntityId}
       preferredArea={preferredArea}
     />
+    </ThresholdsContext.Provider>
   );
 };
 

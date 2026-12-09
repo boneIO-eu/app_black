@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useContext, useState } from 'react';
 import { FaPlus, FaTrash } from 'react-icons/fa';
 import {
   Select,
@@ -16,6 +16,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { resolveId } from '../helpers/slugifyId';
 import { SUN_EVENT_GROUPS } from '../helpers/scheduleTrigger';
 import { validateCondition } from './helpers';
+import { ThresholdsContext } from './thresholdsContext';
 import type { ActionCondition, ActionDef, ActionInput, ActionUpdate } from './types';
 
 type SingleCondition = ActionCondition;
@@ -240,21 +241,33 @@ const ActionConditions: React.FC<ActionConditionsProps> = ({
   const getEntityItems = (entityType: string): EntityItem[] => {
     switch (entityType) {
       case 'binary_sensor':
-        return allBinarySensors
-          .filter(bs => {
-            const bsId = bs.id || bs.boneio_input || bs.name || '';
-            if (!bsId) return false;
-            if (excludeEntityId && bsId === excludeEntityId) return false;
-            return true;
-          })
-          .map(bs => {
-            const id = bs.id || bs.boneio_input || bs.name || '';
-            return {
+        return [
+          ...allBinarySensors
+            .filter(bs => {
+              const bsId = bs.id || bs.boneio_input || bs.name || '';
+              if (!bsId) return false;
+              if (excludeEntityId && bsId === excludeEntityId) return false;
+              return true;
+            })
+            .map(bs => {
+              const id = bs.id || bs.boneio_input || bs.name || '';
+              return {
+                id,
+                name: bs.name || id,
+                area: bs.area,
+              };
+            }),
+          ...thresholds
+            .map((th) => ({ th, id: resolveId(th as { id?: string; name?: string }) }))
+            .filter(({ id }) => !!id && id !== excludeEntityId)
+            .map(({ th, id }) => ({
               id,
-              name: bs.name || id,
-              area: bs.area,
-            };
-          });
+              name: (th.name as string) || id,
+              area: th.area as string | undefined,
+              badge: t('sections.threshold'),
+              badgeClass: 'badge-ghost',
+            })),
+        ];
       case 'cover':
         return allCovers
           .filter(c => !!(c.id || c.open_relay))
@@ -339,6 +352,7 @@ const ActionConditions: React.FC<ActionConditionsProps> = ({
    * only matters while a half-filled condition has no fields to imply it from.
    */
   const { hasLocation } = useConfig();
+  const thresholds = useContext(ThresholdsContext);
 
   const [sunModes, setSunModes] = useState<Record<number, SunMode>>({});
 

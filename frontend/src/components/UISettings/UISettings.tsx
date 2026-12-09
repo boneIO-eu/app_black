@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
 import { CONFIG_RELOAD_ASK, CONFIG_SAVED_ELSEWHERE, type SavedEntries } from '@/components/canNodes';
+import { ThresholdsContext } from '@/components/UISettings/ActionFields/thresholdsContext';
 import axios from '@/api/axios';
 import { fetchConfig, invalidateConfigCache } from '@/api/configCache';
 import { describeSaveError, flushPendingRemoteOutputs } from '@/components/UISettings/helpers/pendingRemoteOutputs';
@@ -262,6 +263,7 @@ export default function UISettings() {
   const [sections, setSections] = useState<ConfigSection[]>([]);
   const [formData, setFormData] = useState<SettingsFormData>({});
   const [originalData, setOriginalData] = useState<SettingsFormData>({});
+  const thresholds = useMemo(() => (formData.threshold as ConfigRecord[] | undefined) ?? [], [formData.threshold]);
   const [saveStatus, setSaveStatus] = useState<{
     [key: string]: 'idle' | 'saving' | 'success' | 'error';
   }>({});
@@ -1510,6 +1512,7 @@ export default function UISettings() {
       {/* Whatever the open page draws, it tells the shell how wide its column
           is from in here, so the header and the action bar can sit on it. */}
       <SectionColumnContext.Provider value={reportSectionColumn}>
+      <ThresholdsContext.Provider value={thresholds}>
       <div ref={contentRef} className="flex-1 flex flex-col overflow-hidden lg:min-h-0 pb-14 lg:pb-0">
         {/* Render header for all sections except yaml_editor (which is a full-height code editor) */}
         {activeSection !== 'yaml_editor' && (
@@ -1639,6 +1642,7 @@ export default function UISettings() {
         )}
 
       </div>
+      </ThresholdsContext.Provider>
       </SectionColumnContext.Provider>
     </div>
   );
