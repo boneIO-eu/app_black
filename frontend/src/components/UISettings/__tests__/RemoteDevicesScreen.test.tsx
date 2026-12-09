@@ -140,6 +140,14 @@ describe('RemoteDevicesScreen', () => {
       fireEvent.click(screen.getByText('Zigbee'));
       await vi.advanceTimersByTimeAsync(11_000);
       expect(get.mock.calls.length).toBeGreaterThanOrEqual(folded + 2);
+
+      // The plug left open inside the bridge, the bridge folded: no more asking.
+      fireEvent.click(screen.getByText('Gniazdko salon'));
+      fireEvent.click(screen.getByText('Zigbee'));
+      await vi.advanceTimersByTimeAsync(1);
+      const refolded = get.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(get.mock.calls.length).toBe(refolded);
     } finally {
       vi.useRealTimers();
     }
