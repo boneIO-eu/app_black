@@ -525,3 +525,25 @@ async def test_a_pending_momentary_turn_off_carries_over_a_remote_outputs_reload
     current._cancel_momentary()
     await current._momentary_callback(0, current.async_turn_off)
     assert [p for t, p in bus.sent if t == "zigbee2mqtt/plug/set"] == [{"state": "ON"}, {"state": "OFF"}]
+
+
+async def test_a_pending_momentary_turn_stays_with_its_device_when_the_entry_is_repointed():
+    """Same id, another entity: the pending turn-off is for the old one, which
+    still gets it; the entry's new entity is not switched by it."""
+    cfg = config()
+    cfg["remote_outputs"][0]["momentary_turn_on"] = "30s"
+    manager, _, bus = await started(cfg)
+    before = manager.outputs.get_output("gniazdko")
+    assert await before.async_turn_on() is True
+
+    cfg["remote_outputs"][0]["output_id"] = f"{BLIND}/state"
+    await manager._reload_remote_outputs()
+
+    current = manager.outputs.get_output("gniazdko")
+    assert current is not before and current.output_id_on_device == f"{BLIND}/state"
+    assert current._momentary_action is None
+    assert before._momentary_action is not None
+    before._cancel_momentary()
+    await before._momentary_callback(0, before.async_turn_off)
+    assert [p for t, p in bus.sent if t == "zigbee2mqtt/plug/set"] == [{"state": "ON"}, {"state": "OFF"}]
+    assert not [t for t, _ in bus.sent if t.startswith("zigbee2mqtt/blind")]
