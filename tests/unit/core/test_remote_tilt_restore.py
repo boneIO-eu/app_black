@@ -321,6 +321,7 @@ class TestRemoteCoverRestoreTiltDispatch:
         manager._execute_single_action = Manager._execute_single_action.__get__(
             manager, Manager
         )
+        manager._run_remote_cover = Manager._run_remote_cover.__get__(manager, Manager)
         await manager._execute_single_action(action_def)
 
         assert len(manager._pending_tilt_restores) == 0
@@ -349,6 +350,7 @@ class TestRemoteCoverRestoreTiltDispatch:
         manager._execute_single_action = Manager._execute_single_action.__get__(
             manager, Manager
         )
+        manager._run_remote_cover = Manager._run_remote_cover.__get__(manager, Manager)
         await manager._execute_single_action(action_def)
 
         # Should have a pending task
@@ -386,6 +388,7 @@ class TestRemoteCoverRestoreTiltDispatch:
         manager._execute_single_action = Manager._execute_single_action.__get__(
             manager, Manager
         )
+        manager._run_remote_cover = Manager._run_remote_cover.__get__(manager, Manager)
         await manager._execute_single_action(action_def)
 
         assert len(manager._pending_tilt_restores) == 0
@@ -413,6 +416,7 @@ class TestRemoteCoverRestoreTiltDispatch:
         manager._execute_single_action = Manager._execute_single_action.__get__(
             manager, Manager
         )
+        manager._run_remote_cover = Manager._run_remote_cover.__get__(manager, Manager)
         await manager._execute_single_action(action_def)
 
         assert len(manager._pending_tilt_restores) == 0
@@ -446,6 +450,7 @@ class TestRemoteCoverRestoreTiltDispatch:
         manager._execute_single_action = Manager._execute_single_action.__get__(
             manager, Manager
         )
+        manager._run_remote_cover = Manager._run_remote_cover.__get__(manager, Manager)
         await manager._execute_single_action(action_def)
 
         # Old task should have been cancelled
@@ -482,6 +487,7 @@ class TestRemoteCoverExtraData:
         manager._execute_single_action = Manager._execute_single_action.__get__(
             manager, Manager
         )
+        manager._run_remote_cover = Manager._run_remote_cover.__get__(manager, Manager)
         await manager._execute_single_action({
             "action": "remote_cover",
             "remote_device": "esp32",

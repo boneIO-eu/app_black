@@ -843,6 +843,19 @@ class Manager:
                     extra_data = action_definition.get("data", {})
                     cover = self.covers.get_cover(stripped_entity_id)
                     action_to_execute = cover_actions.get(action_cover)
+                    if isinstance(cover, RemoteCoverOutput) and action_to_execute:
+                        # The device runs the command, as remote_cover sends it.
+                        parsed_action = {
+                            "action": action,
+                            "pin": stripped_entity_id,
+                            "action_cover": action_cover,
+                            "extra_data": extra_data,
+                            "restore_tilt": bool(action_definition.get("restore_tilt", False)),
+                            "remote_command": True,
+                        }
+                        _copy_long_press_meta(parsed_action, action_definition)
+                        parsed_actions[click_type].append(parsed_action)
+                        continue
                     if cover and action_to_execute:
                         _f = getattr(cover, action_to_execute, None)
                         if _f:
@@ -1117,6 +1130,13 @@ class Manager:
                 "boneio_output" if action == OUTPUT else "boneio_cover"
             )
             action_to_execute = action_definition.get("action_to_execute")
+            if action_definition.get("remote_command") and action == COVER:
+                cover = self.covers.get_cover(entity_id) if entity_id else None
+                if not isinstance(cover, RemoteCoverOutput):
+                    _LOGGER.warning("Remote cover %s not found for action", entity_id)
+                    return
+                await self._run_remote_cover(cover.device_id, cover.cover_id, action_definition)
+                return
             if action_definition.get("remote_command"):
                 output = self.outputs.get_output(entity_id) if entity_id else None
                 if not isinstance(output, RemoteOutputBase):
@@ -1232,48 +1252,56 @@ class Manager:
 
         elif action == REMOTE_COVER:
             assert entity_id and remote_device_id  # guaranteed by guard above
-            action_cover = action_definition.get("action_cover", "TOGGLE")
-            # Same per-action filter as local covers: the remote protocols read
-            # `position` / `tilt_position` ahead of the action name, so a value
-            # left behind in `data` must not turn OPEN into a set-position.
-            extra_data = filter_cover_extra_data(
-                cover_actions.get(action_cover.upper(), ""),
-                action_definition.get("extra_data", {}),
+            await self._run_remote_cover(remote_device_id, entity_id, action_definition)
+
+    async def _run_remote_cover(self, device_id: str, cover_id: str, action_definition: dict) -> None:
+        """Send a cover command with its data to a cover on a remote device.
+
+        Only the data the command takes is sent. With ``restore_tilt``, a known
+        non-zero tilt is put back once the cover stops.
+        """
+        action_cover = action_definition.get("action_cover", "TOGGLE")
+        # Same per-action filter as local covers: the remote protocols read
+        # `position` / `tilt_position` ahead of the action name, so a value
+        # left behind in `data` must not turn OPEN into a set-position.
+        extra_data = filter_cover_extra_data(
+            cover_actions.get(action_cover.upper(), ""),
+            action_definition.get("extra_data", {}),
+        )
+        restore_tilt = action_definition.get("restore_tilt", False)
+
+        # Save tilt before executing action (ESPHome only)
+        saved_tilt_pct: int | None = None
+        if restore_tilt:
+            cover_state = self.remote_devices.get_cover_state(
+                device_id, cover_id
             )
-            restore_tilt = action_definition.get("restore_tilt", False)
-
-            # Save tilt before executing action (ESPHome only)
-            saved_tilt_pct: int | None = None
-            if restore_tilt:
-                cover_state = self.remote_devices.get_cover_state(
-                    remote_device_id, entity_id
+            if cover_state and cover_state.get("tilt") is not None:
+                saved_tilt_pct = int(round(cover_state["tilt"] * 100))
+                _LOGGER.debug(
+                    "Remote cover %s/%s: saving tilt=%d%% for restore",
+                    device_id, cover_id, saved_tilt_pct,
                 )
-                if cover_state and cover_state.get("tilt") is not None:
-                    saved_tilt_pct = int(round(cover_state["tilt"] * 100))
-                    _LOGGER.debug(
-                        "Remote cover %s/%s: saving tilt=%d%% for restore",
-                        remote_device_id, entity_id, saved_tilt_pct,
-                    )
 
-            await self.remote_devices.control_cover(
-                device_id=remote_device_id,
-                cover_id=entity_id,
-                action=action_cover,
-                **extra_data,
+        await self.remote_devices.control_cover(
+            device_id=device_id,
+            cover_id=cover_id,
+            action=action_cover,
+            **extra_data,
+        )
+
+        # Schedule background tilt restore after movement completes
+        if saved_tilt_pct is not None and saved_tilt_pct > 0:
+            task_key = f"{device_id}:{cover_id}"
+            # Cancel any previous pending restore for the same cover
+            old_task = self._pending_tilt_restores.get(task_key)
+            if old_task and not old_task.done():
+                old_task.cancel()
+            self._pending_tilt_restores[task_key] = asyncio.create_task(
+                self._restore_remote_tilt(
+                    device_id, cover_id, saved_tilt_pct
+                )
             )
-
-            # Schedule background tilt restore after movement completes
-            if saved_tilt_pct is not None and saved_tilt_pct > 0:
-                task_key = f"{remote_device_id}:{entity_id}"
-                # Cancel any previous pending restore for the same cover
-                old_task = self._pending_tilt_restores.get(task_key)
-                if old_task and not old_task.done():
-                    old_task.cancel()
-                self._pending_tilt_restores[task_key] = asyncio.create_task(
-                    self._restore_remote_tilt(
-                        remote_device_id, entity_id, saved_tilt_pct
-                    )
-                )
 
     async def _run_remote_output(self, device_id: str, output_id: str, action_definition: dict, idx: int) -> None:
         """Send an output command with its light fields to an output on a remote device.

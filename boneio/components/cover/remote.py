@@ -105,6 +105,16 @@ class RemoteCoverOutput:
         return self._name
 
     @property
+    def device_id(self) -> str:
+        """The remote device the cover belongs to."""
+        return self._device_id
+
+    @property
+    def cover_id(self) -> str:
+        """The cover's id on its remote device."""
+        return self._cover_id
+
+    @property
     def kind(self) -> str:
         """Cover device class (blind, shutter, gate, etc.)."""
         return self._kind
