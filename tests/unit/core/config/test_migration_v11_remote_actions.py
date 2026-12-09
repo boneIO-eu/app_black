@@ -587,3 +587,28 @@ def test_v11_file_stamped_current_with_legacy_actions_still_loads(tmp_path):
     assert [(a["action"], a["boneio_output"]) for a in loaded["event"][0]["actions"]["single"]] == [
         ("output", "esp_relay")]
     assert [e["id"] for e in loaded["remote_outputs"]] == ["esp_relay"]
+
+
+def test_v11_panel_save_of_a_migrated_action_keeps_its_entry(tmp_path):
+    """The panel shows the in-memory migration; saving an action on its entry writes the entry too."""
+    from boneio.core.config.yaml_util import load_config_from_file, update_config_section
+
+    config = tmp_path / "config.yaml"
+    config.write_text(FLOW)
+    load_config_from_file(str(config))
+    event = [{"boneio_input": "in_01", "actions": {"single": [{"action": "output", "boneio_output": "esp_relay"}]}}]
+    assert update_config_section(str(config), "event", event)["status"] == "success"
+
+    doc = load_yaml_file(str(config))
+    assert [(e["id"], e["device_id"], e["output_id"]) for e in doc["remote_outputs"]] == [("esp_relay", "esp", "relay")]
+    loaded = load_config_from_file(str(config))
+    assert [e["id"] for e in loaded["remote_outputs"]] == ["esp_relay"]
+
+
+def test_v11_panel_save_not_naming_a_migrated_entry_leaves_remote_outputs_alone(tmp_path):
+    from boneio.core.config.yaml_util import update_config_section
+
+    config = tmp_path / "config.yaml"
+    config.write_text(FLOW)
+    assert update_config_section(str(config), "oled", {"enabled": False})["status"] == "success"
+    assert "remote_outputs" not in load_yaml_file(str(config))

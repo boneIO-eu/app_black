@@ -1439,6 +1439,70 @@ def _keep_secret_refs(config_file: str, section: str, data: Any, refs: dict[str,
 
 
 def update_config_section(config_file: str, section: str, data: dict | list) -> dict:
+    """Write one section, and the remote entries it names that are only in memory.
+
+    A config whose v11 file step could not be written runs with entries the
+    in-memory migration made, and the panel shows them. A section saved
+    naming one of them gets that entry (and its device) written too, or the
+    next start would find the action pointing at nothing. Configs at the
+    current version skip this after reading one line.
+
+    See _write_config_section for the arguments and the result.
+    """
+    with _yaml_write_lock:
+        named = _in_memory_v11_entries(config_file, data)
+        status = _write_config_section(config_file, section, data)
+        if status["status"] == "success" and section not in named:
+            for extra, items in named.items():
+                def add(config: dict, extra: str = extra, items: list = items) -> tuple[str | None, None]:
+                    current = config.get(extra) or []
+                    ids = {str(e.get("id")) for e in current if isinstance(e, dict)}
+                    missing = [e for e in items if e["id"] not in ids]
+                    if not missing:
+                        return None, None
+                    config[extra] = [*current, *missing]
+                    return extra, None
+
+                edit_config_section(config_file, add)
+        return status
+
+
+def _in_memory_v11_entries(config_file: str, data: Any) -> dict[str, list[dict]]:
+    """remote_outputs / remote_devices entries the in-memory v11 migration makes that ``data`` names."""
+    try:
+        head = Path(config_file).read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    version = re.search(r"^\s+config_version:\s*(\d+)", head, re.MULTILINE)
+    if version is None or int(version.group(1)) >= 11:
+        return {}
+    from boneio.core.config.migrations.v11_remote_actions import _plan, has_legacy_actions
+
+    raw = load_yaml_file(config_file)
+    if not raw or not has_legacy_actions(raw):
+        return {}
+    plan = _plan(raw)
+    named = set(_named_targets(data))
+    entries = [e for e in plan.entries if e["id"] in named]
+    device_ids = {e["device_id"] for e in entries}
+    devices = [d for d in plan.devices if d["id"] in device_ids]
+    return {k: v for k, v in (("remote_devices", devices), ("remote_outputs", entries)) if v}
+
+
+def _named_targets(data: Any):
+    """Every output and cover an action in ``data`` names."""
+    if isinstance(data, dict):
+        for key, value in data.items():
+            if key in ("boneio_output", "boneio_cover") and isinstance(value, str):
+                yield value
+            else:
+                yield from _named_targets(value)
+    elif isinstance(data, list):
+        for item in data:
+            yield from _named_targets(item)
+
+
+def _write_config_section(config_file: str, section: str, data: dict | list) -> dict:
     """
     Update content of a configuration section with intelligent !include handling.
 
