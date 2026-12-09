@@ -1462,9 +1462,10 @@ class Manager:
         self.inputs.unregister_remote_inputs()
         self.unregister_remote_outputs()
         await self.remote_devices.reload(remote_devices_config)
-        # Re-register remote inputs and outputs from config
-        await self.register_remote_inputs()
+        # Outputs before inputs: a remote input's action finds its target
+        # (possibly a remote output) when it is parsed, on registration.
         self.register_remote_outputs()
+        await self.register_remote_inputs()
         # Broadcast all input states so frontend picks up new/removed remote inputs
         self.inputs._broadcast_all_input_states()
         _LOGGER.info("Remote devices configuration reloaded successfully")
@@ -1901,6 +1902,14 @@ class Manager:
                 "modbus_devices": hot_reloadable_sections["modbus_devices"],
                 "sensor": hot_reloadable_sections["sensor"],
             }
+
+        # What actions target goes first: an action finds its output, cover or
+        # virtual switch when it is parsed, so the inputs, schedules and
+        # virtual switches reloaded with it would otherwise drop it.
+        first = (OUTPUT, "output_group", COVER, "remote_devices", "remote_outputs", "virtual_switch")
+        sections_to_reload = dict(sorted(
+            sections_to_reload.items(), key=lambda item: first.index(item[0]) if item[0] in first else len(first)
+        ))
 
         # Execute reloads (handle both sync and async functions)
         for section, reload_func in sections_to_reload.items():
