@@ -14,7 +14,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Coroutine
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from boneio.components.cover.remote import RemoteCoverOutput
 from boneio.components.output.remote import RemoteOutputBase
@@ -1493,6 +1493,12 @@ class Manager:
         Delegates to :meth:`InputManager.register_remote_inputs`.
         Should be called after :meth:`RemoteDeviceManager.initialize`.
         """
+        # At start the remote devices are built in the background, after the
+        # remote outputs and covers: bind those to their devices now, or no
+        # state or availability reaches them before a first command.
+        for entity in (*self.outputs._outputs.values(), *self.covers._covers.values()):
+            if isinstance(entity, (RemoteOutputBase, RemoteCoverOutput)):
+                entity._resolve_device_manager()
         config = self._config_helper.get_config()
         remote_inputs_config = config.get("remote_inputs", [])
         self.inputs.register_remote_inputs(self.remote_devices, remote_inputs_config)
@@ -1631,7 +1637,12 @@ class Manager:
                 # ── Output path (switch / light / valve) ────────────────
                 # Determine brightness support from device entity data
                 sup_brightness = False
-                if output_type == "light":
+                if output_type == "light" and remote_source == "zigbee2mqtt":
+                    # Not built or not listed by the bridge yet (always at start): dimmable.
+                    device = self.remote_devices.get_device(device_id)
+                    z2m_entity = cast(Any, device).entity(output_id) if device is not None else None
+                    sup_brightness = z2m_entity is None or "brightness" in z2m_entity.features
+                elif output_type == "light":
                     device = self.remote_devices.get_device(device_id)
                     if device is not None:
                         # WLED: all outputs support brightness. Imported here

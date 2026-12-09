@@ -27,6 +27,7 @@ from boneio.components.input import (
     ESPHomeBinarySensorInput,
     MqttBinarySensorInput,
     RemoteInputBase,
+    Zigbee2MQTTInput,
 )
 from boneio.const import EVENT_ENTITY
 
@@ -261,6 +262,20 @@ class RemoteInputRegistrar:
                 **common,
             )
             device.register_input_callback(str(input_id), remote_input.on_state, remote_input.on_event, mode=mode)
+        elif remote_source == "zigbee2mqtt":
+            from boneio.core.remote.zigbee2mqtt import Zigbee2MQTTDevice
+
+            if not isinstance(device, Zigbee2MQTTDevice):
+                _LOGGER.error(
+                    "Remote input '%s' uses remote_source 'zigbee2mqtt', but device '%s' is not a "
+                    "Zigbee2MQTT bridge (protocol: zigbee2mqtt). Skipping.",
+                    custom_id,
+                    device_id,
+                )
+                return False
+            # The device need not be listed yet: the callback waits for it.
+            remote_input = Zigbee2MQTTInput(**common)
+            device.register_input_callback(input_id, remote_input.on_zigbee_state)
         elif remote_source == "esphome_api":
             remote_input = ESPHomeBinarySensorInput(**common)
             if hasattr(device, "register_binary_sensor_callback"):
@@ -273,7 +288,7 @@ class RemoteInputRegistrar:
             # looks like a wiring fault rather than a missing feature.
             _LOGGER.error(
                 "Remote input '%s' uses remote_source '%s', which is not "
-                "implemented. Use 'esphome_api', 'mqtt' or 'can'. Skipping.",
+                "implemented. Use 'esphome_api', 'mqtt', 'can' or 'zigbee2mqtt'. Skipping.",
                 custom_id,
                 remote_source,
             )

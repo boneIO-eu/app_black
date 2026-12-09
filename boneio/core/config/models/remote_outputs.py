@@ -16,7 +16,7 @@ class RemoteOutput(Model):
 
     id: Str = Field(None, description="Output ID")
     name: str | None = Field(None, description="Display Name")
-    remote_source: Literal["esphome_api", "can", "mqtt", "wled"] = Field(description="Remote Source Protocol")
+    remote_source: Literal["esphome_api", "can", "mqtt", "wled", "zigbee2mqtt"] = Field(description="Remote Source Protocol")
     device_id: str = Field(description="Remote Device ID")
     output_id: str = Field(description="Output/Entity ID")
     output_type: Literal["switch", "light", "valve", "cover"] = Field("switch", description="Output Type")

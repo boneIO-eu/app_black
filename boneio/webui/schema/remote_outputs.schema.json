@@ -23,7 +23,8 @@
               "esphome_api",
               "can",
               "mqtt",
-              "wled"
+              "wled",
+              "zigbee2mqtt"
             ],
             "markdownDescription": "Remote Source Protocol\n\nProtocol used to control the output:\n- esphome_api: ESPHome native API switch/light\n- can: CAN bus output control\n- mqtt: MQTT switch topic\n- wled: WLED HTTP/WebSocket API (main or segment)",
             "type": "string",

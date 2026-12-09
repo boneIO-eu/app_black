@@ -265,6 +265,14 @@ class RemoteCoverOutput:
         # Sync initial state from device's current known states
         self._sync_initial_state()
 
+        register_availability = getattr(self._device_manager, "register_availability_callback", None)
+        if register_availability is not None:
+            register_availability(self._cover_id, self.on_device_availability_change)
+
+    def on_device_availability_change(self, available: bool) -> None:
+        """Whether the remote device can be reached now."""
+        self._available = available
+
     def _sync_initial_state(self) -> None:
         """Sync initial state from ESPHome device's cached cover states."""
         if self._device_manager is None:

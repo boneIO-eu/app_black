@@ -118,6 +118,8 @@ class RemoteOutputBase:
         self._state: str = OFF
         self._last_timestamp: float = 0.0
         self._available: bool = False
+        # Set when the disconnect policy turned the output off here only.
+        self._forced_off: bool = False
         self._supports_brightness: bool = supports_brightness
         self._brightness: int | None = None  # 0-255, None if not a dimmable light
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -176,6 +178,11 @@ class RemoteOutputBase:
 
         # Sync initial state from device's current known states
         self._sync_initial_state()
+
+        # Called at once with the current value, so after the sync.
+        register_availability = getattr(self._device_manager, "register_availability_callback", None)
+        if register_availability is not None:
+            register_availability(self._output_id, self.on_device_availability_change)
 
     def _sync_initial_state(self) -> None:
         """Sync initial state from device manager's current known states.
@@ -474,7 +481,10 @@ class RemoteOutputBase:
     def on_device_availability_change(self, available: bool) -> None:
         """Handle device connectivity change.
 
-        Called when the remote device connects or disconnects.
+        Called when the remote device connects or disconnects. With the
+        ``turn_off`` policy the device is switched off on reconnect only if
+        this output was forced off while it was away - never on the first
+        time the device is seen.
 
         Args:
             available: ``True`` if device is now connected.
@@ -492,6 +502,7 @@ class RemoteOutputBase:
             if self._on_disconnect == "turn_off" and self._state == ON:
                 _LOGGER.info("Forcing remote output '%s' OFF due to disconnect policy", self._id)
                 self._state = OFF
+                self._forced_off = True
                 self._last_timestamp = time.time()
                 self._emit_state_event()
         elif available and not was_available:
@@ -502,10 +513,9 @@ class RemoteOutputBase:
             )
             # If disconnect policy was turn_off, enforce OFF on the real device
             # because during disconnect we only changed local state.
-            if self._on_disconnect == "turn_off" and self._state == OFF:
-                import asyncio
-
+            if self._forced_off and self._state == OFF:
                 asyncio.ensure_future(self._enforce_off_after_reconnect())
+            self._forced_off = False
 
     # ------------------------------------------------------------------
     # Reconnect enforcement

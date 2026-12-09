@@ -14,6 +14,7 @@ from boneio.components.input.remote import (
     ESPHomeBinarySensorInput,
     MqttBinarySensorInput,
     RemoteInputBase,
+    Zigbee2MQTTInput,
 )
 
 __all__ = [
@@ -23,4 +24,5 @@ __all__ = [
     "MqttBinarySensorInput",
     "RemoteInputBase",
     "CANInput",
+    "Zigbee2MQTTInput",
 ]

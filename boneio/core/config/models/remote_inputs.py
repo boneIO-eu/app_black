@@ -22,7 +22,7 @@ class RemoteInput(Model):
 
     id: Str = Field(None, description="Input ID")
     name: str | None = Field(None, description="Display Name")
-    remote_source: Literal["esphome_api", "can", "mqtt"] = Field(description="Remote Source Protocol")
+    remote_source: Literal["esphome_api", "can", "mqtt", "zigbee2mqtt"] = Field(description="Remote Source Protocol")
     device_id: str = Field(description="Remote Device ID")
     input_id: str = Field(description="Input/Sensor ID")
     topic: str | None = Field(None, description="MQTT topic (mqtt source only)")
@@ -39,11 +39,14 @@ class RemoteInput(Model):
     actions: dict[str, list[Action]] | None = Field(None, description="Actions")
 
     @model_validator(mode="after")
-    def _can_input_number(self) -> RemoteInput:
+    def _input_id_fits_source(self) -> RemoteInput:
         # 1-4 on an Edge Input 4, the IN number on a Black (checked against
         # the device when the input registers).
         if self.remote_source == "can" and not (self.input_id.isdigit() and 1 <= int(self.input_id) <= 64):
             raise ValueError("input_id: a CAN input is a number, 1-4 on an Edge Input 4, the IN number on a Black")
+        # A button press is not a state: in binary_sensor mode it would do nothing.
+        if self.remote_source == "zigbee2mqtt" and "/action/" in self.input_id and self.mode != "event":
+            raise ValueError("mode: a Zigbee2MQTT action (<ieee>/action/<value>) is a button, use mode: event")
         return self
 
 

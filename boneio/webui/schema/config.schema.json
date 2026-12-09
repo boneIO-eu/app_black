@@ -676,7 +676,8 @@
             "enum": [
               "esphome_api",
               "can",
-              "mqtt"
+              "mqtt",
+              "zigbee2mqtt"
             ],
             "markdownDescription": "Remote Source Protocol\n\nProtocol used to receive input state:\n- esphome_api: ESPHome native API binary sensor\n- mqtt: a topic the device publishes its state on. Defaults to the\n  topic another boneIO uses for its own inputs, so mirroring a peer\n  needs nothing else; set `topic` for anything that is not a boneIO.\n- can: NOT IMPLEMENTED. The value still loads so an existing config\n  does not stop the controller from starting, but the input is\n  refused at startup with an error rather than created as one that\n  never changes state.",
             "type": "string",
@@ -2085,7 +2086,8 @@
               "esphome_api",
               "can",
               "mqtt",
-              "wled"
+              "wled",
+              "zigbee2mqtt"
             ],
             "markdownDescription": "Remote Source Protocol\n\nProtocol used to control the output:\n- esphome_api: ESPHome native API switch/light\n- can: CAN bus output control\n- mqtt: MQTT switch topic\n- wled: WLED HTTP/WebSocket API (main or segment)",
             "type": "string",
