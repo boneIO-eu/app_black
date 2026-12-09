@@ -54,7 +54,7 @@ def test_a_propose_key_files_the_bridge_for_approval(neighbours):
     assert reply["result"]["isError"] is False, _text(reply)
     (pending,) = proposal_routes._store().list()
     assert pending.data[-1]["zigbee2mqtt"] == {"base_topic": "garage"}
-    assert (pending.data[-1]["id"], pending.data[-1]["name"]) == ("zigbee_gara", "Zigbee garaż")
+    assert (pending.data[-1]["id"], pending.data[-1]["name"]) == ("zigbee_garaz", "Zigbee garaż")
     assert "zigbee2mqtt" not in neighbours.config_file.read_text(encoding="utf-8")
 
 
@@ -135,3 +135,9 @@ async def test_the_first_bridge_is_found_and_added_on_a_controller_with_no_remot
     assert reply["result"]["isError"] is False, _text(reply)
     stored = yaml.safe_load(neighbours.config_file.read_text(encoding="utf-8"))
     assert stored["remote_devices"][-1]["zigbee2mqtt"] == {"base_topic": "zigbee2mqtt"}
+
+
+def test_a_polish_name_keeps_its_letters_in_the_id():
+    from boneio.webui.routes.remote_add import _slug
+
+    assert _slug("Łazienka - żółć") == "lazienka_zolc"

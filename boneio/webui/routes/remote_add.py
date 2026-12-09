@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import re
+import unicodedata
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -49,6 +50,10 @@ class NewDevice(BaseModel):
 
 
 def _slug(text: str) -> str:
+    """Lowercase letters, digits and underscores; accented letters keep their base letter."""
+    # NFKD splits ż into z and a mark; ł has no decomposition, so it is mapped by hand.
+    text = unicodedata.normalize("NFKD", text.replace("ł", "l").replace("Ł", "L"))
+    text = "".join(c for c in text if not unicodedata.combining(c))
     return re.sub(r"[^a-z0-9_]+", "_", text.lower()).strip("_") or "device"
 
 
