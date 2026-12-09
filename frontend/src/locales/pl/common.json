@@ -3811,7 +3811,7 @@
   },
   "threshold": {
     "sensor": "Czujnik",
-    "sensor_hint": "Każdy działający czujnik liczbowy, także Zigbee.",
+    "sensor_hint": "Każdy działający czujnik liczbowy, także Zigbee. Czujnika spoza listy (np. odczytu Modbus innego niż temperatura albo mocy z licznika energii) użyj przez jego ID.",
     "select_sensor": "Wybierz czujnik…",
     "id_hint": "Identyfikator powstanie z nazwy.",
     "above": "Powyżej",
@@ -3832,6 +3832,7 @@
     "error_sensor_required": "Wybierz czujnik.",
     "error_bound_required": "Ustaw granicę: powyżej, poniżej albo obie.",
     "error_band": "Przy obu granicach próg działa między nimi, więc „poniżej” musi być większe niż „powyżej”.",
-    "error_hysteresis": "Histereza nie może być ujemna."
+    "error_hysteresis": "Histereza nie może być ujemna.",
+    "sensor_id": "albo wpisz ID czujnika"
   }
 }

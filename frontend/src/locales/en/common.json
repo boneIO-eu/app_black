@@ -3812,7 +3812,7 @@
   },
   "threshold": {
     "sensor": "Sensor",
-    "sensor_hint": "Any numeric sensor that is running, Zigbee ones too.",
+    "sensor_hint": "Any numeric sensor that is running, Zigbee ones too. A sensor not on the list (a Modbus reading other than a temperature, an energy meter's power) is used by its ID.",
     "select_sensor": "Pick a sensor…",
     "id_hint": "The identifier is made from the name.",
     "above": "Above",
@@ -3833,6 +3833,7 @@
     "error_sensor_required": "Pick a sensor.",
     "error_bound_required": "Set a bound: above, below, or both.",
     "error_band": "With both bounds the threshold is on between them, so below must be greater than above.",
-    "error_hysteresis": "The hysteresis cannot be negative."
+    "error_hysteresis": "The hysteresis cannot be negative.",
+    "sensor_id": "or type the sensor ID"
   }
 }

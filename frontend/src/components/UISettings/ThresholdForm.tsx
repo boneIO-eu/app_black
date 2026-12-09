@@ -195,6 +195,17 @@ const ThresholdForm: React.FC<ThresholdFormProps> = ({
             recentKey="threshold_sensors"
             nested
           />
+          {/* Not every sensor is listed (Modbus readings other than temperature,
+              energy meters' power): its id can be typed. */}
+          <input
+            type="text"
+            className="input input-bordered input-sm w-full font-mono mt-2"
+            aria-label={t('threshold.sensor_id')}
+            placeholder={t('threshold.sensor_id')}
+            value={data.sensor_id || ''}
+            onChange={(e) => update({ sensor_id: e.target.value.trim() || undefined })}
+            spellCheck={false}
+          />
         </FormField>
         {bound('above', t('threshold.above'), t('threshold.above_hint'))}
         {bound('below', t('threshold.below'), t('threshold.below_hint'))}
