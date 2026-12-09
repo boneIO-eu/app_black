@@ -144,8 +144,10 @@ async def test_a_thermostat_and_a_gate_follow_a_remote_output_across_a_remote_de
     manager.register_remote_outputs()
     before = manager.outputs.get_output("slave_out_01")
     thermostat = BoneIOThermostat.__new__(BoneIOThermostat)
+    thermostat._id = "termostat"
     thermostat._output = before
     gate = BoneIOGateCover.__new__(BoneIOGateCover)
+    gate._id = "brama"
     gate._pulse_output = before
     gate._open_output = gate._close_output = gate._stop_output = None
     manager.templates = TemplateManager.__new__(TemplateManager)
@@ -186,6 +188,7 @@ async def test_an_output_group_follows_a_remote_output_across_a_remote_outputs_r
     before = manager.outputs.get_output("slave_out_01")
     local = SimpleNamespace(id="out_02")
     group = OutputGroup.__new__(OutputGroup)
+    group._id = "grupa"
     group._group_members = [before, local]
     manager.outputs._outputs["out_02"] = local
     manager.outputs._configured_output_groups["grupa"] = group
@@ -266,3 +269,30 @@ async def test_a_can_output_that_is_on_keeps_its_interlock_after_a_remote_output
 
     assert not manager.outputs._interlock_manager.can_turn_on(local, ["brama"])
 
+
+async def test_a_removed_remote_output_still_held_refuses_to_turn_on(caplog) -> None:
+    """Out of remote_outputs it is out of its interlock group too, so it must not switch on."""
+    manager, _ = _manager()
+    _interlocked(manager)
+    old = manager.outputs.get_output("slave_out_01")
+    old._device_manager = MagicMock(control_output=AsyncMock(return_value=True))
+    thermostat = BoneIOThermostat.__new__(BoneIOThermostat)
+    thermostat._id = "termostat"
+    thermostat._output = old
+    manager.templates = TemplateManager.__new__(TemplateManager)
+    manager.templates._manager = manager
+    manager.templates._thermostats = SimpleNamespace(items=[thermostat])
+    manager.templates._gates = SimpleNamespace(items=[])
+    manager.templates._alarms = SimpleNamespace(items=[])
+    manager._config_helper.get_config.return_value = {}
+
+    await manager._reload_remote_outputs()
+
+    assert thermostat._output is old
+    assert "Thermostat 'termostat' uses output 'slave_out_01'" in caplog.text
+    assert old not in manager.outputs._interlock_manager.groups["brama"]
+    assert await old.async_turn_on() is False
+    await old.async_toggle()
+    old._device_manager.control_output.assert_not_awaited()
+    await old.async_turn_off()
+    old._device_manager.control_output.assert_awaited_once()

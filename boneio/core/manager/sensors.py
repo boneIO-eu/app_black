@@ -1220,7 +1220,7 @@ class SensorManager:
         """
         outputs = self._manager.outputs
         for sensor in self._virtual_energy_sensors:
-            sensor.rebind_output(outputs.resolve_current)
+            sensor.rebind_output(lambda o: outputs.resolve_current(o, holder=f"Energy sensor '{sensor.id}'"))
 
     async def reload_virtual_energy_sensors(self) -> None:
         """Reload virtual energy sensor configuration from file.

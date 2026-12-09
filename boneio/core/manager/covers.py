@@ -495,8 +495,9 @@ class CoverManager:
         for cover in self._covers.values():
             if getattr(cover, "is_remote", False):
                 continue
-            cover._open_relay = outputs.resolve_current(cover._open_relay)
-            cover._close_relay = outputs.resolve_current(cover._close_relay)
+            holder = f"Cover '{cover.id}'"
+            cover._open_relay = outputs.resolve_current(cover._open_relay, holder=holder)
+            cover._close_relay = outputs.resolve_current(cover._close_relay, holder=holder)
 
     def reload_covers(self) -> None:
         """Reload cover configuration from file.

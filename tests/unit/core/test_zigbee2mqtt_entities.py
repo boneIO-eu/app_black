@@ -341,6 +341,7 @@ def attach_holders(manager, output_id):
     """A thermostat, an irrigation zone and an energy sensor that took the output at their setup."""
     output = manager.outputs.get_output(output_id)
     thermostat = BoneIOThermostat.__new__(BoneIOThermostat)
+    thermostat._id = "termostat"
     thermostat._output = output
     manager.templates = TemplateManager.__new__(TemplateManager)
     manager.templates._thermostats = SimpleNamespace(items=[thermostat])
@@ -352,6 +353,7 @@ def attach_holders(manager, output_id):
     manager.irrigation._manager = manager
     manager.irrigation._controllers = {"ogrod": MagicMock(zones=[zone], water_sources=[])}
     energy = VirtualEnergySensor.__new__(VirtualEnergySensor)
+    energy._id = "licznik"
     energy._output = output
     manager.sensors = SensorManager.__new__(SensorManager)
     manager.sensors._manager = manager

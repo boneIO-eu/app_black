@@ -98,6 +98,9 @@ class RemoteOutputBase:
         self._interlock_manager: SoftwareInterlockManager | None = interlock_manager
         self._interlock_groups: list[str] = interlock_groups or []
         self._enforce_interlock: bool = enforce_interlock
+        # Set once taken out of the outputs registry: such an output leaves its
+        # interlock groups, so it may no longer turn on.
+        self.unregistered: bool = False
 
         # Momentary actions (auto-off / auto-on after duration)
         self._momentary_turn_on: TimePeriod | None = momentary_turn_on
@@ -282,9 +285,17 @@ class RemoteOutputBase:
     def check_interlock(self) -> bool:
         """Check if this output can be turned on without violating interlocks.
 
+        An output taken out of ``remote_outputs`` is always blocked: whatever
+        still holds it would drive a device outside its interlock groups.
+
         Returns:
             True if no interlock violation, False if blocked.
         """
+        if self.unregistered:
+            _LOGGER.warning(
+                "Remote output '%s' is no longer in remote_outputs: not turning it on", self._id
+            )
+            return False
         if self._interlock_manager is not None and self._interlock_groups:
             return self._interlock_manager.can_turn_on(self, self._interlock_groups)
         return True
@@ -370,7 +381,8 @@ class RemoteOutputBase:
             timestamp: Optional timestamp for state tracking.
         """
         needs_direction = bool(
-            self._interlock_groups
+            self.unregistered
+            or self._interlock_groups
             or self._momentary_turn_on
             or self._momentary_turn_off
             or self._adjustable_duration_enabled

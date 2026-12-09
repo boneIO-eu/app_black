@@ -114,7 +114,7 @@ def test_one_failing_owner_does_not_stop_the_others():
         covers=SimpleNamespace(rebind_outputs=boom),
         sensors=SimpleNamespace(rebind_outputs=lambda: done.append("sensors")),
     )
-    om._rebind_dependents()
+    om.rebind_dependents()
 
     assert done == ["sensors"]
 
@@ -124,7 +124,7 @@ def test_one_failing_owner_does_not_stop_the_others():
 
 def test_covers_take_the_current_relays_and_skip_remote_ones():
     om, new = _after_reload()
-    local = SimpleNamespace(_open_relay=OLD["out_01"], _close_relay=OLD["out_02"], is_remote=False)
+    local = SimpleNamespace(id="salon", _open_relay=OLD["out_01"], _close_relay=OLD["out_02"], is_remote=False)
     remote = SimpleNamespace(is_remote=True)
     cm = CoverManager.__new__(CoverManager)
     cm._manager = SimpleNamespace(outputs=om)
@@ -142,6 +142,7 @@ def test_irrigation_takes_the_current_valves_and_pump_without_stopping():
     zone = IrrigationZone(id="trawnik", name="Trawnik", valve=OLD["out_03"], run_duration=60)
     pump_outputs = [OLD["pump"]]
     source = WaterSource.__new__(WaterSource)
+    source.id = "deszczowka"
     source.outputs = pump_outputs
     ctrl = MagicMock(zones=[zone], water_sources=[source])
     im = IrrigationManager.__new__(IrrigationManager)
@@ -158,12 +159,14 @@ def test_irrigation_takes_the_current_valves_and_pump_without_stopping():
 
 def _thermostat(output) -> BoneIOThermostat:
     t = BoneIOThermostat.__new__(BoneIOThermostat)
+    t._id = "termostat"
     t._output = output
     return t
 
 
 def _gate(**outputs) -> BoneIOGateCover:
     g = BoneIOGateCover.__new__(BoneIOGateCover)
+    g._id = "brama"
     g._pulse_output = outputs.get("pulse")
     g._open_output = outputs.get("open")
     g._close_output = outputs.get("close")
@@ -173,6 +176,7 @@ def _gate(**outputs) -> BoneIOGateCover:
 
 def _alarm(*outputs) -> BoneIOAlarmPanel:
     a = BoneIOAlarmPanel.__new__(BoneIOAlarmPanel)
+    a._id = "alarm"
     a._outputs = [AlarmOutput(o) for o in outputs]
     return a
 
@@ -221,6 +225,7 @@ def test_alarm_takes_the_current_sirens():
 def test_virtual_energy_sensor_takes_the_current_output():
     om, new = _after_reload()
     sensor = VirtualEnergySensor.__new__(VirtualEnergySensor)
+    sensor._id = "licznik"
     sensor._output = OLD["out_02"]
     sm = SensorManager.__new__(SensorManager)
     sm._manager = SimpleNamespace(outputs=om)
@@ -229,3 +234,20 @@ def test_virtual_energy_sensor_takes_the_current_output():
     sm.rebind_outputs()
 
     assert sensor._output is new["out_02"]
+
+
+def test_a_failing_output_group_does_not_stop_the_others():
+    om = _output_manager({})
+    done: list[str] = []
+
+    def boom(_resolve):
+        raise RuntimeError("boom")
+
+    om._configured_output_groups = {
+        "zla": SimpleNamespace(id="zla", rebind_outputs=boom),
+        "dobra": SimpleNamespace(id="dobra", rebind_outputs=lambda _r: done.append("dobra")),
+    }
+    om._manager = SimpleNamespace(sensors=SimpleNamespace(rebind_outputs=lambda: done.append("sensors")))
+    om.rebind_dependents()
+
+    assert done == ["dobra", "sensors"]

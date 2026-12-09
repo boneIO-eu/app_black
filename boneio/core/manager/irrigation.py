@@ -726,6 +726,9 @@ class IrrigationManager:
         outputs = self._manager.outputs
         for ctrl in self._controllers.values():
             for zone in ctrl.zones:
-                zone.valve = outputs.resolve_current(zone.valve)
+                zone.valve = outputs.resolve_current(zone.valve, holder=f"Irrigation zone '{zone.id}'")
             for water_source in ctrl.water_sources:
-                water_source.outputs[:] = [outputs.resolve_current(o) for o in water_source.outputs]
+                water_source.outputs[:] = [
+                    outputs.resolve_current(o, holder=f"Water source '{water_source.id}'")
+                    for o in water_source.outputs
+                ]

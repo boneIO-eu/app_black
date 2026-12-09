@@ -910,7 +910,7 @@ class OutputManager:
         # Outputs and groups are new objects now. Covers, irrigation,
         # templates and virtual energy sensors took theirs at their own setup
         # and would keep driving and reading the old ones.
-        self._rebind_dependents()
+        self.rebind_dependents()
         
         _LOGGER.info(
             "Output reload complete: %d outputs, %d groups",
@@ -939,7 +939,7 @@ class OutputManager:
             if len(current) != len(group):
                 self.grouped_outputs_by_expander[expander_id] = current
 
-    def resolve_current(self, output: Any, include_groups: bool = False) -> Any:
+    def resolve_current(self, output: Any, include_groups: bool = False, holder: str = "") -> Any:
         """The object registered now under ``output``'s id.
 
         A reload rebuilds local outputs and groups as new objects, so whoever
@@ -949,6 +949,7 @@ class OutputManager:
         Args:
             output: The output (or group) held so far, or None.
             include_groups: Also look among output groups.
+            holder: Who holds it, named in the warning when its id is gone.
 
         Returns:
             The current object, the old one if its id is gone, or None.
@@ -959,14 +960,22 @@ class OutputManager:
         if current is None and include_groups:
             current = self._configured_output_groups.get(output.id)
         if current is None:
-            _LOGGER.warning("Output %s is gone after the reload, keeping the old object", output.id)
+            _LOGGER.warning(
+                "%s uses output '%s', which is gone after the reload; it keeps the old object",
+                holder or "Something", output.id,
+            )
             return output
         return current
 
-    def _rebind_dependents(self) -> None:
+    def rebind_dependents(self) -> None:
         """Point every subsystem holding outputs at the current objects."""
         for group in self._configured_output_groups.values():
-            group.rebind_outputs(self.resolve_current)
+            try:
+                group.rebind_outputs(
+                    lambda o, g=group: self.resolve_current(o, holder=f"Output group '{g.id}'")
+                )
+            except Exception:
+                _LOGGER.exception("Could not rebind outputs in output group %s", group.id)
         for name in ("covers", "irrigation", "templates", "sensors"):
             owner = getattr(self._manager, name, None)
             rebind = getattr(owner, "rebind_outputs", None)

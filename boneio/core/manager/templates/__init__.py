@@ -177,11 +177,13 @@ class TemplateManager:
         """
         outputs = self._manager.outputs
         for thermostat in self._thermostats.items:
-            thermostat.rebind_outputs(lambda o: outputs.resolve_current(o, include_groups=True))
+            thermostat.rebind_outputs(
+                lambda o: outputs.resolve_current(o, include_groups=True, holder=f"Thermostat '{thermostat.id}'")
+            )
         for gate in self._gates.items:
-            gate.rebind_outputs(outputs.resolve_current)
+            gate.rebind_outputs(lambda o: outputs.resolve_current(o, holder=f"Gate '{gate.id}'"))
         for alarm in self._alarms.items:
-            alarm.rebind_outputs(outputs.resolve_current)
+            alarm.rebind_outputs(lambda o: outputs.resolve_current(o, holder=f"Alarm panel '{alarm.id}'"))
 
     async def reload_templates(self) -> None:
         """Reload template configuration from file.

@@ -1469,7 +1469,7 @@ class Manager:
         # Outputs before inputs: a remote input's action finds its target
         # (possibly a remote output) when it is parsed, on registration.
         self.register_remote_outputs(replaced)
-        self.outputs._rebind_dependents()
+        self.outputs.rebind_dependents()
         await self.register_remote_inputs()
         # Broadcast all input states so frontend picks up new/removed remote inputs
         self.inputs._broadcast_all_input_states()
@@ -1773,8 +1773,9 @@ class Manager:
 
         A Zigbee2MQTT bridge keeps every callback registered on a property, so
         theirs are taken off it: a removed entry must stop following its device.
-        A removed output stays in its interlock groups until
-        ``register_remote_outputs`` has put its successor there.
+        A removed output refuses to turn on from now on. It stays in its
+        interlock groups until ``register_remote_outputs`` has put its
+        successor there.
 
         Returns:
             The removed outputs by id, for ``register_remote_outputs``.
@@ -1785,6 +1786,7 @@ class Manager:
         remote_ids = [oid for oid, o in self.outputs._outputs.items() if getattr(o, "is_remote", False)]
         for oid in remote_ids:
             output = removed[oid] = self.outputs._outputs.pop(oid)
+            output.unregistered = True
             device = getattr(output, "_device_manager", None)
             if isinstance(device, Zigbee2MQTTDevice):
                 device.unregister_output_callback(output.output_id_on_device, output.on_remote_state_change)
@@ -1813,7 +1815,7 @@ class Manager:
         """
         _LOGGER.info("Reloading remote outputs configuration")
         self.register_remote_outputs(self.unregister_remote_outputs())
-        self.outputs._rebind_dependents()
+        self.outputs.rebind_dependents()
 
     async def _reload_templates_and_irrigation(self) -> None:
         """Reload templates and irrigation when the template section changes.
