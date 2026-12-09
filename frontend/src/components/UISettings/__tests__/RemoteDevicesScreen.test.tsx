@@ -4,7 +4,7 @@
  * diagnostics folded away, and makes the remote_outputs entry for an entity.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 
 const put = vi.fn();
@@ -17,10 +17,16 @@ const bridge = {
   devices: [{
     ieee: '0xa', friendly_name: 'Gniazdko salon', available: true, model: 'SP 120', vendor: 'IKEA',
     entities: [
-      { key: '0xa/state', kind: 'switch', property: 'state', label: 'State', controllable: true, diagnostic: false, value: 'ON', value_on: 'ON', value_off: 'OFF', entry: null },
-      { key: '0xa/power', kind: 'numeric', property: 'power', label: 'Power', unit: 'W', controllable: false, diagnostic: false, value: 12.5, entry: null },
-      { key: '0xa/child_lock', kind: 'lock', property: 'child_lock', label: 'Child lock', controllable: true, diagnostic: false, value: 'UNLOCK', value_on: 'LOCK', value_off: 'UNLOCK', entry: null },
-      { key: '0xa/linkquality', kind: 'numeric', property: 'linkquality', label: 'Linkquality', controllable: false, diagnostic: true, value: 87, entry: null },
+      { key: '0xa/state', kind: 'switch', property: 'state', label: 'State', controllable: true, settable: true, diagnostic: false, value: 'ON', value_on: 'ON', value_off: 'OFF', entry: null },
+      { key: '0xa/power', kind: 'numeric', property: 'power', label: 'Power', unit: 'W', controllable: false, settable: false, diagnostic: false, value: 12.5, entry: null },
+      // As the controller lists a plug's child lock: a binary setting, settable, not an output.
+      { key: '0xa/child_lock', kind: 'other', property: 'child_lock', label: 'Child lock', controllable: false, settable: true, diagnostic: false, value: 'UNLOCK', value_on: 'LOCK', value_off: 'UNLOCK', entry: null },
+      { key: '0xa/linkquality', kind: 'numeric', property: 'linkquality', label: 'Linkquality', controllable: false, settable: false, diagnostic: true, value: 87, entry: null },
+    ],
+  }, {
+    ieee: '0xt', friendly_name: 'Głowica', available: true,
+    entities: [
+      { key: '0xt/current_heating_setpoint', kind: 'numeric', property: 'current_heating_setpoint', label: 'Setpoint', unit: '°C', controllable: false, settable: true, diagnostic: false, value: 20, value_min: 5, value_max: 30, entry: null },
     ],
   }],
 };
@@ -147,6 +153,36 @@ describe('RemoteDevicesScreen', () => {
       await vi.advanceTimersByTimeAsync(11_000);
       expect(get.mock.calls.length).toBe(refolded);
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives an administrator the device's settings", async () => {
+    renderScreen();
+    await openPlug();
+    expect(screen.getByLabelText('Child lock')).toBeTruthy();
+    expect(screen.queryByLabelText('Power')).toBeNull();
+  });
+
+  it("lets a viewer set a head's setpoint, and a poll does not wipe what is being typed", async () => {
+    auth.isAdmin = false;
+    vi.useFakeTimers();
+    try {
+      renderScreen();
+      fireEvent.click(screen.getByText('Zigbee'));
+      fireEvent.click(await vi.waitFor(() => screen.getByText('Głowica')));
+      const input = screen.getByLabelText('Setpoint') as HTMLInputElement;
+      fireEvent.change(input, { target: { value: '2' } });
+      bridge.devices[1].entities[0].value = 20.5;
+      await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+      expect(screen.getByText('20.5 °C')).toBeTruthy();
+      expect((screen.getByLabelText('Setpoint') as HTMLInputElement).value).toBe('2');
+      fireEvent.change(screen.getByLabelText('Setpoint'), { target: { value: '21' } });
+      fireEvent.blur(screen.getByLabelText('Setpoint'));
+      expect(post).toHaveBeenCalledWith('/api/remote-devices/zigbee/zigbee/set',
+        { ieee: '0xt', payload: { current_heating_setpoint: 21 } });
+    } finally {
+      bridge.devices[1].entities[0].value = 20;
       vi.useRealTimers();
     }
   });

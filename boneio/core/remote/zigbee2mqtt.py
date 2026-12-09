@@ -55,6 +55,9 @@ _GETTABLE = 4
 #: Kinds whose settable entity is operating the device, not configuring it.
 _CONTROL_KINDS = ("switch", "light", "cover", "climate")
 _NUMBER_FEATURES = ("brightness", "color_temp", "position", "tilt")
+#: A light's or cover's features that operate it; the rest (power-on
+#: colour, level config ...) are its settings.
+_CONTROL_FEATURES = ("brightness", "color_temp", "color", "position", "tilt")
 
 
 def _is_number(value: Any) -> bool:
@@ -223,7 +226,8 @@ class Zigbee2MQTTDevice(RemoteDevice):
 
         Every entity Zigbee2MQTT marks settable, and the features (brightness,
         colour, position, tilt) of a settable light or cover, which come as
-        features of the light or cover, not as entities of their own.
+        features of the light or cover, not as entities of their own. A lock
+        is shown, never set from here: opening a door is not a panel toggle.
         """
         device = self._by_ieee.get(ieee)
         if device is None:
@@ -233,13 +237,13 @@ class Zigbee2MQTTDevice(RemoteDevice):
         }
         out: dict[str, Setting] = {}
         for e in device.entities:
-            if not e.access & _SETTABLE:
+            if not e.access & _SETTABLE or e.kind == "lock":
                 continue
             control = e.kind in _CONTROL_KINDS or (e.kind == "numeric" and e.property in setpoints)
             out[e.property] = Setting(control, e)
             if e.kind in ("light", "cover"):
                 for name in e.features:
-                    out[_sibling(e, name)] = Setting(True, e, name)
+                    out[_sibling(e, name)] = Setting(name in _CONTROL_FEATURES, e, name)
         return out
 
     def get_output_is_on(self, output_id: str) -> bool | None:
@@ -573,6 +577,7 @@ class Zigbee2MQTTDevice(RemoteDevice):
                         "label": e.label,
                         "unit": e.unit,
                         "controllable": e.controllable,
+                        "settable": bool(e.access & _SETTABLE) and e.kind != "lock",
                         "diagnostic": e.diagnostic,
                         "endpoint": e.endpoint,
                         "values": list(e.values),

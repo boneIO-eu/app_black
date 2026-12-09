@@ -18,6 +18,8 @@ export interface ZigbeeEntity {
   label: string;
   unit?: string | null;
   controllable: boolean;
+  /** Zigbee2MQTT takes a value for it (a lock never: it is only shown). */
+  settable?: boolean;
   diagnostic: boolean;
   endpoint?: string | null;
   values?: string[];

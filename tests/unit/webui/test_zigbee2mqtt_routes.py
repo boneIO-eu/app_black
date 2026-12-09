@@ -382,3 +382,32 @@ def test_output_action_route_refuses_turning_on_an_interlocked_entry(api):
     reply = api.post("/api/remote-devices/zigbee/output/relay/action", json={"action": "ON"}, headers=api.admin)
     assert reply.status_code == 409, reply.text
     assert not api.bridge.bus.sent
+
+
+# ------------------------------------------- zigbee/set: settable and roles
+
+LOCK = "0x00158d0001a2b3cd"
+
+
+def test_an_entity_says_whether_it_can_be_set(api):
+    element = _bridge(api)
+    assert _entity(element, TRV, "current_heating_setpoint")["settable"] is True
+    assert _entity(element, PLUG, "child_lock")["settable"] is True
+    assert _entity(element, PLUG, "power")["settable"] is False
+
+
+def test_a_lock_is_not_set_through_zigbee_set(api):
+    reply = _set(api, LOCK, {"state": "UNLOCK"})
+    assert reply.status_code == 422, reply.text
+    assert not api.bridge.bus.sent
+
+
+async def test_a_lights_own_settings_are_for_an_administrator(api):
+    devices = json.loads(FIXTURE.read_text())
+    bulb = next(d for d in devices if d["ieee_address"] == BULB)
+    bulb["definition"]["exposes"][0]["features"].append(
+        {"type": "numeric", "name": "color_temp_startup", "property": "color_temp_startup", "access": 7})
+    await api.bridge.feed("zigbee2mqtt/bridge/devices", json.dumps(devices), retained=True)
+    assert _set(api, BULB, {"color_temp_startup": 300}, api.viewer).status_code == 403
+    assert _set(api, BULB, {"color_temp": 300}, api.viewer).json() == {"ok": True}
+    assert _set(api, BULB, {"color_temp_startup": 300}).json() == {"ok": True}

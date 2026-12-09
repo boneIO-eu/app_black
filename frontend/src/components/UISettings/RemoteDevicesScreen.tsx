@@ -92,7 +92,6 @@ const EntityControl: React.FC<{ entity: ZigbeeEntity; onSet: (value: unknown) =>
         type="number"
         className="input input-bordered input-sm w-24"
         aria-label={label}
-        key={String(entity.value)}
         defaultValue={typeof entity.value === 'number' ? entity.value : ''}
         min={entity.value_min ?? undefined}
         max={entity.value_max ?? undefined}
@@ -199,7 +198,7 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
 
   const entityRow = (bridge: ZigbeeBridge, device: ZigbeeDevice, entity: ZigbeeEntity) => {
     const label = entityLabel(entity);
-    const settable = entity.controllable && (isAdmin || isControl(entity));
+    const settable = entity.settable && (isAdmin || isControl(entity));
     return (
       <div key={entity.key} className="flex flex-wrap items-center gap-2 py-1 border-b border-base-200 last:border-0">
         <span className="flex-1 min-w-32">{label}</span>
