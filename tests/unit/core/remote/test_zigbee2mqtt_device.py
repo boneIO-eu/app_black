@@ -548,3 +548,18 @@ def test_model_rejects_a_base_topic_under_boneio_home_assistant_or_the_broker(to
 def test_model_accepts_a_base_topic_merely_resembling_those(topic):
     (dev,) = _validate({"id": "x", "name": "x", "protocol": "zigbee2mqtt", "zigbee2mqtt": {"base_topic": topic}})
     assert dev.zigbee2mqtt.base_topic == topic
+
+
+async def test_a_reload_before_the_background_start_is_not_undone_by_it():
+    from boneio.core.manager.remote import RemoteDeviceManager
+
+    def bridge(name):
+        return {"id": name, "name": name, "protocol": "zigbee2mqtt", "zigbee2mqtt": {"base_topic": name}}
+
+    remote = RemoteDeviceManager(message_bus=FakeBus(), remote_devices_config=[bridge("old")])
+    await remote.reload([bridge("new")])
+    await remote.initialize(delay_seconds=0)
+    try:
+        assert list(remote._devices) == ["new"]
+    finally:
+        await remote.stop_all_connections()

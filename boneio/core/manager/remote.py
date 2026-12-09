@@ -389,10 +389,13 @@ class RemoteDeviceManager:
             delay_seconds: Seconds to wait before starting connections
         """
         # 1. Configure devices (this triggers lazy module imports)
-        if self._pending_config:
-            _LOGGER.debug("Configuring %d remote device(s) in background...", len(self._pending_config))
-            await self._warm_backends(self._pending_config)
-            await self._configure_devices(self._pending_config)
+        # A reload in between configures the devices itself and drops this.
+        pending = self._pending_config
+        if pending:
+            _LOGGER.debug("Configuring %d remote device(s) in background...", len(pending))
+            await self._warm_backends(pending)
+            if self._pending_config is pending:
+                await self._configure_devices(pending)
             self._pending_config = None
         self._initialized = True
 
@@ -844,6 +847,9 @@ class RemoteDeviceManager:
             remote_devices_config: New list of remote device configurations
         """
         _LOGGER.info("Reloading remote devices configuration")
+        # The start-up configuration is out of date now: initialize() must not
+        # configure it over this one.
+        self._pending_config = None
 
         # Stop existing ESPHome connections first
         await self.stop_all_connections()
