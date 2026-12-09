@@ -343,10 +343,11 @@ class RemoteOutputBase:
         """Toggle the remote output.
 
         A device that does not report its outputs' state gets TOGGLE, since
-        the state known here would be a guess - unless this output has an
-        interlock group or a momentary turn, which need to know whether it is
-        turning on. Otherwise it gets ON or OFF, the opposite of the state
-        known here, through async_turn_on / async_turn_off.
+        the state known here would be a guess, and the state known here flips
+        so the panel and HA follow - unless this output has an interlock group
+        or a momentary turn, which need to know whether it is turning on.
+        Otherwise it gets ON or OFF, the opposite of the state known here,
+        through async_turn_on / async_turn_off.
 
         Args:
             timestamp: Optional timestamp for state tracking.
@@ -367,7 +368,9 @@ class RemoteOutputBase:
                 message_bus=self._message_bus,
                 action="TOGGLE",
             ):
+                self._state = OFF if self._state == ON else ON
                 self._last_timestamp = timestamp or time.time()
+                self._emit_state_event()
             else:
                 _LOGGER.warning("Failed to TOGGLE remote output '%s'", self._id)
             return

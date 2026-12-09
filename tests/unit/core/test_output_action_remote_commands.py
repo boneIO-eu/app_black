@@ -145,11 +145,16 @@ async def test_remote_toggle_without_state_reporting_sends_toggle() -> None:
         event_bus=MagicMock(), message_bus=message_bus,
     )
     output._device_manager = MQTTRemoteDevice(id="blk000000", name="Remote")
+    event_bus = output._event_bus
 
     await output.async_toggle()
+    assert output.state == "ON"
     await output.async_toggle()
+    assert output.state == "OFF"
 
     assert [c.kwargs["payload"] for c in message_bus.send_message.call_args_list] == ["TOGGLE", "TOGGLE"]
+    # The guessed state is published, so the panel and HA follow the toggle.
+    assert [c.args[0].state.state for c in event_bus.trigger_event.call_args_list] == ["ON", "OFF"]
 
 
 async def test_remote_toggle_with_state_reporting_sends_on_off() -> None:
@@ -244,3 +249,4 @@ async def test_transition_longer_than_repeat_interval_is_clamped() -> None:
 
     assert parsed[0]["repeat_interval"] == 800
     assert [c.kwargs["transition"] for c in remote_devices.control_output.call_args_list] == [0.8, 0.8]
+
