@@ -898,6 +898,9 @@ class Manager:
                         continue
                     _LOGGER.warning("MQTT action missing topic or message for %s", pin)
 
+                else:
+                    _LOGGER.warning("Action type %r in %s is not supported. Omitting.", action, pin)
+
         return parsed_actions
 
     def _resolve_entity_state(self, entity_type: str, entity_id: str) -> Any:

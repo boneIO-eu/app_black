@@ -45,3 +45,12 @@ def test_remote_cover_action_without_action_cover_toggles() -> None:
     assert parsed and parsed[0]["action_cover"] == "TOGGLE"
 
 
+
+
+def test_unknown_action_type_is_logged_not_dropped_silently(caplog) -> None:
+    import logging
+
+    with caplog.at_level(logging.WARNING):
+        parsed = _parse({"action": "remote_output", "remote_device": "esp", "output_id": "lamp"})
+    assert parsed == []
+    assert "remote_output" in caplog.text and "P9_16" in caplog.text

@@ -35,6 +35,7 @@ from boneio.const import (
 from boneio.core.config.onewire_address import kernel_addresses
 from boneio.core.config.yaml_util import (
     load_config_from_file,
+    _run_config_migrations,
     load_yaml_file,
     merge_board_config,
     strip_default_values,
@@ -535,9 +536,9 @@ class ConfigHelper:
         - Background disk cache rebuild (debounced after config changes)
         - Monaco YAML editor validation (load_config_from_string)
         
-        NOTE: Migrations are not applied here — they run at startup and
-        are idempotent (version-gated). Config saved via the UI always
-        has current schema version.
+        The migrations run here too, in memory only: a migration whose file
+        step could not be written (it keeps the file's config_version) is
+        redone at every start, and a reload must see the same config.
         
         Returns:
             dict: Reloaded configuration dictionary
@@ -556,6 +557,7 @@ class ConfigHelper:
         if config_yaml is None:
             raise ValueError(f"Failed to load config from: {self._config_file_path}")
 
+        config_yaml, _ = _run_config_migrations(config_yaml, config_file=None)
         merged = merge_board_config(config_yaml)
         # Start-up's validation does this; the sensors must not see an
         # unquoted 0x... as a number only after a reload.

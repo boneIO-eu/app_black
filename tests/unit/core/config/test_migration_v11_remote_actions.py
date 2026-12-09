@@ -563,3 +563,27 @@ def test_v11_esphome_block_that_is_not_a_mapping_is_not_a_light():
     doc = migrate_v11_remote_actions(_doc({"action": "remote_output", "remote_device": "esp", "output_id": "lamp"},
                                           devices=[broken]))
     assert doc["remote_outputs"][0]["output_type"] == "switch"
+
+
+def test_v11_hot_reload_migrates_in_memory_like_a_start(tmp_path):
+    from boneio.core.config.config_helper import ConfigHelper
+
+    config = tmp_path / "config.yaml"
+    config.write_text(FLOW)
+    helper = ConfigHelper(name="black", serial_override="blk0001", config_file_path=str(config))
+    reloaded = helper.reload_config()
+    assert config.read_bytes() == FLOW.encode()
+    assert [(a["action"], a["boneio_output"]) for a in reloaded["event"][0]["actions"]["single"]] == [
+        ("output", "esp_relay")]
+    assert [e["id"] for e in reloaded["remote_outputs"]] == ["esp_relay"]
+
+
+def test_v11_file_stamped_current_with_legacy_actions_still_loads(tmp_path):
+    from boneio.core.config.yaml_util import load_config_from_file
+
+    config = tmp_path / "config.yaml"
+    config.write_text(FLOW.replace("config_version: 10", f"config_version: {CURRENT_SCHEMA_VERSION}"))
+    loaded = load_config_from_file(str(config))
+    assert [(a["action"], a["boneio_output"]) for a in loaded["event"][0]["actions"]["single"]] == [
+        ("output", "esp_relay")]
+    assert [e["id"] for e in loaded["remote_outputs"]] == ["esp_relay"]

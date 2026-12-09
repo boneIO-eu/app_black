@@ -535,21 +535,31 @@ def _run_config_migrations(doc: dict, config_file: str | None = None) -> tuple[d
     When config_file is provided, changes are persisted to the YAML file
     and config_version is updated so migrations won't run again.
 
+    Legacy remote action types are rewritten in memory whatever the version
+    says: no section model takes them, and a file that already claims the
+    current version but still holds them must load.
+
     Args:
         doc: Raw configuration dict (mutated in place).
         config_file: Optional path to config file for persistence.
 
     Returns:
-        Tuple of (migrated dict, whether any migrations were applied).
+        Tuple of (migrated dict, whether the versioned migrations ran).
     """
     from boneio.core.config.migrations import (
         CURRENT_SCHEMA_VERSION,
         get_config_version,
         run_migrations,
     )
+    from boneio.core.config.migrations.v11_remote_actions import (
+        has_legacy_actions,
+        migrate_v11_remote_actions,
+    )
 
     current_version = get_config_version(doc)
     if current_version >= CURRENT_SCHEMA_VERSION:
+        if has_legacy_actions(doc):
+            doc = migrate_v11_remote_actions(doc)
         return doc, False
 
     doc, new_version = run_migrations(doc, current_version, config_file)
