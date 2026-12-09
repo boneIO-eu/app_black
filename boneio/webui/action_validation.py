@@ -289,9 +289,14 @@ _TARGET_FIELDS: dict[str, tuple[str, ...]] = {
     "virtual_switch": ("boneio_virtual_switch",),
 }
 
+# An agent with a propose key adds a Zigbee socket or another controller's
+# relay in two rounds, and must be told so: the target is a remote_outputs
+# entry, and a proposed entry does not exist until it is approved.
+_REMOTE_HINT = "; one on another device needs a remote_outputs entry first, saved (a proposal counts once approved)"
+
 _TARGET_NAMES = {
-    "output": "no output or output group '{0}'",
-    "cover": "no cover '{0}'",
+    "output": "no output or output group '{0}'" + _REMOTE_HINT,
+    "cover": "no cover '{0}'" + _REMOTE_HINT,
     "virtual_switch": "no virtual switch '{0}'",
 }
 

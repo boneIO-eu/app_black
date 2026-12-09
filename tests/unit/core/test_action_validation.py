@@ -564,8 +564,15 @@ class TestUnknownTargets:
 
         data = self._entry({"action": "output", "boneio_output": "OUT_99"})
         assert unknown_targets("event", data, [], self._exists()) == [
-            "event[0].actions.single[0].boneio_output: no output or output group 'OUT_99'"
+            "event[0].actions.single[0].boneio_output: no output or output group 'OUT_99'; one on another device needs a remote_outputs entry first, saved (a proposal counts once approved)"
         ]
+
+    def test_a_missing_cover_says_how_a_remote_one_comes_to_exist(self):
+        from boneio.webui.action_validation import unknown_targets
+
+        data = self._entry({"action": "cover", "boneio_cover": "roleta"})
+        (error,) = unknown_targets("event", data, [], self._exists())
+        assert "no cover 'roleta'" in error and "remote_outputs entry first" in error and "approved" in error
 
     def test_an_existing_target_passes(self):
         from boneio.webui.action_validation import unknown_targets

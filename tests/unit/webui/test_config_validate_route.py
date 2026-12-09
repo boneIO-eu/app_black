@@ -162,7 +162,7 @@ def no_outputs(device):
 async def test_validation_reports_an_action_on_a_missing_output(no_outputs):
     result = await config_core.validate_section_content("event", MISSING_TARGET)
     assert result["errors"] == [
-        "event[0].actions.single[0].boneio_output: no output or output group 'OUT_99'"
+        "event[0].actions.single[0].boneio_output: no output or output group 'OUT_99'; one on another device needs a remote_outputs entry first, saved (a proposal counts once approved)"
     ]
 
 
@@ -188,4 +188,4 @@ async def test_a_remote_input_action_on_a_missing_output_is_reported(no_outputs)
     entry = {"id": "hall", "remote_source": "esphome", "device_id": "d", "input_id": "i",
              "actions": {"single": [{"action": "output", "boneio_output": "OUT_99"}]}}
     result = await config_core.validate_section_content("remote_inputs", [entry])
-    assert "remote_inputs[0].actions.single[0].boneio_output: no output or output group 'OUT_99'" in result["errors"]
+    assert "remote_inputs[0].actions.single[0].boneio_output: no output or output group 'OUT_99'; one on another device needs a remote_outputs entry first, saved (a proposal counts once approved)" in result["errors"]

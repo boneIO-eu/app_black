@@ -120,7 +120,7 @@ class TestActionDef:
             run(config_actions.add_quick_action({"entity_id": "IN_02", "click_type": "double", "action_def": action}))
         assert err.value.status_code == 422
         assert err.value.detail["errors"] == [
-            "event[1].actions.double[0].boneio_output: no output or output group 'OUT_99'"
+            "event[1].actions.double[0].boneio_output: no output or output group 'OUT_99'; one on another device needs a remote_outputs entry first, saved (a proposal counts once approved)"
         ]
         assert open(store["file"], encoding="utf-8").read() == before
 

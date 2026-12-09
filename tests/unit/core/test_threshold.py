@@ -223,4 +223,4 @@ async def test_a_save_checks_threshold_actions_like_a_binary_sensors(monkeypatch
                                                                "actions": {"pressed": [mixed]}}])
     # The stray field is cleaned, as for any input; the missing output is named.
     assert "topic" not in mixed
-    assert errors == ["threshold[0].actions.pressed[0].boneio_output: no output or output group 'wentylator'"]
+    assert errors == ["threshold[0].actions.pressed[0].boneio_output: no output or output group 'wentylator'; one on another device needs a remote_outputs entry first, saved (a proposal counts once approved)"]
