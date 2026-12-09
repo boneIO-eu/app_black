@@ -22,6 +22,7 @@ from boneio.core import containers
 from boneio.core.auth.models import Role
 from boneio.core.config import models as config_models
 from boneio.core.config.modbus_buses import bus_change_errors, bus_reference_errors
+from boneio.core.config.models.remote_devices import zigbee2mqtt_topic_errors
 from boneio.core.config.secret_masking import mask_secrets, restore_secrets
 from boneio.core.config.sections import AGENT_SECRET_KEYS, RESTART_REQUIRED_SECTIONS
 from boneio.core.config.yaml_util import (
@@ -825,6 +826,13 @@ async def _modbus_bus_errors(section: str, data: list) -> list[str]:
     return bus_change_errors(buses_of(old), buses_of(data), devices_of(devices))
 
 
+def _controller_topics() -> list[str]:
+    """The topics this controller publishes under: its own and HA discovery's."""
+    helper = getattr(getattr(_get_app_state(), "manager", None), "config_helper", None)
+    topics = (getattr(helper, "topic_prefix", None), getattr(helper, "ha_discovery_prefix", None))
+    return [topic for topic in topics if isinstance(topic, str)]
+
+
 async def _section_errors(section: str, data: dict | list) -> list[str]:
     """Why a save of this section would be refused; empty when it would not.
 
@@ -850,6 +858,9 @@ async def _section_errors(section: str, data: dict | list) -> list[str]:
 
     if section == "schedule" and isinstance(data, list):
         errors += _facade_trigger_errors(data)
+
+    if section == "remote_devices" and isinstance(data, list):
+        errors += zigbee2mqtt_topic_errors(data, _controller_topics())
 
     if section in ("modbus", "modbus_devices") and isinstance(data, list):
         errors += await _modbus_bus_errors(section, data)

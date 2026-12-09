@@ -95,6 +95,32 @@ class Zigbee2mqttBlock(Model):
         return value
 
 
+def zigbee2mqtt_topic_errors(devices: list, controller_topics: list[str]) -> list[str]:
+    """Why these bridges' base topics would clash; empty when they would not.
+
+    A bridge takes everything under ``<base_topic>/#`` as its own, so its first
+    level must not be one the controller publishes under (``controller_topics``:
+    its own prefix, Home Assistant discovery), and two bridges must not share
+    a base topic.
+    """
+    reserved = {topic.split("/", 1)[0] for topic in controller_topics if topic}
+    errors: list[str] = []
+    owners: dict[str, object] = {}
+    for device in devices:
+        if not isinstance(device, dict) or device.get("protocol") != "zigbee2mqtt":
+            continue
+        name = device.get("id")
+        base = str((device.get("zigbee2mqtt") or {}).get("base_topic") or "zigbee2mqtt")
+        first = base.split("/", 1)[0]
+        if first in reserved:
+            errors.append(f"'{name}': base_topic {base} is under {first}/, which this controller publishes under.")
+        if base in owners:
+            errors.append(f"'{name}': base_topic {base} is already used by '{owners[base]}'.")
+        else:
+            owners[base] = name
+    return errors
+
+
 class RemoteDevice(Model):
     # A null reads as "None", as config.yaml always has; see Model.nullable.
     nullable = frozenset({"id"})

@@ -25,7 +25,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from boneio.core.auth.api_keys import KeyScope
-from boneio.core.config.models.remote_devices import EspCover, EspLight, EspSwitch
+from boneio.core.config.models.remote_devices import EspCover, EspLight, EspSwitch, zigbee2mqtt_topic_errors
 from boneio.core.config.yaml_util import validate_section
 from boneio.webui.routes import config_core
 from boneio.webui.routes import proposals as proposal_routes
@@ -277,6 +277,8 @@ async def add_discovered_device(body: NewDevice, request: Request):
         for d in current
     ):
         raise HTTPException(status_code=409, detail=f"A Zigbee2MQTT bridge on {base} is already configured.")
+    if base and (clash := zigbee2mqtt_topic_errors([entry], config_core._controller_topics())):
+        raise HTTPException(status_code=422, detail=clash[0])
 
     boneio = await config_core._stored_boneio()
     changes = {SECTION: [*current, entry]}

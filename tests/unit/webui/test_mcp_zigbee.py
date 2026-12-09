@@ -141,3 +141,12 @@ def test_a_polish_name_keeps_its_letters_in_the_id():
     from boneio.webui.routes.remote_add import _slug
 
     assert _slug("Łazienka - żółć") == "lazienka_zolc"
+
+
+def test_a_bridge_under_the_controllers_discovery_prefix_is_not_added(neighbours):
+    neighbours.state.manager.config_helper.ha_discovery_prefix = "ha"
+    _seen(neighbours, "ha/zigbee")
+    reply = _call(neighbours, _key(neighbours, KeyScope.WRITE), "boneio_add_discovered_device",
+                  kind="zigbee2mqtt", base_topic="ha/zigbee")
+    assert reply["result"]["isError"] is True and "ha/" in _text(reply)
+    assert "ha/zigbee" not in neighbours.config_file.read_text(encoding="utf-8")
