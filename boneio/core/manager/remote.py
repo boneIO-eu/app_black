@@ -469,14 +469,14 @@ class RemoteDeviceManager:
     async def _on_bridge_state(self, topic: str, payload: str) -> None:
         """Remember the bridge; a base topic no bridge may be configured on is never kept."""
         from boneio.core.config.models.remote_devices import Zigbee2mqttBlock
-        from boneio.core.remote.zigbee2mqtt import _state_word
+        from boneio.core.remote.zigbee2mqtt import state_word
 
         base = topic.split("/", 1)[0]
         try:
             Zigbee2mqttBlock(base_topic=base)
         except ValueError:
             return
-        self._z2m_bridges[base] = _state_word(payload) == "online"
+        self._z2m_bridges[base] = state_word(payload) == "online"
 
     def zigbee2mqtt_bridge_seen(self, base_topic: str) -> bool:
         """Whether a bridge on this base topic has announced itself, online or not."""

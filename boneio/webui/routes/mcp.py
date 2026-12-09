@@ -33,6 +33,7 @@ from fastapi.responses import JSONResponse, Response
 from boneio.core.config.secret_masking import mask_secrets
 from boneio.core.config.sections import AGENT_SECRET_KEYS, RESTART_REQUIRED_SECTIONS, secret_sections
 from boneio.core.config import models as config_models
+from boneio.core.remote.base import RemoteDeviceProtocol
 from boneio.core.config.yaml_util import _get_modbus_device_models
 from boneio.version import __version__
 from boneio.webui.middleware import policy
@@ -245,7 +246,7 @@ async def _discover(request: Request, args: dict) -> Any:
         found["zigbee2mqtt"] = [
             _zigbee_for_agent(device.to_dict(), config)
             for device in remote.get_all_available_devices().values()
-            if device.protocol.value == "zigbee2mqtt"
+            if device.protocol == RemoteDeviceProtocol.ZIGBEE2MQTT
         ]
     canopen = getattr(config_core._get_app_state().manager, "canopen", None)
     if canopen is not None and canopen.handles_modules:

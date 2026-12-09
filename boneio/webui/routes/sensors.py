@@ -8,6 +8,7 @@ import time
 from fastapi import APIRouter, Depends
 
 from boneio.core.manager import Manager
+from boneio.core.remote.base import RemoteDeviceProtocol
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -155,7 +156,7 @@ def _zigbee_sensors(manager: Manager) -> list[dict]:
         return []
     out = []
     for bridge in remote.get_all_available_devices().values():
-        if bridge.protocol.value != "zigbee2mqtt":
+        if bridge.protocol != RemoteDeviceProtocol.ZIGBEE2MQTT:
             continue
         for device in bridge.devices:
             state = bridge.state_of(device.ieee)

@@ -30,7 +30,7 @@ import logging
 import time
 from collections import deque
 from collections.abc import Callable, Hashable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from boneio.core.remote.base import RemoteDevice, RemoteDeviceProtocol, RemoteDeviceType
 from boneio.core.remote.z2m_exposes import Z2MDevice, Z2MEntity, parse_bridge_devices
@@ -52,9 +52,53 @@ _MOVING = {"UP": 1, "DOWN": 2}
 _MOTOR_STATE = {"opening": 1, "closing": 2}
 _SETTABLE = 2
 _GETTABLE = 4
+#: Kinds whose settable entity is operating the device, not configuring it.
+_CONTROL_KINDS = ("switch", "light", "cover", "climate")
+_NUMBER_FEATURES = ("brightness", "color_temp", "position", "tilt")
 
 
-def _state_word(payload: str) -> str:
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+class Setting(NamedTuple):
+    """One property a ``/set`` may carry.
+
+    ``control`` marks operating the device (a switch's state, a light's
+    brightness, a thermostat head's mode and setpoint) as opposed to its own
+    settings (child lock, calibration, power-on behaviour).
+    """
+
+    control: bool
+    entity: Z2MEntity
+    #: A light's or cover's feature, set through ``entity``.
+    feature: str | None = None
+
+    def accepts(self, value: Any) -> bool:
+        """Whether Zigbee2MQTT would take this value, as far as the exposes tell."""
+        if self.feature is not None:
+            if self.feature == "color":
+                return isinstance(value, (dict, str))
+            if self.feature in _NUMBER_FEATURES:
+                return _is_number(value)
+            return not isinstance(value, (dict, list))
+        if isinstance(value, (dict, list)):
+            return False
+        e = self.entity
+        if e.kind == "numeric":
+            return (
+                _is_number(value)
+                and (e.value_min is None or value >= e.value_min)
+                and (e.value_max is None or value <= e.value_max)
+            )
+        allowed = [*e.values, *(v for v in (e.value_on, e.value_off) if v is not None)]
+        if e.kind in ("switch", "light"):
+            allowed.append("TOGGLE")
+        # Compared with the type: True is not "ON", and 1 is not True.
+        return not allowed or any(type(value) is type(a) and value == a for a in allowed)
+
+
+def state_word(payload: str) -> str:
     """``online``/``offline`` from Zigbee2MQTT 2.x JSON or 1.x plain text."""
     try:
         data = json.loads(payload)
@@ -174,24 +218,29 @@ class Zigbee2MQTTDevice(RemoteDevice):
     def sensor_entity_id(self, ieee: str, prop: str) -> str:
         return f"{self.id}_{ieee}_{prop}"
 
-    def settable_properties(self, ieee: str) -> set[str] | None:
-        """What a ``/set`` to this device may carry; None for a device not in the list.
+    def settings(self, ieee: str) -> dict[str, Setting] | None:
+        """What a ``/set`` to this device may carry, by property; None for a device not in the list.
 
-        Every entity Zigbee2MQTT marks settable, and the brightness, colour,
-        position and tilt of a settable light or cover - those come as
+        Every entity Zigbee2MQTT marks settable, and the features (brightness,
+        colour, position, tilt) of a settable light or cover, which come as
         features of the light or cover, not as entities of their own.
         """
         device = self._by_ieee.get(ieee)
         if device is None:
             return None
-        settable = {e.property for e in device.entities if e.access & _SETTABLE}
-        settable |= {
-            _sibling(e, name)
-            for e in device.entities
-            if e.kind in ("light", "cover") and e.access & _SETTABLE
-            for name in e.features
+        setpoints = {
+            name for e in device.entities if e.kind == "climate" for name in e.features if "setpoint" in name
         }
-        return settable
+        out: dict[str, Setting] = {}
+        for e in device.entities:
+            if not e.access & _SETTABLE:
+                continue
+            control = e.kind in _CONTROL_KINDS or (e.kind == "numeric" and e.property in setpoints)
+            out[e.property] = Setting(control, e)
+            if e.kind in ("light", "cover"):
+                for name in e.features:
+                    out[_sibling(e, name)] = Setting(True, e, name)
+        return out
 
     def get_output_is_on(self, output_id: str) -> bool | None:
         entity = self._entities.get(output_id)
@@ -263,7 +312,7 @@ class Zigbee2MQTTDevice(RemoteDevice):
         rest = topic[len(prefix):]
         if rest == "bridge/state":
             was_online = self.bridge_online
-            self.bridge_online = _state_word(payload) == "online"
+            self.bridge_online = state_word(payload) == "online"
             if not self.bridge_online:
                 self._asked.clear()
                 self._gets.clear()
@@ -280,7 +329,7 @@ class Zigbee2MQTTDevice(RemoteDevice):
                 self._apply_state(self._ieee_by_name[rest], data, retained)
         elif rest.endswith("/availability"):
             name = rest[: -len("/availability")]
-            online = _state_word(payload) == "online"
+            online = state_word(payload) == "online"
             if name in self._ieee_by_name:
                 self._online[self._ieee_by_name[name]] = online
                 self._notify_availability()

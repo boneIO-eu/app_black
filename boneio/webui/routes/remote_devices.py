@@ -5,8 +5,9 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any, cast
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
+from boneio.core.auth.models import Role
 from boneio.core.config.secret_masking import MASK
 from boneio.core.net.discovery_guard import (
     ESPHOME_PORTS,
@@ -17,6 +18,7 @@ from boneio.core.net.discovery_guard import (
 from pydantic import BaseModel
 
 from boneio.core.manager import Manager
+from boneio.core.remote.base import RemoteDeviceProtocol
 
 if TYPE_CHECKING:
     pass
@@ -180,7 +182,7 @@ async def get_all_available_devices(manager: Manager = Depends(get_manager)):
     return {
         "devices": [
             zigbee2mqtt_view(device.to_dict(), config)
-            if device.protocol.value == "zigbee2mqtt"
+            if device.protocol == RemoteDeviceProtocol.ZIGBEE2MQTT
             else device.to_dict()
             for device in all_devices.values()
         ]
@@ -619,30 +621,45 @@ async def control_remote_output(
 async def set_zigbee_properties(
     device_id: str,
     body: ZigbeeSet,
+    request: Request,
     manager: Manager = Depends(get_manager),
 ):
     """Set properties of one device on a Zigbee2MQTT bridge, with no entry for it.
 
     Only properties the device marks settable (with a light's or cover's
-    brightness, colour, position and tilt) pass. ``ok`` is False when the
-    device is out of reach and nothing was sent.
+    brightness, colour, position and tilt) pass, each with a value the
+    device's exposes allow. Only an administrator changes the device's own
+    settings; anyone else operates it: state, features, mode and setpoint.
+    With authentication switched off there is no role and everyone is an
+    administrator, as on every other route. ``ok`` is False when the device
+    is out of reach and nothing was sent.
 
     Raises:
-        HTTPException: 404 for no such bridge or device, 422 for an empty
-            payload or one naming a property that cannot be set.
+        HTTPException: 404 for no such bridge or device; 422 for an empty
+            payload, a property that cannot be set or a value it does not
+            take; 403 for a non-administrator changing a setting.
     """
     device = manager.remote_devices.get_device(device_id) if manager.remote_devices else None
-    if device is None or device.protocol.value != "zigbee2mqtt":
+    if device is None or device.protocol != RemoteDeviceProtocol.ZIGBEE2MQTT:
         raise HTTPException(status_code=404, detail="No Zigbee2MQTT bridge with that id is configured.")
-    settable = cast(Any, device).settable_properties(body.ieee)
-    if settable is None:
+    settings = cast(Any, device).settings(body.ieee)
+    if settings is None:
         raise HTTPException(status_code=404, detail="The bridge lists no device with that IEEE address.")
-    refused = sorted(set(body.payload) - settable)
-    if not body.payload or refused:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Not settable on this device: {', '.join(refused)}" if refused else "Nothing to set.",
-        )
+    if not body.payload:
+        raise HTTPException(status_code=422, detail="Nothing to set.")
+    refused = sorted(set(body.payload) - settings.keys())
+    if refused:
+        raise HTTPException(status_code=422, detail=f"Not settable on this device: {', '.join(refused)}")
+    if getattr(request.state, "role", Role.ADMIN) is not Role.ADMIN:
+        settings_only = sorted(k for k in body.payload if not settings[k].control)
+        if settings_only:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Only an administrator changes a device's settings: {', '.join(settings_only)}",
+            )
+    wrong = sorted(k for k, v in body.payload.items() if not settings[k].accepts(v))
+    if wrong:
+        raise HTTPException(status_code=422, detail=f"A value this device does not take: {', '.join(wrong)}")
     return {"ok": await cast(Any, device).set_property(body.ieee, body.payload)}
 
 

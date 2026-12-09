@@ -292,3 +292,44 @@ def test_the_sensor_list_has_zigbee_sensors_and_thresholds(api):
     assert not any(s["id"].endswith("_state") for s in reply["zigbee2mqtt"])  # numeric only
     assert reply["threshold"] == [{"id": "za_cieplo", "name": "Za ciepło",
                                    "sensor_id": f"zigbee_{CLIMATE}_temperature", "state": True}]
+
+
+# ------------------------------------------------- zigbee/set: who and what
+
+
+@pytest.mark.parametrize(
+    ("ieee", "payload"),
+    [(PLUG, {"state": "ON"}), (PLUG, {"state": "TOGGLE"}), (BULB, {"brightness": 120, "color": {"x": 0.3, "y": 0.3}}),
+     (BLIND, {"state": "STOP"}), (BLIND, {"position": 40}),
+     (TRV, {"system_mode": "off"}), (TRV, {"current_heating_setpoint": 19.5})],
+)
+def test_a_viewer_operates_a_device(api, ieee, payload):
+    reply = _set(api, ieee, payload, api.viewer)
+    assert reply.status_code == 200, reply.text
+    assert reply.json() == {"ok": True}
+
+
+@pytest.mark.parametrize(("ieee", "payload"), [(PLUG, {"child_lock": "LOCK"}), (TRV, {"child_lock": "UNLOCK"}),
+                                               (PLUG, {"state": "ON", "child_lock": "LOCK"})])
+def test_a_viewer_does_not_change_a_devices_settings(api, ieee, payload):
+    assert _set(api, ieee, payload, api.viewer).status_code == 403
+    assert not api.bridge.bus.sent
+
+
+def test_an_administrator_changes_a_devices_settings(api):
+    assert _set(api, PLUG, {"child_lock": "LOCK"}).json() == {"ok": True}
+    assert api.bridge.bus.sent[-1] == ("zigbee2mqtt/plug/set", {"child_lock": "LOCK"})
+
+
+@pytest.mark.parametrize(
+    ("ieee", "payload"),
+    [(PLUG, {"state": "MAYBE"}), (PLUG, {"state": True}), (PLUG, {"child_lock": "ON"}),
+     (TRV, {"system_mode": "turbo"}), (TRV, {"current_heating_setpoint": 31}),
+     (TRV, {"current_heating_setpoint": 4.5}), (TRV, {"current_heating_setpoint": "21"}),
+     (TRV, {"current_heating_setpoint": True}), (BLIND, {"state": "UP"}), (BLIND, {"position": "half"}),
+     (BULB, {"brightness": {"value": 3}}), (BULB, {"state": ["ON"]})],
+)
+def test_a_value_the_property_does_not_take_is_refused(api, ieee, payload):
+    reply = _set(api, ieee, payload)
+    assert reply.status_code == 422, reply.text
+    assert not api.bridge.bus.sent
