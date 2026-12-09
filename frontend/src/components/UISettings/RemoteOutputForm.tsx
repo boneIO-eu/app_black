@@ -21,7 +21,7 @@ import { sanitizeId } from './helpers/idValidation';
 import { TabsBox } from '@/components/ui/tabs-box';
 import { useZigbeeBridges } from '@/api/zigbee';
 import { remoteDeviceHasOutputs } from './ActionFields/helpers';
-import { COVER_KINDS, OUTPUT_KINDS, controllableTargets, entityLabel } from './helpers/zigbeeEntries';
+import { COVER_KINDS, OUTPUT_KINDS, entityLabel, outputCandidates } from './helpers/zigbeeEntries';
 import {
   Select,
   SelectContent,
@@ -118,6 +118,8 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
   onChange,
   allAreas = [],
   allRemoteDevices = [],
+  existingItems = [],
+  editingIndex = null,
   onValidationChange,
   attemptedSubmit = false,
   interlockGroups = [],
@@ -200,10 +202,15 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
   const isWledDevice = selectedDevice?.protocol === 'wled';
   const esphomeApi = selectedDevice?.esphome_api;
 
-  // A Zigbee bridge lists what it has live; its entities are picked from that.
+  // A Zigbee bridge lists what it has live; its entities are picked from that,
+  // except those another entry already drives (this one's own stays).
   const zigbeeBridges = useZigbeeBridges();
   const zigbeeTargets = selectedDevice?.protocol === 'zigbee2mqtt'
-    ? controllableTargets(zigbeeBridges.filter((b) => b.id === selectedDevice.id), [...OUTPUT_KINDS, ...COVER_KINDS])
+    ? outputCandidates(
+      zigbeeBridges.filter((b) => b.id === selectedDevice.id),
+      [...OUTPUT_KINDS, ...COVER_KINDS],
+      existingItems.filter((_, i) => i !== editingIndex),
+    )
     : [];
   const zigbeeOf = (kinds: string[]) => zigbeeTargets
     .filter((z) => kinds.includes(z.entity.kind))
