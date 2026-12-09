@@ -69,6 +69,8 @@ class RemoteInputRegistrar:
         # synchronous and subscribing is not, and the subscription has to be
         # remade after a broker restart anyway — so it is deferred to start().
         self._mqtt_inputs: list[MqttBinarySensorInput] = []
+        # (bridge, input_id, owner) of each Zigbee2MQTT input, to unregister on reload.
+        self._zigbee_callbacks: list[tuple[Any, str, str]] = []
 
     # ------------------------------------------------------------------
     # Registration
@@ -275,7 +277,8 @@ class RemoteInputRegistrar:
                 return False
             # The device need not be listed yet: the callback waits for it.
             remote_input = Zigbee2MQTTInput(**common)
-            device.register_input_callback(input_id, remote_input.on_zigbee_state)
+            device.register_input_callback(input_id, remote_input.on_zigbee_state, owner=custom_id)
+            self._zigbee_callbacks.append((device, input_id, custom_id))
         elif remote_source == "esphome_api":
             remote_input = ESPHomeBinarySensorInput(**common)
             if hasattr(device, "register_binary_sensor_callback"):
@@ -357,6 +360,10 @@ class RemoteInputRegistrar:
         Args:
             inputs_dict: Shared ``InputManager._inputs`` dictionary.
         """
+        # A removed entry must stop listening, and a kept one is registered anew.
+        for device, input_id, owner in self._zigbee_callbacks:
+            device.unregister_input_callback(input_id, owner)
+        self._zigbee_callbacks = []
         to_remove = [
             k for k, v in inputs_dict.items() if isinstance(v, RemoteInputBase)
         ]

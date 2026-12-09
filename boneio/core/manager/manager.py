@@ -1729,15 +1729,31 @@ class Manager:
         )
 
     def unregister_remote_outputs(self) -> None:
-        """Remove all remote outputs and covers from their managers."""
+        """Remove all remote outputs and covers from their managers.
+
+        A Zigbee2MQTT bridge keeps every callback registered on a property, so
+        theirs are taken off it: a removed entry must stop following its device.
+        """
+        from boneio.core.remote.zigbee2mqtt import Zigbee2MQTTDevice
+
         remote_ids = [oid for oid, o in self.outputs._outputs.items() if getattr(o, "is_remote", False)]
         for oid in remote_ids:
-            del self.outputs._outputs[oid]
+            output = self.outputs._outputs.pop(oid)
+            device = getattr(output, "_device_manager", None)
+            if isinstance(device, Zigbee2MQTTDevice):
+                device.unregister_output_callback(output.output_id_on_device, output.on_remote_state_change)
+                device.unregister_availability_callback(
+                    output.output_id_on_device, output.on_device_availability_change
+                )
             _LOGGER.debug("Unregistered remote output: %s", oid)
 
         remote_cover_ids = [cid for cid, c in self.covers._covers.items() if getattr(c, "is_remote", False)]
         for cid in remote_cover_ids:
-            del self.covers._covers[cid]
+            cover = self.covers._covers.pop(cid)
+            device = getattr(cover, "_device_manager", None)
+            if isinstance(device, Zigbee2MQTTDevice):
+                device.unregister_cover_callback(cover.cover_id, cover.on_remote_state_change)
+                device.unregister_availability_callback(cover.cover_id, cover.on_device_availability_change)
             _LOGGER.debug("Unregistered remote cover: %s", cid)
 
     async def _reload_remote_outputs(self) -> None:

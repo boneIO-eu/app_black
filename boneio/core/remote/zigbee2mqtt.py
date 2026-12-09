@@ -29,7 +29,7 @@ import json
 import logging
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Hashable
 from typing import TYPE_CHECKING, Any
 
 from boneio.core.remote.base import RemoteDevice, RemoteDeviceProtocol, RemoteDeviceType
@@ -126,11 +126,12 @@ class Zigbee2MQTTDevice(RemoteDevice):
         self._unnamed_states: dict[str, dict[str, Any]] = {}
         self._unnamed_online: dict[str, bool] = {}
         self._cover_states: dict[str, dict[str, Any]] = {}
-        self._output_callbacks: dict[str, Callable[[bool, int | None], None]] = {}
-        self._cover_callbacks: dict[str, Callable[[dict[str, Any]], None]] = {}
-        self._input_callbacks: dict[str, Callable[[bool | None, str | None, bool], None]] = {}
-        self._availability_callbacks: dict[str, Callable[[bool], None]] = {}
-        self._availability_sent: dict[str, bool] = {}
+        # key -> owner -> callback; see "callbacks" below.
+        self._output_callbacks: dict[str, dict[Hashable, Callable[[bool, int | None], None]]] = {}
+        self._cover_callbacks: dict[str, dict[Hashable, Callable[[dict[str, Any]], None]]] = {}
+        self._input_callbacks: dict[str, dict[Hashable, Callable[[bool | None, str | None, bool], None]]] = {}
+        self._availability_callbacks: dict[str, dict[Hashable, Callable[[bool], None]]] = {}
+        self._availability_sent: dict[tuple[str, Hashable], bool] = {}
         # Devices asked for their state since the bridge last came online.
         self._asked: set[str] = set()
         self._gets: deque[tuple[str, list[str]]] = deque()
@@ -180,26 +181,58 @@ class Zigbee2MQTTDevice(RemoteDevice):
         return None if value is None else _is_on(entity, value)
 
     # -- callbacks ---------------------------------------------------------
-    # One per key; registering again replaces it.
+    # Every owner registered on a key gets its updates; registering the same
+    # owner again replaces its callback. The owner is the boneIO entry, or the
+    # callback itself when none is given.
 
-    def register_output_callback(self, output_id: str, cb: Callable[[bool, int | None], None]) -> None:
-        self._output_callbacks[output_id] = cb
+    @staticmethod
+    def _add(store: dict[str, dict[Hashable, Any]], key: str, cb: Any, owner: Hashable | None) -> None:
+        store.setdefault(key, {})[cb if owner is None else owner] = cb
 
-    def register_cover_callback(self, cover_id: str, cb: Callable[[dict[str, Any]], None]) -> None:
+    @staticmethod
+    def _drop(store: dict[str, dict[Hashable, Any]], key: str, owner: Hashable) -> None:
+        owners = store.get(key, {})
+        owners.pop(owner, None)
+        if not owners:
+            store.pop(key, None)
+
+    def register_output_callback(
+        self, output_id: str, cb: Callable[[bool, int | None], None], owner: Hashable | None = None
+    ) -> None:
+        self._add(self._output_callbacks, output_id, cb, owner)
+
+    def unregister_output_callback(self, output_id: str, owner: Hashable) -> None:
+        self._drop(self._output_callbacks, output_id, owner)
+
+    def register_cover_callback(
+        self, cover_id: str, cb: Callable[[dict[str, Any]], None], owner: Hashable | None = None
+    ) -> None:
         """``cb`` gets position and tilt as 0.0-1.0 and current_operation 0/1/2 (idle/opening/closing)."""
-        self._cover_callbacks[cover_id] = cb
+        self._add(self._cover_callbacks, cover_id, cb, owner)
+
+    def unregister_cover_callback(self, cover_id: str, owner: Hashable) -> None:
+        self._drop(self._cover_callbacks, cover_id, owner)
 
     def register_input_callback(
-        self, input_id: str, cb: Callable[[bool | None, str | None, bool], None]
+        self, input_id: str, cb: Callable[[bool | None, str | None, bool], None], owner: Hashable | None = None
     ) -> None:
         """``<ieee>/<property>`` gets (state, None, retained); ``<ieee>/action/<value>`` gets (None, value, False)."""
-        self._input_callbacks[input_id] = cb
+        self._add(self._input_callbacks, input_id, cb, owner)
 
-    def register_availability_callback(self, key: str, cb: Callable[[bool], None]) -> None:
+    def unregister_input_callback(self, input_id: str, owner: Hashable) -> None:
+        self._drop(self._input_callbacks, input_id, owner)
+
+    def register_availability_callback(
+        self, key: str, cb: Callable[[bool], None], owner: Hashable | None = None
+    ) -> None:
         """``key`` starts with the device's IEEE address; ``cb`` gets the current value now and every change."""
-        self._availability_callbacks[key] = cb
-        self._availability_sent.pop(key, None)
+        self._add(self._availability_callbacks, key, cb, owner)
+        self._availability_sent.pop((key, cb if owner is None else owner), None)
         self._notify_availability()
+
+    def unregister_availability_callback(self, key: str, owner: Hashable) -> None:
+        self._drop(self._availability_callbacks, key, owner)
+        self._availability_sent.pop((key, owner), None)
 
     # -- messages ----------------------------------------------------------
 
@@ -313,15 +346,15 @@ class Zigbee2MQTTDevice(RemoteDevice):
             value = data[entity.property]
             if entity.kind == "action":
                 if not retained and isinstance(value, str) and value:
-                    cb = self._input_callbacks.get(f"{entity.key}/{value}")
-                    if cb:
+                    for cb in list(self._input_callbacks.get(f"{entity.key}/{value}", {}).values()):
                         _call(cb, None, value, False)
                 continue
-            if entity.kind in _ON_OFF and entity.key in self._output_callbacks:
+            if entity.kind in _ON_OFF:
                 brightness = data.get(_sibling(entity, "brightness")) if entity.kind == "light" else None
-                _call(self._output_callbacks[entity.key], _is_on(entity, value), brightness)
-            if entity.key in self._input_callbacks:
-                _call(self._input_callbacks[entity.key], _is_on(entity, value), None, retained)
+                for cb in list(self._output_callbacks.get(entity.key, {}).values()):
+                    _call(cb, _is_on(entity, value), brightness)
+            for cb in list(self._input_callbacks.get(entity.key, {}).values()):
+                _call(cb, _is_on(entity, value), None, retained)
             if entity.kind == "numeric" and isinstance(value, (int, float)) and not isinstance(value, bool):
                 self._emit_sensor(device, entity, float(value))
 
@@ -341,8 +374,7 @@ class Zigbee2MQTTDevice(RemoteDevice):
             or _MOTOR_STATE.get(str(data.get(motor_key)).lower(), 0),
         }
         self._cover_states[entity.key] = state
-        cb = self._cover_callbacks.get(entity.key)
-        if cb:
+        for cb in list(self._cover_callbacks.get(entity.key, {}).values()):
             _call(cb, dict(state))
 
     def _emit_sensor(self, device: Z2MDevice, entity: Z2MEntity, value: float) -> None:
@@ -361,11 +393,12 @@ class Zigbee2MQTTDevice(RemoteDevice):
         ))
 
     def _notify_availability(self) -> None:
-        for key, cb in list(self._availability_callbacks.items()):
+        for key, owners in list(self._availability_callbacks.items()):
             now = self.available(key.split("/", 1)[0])
-            if self._availability_sent.get(key) != now:
-                self._availability_sent[key] = now
-                _call(cb, now)
+            for owner, cb in list(owners.items()):
+                if self._availability_sent.get((key, owner)) != now:
+                    self._availability_sent[(key, owner)] = now
+                    _call(cb, now)
 
     # -- control -----------------------------------------------------------
 

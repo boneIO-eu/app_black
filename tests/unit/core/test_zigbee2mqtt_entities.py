@@ -355,3 +355,62 @@ def test_a_zigbee_action_entry_must_be_in_event_mode():
     with pytest.raises(ValidationError, match="event"):
         RemoteInput.model_validate({"remote_source": "zigbee2mqtt", "device_id": "zigbee",
                                     "input_id": f"{PILOT}/action/1_single"})
+
+
+# --- several entries on one property, removed entries -------------------------
+
+def with_second_door_input(cfg=None):
+    cfg = cfg or config()
+    cfg["remote_inputs"].append({"id": "kontaktron_alarm", "remote_source": "zigbee2mqtt", "device_id": "zigbee",
+                                 "input_id": f"{DOOR}/contact"})
+    return cfg
+
+
+async def test_two_inputs_on_one_property_both_get_its_state():
+    manager, _, bus = await started(with_second_door_input())
+    await bus.feed("zigbee2mqtt/door", {"contact": False})
+    await settle()
+    assert len(events(manager, InputEvent, "kontaktron")) == 1
+    assert len(events(manager, InputEvent, "kontaktron_alarm")) == 1
+
+
+async def test_two_outputs_on_one_property_both_get_its_state():
+    cfg = config()
+    cfg["remote_outputs"].append({"id": "gniazdko_2", "remote_source": "zigbee2mqtt", "device_id": "zigbee",
+                                  "output_id": f"{PLUG}/state"})
+    manager, _, bus = await started(cfg)
+    await bus.feed("zigbee2mqtt/plug", {"state": "ON"})
+    assert manager.outputs.get_output("gniazdko").state == "ON"
+    assert manager.outputs.get_output("gniazdko_2").state == "ON"
+
+
+async def test_an_input_removed_on_reload_stops_listening_and_a_kept_one_fires_once():
+    cfg = with_second_door_input()
+    manager, _, bus = await started(cfg)
+    removed = manager.inputs._inputs["kontaktron_alarm"]
+    removed.press_callback = MagicMock()
+    cfg["remote_inputs"] = [i for i in cfg["remote_inputs"] if i["id"] != "kontaktron_alarm"]
+    await manager._reload_remote_inputs()
+    manager._event_bus.trigger_event.reset_mock()
+
+    await bus.feed("zigbee2mqtt/door", {"contact": False})
+    await settle()
+    removed.press_callback.assert_not_called()
+    assert len(events(manager, InputEvent, "kontaktron")) == 1
+
+
+async def test_an_output_removed_on_reload_stops_listening():
+    manager, device, bus = await started()
+    removed_output = manager.outputs.get_output("gniazdko")
+    removed_cover = manager.covers.get_cover("roleta")
+    manager._config_helper.get_config.return_value = config(remote_outputs=[])
+    await manager._reload_remote_outputs()
+
+    await bus.feed("zigbee2mqtt/plug", {"state": "ON"})
+    await bus.feed("zigbee2mqtt/blind", {"position": 70})
+    await bus.feed("zigbee2mqtt/bridge/state", {"state": "offline"})
+    assert removed_output.state == "OFF" and removed_output.available is True
+    assert removed_cover.position == 0 and removed_cover._available is True
+    assert not any(device._output_callbacks.values())
+    assert not any(device._cover_callbacks.values())
+    assert not any(device._availability_callbacks.values())
