@@ -1282,7 +1282,8 @@ class Manager:
         if transition_val and action_definition.get("repeat"):
             repeat_interval = action_definition.get("repeat_interval")
             if repeat_interval:
-                ri_seconds = parse_time_to_seconds(repeat_interval, 1.0)
+                # Parsing keeps repeat_interval in milliseconds.
+                ri_seconds = (parse_time_to_ms(repeat_interval, 1000) or 1000) / 1000
                 if transition_val > ri_seconds:
                     _LOGGER.debug(
                         "Clamping transition %.3fs to repeat_interval %.3fs",

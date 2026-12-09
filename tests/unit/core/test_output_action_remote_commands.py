@@ -229,3 +229,18 @@ async def test_momentary_remote_toggle_without_state_reporting_goes_through_turn
 
     output._execute_momentary_turn.assert_called_once_with("ON")
     assert [c.kwargs["payload"] for c in message_bus.send_message.call_args_list] == ["ON"]
+
+
+async def test_transition_longer_than_repeat_interval_is_clamped() -> None:
+    remote_devices = MagicMock()
+    remote_devices.control_output = AsyncMock(return_value=True)
+    manager = _manager(_remote_output(), remote_devices)
+
+    parsed = await _run(manager, {"action": "output", "boneio_output": "lamp", "action_output": "BRIGHTNESS_UP",
+                                  "transition": "2s", "repeat": True, "repeat_interval": "800ms"})
+    await _run(manager, {"action": "remote_output", "remote_device": "dev", "output_id": "light_1",
+                         "action_output": "BRIGHTNESS_UP", "transition": "2s", "repeat": True,
+                         "repeat_interval": "800ms"})
+
+    assert parsed[0]["repeat_interval"] == 800
+    assert [c.kwargs["transition"] for c in remote_devices.control_output.call_args_list] == [0.8, 0.8]
