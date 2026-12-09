@@ -342,14 +342,26 @@ class RemoteOutputBase:
     async def async_toggle(self, timestamp: float | None = None) -> None:
         """Toggle the remote output.
 
-        A device that reports its outputs' state gets ON or OFF, the opposite
-        of the state known here; one that does not gets TOGGLE, since the state
-        known here would be a guess.
+        A device that does not report its outputs' state gets TOGGLE, since
+        the state known here would be a guess - unless this output has an
+        interlock group or a momentary turn, which need to know whether it is
+        turning on. Otherwise it gets ON or OFF, the opposite of the state
+        known here, through async_turn_on / async_turn_off.
 
         Args:
             timestamp: Optional timestamp for state tracking.
         """
-        if self._resolve_device_manager() and not hasattr(self._device_manager, "register_output_callback"):
+        needs_direction = bool(
+            self._interlock_groups
+            or self._momentary_turn_on
+            or self._momentary_turn_off
+            or self._adjustable_duration_enabled
+        )
+        if (
+            not needs_direction
+            and self._resolve_device_manager()
+            and not hasattr(self._device_manager, "register_output_callback")
+        ):
             if await self._device_manager.control_output(
                 output_id=self._output_id,
                 message_bus=self._message_bus,

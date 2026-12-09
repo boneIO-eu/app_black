@@ -195,3 +195,37 @@ def test_brightness_command_on_local_output_is_omitted_with_warning(caplog) -> N
 
     assert parsed == []
     assert "BRIGHTNESS_UP" in caplog.text and "out_01" in caplog.text
+
+
+def _mqtt_output(message_bus: MagicMock, **kwargs) -> RemoteOutputBase:
+    output = RemoteOutputBase(
+        id="blk_out", name="Out", device_id="blk000000", output_id="OUT_20", remote_source="mqtt",
+        event_bus=MagicMock(), message_bus=message_bus, **kwargs,
+    )
+    output._device_manager = MQTTRemoteDevice(id="blk000000", name="Remote")
+    return output
+
+
+async def test_interlocked_remote_toggle_without_state_reporting_goes_through_turn_on() -> None:
+    message_bus = MagicMock()
+    interlock = MagicMock()
+    interlock.can_turn_on.return_value = True
+    output = _mqtt_output(message_bus, interlock_manager=interlock, interlock_groups=["gate"])
+
+    await output.async_toggle()
+
+    interlock.can_turn_on.assert_called_once()
+    assert [c.kwargs["payload"] for c in message_bus.send_message.call_args_list] == ["ON"]
+
+
+async def test_momentary_remote_toggle_without_state_reporting_goes_through_turn_on() -> None:
+    from boneio.core.utils.timeperiod import TimePeriod
+
+    message_bus = MagicMock()
+    output = _mqtt_output(message_bus, momentary_turn_on=TimePeriod(seconds=5))
+    output._execute_momentary_turn = MagicMock()
+
+    await output.async_toggle()
+
+    output._execute_momentary_turn.assert_called_once_with("ON")
+    assert [c.kwargs["payload"] for c in message_bus.send_message.call_args_list] == ["ON"]
