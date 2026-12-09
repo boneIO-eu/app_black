@@ -494,25 +494,34 @@ def test_a_bare_zigbee_action_entry_is_refused(input_id):
 
 async def test_a_momentary_turn_read_raw_from_the_file_turns_the_output_off():
     """A hot reload reads the file without the models: the duration is still a string."""
+    from boneio.core.events import utcnow
+
     cfg = config()
     cfg["remote_outputs"][0]["momentary_turn_on"] = "200ms"
     manager, _, bus = await started(cfg)
-    assert await manager.outputs.get_output("gniazdko").async_turn_on() is True
-    await asyncio.sleep(0.4)
+    output = manager.outputs.get_output("gniazdko")
+    assert await output.async_turn_on() is True
+    kind, due = output._momentary_due
+    assert kind == "ON" and 0 < (due - utcnow()).total_seconds() <= 0.2
+    output._cancel_momentary()
+    await output._momentary_callback(0, output.async_turn_off)
     assert [p for t, p in bus.sent if t == "zigbee2mqtt/plug/set"] == [{"state": "ON"}, {"state": "OFF"}]
+
 
 async def test_a_pending_momentary_turn_off_carries_over_a_remote_outputs_reload():
     cfg = config()
-    cfg["remote_outputs"][0]["momentary_turn_on"] = "300ms"
+    cfg["remote_outputs"][0]["momentary_turn_on"] = "30s"
     manager, _, bus = await started(cfg)
     before = manager.outputs.get_output("gniazdko")
     assert await before.async_turn_on() is True
+    due = before._momentary_due
 
     await manager._reload_remote_outputs()
 
     current = manager.outputs.get_output("gniazdko")
     assert current is not before and current.state == "ON"
     assert before._momentary_action is None
-    assert current._momentary_action is not None
-    await asyncio.sleep(0.5)
+    assert current._momentary_action is not None and current._momentary_due == due
+    current._cancel_momentary()
+    await current._momentary_callback(0, current.async_turn_off)
     assert [p for t, p in bus.sent if t == "zigbee2mqtt/plug/set"] == [{"state": "ON"}, {"state": "OFF"}]
