@@ -508,3 +508,58 @@ def test_v11_that_cannot_edit_the_file_is_not_stamped_by_run_migrations(tmp_path
     assert version == CURRENT_SCHEMA_VERSION
     assert _single(doc) == [{"action": "output", "boneio_output": "esp_relay"}]
     assert config.read_bytes() == FLOW.encode()
+
+
+OVER_MQTT_EVENT = "event:\n  - boneio_input: in_01\n    actions:\n      single:\n" \
+    "        - action: output_over_mqtt\n          boneio_id: boneio/blk_abc\n" \
+    "          boneio_output: out_01\n          action_mqtt_msg: ON\n"
+
+
+def test_v11_file_step_that_raises_leaves_the_files_and_the_version(tmp_path, monkeypatch, caplog):
+    from boneio.core.config.migrations import v11_remote_actions
+
+    config = _files(tmp_path, event=OVER_MQTT_EVENT)
+    before = {p.name: p.read_bytes() for p in tmp_path.glob("*.yaml")}
+
+    def boom(*_args):
+        raise ValueError("boom")
+
+    monkeypatch.setattr(v11_remote_actions, "_file_edits", boom)
+    with caplog.at_level(logging.WARNING):
+        doc, version = run_migrations(load_yaml_file(str(config)), config_file=str(config))
+    assert version == CURRENT_SCHEMA_VERSION
+    assert _single(doc) == [{"action": "output", "boneio_output": "blk_abc_out_01"}]
+    assert {p.name: p.read_bytes() for p in tmp_path.glob("*.yaml")} == before
+    assert "config.yaml" in caplog.text and "boom" in caplog.text
+
+
+def test_v11_read_back_mismatch_restores_every_file(tmp_path, monkeypatch):
+    import boneio.core.config.yaml_util as yaml_util
+
+    config = _files(tmp_path, event=OVER_MQTT_EVENT)
+    before = {p.name: p.read_bytes() for p in tmp_path.glob("*.yaml")}
+    doc = load_yaml_file(str(config))
+    real, calls = yaml_util.load_yaml_file, []
+
+    def load(path, *args, **kwargs):
+        loaded = real(path, *args, **kwargs)
+        if str(path) != str(config):  # an !include read on the way
+            return loaded
+        calls.append(path)
+        return {**loaded, "event": []} if len(calls) > 1 else loaded  # the read-back differs
+
+    monkeypatch.setattr(yaml_util, "load_yaml_file", load)
+    _, version = run_migrations(doc, config_file=str(config))
+    assert version == CURRENT_SCHEMA_VERSION
+    assert len(calls) == 2
+    after = {p.name: p.read_bytes() for p in tmp_path.glob("*.yaml")}
+    assert after == before  # config.yaml and remote_devices.yaml with its !secret, byte for byte
+    assert b"!secret esp_key" in after["remote_devices.yaml"]
+    assert b"config_version: 10" in after["config.yaml"]
+
+
+def test_v11_esphome_block_that_is_not_a_mapping_is_not_a_light():
+    broken = {"id": "esp", "name": "ESP", "protocol": "esphome_api", "esphome_api": "oops"}
+    doc = migrate_v11_remote_actions(_doc({"action": "remote_output", "remote_device": "esp", "output_id": "lamp"},
+                                          devices=[broken]))
+    assert doc["remote_outputs"][0]["output_type"] == "switch"

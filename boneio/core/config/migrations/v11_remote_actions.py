@@ -186,7 +186,8 @@ def _plan(doc: dict) -> _Plan:
                           and str(e.get("output_id")) == output_id
                           and (e.get("output_type") == "cover") == is_cover), None)
             if entry is None:
-                lights = ((device or {}).get("esphome_api") or {}).get("lights") or []
+                block = (device or {}).get("esphome_api")
+                lights = (block.get("lights") if isinstance(block, dict) else None) or []
                 is_light = source == "wled" or (
                     source == "esphome_api" and output_id in {str(x.get("id")) for x in lights if isinstance(x, dict)})
                 base = slugify_id(f"{device_id}_{output_id}") or "remote_output"
@@ -390,17 +391,16 @@ def _persist_v11(config_file: str) -> bool | None:
     from boneio.core.config.yaml_util import load_yaml_file
 
     main = Path(config_file)
-    doc = load_yaml_file(str(main))
-    plan = _plan(doc)
-    if not plan.actions:
-        return None
-    expected = copy.deepcopy(doc)
-    _apply(expected, plan)
-
     try:
+        doc = load_yaml_file(str(main))
+        plan = _plan(doc)
+        if not plan.actions:
+            return None
+        expected = copy.deepcopy(doc)
+        _apply(expected, plan)
         edits = _file_edits(main, doc, plan)
-    except (OSError, yaml.YAMLError) as err:
-        edits = str(err)
+    except Exception as err:  # noqa: BLE001 - whatever stopped it, the files are untouched
+        edits = f"{type(err).__name__}: {err}"
     if isinstance(edits, str):
         _LOGGER.warning("Config migration v11: could not edit %s safely (%s); config_version is left as it is "
                         "and every start migrates it again in memory until the remote actions are rewritten by "
@@ -427,7 +427,11 @@ def _persist_v11(config_file: str) -> bool | None:
         # The files do not read back as intended: put them back; the config
         # keeps its version and is migrated in memory at every start.
         for file, text in originals.items():
-            write_atomically(file, text)
+            try:
+                write_atomically(file, text)
+            except Exception:  # noqa: BLE001 - the copy in backups/ is what is left
+                _LOGGER.exception("Config migration v11 could not put %s back; it is in backups/%s.pre-v11",
+                                  file.name, file.name)
         _LOGGER.warning("Config migration v11: %s did not read back as intended; the files are as they were and "
                         "config_version is left as it is", main.name)
         return False
