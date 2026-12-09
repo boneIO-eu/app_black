@@ -3797,6 +3797,8 @@
     "reload_failed": "The entry is saved, but the controller did not load it. Reload the configuration before relying on it."
   },
   "remote_screen": {
+    "orphans": "Entries without a device",
+    "orphans_hint": "Their device is no longer configured: point them at another one or delete them.",
     "title": "Live",
     "entries": "Entries on this device",
     "no_entries": "No input or output uses this device yet.",

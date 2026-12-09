@@ -3796,6 +3796,8 @@
     "reload_failed": "Wpis jest zapisany, ale sterownik go nie wczytał. Przeładuj konfigurację, zanim zaczniesz z niego korzystać."
   },
   "remote_screen": {
+    "orphans": "Wpisy bez urządzenia",
+    "orphans_hint": "Ich urządzenia nie ma już w konfiguracji: wskaż im inne albo je usuń.",
     "title": "Na żywo",
     "entries": "Wpisy tego urządzenia",
     "no_entries": "Żadne wejście ani wyjście nie korzysta jeszcze z tego urządzenia.",

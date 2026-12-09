@@ -239,6 +239,20 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
     );
   };
 
+  const entryItem = (section: 'remote_outputs' | 'remote_inputs', id: string, name: unknown) => (
+    <li key={`${section}:${id}`}>
+      <button type="button" className="link link-hover text-sm" onClick={() => openEntry(section, id)}>
+        {(name as string) || id}
+      </button>
+      <span className="text-xs opacity-50 ml-2">{t(`sections.${section}`)}</span>
+    </li>
+  );
+
+  // Entries naming a device no longer configured: listed so they can be reached.
+  const deviceIds = new Set(devices.map((d) => d.id));
+  const orphanOutputs = remoteOutputs.filter((o) => o.device_id && !deviceIds.has(o.device_id));
+  const orphanInputs = remoteInputs.filter((i) => i.device_id && !deviceIds.has(i.device_id as string));
+
   /** The device's entries, and a new one on it in the section's own form. */
   const entryList = (device: RemoteDevice) => {
     const deviceId = device.id;
@@ -263,18 +277,10 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
         {adders}
       </>;
     }
-    const item = (section: 'remote_outputs' | 'remote_inputs', id: string, name: unknown) => (
-      <li key={`${section}:${id}`}>
-        <button type="button" className="link link-hover text-sm" onClick={() => openEntry(section, id)}>
-          {(name as string) || id}
-        </button>
-        <span className="text-xs opacity-50 ml-2">{t(`sections.${section}`)}</span>
-      </li>
-    );
     return <>
       <ul className="space-y-1">
-        {outputs.map((o) => item('remote_outputs', remoteOutputId(o), o.name))}
-        {inputs.map((i) => item('remote_inputs', inputEntryId(i), i.name))}
+        {outputs.map((o) => entryItem('remote_outputs', remoteOutputId(o), o.name))}
+        {inputs.map((i) => entryItem('remote_inputs', inputEntryId(i), i.name))}
       </ul>
       {adders}
     </>;
@@ -317,6 +323,16 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
           </div>
         );
       })}
+      {orphanOutputs.length + orphanInputs.length > 0 && (
+        <div className="bg-base-200 rounded-lg p-3 space-y-2">
+          <h4 className="font-semibold">{t('remote_screen.orphans')}</h4>
+          <p className="text-sm opacity-60">{t('remote_screen.orphans_hint')}</p>
+          <ul className="space-y-1">
+            {orphanOutputs.map((o) => entryItem('remote_outputs', remoteOutputId(o), o.name))}
+            {orphanInputs.map((i) => entryItem('remote_inputs', inputEntryId(i), i.name))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 };

@@ -204,4 +204,24 @@ describe('RemoteDevicesScreen', () => {
     expect(screen.queryByText('remote_screen.use_as_output')).toBeNull();
     expect(screen.queryByText('remote_screen.add_input')).toBeNull();
   });
+
+  it('lists the entries whose device is gone, so they can still be opened', async () => {
+    const Where = () => { const l = useLocation(); return <span data-testid="at">{l.pathname + l.search}</span>; };
+    render(
+      <MemoryRouter>
+        <RemoteDevicesScreen
+          devices={[{ id: 'zigbee', name: 'Zigbee', protocol: 'zigbee2mqtt' }]}
+          remoteOutputs={[{ id: 'esp_relay', name: 'Przekaźnik ESP', device_id: 'esp', output_id: 'relay' }]}
+          remoteInputs={[{ id: 'zigbee_button', device_id: 'zigbee', input_id: '0xc/action/single' }]}
+          takenOutputIds={[]}
+        />
+        <Where />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('remote_screen.orphans')).toBeTruthy();
+    expect(screen.queryByText('zigbee_button')).toBeNull();
+    fireEvent.click(screen.getByText('Przekaźnik ESP'));
+    expect(screen.getByTestId('at').textContent).toContain('/settings/remote_outputs');
+    expect(screen.getByTestId('at').textContent).toContain('esp_relay');
+  });
 });
