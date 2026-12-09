@@ -3771,5 +3771,21 @@
     "black_timing_note": "The slave Black detects clicks with its own timings and sends the master single, double, triple and long; sequences stay on the slave. Set the timings in the slave's configuration.",
     "add_module": "Add",
     "module_added": "Edge Input 4 {{serial}} added with its four inputs."
+  },
+  "zigbee": {
+    "from_remote_devices": "From remote devices",
+    "entry_save_failed": "The new remote output could not be saved, so the action was not saved either.",
+    "kinds": {
+      "switch": "Switch",
+      "light": "Light",
+      "cover": "Cover",
+      "climate": "Thermostat head",
+      "binary": "Sensor",
+      "action": "Button",
+      "numeric": "Reading",
+      "enum": "Mode",
+      "lock": "Lock",
+      "other": "Other"
+    }
   }
 }

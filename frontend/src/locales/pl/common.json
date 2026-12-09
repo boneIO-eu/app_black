@@ -3770,5 +3770,21 @@
     "black_timing_note": "Slave boneIO Black sam rozpoznaje kliknięcia według własnych czasów i wysyła masterowi pojedyncze, podwójne, potrójne i długie; sekwencje zostają na slave'ie. Czasy ustawia się w konfiguracji slave'a.",
     "add_module": "Dodaj",
     "module_added": "Dodano Edge Input 4 {{serial}} z czterema wejściami."
+  },
+  "zigbee": {
+    "from_remote_devices": "Z urządzeń zdalnych",
+    "entry_save_failed": "Nie udało się zapisać nowego wyjścia zdalnego, więc akcja też nie została zapisana.",
+    "kinds": {
+      "switch": "Przełącznik",
+      "light": "Światło",
+      "cover": "Roleta",
+      "climate": "Głowica",
+      "binary": "Czujnik",
+      "action": "Przycisk",
+      "numeric": "Pomiar",
+      "enum": "Tryb",
+      "lock": "Blokada",
+      "other": "Inne"
+    }
   }
 }

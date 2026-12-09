@@ -14,6 +14,7 @@ import { validateAction } from '@/components/UISettings/ActionFields';
 import { actionIsIncomplete, type ActionEntry } from '@/components/UISettings/helpers/actionSummary';
 import { invalidateConfigCache } from '@/api/configCache';
 import axios from '@/api/axios';
+import { flushPendingRemoteOutputs } from '@/components/UISettings/helpers/pendingRemoteOutputs';
 import { FaPlug, FaCheck, FaExclamationTriangle } from 'react-icons/fa';
 
 type SaveStatus = 'idle' | 'saving' | 'success' | 'error';
@@ -85,6 +86,8 @@ const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
     setErrorMessage('');
 
     try {
+      // A remote output picked in the editor is written before the action naming it.
+      await flushPendingRemoteOutputs(action);
       await axios.post('/api/config/quick-action', {
         entity_id: inputEvent.entity_id,
         click_type: clickType,

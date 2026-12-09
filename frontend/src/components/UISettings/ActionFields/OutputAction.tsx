@@ -12,6 +12,8 @@ import type { OutputActionProps, OutputGroupEntity, OutputGroupRecord } from './
 import type { OutputEntity } from '@/types/config';
 import { LIGHT_FIELDS, formatActionLabel, remoteOutputId } from './helpers';
 import RemoteOutputFields from './RemoteOutputFields';
+import { OUTPUT_KINDS, candidateId, entityLabel, findZigbeeTarget, outputCandidates } from '../helpers/zigbeeEntries';
+import { pickZigbeeTarget, usePendingRemoteOutputs } from '../helpers/pendingRemoteOutputs';
 
 /** Output actions supported by local light/switch outputs. */
 const OUTPUT_ONLY_ACTIONS = ['TOGGLE', 'ON', 'OFF'];
@@ -40,12 +42,23 @@ const OutputAction: React.FC<OutputActionProps> = ({
   savedOutputGroups,
   preferredArea,
   allRemoteDevices = [],
+  zigbeeBridges = [],
 }) => {
+  // Entries picked here and written by the save: outputs like any other.
+  const pending = usePendingRemoteOutputs() as OutputEntity[];
+  allOutputs = [...allOutputs, ...pending];
+  if (savedOutputs) savedOutputs = [...savedOutputs, ...pending];
+  const candidates = outputCandidates(zigbeeBridges, OUTPUT_KINDS, allOutputs);
+
   const target = action.boneio_output || action.pin || '';
   const remoteEntry = allOutputs.find((o) => !!o.device_id && outputId(o) === target);
 
   /** A new target: drop the deprecated 'pin' and what only the old target took. */
-  const selectTarget = (value: string) => {
+  const selectTarget = (picked: string) => {
+    const candidate = candidates.find((c) => candidateId(c) === picked);
+    const value = candidate
+      ? pickZigbeeTarget(candidate, [...allOutputs.map(outputId), ...allOutputGroups.filter(isOutputGroup).map((g) => g.id)])
+      : picked;
     const changes: Record<string, unknown> = { pin: undefined, boneio_output: value };
     for (const key of LIGHT_FIELDS) changes[key] = undefined;
     if (action.action_output && !OUTPUT_ONLY_ACTIONS.includes(action.action_output)) {
@@ -126,8 +139,17 @@ const OutputAction: React.FC<OutputActionProps> = ({
         };
       });
 
-    return [...outputs, ...groups];
-  }, [allOutputs, allOutputGroups, savedOutputs, savedOutputGroups]);
+    // Zigbee entities with no entry yet, under their device; picking one makes it.
+    const zigbee = candidates.map((c): EntityItem => ({
+      id: candidateId(c),
+      name: entityLabel(c.entity),
+      group: `${t('zigbee.from_remote_devices')} · ${c.device.friendly_name}`,
+      badge: t(`zigbee.kinds.${c.entity.kind}`),
+      badgeClass: 'badge-ghost',
+    }));
+
+    return [...outputs, ...groups, ...zigbee];
+  }, [allOutputs, allOutputGroups, savedOutputs, savedOutputGroups, candidates]);
 
   return (
     <>
@@ -154,6 +176,7 @@ const OutputAction: React.FC<OutputActionProps> = ({
           remoteDevice={allRemoteDevices.find((d) => d.id === remoteEntry.device_id)}
           entityId={remoteEntry.output_id || ''}
           actionOutputOptions={actionOutputOptions}
+          zigbeeEntity={findZigbeeTarget(zigbeeBridges, remoteEntry.device_id, remoteEntry.output_id)?.entity}
         />
       ) : (
         <div className="form-control mb-3">

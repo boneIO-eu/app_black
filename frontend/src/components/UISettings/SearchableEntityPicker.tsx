@@ -111,7 +111,8 @@ const SearchableEntityPicker: React.FC<SearchableEntityPickerProps> = ({
         item.name.toLowerCase().includes(q) ||
         item.id.toLowerCase().includes(q) ||
         (item.area && getAreaName(item.area).toLowerCase().includes(q)) ||
-        (item.badge && item.badge.toLowerCase().includes(q))
+        (item.badge && item.badge.toLowerCase().includes(q)) ||
+        (item.group && item.group.toLowerCase().includes(q))
     );
   }, [filteredItems, search, getAreaName]);
 
@@ -119,9 +120,13 @@ const SearchableEntityPicker: React.FC<SearchableEntityPickerProps> = ({
   const grouped = useMemo(() => {
     const groups = new Map<string, EntityItem[]>();
     const noArea: EntityItem[] = [];
+    const ownGroups = new Map<string, EntityItem[]>();
 
     for (const item of searchFiltered) {
-      if (item.area) {
+      if (item.group) {
+        if (!ownGroups.has(item.group)) ownGroups.set(item.group, []);
+        ownGroups.get(item.group)!.push(item);
+      } else if (item.area) {
         const areaName = getAreaName(item.area);
         const key = areaName || item.area;
         if (!groups.has(key)) groups.set(key, []);
@@ -144,7 +149,7 @@ const SearchableEntityPicker: React.FC<SearchableEntityPickerProps> = ({
       }
       return a.localeCompare(b);
     });
-    return { sorted, noArea };
+    return { sorted, noArea, own: [...ownGroups.entries()] };
   }, [searchFiltered, getAreaName, preferredArea]);
 
   // Recent items that exist in current items list
@@ -397,6 +402,17 @@ const SearchableEntityPicker: React.FC<SearchableEntityPickerProps> = ({
                       </div>
                     </div>
                   )}
+
+                  {grouped.own.map(([groupName, groupItems]) => (
+                    <div key={`group:${groupName}`} className="mb-1">
+                      <div className="text-xs font-semibold uppercase tracking-wider text-base-content/40 px-3 py-1.5">
+                        {groupName}
+                      </div>
+                      <div className="space-y-0.5">
+                        {groupItems.map((item) => renderItem(item))}
+                      </div>
+                    </div>
+                  ))}
                 </>
               )}
             </div>

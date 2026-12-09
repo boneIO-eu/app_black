@@ -34,6 +34,7 @@ const RemoteOutputFields: React.FC<RemoteOutputFieldsProps> = ({
   remoteDevice: selectedDevice,
   entityId,
   actionOutputOptions,
+  zigbeeEntity,
 }) => {
   const allEntities = getDeviceEntities(selectedDevice);
   const selectedEntity = allEntities.find((o) => o.id === entityId);
@@ -46,13 +47,19 @@ const RemoteOutputFields: React.FC<RemoteOutputFieldsProps> = ({
   const selectedLight = lights.find((l) => l.id === entityId);
   const isLight = isEspHome && selectedLight;
 
-  const isCanLed = selectedDevice?.protocol === 'can' && !selectedEntity?._type && selectedEntity?.type === 'led';
+  // A Zigbee light that dims takes what a slave Black's LED takes; colour
+  // temperature does not reach the bulb from an action, so it is not offered.
+  const isZigbeeDimmer = zigbeeEntity?.kind === 'light' && !!zigbeeEntity.features?.includes('brightness');
+  const isCanLed = isZigbeeDimmer
+    || (selectedDevice?.protocol === 'can' && !selectedEntity?._type && selectedEntity?.type === 'led');
 
   // What the entity takes, as its device reported it; a device that has not
   // reported yet is offered the full list rather than nothing.
   const filteredActionOptions = ((): string[] => {
-    if (!selectedEntity) return actionOutputOptions;
     if (isCanLed) return actionOutputOptions.filter((o: string) => CAN_LED_ACTIONS.includes(o));
+    // Every other Zigbee target (switch, plain light, thermostat head) is on or off.
+    if (selectedDevice?.protocol === 'zigbee2mqtt') return actionOutputOptions.filter((o: string) => ON_OFF_ACTIONS.includes(o));
+    if (!selectedEntity) return actionOutputOptions;
     const entityType = selectedEntity._type;
     const onOffOnly = entityType === 'switch'
       || (entityType === 'light' && !selectedLight?.supports_brightness)

@@ -13,7 +13,10 @@ import { useTranslation } from '@/hooks/useTranslation';
 import axios from '@/api/axios';
 import type { CoverEntity, OutputEntity, BinarySensorEntity } from '@/types/config';
 import ActionConditions from './ActionFields/ActionConditions';
-import { remoteCoverEntities } from './ActionFields/helpers';
+import { remoteCoverEntities, remoteOutputId } from './ActionFields/helpers';
+import { useZigbeeBridges } from '@/api/zigbee';
+import { COVER_KINDS, outputCandidates } from './helpers/zigbeeEntries';
+import { usePendingRemoteOutputs } from './helpers/pendingRemoteOutputs';
 import { normalizeCovers } from './helpers/coverUtils';
 import SimpleTimePeriodInput from './widgets/SimpleTimePeriodInput';
 
@@ -122,12 +125,22 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
 
   // Action types that need something configured to aim at; the rest
   // (MQTT topics, outputs) always have a target.
-  const covers = [...allCovers, ...remoteCoverEntities(allOutputs, allRemoteDevices)];
+  // Zigbee entities with no entry are offered as well; an entry picked here
+  // waits for the save (OutputAction merges those for outputs itself).
+  const zigbeeBridges = useZigbeeBridges();
+  const pending = usePendingRemoteOutputs() as OutputEntity[];
+  const withPending = [...allOutputs, ...pending];
+  const coverCandidates = outputCandidates(zigbeeBridges, COVER_KINDS, withPending);
+  const covers = [...allCovers, ...remoteCoverEntities(withPending, allRemoteDevices)];
   const coversSaved = savedCovers
-    && [...savedCovers, ...remoteCoverEntities(savedOutputs ?? allOutputs, allRemoteDevices)];
+    && [...savedCovers, ...remoteCoverEntities([...(savedOutputs ?? allOutputs), ...pending], allRemoteDevices)];
+  const takenIds = [
+    ...withPending.map((o) => o.id || o.boneio_output || remoteOutputId(o)),
+    ...normalizeCovers(covers).map((c) => c.id),
+  ];
   const targetsExist: Record<string, boolean> = {
     virtual_switch: allVirtualSwitches.length > 0,
-    cover: normalizeCovers(covers).length > 0,
+    cover: normalizeCovers(covers).length > 0 || coverCandidates.length > 0,
   };
   const actionType = action.action || 'output';
   const isLongPress = clickType === 'long' || clickType === 'double_then_long' || clickType === 'single_then_long';
@@ -280,6 +293,8 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
           savedCovers={coversSaved}
           isCoverSaved={isCoverSaved}
           preferredArea={preferredArea}
+          zigbeeCandidates={coverCandidates}
+          takenIds={takenIds}
         />
       )}
 
@@ -297,6 +312,7 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
           savedOutputGroups={savedOutputGroups}
           preferredArea={preferredArea}
           allRemoteDevices={allRemoteDevices}
+          zigbeeBridges={zigbeeBridges}
         />
       )}
 

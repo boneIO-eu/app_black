@@ -7,6 +7,7 @@ import type {
   RemoteDeviceEntity,
   WLEDSegmentEntity,
 } from '@/types/config';
+import type { ZigbeeBridge, ZigbeeEntity, ZigbeeTarget } from '../helpers/zigbeeEntries';
 
 export type Area = AreaEntity;
 export type RemoteDevice = RemoteDeviceEntity;
@@ -162,6 +163,8 @@ export interface RemoteOutputFieldsProps extends BaseActionProps {
   /** The entry's output_id: the output on that device. */
   entityId: string;
   actionOutputOptions: string[];
+  /** For an entry on a Zigbee bridge: the entity, as the bridge reports it. */
+  zigbeeEntity?: ZigbeeEntity;
 }
 
 export interface OutputActionProps extends BaseActionProps {
@@ -175,6 +178,8 @@ export interface OutputActionProps extends BaseActionProps {
   preferredArea?: string;
   /** For a remote_outputs target: what its device reports, for the light fields. */
   allRemoteDevices?: RemoteDevice[];
+  /** Live Zigbee bridges: their entities with no entry are offered too. */
+  zigbeeBridges?: ZigbeeBridge[];
 }
 
 export interface CoverActionProps extends BaseActionProps {
@@ -185,6 +190,10 @@ export interface CoverActionProps extends BaseActionProps {
   isCoverSaved: (coverId: string) => boolean;
   /** Area ID of the input being configured — used to prioritize covers from the same area. */
   preferredArea?: string;
+  /** Zigbee covers with no remote_outputs entry: offered too, the entry made on save. */
+  zigbeeCandidates?: ZigbeeTarget[];
+  /** Every id an output or cover can be reached by, so a new entry's id is free. */
+  takenIds?: string[];
 }
 
 export type MqttActionProps = BaseActionProps;

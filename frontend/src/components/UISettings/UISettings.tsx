@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } fro
 import { CONFIG_SAVED_ELSEWHERE } from '@/components/canNodes';
 import axios from '@/api/axios';
 import { fetchConfig, invalidateConfigCache } from '@/api/configCache';
+import { describeSaveError, flushPendingRemoteOutputs } from '@/components/UISettings/helpers/pendingRemoteOutputs';
 import { enrichRemoteDevicesWithCan, enrichRemoteDevicesWithWled } from '@/hooks/useActionEditorData';
 import { fetchSchema } from '@/api/schemaCache';
 import { buildLocalInputsSchema, withFilteredInputs } from './helpers/inputSchema';
@@ -934,6 +935,22 @@ export default function UISettings() {
     }
 
     setSaveStatus(prev => ({ ...prev, [sectionName]: 'saving' }));
+
+    // A remote output picked in an action editor is written first: the
+    // section about to be saved names it. Refused, and nothing else is saved.
+    try {
+      const flushed = await flushPendingRemoteOutputs(dataToUse);
+      if (flushed) {
+        setFormData(prev => ({ ...prev, remote_outputs: flushed as ConfigRecord[] }));
+        setOriginalData(prev => ({ ...prev, remote_outputs: JSON.parse(JSON.stringify(flushed)) }));
+      }
+    } catch (error) {
+      console.error('Error saving the new remote output:', error);
+      setSaveStatus(prev => ({ ...prev, [sectionName]: 'error' }));
+      alert(`${t('zigbee.entry_save_failed')}\n${describeSaveError(error)}`);
+      setTimeout(() => setSaveStatus(prev => ({ ...prev, [sectionName]: 'idle' })), 5000);
+      return;
+    }
 
     try {
       // Find the section schema

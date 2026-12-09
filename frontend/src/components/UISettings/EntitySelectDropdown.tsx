@@ -24,6 +24,8 @@ export interface EntityItem {
   disabled?: boolean;
   /** Warning label shown when disabled */
   disabledLabel?: string;
+  /** A section of its own, listed after the areas (e.g. a remote device). */
+  group?: string;
 }
 
 interface EntitySelectDropdownProps {

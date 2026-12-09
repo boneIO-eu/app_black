@@ -22,6 +22,7 @@ import {
 } from 'react-icons/fa';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { FormInputToggle } from '@/components/UISettings/widgets/FormInputToggle';
+import { flushPendingRemoteOutputs } from '@/components/UISettings/helpers/pendingRemoteOutputs';
 
 /** Click types for event-type inputs. */
 const EVENT_CLICK_TYPES = ['single', 'double', 'triple', 'long'] as const;
@@ -471,6 +472,8 @@ const TeachMode: React.FC<TeachModeProps> = ({ open, onClose }) => {
     });
 
     try {
+      // A remote output picked in the editor is written before the action naming it.
+      await flushPendingRemoteOutputs(draft);
       if (editing) {
         await axios.put('/api/config/quick-action', {
           entity_id: detectedInput.entity_id,
