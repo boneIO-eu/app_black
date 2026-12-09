@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from boneio.core.config.secret_masking import MASK
 from boneio.core.net.discovery_guard import (
     ESPHOME_PORTS,
     WLED_PORTS,
@@ -176,6 +177,43 @@ class ESPHomeDiscoverRequest(BaseModel):
     encryption_key: str = ""
 
 
+def unmask_esphome_credentials(
+    request: ESPHomeDiscoverRequest, config: dict[str, Any] | None
+) -> ESPHomeDiscoverRequest:
+    """Swap the masked password and key for the ones stored for this host.
+
+    The panel fills the form from ``GET /api/config``, where both are masked, so
+    re-discovering a configured device sends the mask back. The stored value is
+    used only for the device configured at exactly this host and port, so a
+    secret never goes to an address other than its own.
+
+    Args:
+        request: Discovery request as sent by the panel.
+        config: Configuration as saved on disk.
+
+    Returns:
+        The request with masked fields resolved; a mask with no match becomes "".
+    """
+    fields = ("password", "encryption_key")
+    if all(getattr(request, field) != MASK for field in fields):
+        return request
+    stored: dict[str, Any] = {}
+    for device in (config or {}).get("remote_devices") or []:
+        api = (device or {}).get("esphome_api") or {}
+        if str(api.get("host", "")).strip() == request.host.strip() and int(
+            api.get("port") or 6053
+        ) == request.port:
+            stored = api
+            break
+    return request.model_copy(
+        update={
+            field: str(stored.get(field) or "")
+            for field in fields
+            if getattr(request, field) == MASK
+        }
+    )
+
+
 @router.post("/discover-esphome")
 async def discover_esphome(request: ESPHomeDiscoverRequest):
     """
@@ -205,6 +243,14 @@ async def discover_esphome(request: ESPHomeDiscoverRequest):
         assert_target_allowed(request.host, request.port, ESPHOME_PORTS)
     except DiscoveryTargetError as err:
         raise HTTPException(status_code=400, detail=str(err)) from err
+
+    if MASK in (request.password, request.encryption_key):
+        from boneio.core.config.yaml_util import load_config_from_file
+        from boneio.webui.routes.config_core import _get_app_state
+
+        request = unmask_esphome_credentials(
+            request, load_config_from_file(_get_app_state().yaml_config_file)
+        )
 
     _LOGGER.info("Discovering ESPHome entities at %s:%d", request.host, request.port)
 
