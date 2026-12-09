@@ -333,3 +333,52 @@ def test_a_value_the_property_does_not_take_is_refused(api, ieee, payload):
     reply = _set(api, ieee, payload)
     assert reply.status_code == 422, reply.text
     assert not api.bridge.bus.sent
+
+
+# ------------------------------------------------ zigbee/set: interlock
+
+
+def _interlocked(api, other_state="ON", entity=f"{PLUG}/state", output_type="switch"):
+    from unittest.mock import MagicMock
+
+    from boneio.components.output.remote import RemoteOutputBase
+    from boneio.integration.interlock import SoftwareInterlockManager
+
+    interlock = SoftwareInterlockManager()
+    entry = RemoteOutputBase(id="gniazdko", name="Gniazdko", device_id="zigbee", output_id=entity,
+                             remote_source="zigbee2mqtt", event_bus=MagicMock(), output_type=output_type,
+                             interlock_manager=interlock, interlock_groups=["pompa"])
+    other = type("Other", (), {"id": "druga", "state": other_state})()
+    interlock.register(entry, ["pompa"])
+    interlock.register(other, ["pompa"])
+    api.manager.outputs = SimpleNamespace(get_all_outputs=lambda: {"gniazdko": entry})
+    return entry
+
+
+@pytest.mark.parametrize("payload", [{"state": "ON"}, {"state": "TOGGLE"}])
+def test_zigbee_set_refuses_turning_on_an_entry_its_interlock_blocks(api, payload):
+    _interlocked(api)
+    reply = _set(api, PLUG, payload, api.viewer)
+    assert reply.status_code == 409, reply.text
+    assert "Gniazdko" in reply.json()["detail"]
+    assert not api.bridge.bus.sent
+
+
+def test_zigbee_set_refuses_brightness_on_an_interlocked_light(api):
+    _interlocked(api, entity=f"{BULB}/state", output_type="light")
+    assert _set(api, BULB, {"brightness": 120}).status_code == 409
+    assert _set(api, BULB, {"brightness": 0}).json() == {"ok": True}
+
+
+def test_zigbee_set_turns_off_or_turns_on_when_the_group_is_free(api):
+    _interlocked(api)
+    assert _set(api, PLUG, {"state": "OFF"}).json() == {"ok": True}
+    _interlocked(api, other_state="OFF")
+    assert _set(api, PLUG, {"state": "ON"}).json() == {"ok": True}
+
+
+def test_output_action_route_refuses_turning_on_an_interlocked_entry(api):
+    _interlocked(api, entity="relay")  # the route's path takes an output id without a slash
+    reply = api.post("/api/remote-devices/zigbee/output/relay/action", json={"action": "ON"}, headers=api.admin)
+    assert reply.status_code == 409, reply.text
+    assert not api.bridge.bus.sent

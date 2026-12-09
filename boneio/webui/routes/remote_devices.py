@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from boneio.components.output.remote import RemoteOutputBase
 from boneio.core.auth.models import Role
 from boneio.core.config.secret_masking import MASK
 from boneio.core.net.discovery_guard import (
@@ -577,6 +578,48 @@ async def get_remote_device_covers(device_id: str, manager: Manager = Depends(ge
     return {"covers": device.covers}
 
 
+def _refuse_blocked_turn_on(
+    manager: Manager, device_id: str, output_id: str, command: str, brightness: int | None = None
+) -> None:
+    """Refuse a command sent to a device's output past the entry that drives it.
+
+    A ``remote_outputs`` entry on the same output is what holds its interlock:
+    a command that would turn the output on goes through the entry's check.
+
+    Raises:
+        HTTPException: 409 when the entry's interlock or removal blocks it.
+    """
+    outputs = getattr(manager, "outputs", None)
+    for output in (outputs.get_all_outputs().values() if outputs is not None else ()):
+        if (
+            isinstance(output, RemoteOutputBase)
+            and output.device_id == device_id
+            and output.output_id_on_device == output_id
+            and output.may_turn_on(command, brightness)
+            and not output.check_interlock()
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=f"'{output.name}' cannot be turned on: its interlock group has another output on.",
+            )
+
+
+def _zigbee_command(setting: Any, value: Any) -> tuple[str, int | None] | None:
+    """The output command a property set amounts to, for the entity's interlock; None when it turns nothing on."""
+    entity = setting.entity
+    if entity.kind not in ("switch", "light", "climate"):
+        return None
+    if setting.feature == "brightness":
+        return "SET_BRIGHTNESS", value
+    if setting.feature is not None:
+        return None
+    if entity.kind == "climate":
+        return ("OFF" if value == "off" else "ON"), None
+    if value == "TOGGLE":
+        return "TOGGLE", None
+    return ("ON" if value == (entity.value_on if entity.value_on is not None else "ON") else "OFF"), None
+
+
 @router.post("/{device_id}/output/{output_id}/action")
 async def control_remote_output(
     device_id: str,
@@ -596,7 +639,8 @@ async def control_remote_output(
         Status response.
         
     Raises:
-        HTTPException: 404 if device not found, 400 if invalid action.
+        HTTPException: 404 if device not found, 400 if invalid action, 409
+            when an entry on the output is blocked by its interlock.
     """
     if not manager.remote_devices:
         raise HTTPException(status_code=404, detail="Remote devices not configured")
@@ -605,6 +649,7 @@ async def control_remote_output(
     if action not in ["ON", "OFF", "TOGGLE"]:
         raise HTTPException(status_code=400, detail="Invalid action. Must be ON, OFF, or TOGGLE")
     
+    _refuse_blocked_turn_on(manager, device_id, output_id, action)
     success = await manager.remote_devices.control_output(
         device_id=device_id,
         output_id=output_id,
@@ -637,7 +682,9 @@ async def set_zigbee_properties(
     Raises:
         HTTPException: 404 for no such bridge or device; 422 for an empty
             payload, a property that cannot be set or a value it does not
-            take; 403 for a non-administrator changing a setting.
+            take; 403 for a non-administrator changing a setting; 409 when
+            it would turn on an entity whose ``remote_outputs`` entry is
+            blocked by its interlock.
     """
     device = manager.remote_devices.get_device(device_id) if manager.remote_devices else None
     if device is None or device.protocol != RemoteDeviceProtocol.ZIGBEE2MQTT:
@@ -660,6 +707,10 @@ async def set_zigbee_properties(
     wrong = sorted(k for k, v in body.payload.items() if not settings[k].accepts(v))
     if wrong:
         raise HTTPException(status_code=422, detail=f"A value this device does not take: {', '.join(wrong)}")
+    for key, value in body.payload.items():
+        command = _zigbee_command(settings[key], value)
+        if command is not None:
+            _refuse_blocked_turn_on(manager, device_id, settings[key].entity.key, *command)
     return {"ok": await cast(Any, device).set_property(body.ieee, body.payload)}
 
 
