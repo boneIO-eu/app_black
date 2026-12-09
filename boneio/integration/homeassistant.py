@@ -261,14 +261,20 @@ def ha_light_availabilty_message(id: str, config_helper: ConfigHelper, device_ty
     return msg
 
 
-def ha_led_availabilty_message(id: str, config_helper: ConfigHelper, device_type: str = OUTPUT, **kwargs):
-    """Create LED availability topic for HA."""
+def ha_led_availabilty_message(
+    id: str, config_helper: ConfigHelper, device_type: str = OUTPUT, brightness_scale: int = 65535, **kwargs
+):
+    """Create LED availability topic for HA.
+
+    ``brightness_scale`` is the top of the range the state carries: 65535 for
+    a PWM output on this controller, 255 for a light on a remote device.
+    """
     msg = ha_availabilty_message(device_type=device_type, config_helper=config_helper, entity_type="light", id=id,
                                  **kwargs)
     msg["command_topic"] = f"{config_helper.topic_prefix}/cmd/{device_type}/{id}/set"
     msg["brightness_state_topic"] = f"{config_helper.topic_prefix}/{device_type}/{id}"
     msg["brightness_command_topic"] = f"{config_helper.topic_prefix}/cmd/{device_type}/{id}/set_brightness"
-    msg["brightness_scale"] = 65535
+    msg["brightness_scale"] = brightness_scale
     msg["payload_off"] = OFF
     msg["payload_on"] = ON
     msg["state_value_template"] = "{{ value_json.state }}"

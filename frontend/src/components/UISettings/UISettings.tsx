@@ -35,6 +35,8 @@ import OverlayChangeDialog from './components/OverlayChangeDialog';
 import { busIdsOf, withExplicitBus } from './helpers/modbusBus';
 import type { ConfigSection, SettingsFormData } from './types/section';
 import { isRecord, type ConfigRecord, type JsonSchema } from '@/types/jsonSchema';
+import type { AutodiscoveredDevice } from './tables/RemoteDeviceTable';
+import { sanitizeId } from './helpers/idValidation';
 
 /** Lazy-loaded binding matrix component (tool section, not schema-driven). */
 const BindingMatrix = lazy(() => import('./BindingMatrix'));
@@ -239,12 +241,24 @@ export default function UISettings() {
   // A remote device to add an entry for (from the Remote devices screen).
   const addItemFor = searchParams.get('add');
 
+  // A link from the MCP add-device tool: an ESPHome device that wants its
+  // encryption key, opened filled in so the person only pastes it and saves.
+  const addDevice = useMemo<AutodiscoveredDevice | undefined>(() => {
+    const host = searchParams.get('host');
+    if (searchParams.get('add') !== 'esphome' || !host) return undefined;
+    const name = searchParams.get('name') || host;
+    return {
+      id: sanitizeId(name), name, protocol: 'esphome_api', device_type: 'esphome',
+      esphome_api: { host, port: Number(searchParams.get('port')) || 6053 },
+    };
+  }, [searchParams]);
+
   // Clear edit param after it's been used
   const clearEditParam = useCallback(() => {
-    if (editItemName || addItemFor) {
+    if (editItemName || addItemFor || addDevice) {
       setSearchParams({});
     }
-  }, [editItemName, addItemFor, setSearchParams]);
+  }, [editItemName, addItemFor, addDevice, setSearchParams]);
   const [sections, setSections] = useState<ConfigSection[]>([]);
   const [formData, setFormData] = useState<SettingsFormData>({});
   const [originalData, setOriginalData] = useState<SettingsFormData>({});
@@ -1564,6 +1578,7 @@ export default function UISettings() {
                 editItemName={editItemName || undefined}
                 addItemFor={addItemFor || undefined}
                 onEditItemOpened={clearEditParam}
+                addDevice={addDevice}
                 onSectionChange={handleSectionChange}
                 onSaveSection={saveSection}
                 onLoxValidationChange={setLoxFormValid}

@@ -3,7 +3,8 @@
 ``remote_devices`` holds passwords, so an API key may not write the section.
 This route builds the one new entry itself, from what discovery reports, and
 takes no secret: a boneIO controller announced over MQTT, a WLED device, an
-ESPHome device that answers without credentials, or an Edge Input 4 module
+ESPHome device that answers without credentials (one that wants its key gets a
+panel link instead, where a person pastes it), or an Edge Input 4 module
 or a slave Black the CAN master found (with their inputs in remote_inputs), or a
 Zigbee2MQTT bridge that announced itself on the broker. The section is then
 saved as the panel saves it - every existing entry passes through with its
@@ -18,6 +19,7 @@ import copy
 import re
 import unicodedata
 from typing import Literal
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
@@ -75,6 +77,13 @@ async def _esphome_name(host: str) -> str:
     if match and match.get("name"):
         return match["name"]
     return host.split(".")[0] if not host.replace(".", "").isdigit() else "esphome_" + host.replace(".", "_")
+
+
+def _key_link(host: str, port: int, name: str) -> str:
+    """The panel page that opens this ESPHome device, ready for its key."""
+    query = urlencode({"add": "esphome", "host": host, "port": port, "name": name})
+    base = config_core._get_app_state().manager.config_helper.configuration_url
+    return f"{base or ''}/settings/remote_devices?{query}"
 
 
 def _edge_input4_entry(body: NewDevice) -> dict:
@@ -223,10 +232,13 @@ async def _entry(body: NewDevice) -> dict:
         )
     except HTTPException as err:
         if err.status_code == 502:
+            name = body.name or await _esphome_name(body.host)
             raise HTTPException(
                 status_code=422,
-                detail="The ESPHome device did not answer without credentials. If it uses an API "
-                "encryption key or password, add it in the panel, where the key can be typed in.",
+                detail="The ESPHome device did not answer without credentials; a stock ESPHome "
+                "device encrypts its API. Give the person this link: it opens the device, filled "
+                "in, in the panel, where they paste its API encryption key and save - the key "
+                f"never passes through here. {_key_link(body.host, port, name)}",
             ) from err
         raise
     name = body.name or await _esphome_name(body.host)

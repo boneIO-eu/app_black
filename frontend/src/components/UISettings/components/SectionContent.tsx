@@ -21,6 +21,7 @@ import { normalizeCovers } from '../helpers/coverUtils';
 import { busIdsOf } from '../helpers/modbusBus';
 import type { ConfigSection, SettingsFormData } from '../types/section';
 import type { ConfigRecord } from '@/types/jsonSchema';
+import type { AutodiscoveredDevice } from '../tables/RemoteDeviceTable';
 import UsageHistoryForm from '../UsageHistoryForm';
 import RemoteDevicesScreen from '../RemoteDevicesScreen';
 
@@ -36,6 +37,8 @@ interface SectionContentProps {
   /** A remote device to open a new remote_outputs/remote_inputs entry for (from the URL). */
   addItemFor?: string;
   onEditItemOpened?: () => void;
+  /** A device to open, filled in, for adding (a link from the MCP add tool). */
+  addDevice?: AutodiscoveredDevice;
   onSectionChange: (sectionName: string, data: unknown) => void;
   onSaveSection: (sectionName: string, data?: unknown) => Promise<void>;
   onLoxValidationChange?: (isValid: boolean) => void;
@@ -83,6 +86,7 @@ function ArraySectionContent({
   editItemName,
   addItemFor,
   onEditItemOpened,
+  addDevice,
   onSectionChange,
   onSaveSection,
 }: Omit<SectionContentProps, 'schemaLoaded'>) {
@@ -158,6 +162,7 @@ function ArraySectionContent({
       editItemName={editItemName}
       addItemFor={addItemFor}
       onEditItemOpened={onEditItemOpened}
+      addDevice={addDevice}
       title={t(`sections.${activeSection}`)}
     />
   );
@@ -259,6 +264,7 @@ export default function SectionContent({
   editItemName,
   addItemFor,
   onEditItemOpened,
+  addDevice,
   onSectionChange,
   onSaveSection,
   onLoxValidationChange,
@@ -288,6 +294,7 @@ export default function SectionContent({
             editItemName={editItemName}
             addItemFor={addItemFor}
             onEditItemOpened={onEditItemOpened}
+            addDevice={addDevice}
             onSectionChange={onSectionChange}
             onSaveSection={onSaveSection}
           />

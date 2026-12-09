@@ -1109,11 +1109,17 @@ class OutputManager:
             remote = bool(getattr(output, "is_remote", False))
             if output.output_type not in (NONE, COVER):
                 ha_func = _OUTPUT_HA_FUNC.get(output.output_type, ha_switch_availabilty_message)
+                extra: dict[str, Any] = {}
+                if remote and output.output_type == "light" and getattr(output, "supports_brightness", False):
+                    # A dimmable remote light: the state carries brightness 0-255.
+                    ha_func = ha_led_availabilty_message
+                    extra["brightness_scale"] = 255
                 payload = ha_func(
                     id=output_id,
                     name=output.name if hasattr(output, 'name') else output_id,
                     config_helper=self._manager._config_helper,
                     area=getattr(output, 'area', None),
+                    **extra,
                 )
                 self._publish_discovery(
                     id=output_id, ha_type=output.output_type, payload=payload, remote=remote,
