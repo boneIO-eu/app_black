@@ -45,7 +45,8 @@ const OutputAction: React.FC<OutputActionProps> = ({
   zigbeeBridges = [],
 }) => {
   // Entries picked here and written by the save: outputs like any other.
-  const pending = usePendingRemoteOutputs() as OutputEntity[];
+  const known = new Set(allOutputs.map(outputId));
+  const pending = (usePendingRemoteOutputs() as OutputEntity[]).filter((p) => !known.has(outputId(p)));
   allOutputs = [...allOutputs, ...pending];
   if (savedOutputs) savedOutputs = [...savedOutputs, ...pending];
   const candidates = outputCandidates(zigbeeBridges, OUTPUT_KINDS, allOutputs);

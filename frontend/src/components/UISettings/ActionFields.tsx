@@ -128,7 +128,8 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
   // Zigbee entities with no entry are offered as well; an entry picked here
   // waits for the save (OutputAction merges those for outputs itself).
   const zigbeeBridges = useZigbeeBridges();
-  const pending = usePendingRemoteOutputs() as OutputEntity[];
+  const known = new Set(allOutputs.map((o) => remoteOutputId(o)).filter(Boolean));
+  const pending = (usePendingRemoteOutputs() as OutputEntity[]).filter((p) => !known.has(remoteOutputId(p)));
   const withPending = [...allOutputs, ...pending];
   const coverCandidates = outputCandidates(zigbeeBridges, COVER_KINDS, withPending);
   const covers = [...allCovers, ...remoteCoverEntities(withPending, allRemoteDevices)];

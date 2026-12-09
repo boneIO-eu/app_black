@@ -52,8 +52,8 @@ export function useZigbeeBridges(): ZigbeeBridge[] {
  * Append entries to `remote_outputs` or `remote_inputs` and apply them.
  *
  * The list is read fresh from the controller, so whatever else is in it
- * stays; an entry whose id is already there is refused rather than written
- * twice. Throws when the save is refused; the reload failing is not an error,
+ * stays; an entry whose id or entity is already there is refused rather than
+ * written twice. Throws when the save is refused; the reload failing is not an error,
  * the file is written. Returns the section as saved.
  */
 export async function appendSectionEntries(
@@ -63,9 +63,12 @@ export async function appendSectionEntries(
   invalidateConfigCache();
   const { config } = (await fetchConfig()) as { config?: Record<string, unknown> };
   const current = Array.isArray(config?.[section]) ? (config![section] as Record<string, unknown>[]) : [];
+  // One entry per entity: a second one on the same key would leave one of them deaf.
+  const target = (e: Record<string, unknown>) => `${String(e.device_id)}\n${String(e.output_id ?? e.input_id)}`;
   const ids = new Set(current.map((e) => e.id).filter(Boolean));
-  const clash = entries.find((e) => ids.has(e.id));
-  if (clash) throw new Error(`'${String(clash.id)}' is already in ${section}`);
+  const targets = new Set(current.map(target));
+  const clash = entries.find((e) => ids.has(e.id) || targets.has(target(e)));
+  if (clash) throw new Error(`'${String(clash.id)}' or its entity is already in ${section}`);
   const next = [...current, ...entries];
   await axios.put(`/api/config/${section}`, next, { timeout: 30_000 });
   await axios.post('/api/config/reload', [section], { timeout: 30_000 }).catch(() => undefined);

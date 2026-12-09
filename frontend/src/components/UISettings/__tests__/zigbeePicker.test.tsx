@@ -37,6 +37,7 @@ import {
   flushPendingRemoteOutputs,
   pendingRemoteOutputs,
   pickZigbeeTarget,
+  unwrittenRemoteOutputs,
 } from '../helpers/pendingRemoteOutputs';
 import OutputAction from '../ActionFields/OutputAction';
 import RemoteOutputFields from '../ActionFields/RemoteOutputFields';
@@ -123,7 +124,24 @@ describe('saving an action on a picked Zigbee entity', () => {
     expect(calls).toEqual(['PUT /api/config/remote_outputs', 'POST /api/config/reload ["remote_outputs"]']);
     expect(put.mock.calls[0][1]).toEqual([...remoteOutputs, expect.objectContaining({ id: 'lazienka_gniazdko_state', output_id: '0xa/state' })]);
     expect(saved).toHaveLength(2);
-    expect(pendingRemoteOutputs()).toHaveLength(0);
+    expect(unwrittenRemoteOutputs()).toHaveLength(0);
+  });
+
+  it('an editor still holding the list from before the write gets the same entry, written once', async () => {
+    const target = { bridgeId: 'zigbee', device: plug, entity: plug.entities[0] };
+    const id = pickZigbeeTarget(target, []);
+    await flushPendingRemoteOutputs({ boneio_output: id });
+    calls.length = 0;
+
+    expect(pickZigbeeTarget(target, [])).toBe(id);
+    expect(await flushPendingRemoteOutputs({ boneio_output: id })).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('refuses an entry on an entity that already has one on the controller', async () => {
+    pickZigbeeTarget({ bridgeId: 'esp', device: { ...plug, friendly_name: 'Relay' }, entity: { ...plug.entities[0], key: 'relay' } }, []);
+    await expect(flushPendingRemoteOutputs({ boneio_output: 'relay_state' })).rejects.toThrow('already in remote_outputs');
+    expect(put).not.toHaveBeenCalled();
   });
 
   it('writes nothing when the saved data does not use the picked entity', async () => {
@@ -168,7 +186,7 @@ describe('an output action on a Zigbee entry', () => {
 
   const renderOn = (kind: string, features: string[]) => render(
     <RemoteOutputFields
-      action={{ action: 'output', boneio_output: 'bulb', action_output: 'SET_BRIGHTNESS', brightness: 100 }}
+      action={{ action: 'output', boneio_output: 'bulb', action_output: 'ON', brightness: 100 }}
       onUpdate={vi.fn()}
       t={(key: string) => key}
       remoteDevice={zigbeeDevice}
@@ -178,7 +196,7 @@ describe('an output action on a Zigbee entry', () => {
     />,
   );
 
-  it('sets the brightness of a bulb that dims', () => {
+  it('switches a bulb that dims on at a brightness', () => {
     renderOn('light', ['brightness', 'color_temp']);
     expect(screen.getByText('event_form.brightness')).toBeTruthy();
   });

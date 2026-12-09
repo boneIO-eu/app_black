@@ -47,11 +47,10 @@ const RemoteOutputFields: React.FC<RemoteOutputFieldsProps> = ({
   const selectedLight = lights.find((l) => l.id === entityId);
   const isLight = isEspHome && selectedLight;
 
-  // A Zigbee light that dims takes what a slave Black's LED takes; colour
-  // temperature does not reach the bulb from an action, so it is not offered.
+  // A Zigbee light that dims takes a brightness with ON; steps, SET_BRIGHTNESS
+  // and colour temperature do not reach the bulb from an action, so they are not offered.
   const isZigbeeDimmer = zigbeeEntity?.kind === 'light' && !!zigbeeEntity.features?.includes('brightness');
-  const isCanLed = isZigbeeDimmer
-    || (selectedDevice?.protocol === 'can' && !selectedEntity?._type && selectedEntity?.type === 'led');
+  const isCanLed = selectedDevice?.protocol === 'can' && !selectedEntity?._type && selectedEntity?.type === 'led';
 
   // What the entity takes, as its device reported it; a device that has not
   // reported yet is offered the full list rather than nothing.
@@ -103,6 +102,11 @@ const RemoteOutputFields: React.FC<RemoteOutputFieldsProps> = ({
           selectedLight={selectedLight}
           effectiveAction={effectiveAction}
         />
+      )}
+
+      {/* Zigbee bulb that dims: a brightness to switch on at */}
+      {isZigbeeDimmer && effectiveAction === 'ON' && (
+        <BrightnessControl action={action} onUpdate={onUpdate} t={t} />
       )}
 
       {/* Slave Black LED: brightness for on / set, a step for up / down */}

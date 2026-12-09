@@ -4,7 +4,9 @@
  * Picking a Zigbee entity with no entry points the action at the id its entry
  * will have; the entry itself is written by the save of that action, first,
  * so the action never names an output the controller does not have. One
- * entry per entity: two actions picking the same switch share it.
+ * entry per entity: two actions picking the same switch share it. A written
+ * entry stays listed for the rest of the session, so an editor holding a
+ * list loaded before the write still sees it as an output, not a candidate.
  */
 import { useSyncExternalStore } from 'react';
 import { appendSectionEntries } from '@/api/zigbee';
@@ -13,16 +15,21 @@ import { draftRemoteOutput, type ZigbeeTarget } from './zigbeeEntries';
 type Entry = Record<string, string>;
 
 let pending: Entry[] = [];
+/** Ids of the entries already in remote_outputs. */
+let written = new Set<string>();
 const listeners = new Set<() => void>();
 const changed = (next: Entry[]) => { pending = next; listeners.forEach((l) => l()); };
 
-/** The entries waiting for a save. */
+/** The entries picked this session, written or still waiting for a save. */
 export const pendingRemoteOutputs = (): Entry[] => pending;
 
-/** Forget every waiting entry. */
-export const clearPendingRemoteOutputs = (): void => changed([]);
+/** The picked entries not written yet. */
+export const unwrittenRemoteOutputs = (): Entry[] => pending.filter((e) => !written.has(e.id));
 
-/** The waiting entries, re-rendering on change. */
+/** Forget every picked entry. */
+export const clearPendingRemoteOutputs = (): void => { written = new Set(); changed([]); };
+
+/** The picked entries, re-rendering on change. */
 export function usePendingRemoteOutputs(): Entry[] {
   return useSyncExternalStore(
     (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
@@ -62,10 +69,11 @@ function referencedTargets(data: unknown, into = new Set<string>()): Set<string>
  */
 export async function flushPendingRemoteOutputs(data: unknown): Promise<Record<string, unknown>[] | null> {
   const used = referencedTargets(data);
-  const due = pending.filter((e) => used.has(e.id));
+  const due = unwrittenRemoteOutputs().filter((e) => used.has(e.id));
   if (due.length === 0) return null;
   const saved = await appendSectionEntries('remote_outputs', due);
-  changed(pending.filter((e) => !due.includes(e)));
+  due.forEach((e) => written.add(e.id));
+  changed([...pending]);
   return saved;
 }
 

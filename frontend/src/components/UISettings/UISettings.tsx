@@ -941,8 +941,13 @@ export default function UISettings() {
     try {
       const flushed = await flushPendingRemoteOutputs(dataToUse);
       if (flushed) {
-        setFormData(prev => ({ ...prev, remote_outputs: flushed as ConfigRecord[] }));
-        setOriginalData(prev => ({ ...prev, remote_outputs: JSON.parse(JSON.stringify(flushed)) }));
+        // In the form's types (durations in ms), as a load would give it.
+        const schema = sections.find(s => s.name === 'remote_outputs')?.schema;
+        const shown = (schema
+          ? convertDataToSchemaTypes({ remote_outputs: flushed } as ConfigRecord, { properties: { remote_outputs: schema } } as JsonSchema).remote_outputs
+          : flushed) as ConfigRecord[];
+        setFormData(prev => ({ ...prev, remote_outputs: shown }));
+        setOriginalData(prev => ({ ...prev, remote_outputs: JSON.parse(JSON.stringify(shown)) }));
       }
     } catch (error) {
       console.error('Error saving the new remote output:', error);
