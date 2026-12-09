@@ -107,9 +107,10 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
   const { t } = useTranslation();
   const { isAdmin } = useAuth();
   const navigate = useNavigate();
-  const { devices: live, refresh } = useLiveRemoteDevices(5000);
-  const bridges = zigbeeBridgesOf(live);
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  // Live values only matter while something is unfolded to show them.
+  const { devices: live, refresh } = useLiveRemoteDevices(Object.values(open).some(Boolean) ? 5000 : 0);
+  const bridges = zigbeeBridgesOf(live);
   const [busy, setBusy] = useState(false);
   const toggle = (key: string) => setOpen((o) => ({ ...o, [key]: !o[key] }));
 

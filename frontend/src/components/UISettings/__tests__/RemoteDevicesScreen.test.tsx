@@ -25,9 +25,10 @@ const bridge = {
   }],
 };
 
+const get = vi.fn(async () => ({ data: { devices: [bridge] } }));
 vi.mock('@/api/axios', () => ({
   default: {
-    get: vi.fn(async () => ({ data: { devices: [bridge] } })),
+    get: () => get(),
     put: (...args: unknown[]) => put(...args),
     post: (...args: unknown[]) => post(...args),
   },
@@ -120,6 +121,23 @@ describe('RemoteDevicesScreen', () => {
     fireEvent.click(screen.getByText('ESP'));
     fireEvent.click(screen.getByText('remote_screen.add_output'));
     expect(screen.getByTestId('at').textContent).toBe('/settings/remote_outputs?add=esp');
+  });
+
+  it('asks for live values every 5 s only while a device is unfolded', async () => {
+    vi.useFakeTimers();
+    try {
+      renderScreen();
+      await vi.advanceTimersByTimeAsync(11_000);
+      const folded = get.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(get.mock.calls.length).toBe(folded);
+
+      fireEvent.click(screen.getByText('Zigbee'));
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(get.mock.calls.length).toBeGreaterThanOrEqual(folded + 2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("gives a viewer the switch but not the device's settings, and makes no entries", async () => {
