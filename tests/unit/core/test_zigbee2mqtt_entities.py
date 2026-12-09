@@ -500,3 +500,19 @@ async def test_a_momentary_turn_read_raw_from_the_file_turns_the_output_off():
     assert await manager.outputs.get_output("gniazdko").async_turn_on() is True
     await asyncio.sleep(0.4)
     assert [p for t, p in bus.sent if t == "zigbee2mqtt/plug/set"] == [{"state": "ON"}, {"state": "OFF"}]
+
+async def test_a_pending_momentary_turn_off_carries_over_a_remote_outputs_reload():
+    cfg = config()
+    cfg["remote_outputs"][0]["momentary_turn_on"] = "300ms"
+    manager, _, bus = await started(cfg)
+    before = manager.outputs.get_output("gniazdko")
+    assert await before.async_turn_on() is True
+
+    await manager._reload_remote_outputs()
+
+    current = manager.outputs.get_output("gniazdko")
+    assert current is not before and current.state == "ON"
+    assert before._momentary_action is None
+    assert current._momentary_action is not None
+    await asyncio.sleep(0.5)
+    assert [p for t, p in bus.sent if t == "zigbee2mqtt/plug/set"] == [{"state": "ON"}, {"state": "OFF"}]

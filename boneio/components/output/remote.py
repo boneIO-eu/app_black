@@ -107,6 +107,8 @@ class RemoteOutputBase:
         self._momentary_turn_on = ensure_time_period(momentary_turn_on) if momentary_turn_on else None
         self._momentary_turn_off = ensure_time_period(momentary_turn_off) if momentary_turn_off else None
         self._momentary_action: Any = None
+        #: (ON or OFF it follows, when it runs) of the scheduled momentary turn.
+        self._momentary_due: tuple[str, Any] | None = None
 
         # Adjustable duration (HA number entity slider)
         self._adjustable_duration_enabled: bool = adjustable_duration
@@ -616,16 +618,14 @@ class RemoteOutputBase:
 
         if self._momentary_action:
             _LOGGER.debug("Cancelling momentary action for %s", self._name)
-            self._momentary_action()
+            self._cancel_momentary()
 
         if momentary_type == ON:
-            action = self.async_turn_off
             if self._adjustable_duration_enabled:
                 delayed_action = TimePeriod(seconds=self._adjustable_duration)
             else:
                 delayed_action = self._momentary_turn_on
         else:
-            action = self.async_turn_on
             delayed_action = self._momentary_turn_off
 
         if delayed_action:
@@ -634,19 +634,45 @@ class RemoteOutputBase:
                 self._name,
                 delayed_action.as_timedelta,
             )
-            self._momentary_action = async_track_point_in_time(
-                loop=self._loop,
-                job=self._momentary_callback,
-                point_in_time=utcnow() + delayed_action.as_timedelta,
-                action=action,
-            )
+            self._schedule_momentary(momentary_type, utcnow() + delayed_action.as_timedelta)
+
+    def _schedule_momentary(self, momentary_type: str, point_in_time: Any) -> None:
+        """Turn off (after ON) or on (after OFF) at ``point_in_time``."""
+        action = self.async_turn_off if momentary_type == ON else self.async_turn_on
+        self._momentary_due = (momentary_type, point_in_time)
+        self._momentary_action = async_track_point_in_time(
+            loop=self._loop,
+            job=self._momentary_callback,
+            point_in_time=point_in_time,
+            action=action,
+        )
+
+    def _cancel_momentary(self) -> None:
+        if self._momentary_action:
+            self._momentary_action()
+        self._momentary_action = None
+        self._momentary_due = None
+
+    def take_over_momentary(self, previous: RemoteOutputBase) -> None:
+        """Take the momentary turn the previous copy of this entry still has pending.
+
+        It runs here, when it was due there; the previous copy no longer runs it.
+        """
+        due = previous._momentary_due if previous._momentary_action else None
+        previous._cancel_momentary()
+        if due is None:
+            return
+        if self._loop is None:
+            self._loop = previous._loop or asyncio.get_running_loop()
+        self._schedule_momentary(*due)
 
     @callback
     async def _momentary_callback(self, timestamp: float, action: Any) -> None:
         """Execute the scheduled momentary turn-on or turn-off."""
         _LOGGER.info("Momentary callback at %s for remote output %s", timestamp, self._name)
-        await action(timestamp=timestamp)
         self._momentary_action = None
+        self._momentary_due = None
+        await action(timestamp=timestamp)
 
     # -- Adjustable duration -------------------------------------------------
 

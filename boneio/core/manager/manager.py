@@ -1727,6 +1727,7 @@ class Manager:
                 if previous is not None:
                     remote_output._state = previous.state
                     remote_output._brightness = previous._brightness
+                    remote_output.take_over_momentary(previous)
 
                 # Register in shared interlock manager
                 if interlock_groups:
