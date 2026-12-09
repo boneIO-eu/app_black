@@ -1454,7 +1454,8 @@ class Manager:
 
         This allows hot-reloading of remote devices without restarting the application.
         Handles ESPHome connections properly (stops old, starts new).
-        Also re-registers remote inputs (binary sensors from remote devices).
+        Also re-registers remote inputs (binary sensors from remote devices),
+        and leaves every holder of a remote output on its new object.
         """
         config = self._config_helper.get_config()
         remote_devices_config = config.get("remote_devices", [])
@@ -1468,6 +1469,7 @@ class Manager:
         # Outputs before inputs: a remote input's action finds its target
         # (possibly a remote output) when it is parsed, on registration.
         self.register_remote_outputs()
+        self.outputs._rebind_dependents()
         await self.register_remote_inputs()
         # Broadcast all input states so frontend picks up new/removed remote inputs
         self.inputs._broadcast_all_input_states()
@@ -1782,10 +1784,14 @@ class Manager:
         """Reload only the remote_outputs section.
 
         Used when remote output config changed but remote devices didn't.
+        Every holder of an output (covers, irrigation, templates, energy
+        sensors) is left on the object registered now under its id: the old
+        one no longer follows its device.
         """
         _LOGGER.info("Reloading remote outputs configuration")
         self.unregister_remote_outputs()
         self.register_remote_outputs()
+        self.outputs._rebind_dependents()
 
     async def _reload_templates_and_irrigation(self) -> None:
         """Reload templates and irrigation when the template section changes.

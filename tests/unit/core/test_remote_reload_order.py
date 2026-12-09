@@ -17,7 +17,11 @@ mock_gpiod = MagicMock()
 sys.modules.setdefault("gpiod", mock_gpiod)
 sys.modules.setdefault("gpiod.line", mock_gpiod.line)
 
+from boneio.components.template.gate_cover import BoneIOGateCover  # noqa: E402
+from boneio.components.template.thermostat import BoneIOThermostat  # noqa: E402
 from boneio.core.manager.manager import Manager  # noqa: E402
+from boneio.core.manager.outputs import OutputManager  # noqa: E402
+from boneio.core.manager.templates import TemplateManager  # noqa: E402
 
 CONFIG = {
     "remote_outputs": [{"id": "slave_out_01", "name": "Slave OUT_01", "remote_source": "can",
@@ -37,10 +41,12 @@ def _manager() -> tuple[Manager, dict]:
     manager._topic_prefix = "boneio"
     manager._config_helper = MagicMock()
     manager._config_helper.get_config.return_value = CONFIG
-    outputs: dict = {}
+    manager.outputs = OutputManager.__new__(OutputManager)
+    manager.outputs._manager = manager
+    manager.outputs._outputs = {}
+    manager.outputs._configured_output_groups = {}
+    manager.outputs._interlock_manager = MagicMock()
     covers: dict = {}
-    manager.outputs = SimpleNamespace(_outputs=outputs, get_output=outputs.get,
-                                      get_output_group=lambda _i: None, _interlock_manager=MagicMock())
     manager.covers = SimpleNamespace(_covers=covers, get_cover=covers.get)
     manager.remote_devices = MagicMock()
     manager.remote_devices.get_device.return_value = None
@@ -128,3 +134,29 @@ async def test_an_input_action_on_a_remote_output_survives_a_remote_outputs_relo
     await manager._execute_single_action(command, 1)
     manager._run_remote_output.assert_awaited_once()
     assert manager._run_remote_output.await_args.args[:2] == (after.device_id, after.output_id_on_device)
+
+
+async def test_a_thermostat_and_a_gate_follow_a_remote_output_across_a_remote_devices_reload() -> None:
+    """Templates take their output objects at setup; a reload must leave them on the current ones."""
+    manager, _ = _manager()
+    manager.register_remote_outputs()
+    before = manager.outputs.get_output("slave_out_01")
+    thermostat = BoneIOThermostat.__new__(BoneIOThermostat)
+    thermostat._output = before
+    gate = BoneIOGateCover.__new__(BoneIOGateCover)
+    gate._pulse_output = before
+    gate._open_output = gate._close_output = gate._stop_output = None
+    manager.templates = TemplateManager.__new__(TemplateManager)
+    manager.templates._manager = manager
+    manager.templates._thermostats = SimpleNamespace(items=[thermostat])
+    manager.templates._gates = SimpleNamespace(items=[gate])
+    manager.templates._alarms = SimpleNamespace(items=[])
+
+    await manager._reload_remote_devices()
+
+    current = manager.outputs.get_output("slave_out_01")
+    assert current is not before
+    assert thermostat._output is current
+    assert gate._pulse_output is current
+    assert gate._open_output is None
+

@@ -20,11 +20,18 @@ mock_gpiod = MagicMock()
 sys.modules.setdefault("gpiod", mock_gpiod)
 sys.modules.setdefault("gpiod.line", mock_gpiod.line)
 
+from boneio.components.irrigation import IrrigationZone  # noqa: E402
+from boneio.components.sensor.virtual_energy import VirtualEnergySensor  # noqa: E402
+from boneio.components.template.thermostat import BoneIOThermostat  # noqa: E402
 from boneio.core.config.models.remote_inputs import RemoteInput  # noqa: E402
 from boneio.core.config.models.remote_outputs import RemoteOutput  # noqa: E402
 from boneio.core.manager.manager import Manager  # noqa: E402
+from boneio.core.manager.irrigation import IrrigationManager  # noqa: E402
+from boneio.core.manager.outputs import OutputManager  # noqa: E402
 from boneio.core.manager.remote import RemoteDeviceManager  # noqa: E402
 from boneio.core.manager.remote_input_registrar import RemoteInputRegistrar  # noqa: E402
+from boneio.core.manager.sensors import SensorManager  # noqa: E402
+from boneio.core.manager.templates import TemplateManager  # noqa: E402
 from boneio.core.remote.zigbee2mqtt import Zigbee2MQTTDevice  # noqa: E402
 from boneio.models.events import CoverEvent, InputEvent, OutputEvent  # noqa: E402
 
@@ -118,10 +125,12 @@ def build(cfg=None, *, device_now=True):
     manager._topic_prefix = "boneio"
     manager._config_helper = MagicMock()
     manager._config_helper.get_config.return_value = cfg or config()
-    outputs: dict = {}
+    manager.outputs = OutputManager.__new__(OutputManager)
+    manager.outputs._manager = manager
+    manager.outputs._outputs = {}
+    manager.outputs._configured_output_groups = {}
+    manager.outputs._interlock_manager = MagicMock()
     covers: dict = {}
-    manager.outputs = SimpleNamespace(_outputs=outputs, get_output=outputs.get,
-                                      get_output_group=lambda _i: None, _interlock_manager=MagicMock())
     manager.covers = SimpleNamespace(_covers=covers, get_cover=covers.get)
     manager.remote_devices = remote_devices
     inputs: dict = {}
@@ -324,6 +333,47 @@ async def test_outputs_registered_before_the_device_exists_are_bound_once_it_doe
     assert manager.outputs.get_output("gniazdko").state == "ON"
     assert manager.outputs.get_output("gniazdko").available is True
     assert manager.covers.get_cover("roleta").position == 70
+
+
+# --- holders of an output follow it across a reload ----------------------------
+
+def attach_holders(manager, output_id):
+    """A thermostat, an irrigation zone and an energy sensor that took the output at their setup."""
+    output = manager.outputs.get_output(output_id)
+    thermostat = BoneIOThermostat.__new__(BoneIOThermostat)
+    thermostat._output = output
+    manager.templates = TemplateManager.__new__(TemplateManager)
+    manager.templates._thermostats = SimpleNamespace(items=[thermostat])
+    manager.templates._gates = SimpleNamespace(items=[])
+    manager.templates._alarms = SimpleNamespace(items=[])
+    manager.templates._manager = manager
+    zone = IrrigationZone(id="trawnik", name="Trawnik", valve=output, run_duration=60)
+    manager.irrigation = IrrigationManager.__new__(IrrigationManager)
+    manager.irrigation._manager = manager
+    manager.irrigation._controllers = {"ogrod": MagicMock(zones=[zone], water_sources=[])}
+    energy = VirtualEnergySensor.__new__(VirtualEnergySensor)
+    energy._output = output
+    manager.sensors = SensorManager.__new__(SensorManager)
+    manager.sensors._manager = manager
+    manager.sensors._virtual_energy_sensors = [energy]
+    return {"thermostat": lambda: thermostat._output, "zone": lambda: zone.valve,
+            "energy": lambda: energy._output}
+
+
+async def test_holders_of_a_zigbee_output_follow_it_across_a_remote_outputs_reload():
+    """A reload drops the old object's device callbacks, so a holder must take the new one."""
+    manager, _, bus = await started()
+    held = attach_holders(manager, "gniazdko")
+    before = manager.outputs.get_output("gniazdko")
+
+    await manager._reload_remote_outputs()
+
+    current = manager.outputs.get_output("gniazdko")
+    assert current is not before
+    await bus.feed("zigbee2mqtt/plug", {"state": "ON"})
+    for name, get in held.items():
+        assert get() is current, name
+        assert get().state == "ON", name
 
 
 # --- callbacks are not doubled ------------------------------------------------
