@@ -10,7 +10,7 @@ listeners that registered for it.
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -89,3 +89,54 @@ async def test_re_registering_without_the_flag_drops_it(client):
     await client.handle_messages(_messages(("peer/input/in_01", b"pressed", True)), _unused)
 
     assert received == ["pressed"]
+
+
+async def test_every_listener_whose_filter_matches_gets_the_message(client):
+    received = []
+
+    async def bridge(topic, payload, retained=False):
+        received.append(("bridge", payload))
+
+    async def kitchen(topic, payload):
+        received.append(("kitchen", payload))
+
+    await client.subscribe_and_listen("zigbee2mqtt/#", bridge, retain_aware=True)
+    await client.subscribe_and_listen("zigbee2mqtt/kitchen/action", kitchen)
+    await client.handle_messages(_messages(("zigbee2mqtt/kitchen/action", b"single", False)), _unused)
+
+    assert sorted(received) == [("bridge", "single"), ("kitchen", "single")]
+
+
+async def test_unsubscribing_one_overlapping_listener_leaves_the_other(client):
+    received = []
+
+    async def bridge(topic, payload):
+        received.append("bridge")
+
+    async def kitchen(topic, payload):
+        received.append("kitchen")
+
+    client.unsubscribe = AsyncMock(side_effect=RuntimeError("not connected"))
+    await client.subscribe_and_listen("zigbee2mqtt/#", bridge)
+    await client.subscribe_and_listen("zigbee2mqtt/kitchen/action", kitchen)
+    with pytest.raises(RuntimeError):
+        await client.unsubscribe_and_stop_listen("zigbee2mqtt/#")
+    await client.handle_messages(_messages(("zigbee2mqtt/kitchen/action", b"single", False)), _unused)
+
+    assert received == ["kitchen"]
+
+
+async def test_a_listener_may_subscribe_another_while_handling_a_message(client):
+    received = []
+
+    async def late(topic, payload):
+        received.append("late")
+
+    async def first(topic, payload):
+        received.append("first")
+        await client.subscribe_and_listen("other/topic", late)
+
+    await client.subscribe_and_listen("some/#", first)
+    await client.handle_messages(_messages(("some/topic", b"1", False)), _unused)
+
+    assert received == ["first"]

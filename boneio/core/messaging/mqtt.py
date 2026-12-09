@@ -234,9 +234,11 @@ class MQTTClient(MessageBus):
 
     @override
     async def unsubscribe_and_stop_listen(self, topic: str) -> None:
-        await self.unsubscribe([topic])
-        del self._mqtt_energy_listeners[topic]
+        # Stop listening first: a broker that cannot be told (disconnected)
+        # must not leave the callback receiving.
+        self._mqtt_energy_listeners.pop(topic, None)
         self._retain_aware_listeners.discard(topic)
+        await self.unsubscribe([topic])
 
     async def unsubscribe(
         self,
@@ -558,7 +560,11 @@ class MQTTClient(MessageBus):
                         else:
                             self._remove_discovery_entity(topic)
                     break
-            for topic, listener_callback in self._mqtt_energy_listeners.items():
+            # Every listener whose filter matches gets the message: a wildcard
+            # (a Zigbee2MQTT bridge's <base>/#) must not take it from, or lose
+            # it to, a listener on a topic beneath it. A copy, as a callback may
+            # subscribe or unsubscribe while it runs.
+            for topic, listener_callback in list(self._mqtt_energy_listeners.items()):
                 if message.topic.matches(topic):
                     callback_start = False
                     try:
@@ -575,7 +581,6 @@ class MQTTClient(MessageBus):
                             "Error in MQTT listener callback for topic %s: %s",
                             message.topic, exc, exc_info=True,
                         )
-                    break
             if callback_start:
                 _LOGGER.debug(
                     "Received message topic: %s, payload: %s",
