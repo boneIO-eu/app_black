@@ -14,7 +14,7 @@ import axios from '@/api/axios';
 import { appendSectionEntries, useLiveRemoteDevices } from '@/api/zigbee';
 import { useAuth } from '@/hooks/useAuth';
 import { useTranslation } from '@/hooks/useTranslation';
-import { CONFIG_SAVED_ELSEWHERE } from '@/components/canNodes';
+import { CONFIG_SAVED_ELSEWHERE, type SavedEntries } from '@/components/canNodes';
 import { NoticeCallout } from './ui';
 import { remoteDeviceHasInputs, remoteDeviceHasOutputs, remoteOutputId } from './ActionFields/helpers';
 import type { RemoteDevice } from './ActionFields/types';
@@ -123,7 +123,7 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
     setBusy(true);
     try {
       if (!(await appendSectionEntries(section, [entry]))) alert(t('zigbee.reload_failed'));
-      window.dispatchEvent(new Event(CONFIG_SAVED_ELSEWHERE));
+      window.dispatchEvent(new CustomEvent<SavedEntries>(CONFIG_SAVED_ELSEWHERE, { detail: { section, entries: [entry] } }));
       refresh();
       return true;
     } catch (error) {

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import RemoteDeviceTable from './RemoteDeviceTable';
-import { CONFIG_SAVED_ELSEWHERE } from '@/components/canNodes';
+import { CONFIG_RELOAD_ASK, CONFIG_SAVED_ELSEWHERE } from '@/components/canNodes';
 
 const get = vi.fn();
 const post = vi.fn();
@@ -58,5 +58,33 @@ describe('RemoteDeviceTable - Edge Input 4', () => {
     expect(post).toHaveBeenCalledWith('/api/remote-devices/add-discovered', { kind: 'edge_input4', serial: 'a83c6b64' });
     await waitFor(() => expect(reloaded).toHaveBeenCalled());
     window.removeEventListener(CONFIG_SAVED_ELSEWHERE, reloaded);
+  });
+});
+
+describe('RemoteDeviceTable - adding when the settings page holds unsaved changes', () => {
+  beforeEach(() => {
+    get.mockImplementation((url: string) => {
+      if (url === '/api/can/nodes') return Promise.resolve({ data: { nodes: [module], history: [] } });
+      return Promise.resolve({ data: { devices: [] } });
+    });
+    post.mockResolvedValue({ data: { saved: true } });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it('adds nothing when the page is told not to reload', async () => {
+    const decline = (ev: Event) => ev.preventDefault();
+    window.addEventListener(CONFIG_RELOAD_ASK, decline);
+    try {
+      render(<RemoteDeviceTable items={[]} onEdit={vi.fn()} onDelete={vi.fn()} onAddFromDiscovery={vi.fn()} />);
+      await userEvent.click(await screen.findByRole('button', { name: /remote_devices\.scan_can/ }));
+      const [addButton] = await screen.findAllByRole('button', { name: /can\.add_module/ });
+      await userEvent.click(addButton);
+      expect(post).not.toHaveBeenCalledWith('/api/remote-devices/add-discovered', expect.anything());
+    } finally {
+      window.removeEventListener(CONFIG_RELOAD_ASK, decline);
+    }
   });
 });

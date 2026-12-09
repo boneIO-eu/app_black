@@ -340,6 +340,7 @@
     "tools_sections": "Narzędzia",
     "badge_experimental": "Eksperymentalne",
     "unsaved_changes": "Masz niezapisane zmiany",
+    "reload_drops_unsaved": "Dodanie urządzenia przeładuje całą konfigurację i niezapisane zmiany przepadną. Dodać mimo to?",
     "click_save": "Kliknij Zapisz aby zastosować zmiany.",
     "app_restart_required": "Wymagany restart aplikacji",
     "config_changed": "Konfiguracja została zmieniona. Zrestartuj aplikację aby zastosować zmiany.",

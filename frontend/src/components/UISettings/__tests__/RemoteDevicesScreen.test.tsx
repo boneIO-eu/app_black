@@ -91,10 +91,18 @@ describe('RemoteDevicesScreen', () => {
     await openPlug();
     fireEvent.click(screen.getByText('remote_screen.use_as_output'));
 
+    const saved = vi.fn();
+    window.addEventListener('boneio:config-saved-elsewhere', saved);
     await waitFor(() => expect(post).toHaveBeenCalledWith('/api/config/remote_outputs/append', [
       { id: 'gniazdko_salon_state', name: 'Gniazdko salon', remote_source: 'zigbee2mqtt', device_id: 'zigbee', output_id: '0xa/state', output_type: 'switch' },
     ], expect.anything()));
     expect(put).not.toHaveBeenCalled();
+    // Only that entry, so the settings page keeps its unsaved edits elsewhere.
+    await waitFor(() => expect(saved).toHaveBeenCalled());
+    window.removeEventListener('boneio:config-saved-elsewhere', saved);
+    expect((saved.mock.calls[0][0] as CustomEvent).detail).toEqual({
+      section: 'remote_outputs', entries: [expect.objectContaining({ id: 'gniazdko_salon_state' })],
+    });
   });
 
   it('switches the plug from its row', async () => {

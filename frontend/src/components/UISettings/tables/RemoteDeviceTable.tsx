@@ -8,7 +8,7 @@ import SortableHeader, { ResetSortButton } from './SortableHeader';
 import { Table, Td, Tr, Th, Thead, Tbody } from '@/components/ui/table';
 import { FaPlus, FaWifi, FaLink, FaSync, FaSearch, FaTrash, FaNetworkWired } from 'react-icons/fa';
 import type { ESPHomeApiConfig, RemoteDeviceEntity, RemoteDeviceProtocol, WLEDConfig } from '@/types/config';
-import { CONFIG_SAVED_ELSEWHERE, addKind, ioSummary, modulesToAdd, type CanNode } from '@/components/canNodes';
+import { CONFIG_SAVED_ELSEWHERE, addKind, ioSummary, mayReloadConfig, modulesToAdd, type CanNode } from '@/components/canNodes';
 
 /** A device offered for adding: from MQTT autodiscovery, or built here from
  *  an mDNS scan (ESPHome, WLED) or a CAN node. */
@@ -180,6 +180,7 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
    * its inputs, then the page reloads its configuration.
    */
   const addCanModule = async (node: CanNode) => {
+    if (!mayReloadConfig()) return;
     const serial = node.serial;
     setAddingSerial(serial);
     try {
@@ -195,6 +196,7 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
 
   /** Add a found Zigbee2MQTT bridge: the server writes it, the page reloads. */
   const addZigbeeBridge = async (baseTopic: string) => {
+    if (!mayReloadConfig()) return;
     setAddingBridge(baseTopic);
     try {
       await axios.post('/api/remote-devices/add-discovered', { kind: 'zigbee2mqtt', base_topic: baseTopic });

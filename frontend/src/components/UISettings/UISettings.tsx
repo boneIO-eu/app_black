@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
-import { CONFIG_SAVED_ELSEWHERE } from '@/components/canNodes';
+import { CONFIG_RELOAD_ASK, CONFIG_SAVED_ELSEWHERE, type SavedEntries } from '@/components/canNodes';
 import axios from '@/api/axios';
 import { fetchConfig, invalidateConfigCache } from '@/api/configCache';
 import { describeSaveError, flushPendingRemoteOutputs } from '@/components/UISettings/helpers/pendingRemoteOutputs';
@@ -473,6 +473,26 @@ export default function UISettings() {
 
     return converted;
   };
+
+  /**
+   * Take entries written on the server into their section, as a load would
+   * give them (durations in ms), next to whatever the form holds: its unsaved
+   * edits there and in every other section stay.
+   */
+  const mergeWrittenEntries = useCallback(({ section, entries }: SavedEntries) => {
+    const schema = sections.find(s => s.name === section)?.schema;
+    const converted = schema
+      ? convertDataToSchemaTypes({ [section]: entries } as ConfigRecord, { properties: { [section]: schema } } as JsonSchema)[section]
+      : entries;
+    const shown = (Array.isArray(converted) ? converted : entries) as ConfigRecord[];
+    const merged = (list: unknown): ConfigRecord[] => {
+      const held = Array.isArray(list) ? (list as ConfigRecord[]) : [];
+      const ids = new Set(held.map(e => e.id));
+      return [...held, ...JSON.parse(JSON.stringify(shown.filter(e => !ids.has(e.id))))];
+    };
+    setFormData(prev => ({ ...prev, [section]: merged(prev[section]) }));
+    setOriginalData(prev => ({ ...prev, [section]: merged(prev[section]) }));
+  }, [sections]);
 
   /**
    * Load configuration and schemas (lazy loading - config first, schema in background)
@@ -957,19 +977,7 @@ export default function UISettings() {
     try {
       const flushed = await flushPendingRemoteOutputs(dataToUse);
       if (flushed) {
-        // In the form's types (durations in ms), as a load would give it.
-        const schema = sections.find(s => s.name === 'remote_outputs')?.schema;
-        const shown = (schema
-          ? convertDataToSchemaTypes({ remote_outputs: flushed.entries } as ConfigRecord, { properties: { remote_outputs: schema } } as JsonSchema).remote_outputs
-          : flushed.entries) as ConfigRecord[];
-        // Added to what the form holds, so its unsaved edits there stay.
-        const merged = (list: unknown): ConfigRecord[] => {
-          const held = Array.isArray(list) ? (list as ConfigRecord[]) : [];
-          const ids = new Set(held.map(e => e.id));
-          return [...held, ...JSON.parse(JSON.stringify(shown.filter(e => !ids.has(e.id))))];
-        };
-        setFormData(prev => ({ ...prev, remote_outputs: merged(prev.remote_outputs) }));
-        setOriginalData(prev => ({ ...prev, remote_outputs: merged(prev.remote_outputs) }));
+        mergeWrittenEntries({ section: 'remote_outputs', entries: flushed.entries });
         if (!flushed.reloaded) alert(t('zigbee.reload_failed'));
       }
     } catch (error) {
@@ -1258,13 +1266,33 @@ export default function UISettings() {
 
   // Something saved the configuration on the server (adding a found Edge
   // Input 4 writes remote_devices and remote_inputs): reload, so a later save
-  // here does not write the stale copy back over it.
+  // here does not write the stale copy back over it. Entries appended to one
+  // section are only taken into it: the edits elsewhere stay.
   useEffect(() => {
-    // The cached copy is from before that save.
-    const reload = () => { invalidateConfigCache(); void loadConfiguration(); };
+    const reload = (ev: Event) => {
+      const saved = (ev as CustomEvent<SavedEntries | undefined>).detail;
+      if (saved?.section && Array.isArray(saved.entries)) {
+        mergeWrittenEntries(saved);
+        return;
+      }
+      // The cached copy is from before that save.
+      invalidateConfigCache();
+      void loadConfiguration();
+    };
     window.addEventListener(CONFIG_SAVED_ELSEWHERE, reload);
     return () => window.removeEventListener(CONFIG_SAVED_ELSEWHERE, reload);
-  }, [loadConfiguration]);
+  }, [loadConfiguration, mergeWrittenEntries]);
+
+  // A save about to reload all of it: unsaved changes go with the reload.
+  useEffect(() => {
+    const ask = (ev: Event) => {
+      if (Object.values(unsavedChanges).some(Boolean) && !window.confirm(t('settings.reload_drops_unsaved'))) {
+        ev.preventDefault();
+      }
+    };
+    window.addEventListener(CONFIG_RELOAD_ASK, ask);
+    return () => window.removeEventListener(CONFIG_RELOAD_ASK, ask);
+  }, [unsavedChanges, t]);
 
   // Put a section in the URL once the list is known.
   //

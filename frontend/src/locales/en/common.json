@@ -340,6 +340,7 @@
     "tools_sections": "Tools",
     "badge_experimental": "Experimental",
     "unsaved_changes": "You have unsaved changes",
+    "reload_drops_unsaved": "Adding the device reloads the whole configuration, and your unsaved changes will be lost. Add it anyway?",
     "click_save": "Click Save to apply your changes.",
     "app_restart_required": "App restart required",
     "config_changed": "Configuration was changed. Restart the application to apply changes.",

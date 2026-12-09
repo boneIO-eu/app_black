@@ -36,8 +36,26 @@ export interface CanNodesAnswer {
 }
 
 /** Fired after something saved the configuration on the server, so the
- *  settings page reloads it instead of saving its stale copy over it. */
+ *  settings page reloads it instead of saving its stale copy over it. With
+ *  `detail` ({@link SavedEntries}) only those entries were added: the page
+ *  takes them into that section and keeps its unsaved edits. */
 export const CONFIG_SAVED_ELSEWHERE = 'boneio:config-saved-elsewhere';
+
+/** Entries appended to one section on the server. */
+export interface SavedEntries {
+  section: string;
+  entries: Record<string, unknown>[];
+}
+
+/** Asked before a save on the server that makes the settings page reload all of it. */
+export const CONFIG_RELOAD_ASK = 'boneio:config-reload-ask';
+
+/**
+ * Whether a save that reloads the whole settings page may go ahead: the page
+ * asks first when it holds unsaved changes, which the reload drops.
+ */
+export const mayReloadConfig = (): boolean =>
+  window.dispatchEvent(new Event(CONFIG_RELOAD_ASK, { cancelable: true }));
 
 const KINDS = new Set(['black', 'edge_input4', 'foreign']);
 

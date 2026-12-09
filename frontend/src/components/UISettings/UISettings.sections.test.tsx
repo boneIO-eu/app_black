@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import UISettings from './UISettings';
+import { CONFIG_SAVED_ELSEWHERE, mayReloadConfig } from '@/components/canNodes';
 
 vi.mock('@/hooks/useTranslation', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
@@ -96,5 +97,43 @@ describe('UISettings sections', () => {
     renderAt('/settings/can');
     await settled();
     await waitFor(() => expect(screen.getByTestId('where').textContent).not.toBe('/settings/can'));
+  });
+});
+
+describe('UISettings and a save made elsewhere', () => {
+  afterEach(() => {
+    cleanup();
+    for (const key of Object.keys(config)) delete config[key];
+  });
+
+  it('takes entries appended elsewhere into their section without reloading the rest', async () => {
+    const { fetchConfig } = await import('@/api/configCache');
+    Object.assign(config, {
+      boneio: { name: 't', version: '1.1', device_type: '32x10A' },
+      remote_devices: [{ id: 'zigbee', name: 'Zigbee', protocol: 'zigbee2mqtt', zigbee2mqtt: { base_topic: 'zigbee2mqtt' } }],
+      remote_outputs: [{ id: 'gniazdko', name: 'Gniazdko', remote_source: 'zigbee2mqtt', device_id: 'zigbee', output_id: '0xa/state' }],
+    });
+    renderAt('/settings/remote_outputs');
+    await settled();
+    const loads = vi.mocked(fetchConfig).mock.calls.length;
+
+    window.dispatchEvent(new CustomEvent(CONFIG_SAVED_ELSEWHERE, { detail: { section: 'remote_outputs', entries: [
+      { id: 'lampa', name: 'Lampa w salonie', remote_source: 'zigbee2mqtt', device_id: 'zigbee', output_id: '0xb/state' },
+    ] } }));
+
+    expect((await screen.findAllByText('Lampa w salonie')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Gniazdko').length).toBeGreaterThan(0);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(vi.mocked(fetchConfig).mock.calls.length).toBe(loads);
+  });
+
+  it('lets a save that reloads everything go ahead when nothing is unsaved', async () => {
+    Object.assign(config, { boneio: { name: 't', version: '1.1', device_type: '32x10A' } });
+    renderAt('/settings/boneio');
+    await settled();
+    const confirm = vi.spyOn(window, 'confirm');
+    expect(mayReloadConfig()).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockRestore();
   });
 });
