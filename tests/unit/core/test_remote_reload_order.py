@@ -17,6 +17,7 @@ mock_gpiod = MagicMock()
 sys.modules.setdefault("gpiod", mock_gpiod)
 sys.modules.setdefault("gpiod.line", mock_gpiod.line)
 
+from boneio.components.group.output_group import OutputGroup  # noqa: E402
 from boneio.components.template.gate_cover import BoneIOGateCover  # noqa: E402
 from boneio.components.template.thermostat import BoneIOThermostat  # noqa: E402
 from boneio.core.manager.manager import Manager  # noqa: E402
@@ -176,3 +177,22 @@ async def test_a_reloaded_remote_output_leaves_no_stale_copy_in_its_interlock_gr
     current = manager.outputs.get_output("slave_out_01")
     assert manager.outputs._interlock_manager.groups["brama"] == {current}
     assert current.check_interlock()
+
+
+async def test_an_output_group_follows_a_remote_output_across_a_remote_outputs_reload() -> None:
+    """A group built by an output reload can hold a remote output; it must hold the current one."""
+    manager, _ = _manager()
+    manager.register_remote_outputs()
+    before = manager.outputs.get_output("slave_out_01")
+    local = SimpleNamespace(id="out_02")
+    group = OutputGroup.__new__(OutputGroup)
+    group._group_members = [before, local]
+    manager.outputs._outputs["out_02"] = local
+    manager.outputs._configured_output_groups["grupa"] = group
+
+    await manager._reload_remote_outputs()
+
+    current = manager.outputs.get_output("slave_out_01")
+    assert current is not before
+    assert group.group_members == [current, local]
+

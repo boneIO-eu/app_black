@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from typing import override
 
@@ -124,6 +125,18 @@ class OutputGroup(BasicOutput):
     def group_members(self) -> list[BasicOutput]:
         """Return list of member outputs."""
         return self._group_members
+
+    def rebind_outputs(self, resolve: Callable[[BasicOutput], BasicOutput]) -> None:
+        """Swap each member for the one registered now under its id.
+
+        Members are listened to by id, so the listeners stay valid; only the
+        objects switched and read change. The list is kept: a running turn-on
+        iterates it.
+
+        Args:
+            resolve: Maps a held member to the current one.
+        """
+        self._group_members[:] = [resolve(member) for member in self._group_members]
 
     @override
     async def async_send_state(self, optimized_value: str | None = None) -> None:

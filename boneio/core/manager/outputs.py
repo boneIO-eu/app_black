@@ -965,6 +965,8 @@ class OutputManager:
 
     def _rebind_dependents(self) -> None:
         """Point every subsystem holding outputs at the current objects."""
+        for group in self._configured_output_groups.values():
+            group.rebind_outputs(self.resolve_current)
         for name in ("covers", "irrigation", "templates", "sensors"):
             owner = getattr(self._manager, name, None)
             rebind = getattr(owner, "rebind_outputs", None)
