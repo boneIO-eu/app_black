@@ -50,4 +50,16 @@ describe('ArrayTableWidget add for a remote device', () => {
     rerender(widget('ein4'));
     expect(opened).toHaveBeenCalledTimes(2);
   });
+
+  it('opens an entry again when the next "go to entry" names the same one', () => {
+    const opened = vi.fn();
+    const widget = (editItemName?: string) => (
+      <ArrayTableWidget value={[{ id: 'lampa', device_id: 'zigbee', output_id: '0xb/state' }]} onChange={vi.fn()} schema={{}}
+        sectionType="remote_outputs" editItemName={editItemName} onEditItemOpened={opened} />
+    );
+    const { rerender } = render(widget('lampa'));
+    rerender(widget(undefined));
+    rerender(widget('lampa'));
+    expect(opened).toHaveBeenCalledTimes(2);
+  });
 });

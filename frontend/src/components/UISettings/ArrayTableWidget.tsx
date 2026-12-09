@@ -193,7 +193,12 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
   // ─── Auto-Open from URL ─────────────────────────────────────────
 
   useEffect(() => {
-    if (!editItemName || value.length === 0 || editItemProcessedRef.current === editItemName) return;
+    if (!editItemName) {
+      // Gone from the URL: the next "go to entry" on the same one opens it again.
+      if (editItemProcessedRef.current && !editItemProcessedRef.current.startsWith('add:')) editItemProcessedRef.current = null;
+      return;
+    }
+    if (value.length === 0 || editItemProcessedRef.current === editItemName) return;
 
     const index = value.findIndex((item: ItemKeys) => {
       if (item.name === editItemName || item.id === editItemName) return true;
