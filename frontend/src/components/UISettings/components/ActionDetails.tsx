@@ -157,8 +157,9 @@ function resolveActionTarget(
       areaName = area?.name || output.area;
     }
   } else if (action.boneio_cover) {
-    const normalized = normalizeCovers(allCovers);
-    const cover = normalized.find((c) => c.id === action.boneio_cover);
+    // A remote cover is a remote_outputs entry, listed with the outputs.
+    const cover = normalizeCovers(allCovers).find((c) => c.id === action.boneio_cover)
+      ?? normalizeOutputs(allOutputs).find((o) => o.id === action.boneio_cover);
     target = cover?.name ? `${cover.name} (${action.boneio_cover})` : action.boneio_cover;
     if (cover?.area) {
       const area = allAreas.find(a => a.id === cover.area);

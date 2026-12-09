@@ -185,10 +185,23 @@ remote_devices:
       serial: cc123456
 ```
 
-- **Actions** name the slave's outputs by their own ids (`remote_device:
-  salon`, `output_id: hall_light`), from its description - they keep working
-  when the slave's node-id or output numbering changes. The action editor
-  lists them. `can_<node-id>` stays for actions written with it. A LED
+- **Actions** reach a slave's output through an entry of `remote_outputs`
+  naming it by its own id, from its description - it keeps working when the
+  slave's node-id or output numbering changes:
+
+  ```yaml
+  remote_outputs:
+    - id: salon_hall_light
+      name: Hall light
+      remote_source: can
+      device_id: salon
+      output_id: hall_light
+  ```
+
+  An ordinary output action targets it (`action: output`, `boneio_output:
+  salon_hall_light`), and a cover action a `output_type: cover` entry. The
+  action editor lists them with the local outputs and covers. `can_<node-id>`
+  as `device_id` stays for entries written with it. A LED
   output takes the light actions too: on with a brightness, set brightness,
   brightness up and down (and their cycles), stepping from the brightness
   the slave last reported.
