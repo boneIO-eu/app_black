@@ -60,6 +60,14 @@ output_actions = {
     TOGGLE: "async_toggle",
 }
 
+#: What a remote light takes besides the command, on remote_output and on an
+#: output action that reaches a remote output.
+LIGHT_FIELDS = (
+    "brightness", "brightness_step", "color_temp", "rgb", "transition",
+    "effect", "palette", "effect_speed", "effect_intensity",
+    "colors", "presets",
+)
+
 # HA CONSTS
 HOMEASSISTANT = "homeassistant"
 HA_DISCOVERY = "ha_discovery"

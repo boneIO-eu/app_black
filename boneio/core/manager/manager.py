@@ -24,6 +24,7 @@ from boneio.const import (
     COVER,
     COVER_OVER_MQTT,
     ENABLED,
+    LIGHT_FIELDS,
     MQTT,
     NONE,
     OFF,
@@ -747,6 +748,18 @@ class Manager:
             if compiled is not None:
                 parsed_action["_compiled_conditions"] = compiled
 
+        def _copy_light_fields(parsed_action: dict, action_definition: dict) -> bool:
+            """Copy the light fields that are set, transition in seconds; True if any was."""
+            found = False
+            for key in LIGHT_FIELDS:
+                val = action_definition.get(key)
+                if val is not None:
+                    parsed_action[key] = val
+                    found = True
+            if "transition" in parsed_action:
+                parsed_action["transition"] = parse_time_to_seconds(parsed_action["transition"], 0.0)
+            return found
+
         parsed_actions = {}
         for click_type in actions:
             if click_type not in parsed_actions:
@@ -758,11 +771,28 @@ class Manager:
                     # Support both new 'boneio_output' and legacy 'pin' for backward compatibility
                     entity_id = action_definition.get("boneio_output") or action_definition.get("pin")
                     stripped_entity_id = strip_accents(entity_id)
-                    action_output = action_definition.get("action_output", TOGGLE)
+                    action_output = str(action_definition.get("action_output") or TOGGLE).upper()
                     output = self.outputs.get_output(stripped_entity_id) or self.outputs.get_output_group(
                         stripped_entity_id
                     )
                     action_to_execute = output_actions.get(action_output)
+                    if isinstance(output, RemoteOutputBase):
+                        # Anything beyond a plain on/off/toggle goes to the device
+                        # as remote_output sends it; a plain one through the
+                        # object, so its interlock and momentary apply.
+                        parsed_action = {"action": action, "pin": stripped_entity_id,
+                                         "action_output": action_output}
+                        if _copy_light_fields(parsed_action, action_definition) or not action_to_execute:
+                            parsed_action["remote_command"] = True
+                            _copy_long_press_meta(parsed_action, action_definition)
+                            parsed_actions[click_type].append(parsed_action)
+                            continue
+                    if output and not action_to_execute:
+                        _LOGGER.warning(
+                            "Output %s in %s does not take %s (on, off, toggle). Omitting.",
+                            entity_id, pin, action_output,
+                        )
+                        continue
                     if output and action_to_execute:
                         _f = getattr(output, action_to_execute, None)
                         if _f:
@@ -883,28 +913,7 @@ class Manager:
                             "output_id": output_id,
                             "action_output": action_output,
                         }
-                        # Copy optional light/WLED parameters
-                        for opt_key in (
-                            "brightness",
-                            "color_temp",
-                            "rgb",
-                            "transition",
-                            "effect",
-                            "palette",
-                            "brightness_step",
-                            "effect_speed",
-                            "effect_intensity",
-                            "colors",
-                            "presets",
-                        ):
-                            val = action_definition.get(opt_key)
-                            if val is not None:
-                                parsed_action[opt_key] = val
-                        # Convert transition TimePeriod/string to float seconds
-                        if "transition" in parsed_action:
-                            parsed_action["transition"] = parse_time_to_seconds(
-                                parsed_action["transition"], 0.0
-                            )
+                        _copy_light_fields(parsed_action, action_definition)
                         _copy_long_press_meta(parsed_action, action_definition)
                         parsed_actions[click_type].append(parsed_action)
                         continue
@@ -1108,6 +1117,15 @@ class Manager:
                 "boneio_output" if action == OUTPUT else "boneio_cover"
             )
             action_to_execute = action_definition.get("action_to_execute")
+            if action_definition.get("remote_command"):
+                output = self.outputs.get_output(entity_id) if entity_id else None
+                if not isinstance(output, RemoteOutputBase):
+                    _LOGGER.warning("Remote output %s not found for action", entity_id)
+                    return
+                await self._run_remote_output(
+                    output.device_id, output.output_id_on_device, action_definition, idx
+                )
+                return
             if not entity_id or not action_to_execute:
                 _LOGGER.warning(
                     "Missing entity ID or action_to_execute for %s action", action
@@ -1204,56 +1222,7 @@ class Manager:
 
         elif action == REMOTE_OUTPUT:
             assert entity_id and remote_device_id  # guaranteed by guard above
-            action_output = action_definition.get("action_output", "TOGGLE")
-
-            # Clamp transition to repeat_interval to avoid overlapping animations
-            transition_val = action_definition.get("transition")
-            if transition_val and action_definition.get("repeat"):
-                repeat_interval = action_definition.get("repeat_interval")
-                if repeat_interval:
-                    ri_seconds = parse_time_to_seconds(repeat_interval, 1.0)
-                    if transition_val > ri_seconds:
-                        _LOGGER.debug(
-                            "Clamping transition %.3fs to repeat_interval %.3fs",
-                            transition_val,
-                            ri_seconds,
-                        )
-                        transition_val = ri_seconds
-                action_definition = {**action_definition, "transition": transition_val}
-
-            if action_output == "CYCLE_COLOR":
-                await self.remote_devices.cycle_color(
-                    device_id=remote_device_id,
-                    output_id=entity_id,
-                    colors=action_definition.get("colors", []),
-                    action_idx=idx,
-                    transition=action_definition.get("transition"),
-                )
-
-            elif action_output == "CYCLE_PRESET":
-                await self.remote_devices.cycle_preset(
-                    device_id=remote_device_id,
-                    output_id=entity_id,
-                    presets=action_definition.get("presets", []),
-                    action_idx=idx,
-                    transition=action_definition.get("transition"),
-                )
-
-            else:
-                await self.remote_devices.control_output(
-                    device_id=remote_device_id,
-                    output_id=entity_id,
-                    action=action_output,
-                    brightness=action_definition.get("brightness"),
-                    brightness_step=action_definition.get("brightness_step"),
-                    color_temp=action_definition.get("color_temp"),
-                    rgb=action_definition.get("rgb"),
-                    transition=action_definition.get("transition"),
-                    effect=action_definition.get("effect"),
-                    palette=action_definition.get("palette"),
-                    effect_speed=action_definition.get("effect_speed"),
-                    effect_intensity=action_definition.get("effect_intensity"),
-                )
+            await self._run_remote_output(remote_device_id, entity_id, action_definition, idx)
 
         elif action == REMOTE_COVER:
             assert entity_id and remote_device_id  # guaranteed by guard above
@@ -1299,6 +1268,64 @@ class Manager:
                         remote_device_id, entity_id, saved_tilt_pct
                     )
                 )
+
+    async def _run_remote_output(self, device_id: str, output_id: str, action_definition: dict, idx: int) -> None:
+        """Send an output command with its light fields to an output on a remote device.
+
+        The transition is cut to the repeat interval of a repeating action. A
+        colour or preset cycle advances per device, output and action index.
+        """
+        action_output = action_definition.get("action_output", "TOGGLE")
+
+        # Clamp transition to repeat_interval to avoid overlapping animations
+        transition_val = action_definition.get("transition")
+        if transition_val and action_definition.get("repeat"):
+            repeat_interval = action_definition.get("repeat_interval")
+            if repeat_interval:
+                ri_seconds = parse_time_to_seconds(repeat_interval, 1.0)
+                if transition_val > ri_seconds:
+                    _LOGGER.debug(
+                        "Clamping transition %.3fs to repeat_interval %.3fs",
+                        transition_val,
+                        ri_seconds,
+                    )
+                    transition_val = ri_seconds
+            action_definition = {**action_definition, "transition": transition_val}
+
+        if action_output == "CYCLE_COLOR":
+            await self.remote_devices.cycle_color(
+                device_id=device_id,
+                output_id=output_id,
+                colors=action_definition.get("colors", []),
+                action_idx=idx,
+                transition=action_definition.get("transition"),
+            )
+
+        elif action_output == "CYCLE_PRESET":
+            await self.remote_devices.cycle_preset(
+                device_id=device_id,
+                output_id=output_id,
+                presets=action_definition.get("presets", []),
+                action_idx=idx,
+                transition=action_definition.get("transition"),
+            )
+
+        else:
+            await self.remote_devices.control_output(
+                device_id=device_id,
+                output_id=output_id,
+                action=action_output,
+                brightness=action_definition.get("brightness"),
+                brightness_step=action_definition.get("brightness_step"),
+                color_temp=action_definition.get("color_temp"),
+                rgb=action_definition.get("rgb"),
+                transition=action_definition.get("transition"),
+                effect=action_definition.get("effect"),
+                palette=action_definition.get("palette"),
+                effect_speed=action_definition.get("effect_speed"),
+                effect_intensity=action_definition.get("effect_intensity"),
+            )
+
 
     async def _run_delayed_action(
         self, input_id: str, action_definition: dict, delay_seconds: float

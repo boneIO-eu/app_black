@@ -931,6 +931,16 @@
                         "markdownDescription": "RGB Color [R, G, B]\n\nRGB color as list [red, green, blue], each value 0-255.\nOnly for ESPHome lights with RGB support.\nExample: [255, 0, 0] for red, [0, 255, 0] for green, [0, 0, 255] for blue.",
                         "title": "Rgb"
                       },
+                      "transition": {
+                        "type": [
+                          "number",
+                          "string"
+                        ],
+                        "x-timeperiod": true,
+                        "description": "Transition Time",
+                        "markdownDescription": "Transition Time\n\nTime to transition to the new state. Only for ESPHome/WLED lights. Example: 500ms, 1s",
+                        "title": "Transition"
+                      },
                       "colors": {
                         "type": [
                           "array",
@@ -1047,8 +1057,7 @@
                           "cover_id",
                           "output_id",
                           "remote_device",
-                          "topic",
-                          "transition"
+                          "topic"
                         ]
                       }
                     },
@@ -7917,6 +7926,16 @@
                       "markdownDescription": "RGB Color [R, G, B]\n\nRGB color as list [red, green, blue], each value 0-255.\nOnly for ESPHome lights with RGB support.\nExample: [255, 0, 0] for red, [0, 255, 0] for green, [0, 0, 255] for blue.",
                       "title": "Rgb"
                     },
+                    "transition": {
+                      "type": [
+                        "number",
+                        "string"
+                      ],
+                      "x-timeperiod": true,
+                      "description": "Transition Time",
+                      "markdownDescription": "Transition Time\n\nTime to transition to the new state. Only for ESPHome/WLED lights. Example: 500ms, 1s",
+                      "title": "Transition"
+                    },
                     "colors": {
                       "type": [
                         "array",
@@ -8033,8 +8052,7 @@
                         "cover_id",
                         "output_id",
                         "remote_device",
-                        "topic",
-                        "transition"
+                        "topic"
                       ]
                     }
                   },
@@ -11730,6 +11748,16 @@
           "markdownDescription": "RGB Color [R, G, B]\n\nRGB color as list [red, green, blue], each value 0-255.\nOnly for ESPHome lights with RGB support.\nExample: [255, 0, 0] for red, [0, 255, 0] for green, [0, 0, 255] for blue.",
           "title": "Rgb"
         },
+        "transition": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "x-timeperiod": true,
+          "description": "Transition Time",
+          "markdownDescription": "Transition Time\n\nTime to transition to the new state. Only for ESPHome/WLED lights. Example: 500ms, 1s",
+          "title": "Transition"
+        },
         "colors": {
           "type": [
             "array",
@@ -11846,8 +11874,7 @@
             "cover_id",
             "output_id",
             "remote_device",
-            "topic",
-            "transition"
+            "topic"
           ]
         }
       },

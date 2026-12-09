@@ -9,12 +9,14 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
+from boneio.const import LIGHT_FIELDS
+
 _LOGGER = logging.getLogger(__name__)
 
 # Fields allowed per action type. When an action is saved, only these fields
 # (plus SHARED_FIELDS) are valid. Mirrors frontend ActionFields/helpers.ts.
 ACTION_ALLOWED_FIELDS: dict[str, set[str]] = {
-    "output": {"boneio_output", "action_output"},
+    "output": {"boneio_output", "action_output"} | set(LIGHT_FIELDS),
     "cover": {"boneio_cover", "action_cover", "data", "restore_tilt"},
     "mqtt": {"topic", "action_mqtt_msg"},
     # Sets a flag that conditions read. Offered by the input editor since
@@ -23,12 +25,7 @@ ACTION_ALLOWED_FIELDS: dict[str, set[str]] = {
     "virtual_switch": {"boneio_virtual_switch", "action_output"},
     "output_over_mqtt": {"boneio_id", "boneio_output", "action_output", "action_mqtt_msg"},
     "cover_over_mqtt": {"boneio_id", "boneio_cover", "action_cover", "action_mqtt_msg"},
-    "remote_output": {
-        "remote_device", "output_id", "action_output",
-        "brightness","brightness_step", "color_temp", "rgb", "transition",
-        "effect", "palette", "effect_speed", "effect_intensity",
-        "colors", "presets",
-    },
+    "remote_output": {"remote_device", "output_id", "action_output"} | set(LIGHT_FIELDS),
     "remote_cover": {"remote_device", "cover_id", "action_cover", "data", "restore_tilt"},
 }
 

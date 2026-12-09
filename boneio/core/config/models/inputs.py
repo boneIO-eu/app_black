@@ -206,7 +206,7 @@ class _Action(Model):
 
 class OutputAction(_Action):
     forbidden = frozenset({"topic", "action_cover", "action_mqtt_msg", "boneio_id",
-                           "remote_device", "output_id", "cover_id", "transition"})
+                           "remote_device", "output_id", "cover_id"})
     action: Literal["output"]
     boneio_output: str
 
