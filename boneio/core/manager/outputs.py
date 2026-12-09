@@ -135,17 +135,11 @@ class OutputManager:
             pca9685=pca9685,
         )
         
-        # Initialize outputs
+        # Initialize outputs. The groups are built by the manager once the
+        # remote outputs are registered too: a group may hold one.
         self._initialize_outputs(relay_pins=relay_pins, reload_config=False)
-        
-        # Configure output groups
-        self._configure_output_groups()
-        
-        _LOGGER.info(
-            "OutputManager initialized with %d outputs and %d groups",
-            len(self._outputs),
-            len(self._configured_output_groups)
-        )
+
+        _LOGGER.info("OutputManager initialized with %d outputs", len(self._outputs))
 
     def _initialize_hardware_expanders(
         self,

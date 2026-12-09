@@ -65,3 +65,31 @@ def test_remote_outputs_are_registered_before_any_action_is_parsed(monkeypatch):
     )
 
     assert seen == [("away", True), ("IN_01", True)]
+
+
+def test_output_groups_are_built_after_the_remote_outputs_they_may_hold(monkeypatch):
+    order: list[str] = []
+    for name, value in vars(manager_module).items():
+        if (
+            inspect.isclass(value)
+            and value.__module__.startswith("boneio")
+            and value not in (Manager, RemoteOutputBase, RemoteCoverOutput)
+            and not issubclass(value, BaseException)
+        ):
+            monkeypatch.setattr(manager_module, name, MagicMock(name=name))
+    outputs = MagicMock(name="outputs")
+    outputs._configure_output_groups.side_effect = lambda: order.append("groups")
+    monkeypatch.setattr(manager_module, "OutputManager", MagicMock(return_value=outputs))
+    monkeypatch.setattr(Manager, "register_remote_outputs", lambda self: order.append("remote"))
+
+    config_helper = MagicMock()
+    config_helper.topic_prefix = "boneio/test"
+    Manager(
+        message_bus=MagicMock(),
+        event_bus=MagicMock(),
+        state_manager=StateManager(),
+        config_helper=config_helper,
+        config_file_path="/nonexistent/config.yaml",
+    )
+
+    assert order == ["remote", "groups"]

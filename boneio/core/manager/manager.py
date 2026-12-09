@@ -282,6 +282,8 @@ class Manager:
             event_bus=event_bus,
         )
         self.register_remote_outputs()
+        # Output groups take their members from local and remote outputs alike.
+        self.outputs._configure_output_groups()
 
         # 4b. Virtual switches — flags with no hardware, read by conditions and
         # set by actions. Before anything whose actions may target one: the
