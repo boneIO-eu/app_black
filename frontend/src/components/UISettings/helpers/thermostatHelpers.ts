@@ -155,6 +155,25 @@ export function buildTemperatureSensors(
   return sensors;
 }
 
+/** A numeric Zigbee sensor as `/api/sensors/loaded` lists it under `zigbee2mqtt`. */
+export interface ZigbeeSensorEntry {
+  id?: string;
+  name?: string;
+  unit?: string | null;
+  diagnostic?: boolean;
+}
+
+/**
+ * The Zigbee temperatures a thermostat can read: a bridge's numeric sensors
+ * in degrees, without the devices' own diagnostics. They need no entry; the
+ * id is the one the bridge gives them.
+ */
+export function zigbeeTemperatureSensors(sensors: ZigbeeSensorEntry[]): TemperatureSensor[] {
+  return sensors
+    .filter((s) => s.id && !s.diagnostic && (s.unit === '°C' || s.unit === '°F'))
+    .map((s) => ({ id: s.id!, label: s.name || s.id!, source: 'Zigbee' }));
+}
+
 /**
  * Convert temperature sensors to EntityItem[] for SearchableMultiEntityPicker.
  * Appends orphan IDs (saved in YAML but not discovered) with a warning badge.

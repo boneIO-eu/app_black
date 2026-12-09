@@ -8,6 +8,7 @@ import {
   buildSensorItems,
   buildOutputItems,
   validateThermostat,
+  zigbeeTemperatureSensors,
 } from '../helpers/thermostatHelpers';
 import type {
   SensorConfigEntry,
@@ -409,5 +410,20 @@ describe('validateThermostat', () => {
     const result = validateThermostat(data, t);
     // target_temperature is undefined → NaN → error
     expect(result.errors).toContain('template.invalid_target_temperature');
+  });
+});
+
+describe('zigbeeTemperatureSensors', () => {
+  it("offers a bridge's temperatures in degrees, not its devices' diagnostics", () => {
+    const sensors = zigbeeTemperatureSensors([
+      { id: 'zigbee_0xa_temperature', name: 'Czujnik salon Temperature', unit: '°C', diagnostic: false },
+      { id: 'zigbee_0xb_local_temperature', name: 'Głowica Local temperature', unit: '°C', diagnostic: false },
+      { id: 'zigbee_0xc_device_temperature', name: 'Gniazdko Device temperature', unit: '°C', diagnostic: true },
+      { id: 'zigbee_0xa_humidity', name: 'Czujnik salon Humidity', unit: '%', diagnostic: false },
+    ]);
+    expect(sensors).toEqual([
+      { id: 'zigbee_0xa_temperature', label: 'Czujnik salon Temperature', source: 'Zigbee' },
+      { id: 'zigbee_0xb_local_temperature', label: 'Głowica Local temperature', source: 'Zigbee' },
+    ]);
   });
 });

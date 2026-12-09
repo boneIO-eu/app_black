@@ -5,6 +5,7 @@ import SearchableMultiEntityPicker from './SearchableMultiEntityPicker';
 import { sanitizeId } from './helpers/idValidation';
 import {
   buildTemperatureSensors,
+  zigbeeTemperatureSensors,
   buildSensorItems,
   buildOutputItems,
 } from './helpers/thermostatHelpers';
@@ -12,6 +13,7 @@ import type {
   ThermostatData,
   ModbusModelInfo,
   SensorConfigEntry,
+  ZigbeeSensorEntry,
   ModbusDeviceEntry,
   OutputConfigEntry,
 } from './helpers/thermostatHelpers';
@@ -59,14 +61,22 @@ const ThermostatForm: React.FC<TemplateSubFormProps<ThermostatData>> = ({
       .catch(() => {});
   }, []);
 
+  // Zigbee sensors are not in the configuration; the running bridges list them.
+  const [zigbeeSensors, setZigbeeSensors] = useState<ZigbeeSensorEntry[]>([]);
+  useEffect(() => {
+    axios.get('/api/sensors/loaded')
+      .then((res) => setZigbeeSensors((res.data as { zigbee2mqtt?: ZigbeeSensorEntry[] }).zigbee2mqtt || []))
+      .catch(() => {});
+  }, []);
+
   /** Build temperature sensors from all config sources using extracted helper. */
   const temperatureSensors = useMemo(
     () => buildTemperatureSensors(
       allSensors as SensorConfigEntry[],
       allModbusDevices as ModbusDeviceEntry[],
       modbusModels,
-    ),
-    [allSensors, allModbusDevices, modbusModels]
+    ).concat(zigbeeTemperatureSensors(zigbeeSensors)),
+    [allSensors, allModbusDevices, modbusModels, zigbeeSensors]
   );
 
   /** Currently selected sensor IDs (handles legacy single sensor_id). */
