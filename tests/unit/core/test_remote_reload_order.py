@@ -196,3 +196,28 @@ async def test_an_output_group_follows_a_remote_output_across_a_remote_outputs_r
     assert current is not before
     assert group.group_members == [current, local]
 
+
+async def test_a_remote_and_a_local_output_stay_interlocked_across_an_output_reload() -> None:
+    """Saving the output section rebuilds the interlock groups; remote members must be back in them."""
+    manager, _ = _manager()
+    outputs = manager.outputs
+    outputs._interlock_manager = SoftwareInterlockManager()
+    outputs._ha_topics = set()
+    outputs._mcp = {"mcp1": MagicMock()}
+    outputs.grouped_outputs_by_expander = {"mcp1": {}}
+    manager._state_manager = MagicMock()
+    manager.publish_ha_discovery = MagicMock()
+    manager._loop = MagicMock(create_task=lambda coro: coro.close())
+    manager._config_helper.get_config.return_value = {
+        "remote_outputs": [{**CONFIG["remote_outputs"][0], "interlock_group": "brama"}]}
+    manager.register_remote_outputs()
+
+    outputs._initialize_outputs(relay_pins=[{"id": "zamek", "kind": "mcp", "mcp_id": "mcp1", "pin": 3,
+                                             "output_type": "switch", "interlock_group": "brama"}],
+                                reload_config=True)
+
+    local, remote = outputs.get_output("zamek"), outputs.get_output("slave_out_01")
+    local._state = "ON"
+    assert not remote.check_interlock()
+    local._state, remote._state = "OFF", "ON"
+    assert not local.check_interlock()
