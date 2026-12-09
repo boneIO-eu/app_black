@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from boneio.const import OFF, ON, OUTPUT, STATE, SWITCH
 from boneio.core.events import EventBus, async_track_point_in_time, utcnow
 from boneio.core.utils import callback
-from boneio.core.utils.timeperiod import TimePeriod, parse_time_to_seconds
+from boneio.core.utils.timeperiod import TimePeriod, ensure_time_period, parse_time_to_seconds
 from boneio.models import OutputState
 from boneio.models.events import OutputEvent
 
@@ -103,8 +103,9 @@ class RemoteOutputBase:
         self.unregistered: bool = False
 
         # Momentary actions (auto-off / auto-on after duration)
-        self._momentary_turn_on: TimePeriod | None = momentary_turn_on
-        self._momentary_turn_off: TimePeriod | None = momentary_turn_off
+        # A hot reload hands over the file's values, not the models': "30s".
+        self._momentary_turn_on = ensure_time_period(momentary_turn_on) if momentary_turn_on else None
+        self._momentary_turn_off = ensure_time_period(momentary_turn_off) if momentary_turn_off else None
         self._momentary_action: Any = None
 
         # Adjustable duration (HA number entity slider)

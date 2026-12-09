@@ -490,3 +490,13 @@ def test_a_bare_zigbee_action_entry_is_refused(input_id):
     with pytest.raises(ValidationError, match="action/<value>"):
         RemoteInput.model_validate({"remote_source": "zigbee2mqtt", "device_id": "zigbee",
                                     "input_id": input_id, "mode": "event"})
+
+
+async def test_a_momentary_turn_read_raw_from_the_file_turns_the_output_off():
+    """A hot reload reads the file without the models: the duration is still a string."""
+    cfg = config()
+    cfg["remote_outputs"][0]["momentary_turn_on"] = "200ms"
+    manager, _, bus = await started(cfg)
+    assert await manager.outputs.get_output("gniazdko").async_turn_on() is True
+    await asyncio.sleep(0.4)
+    assert [p for t, p in bus.sent if t == "zigbee2mqtt/plug/set"] == [{"state": "ON"}, {"state": "OFF"}]
