@@ -30,6 +30,7 @@ class FakeBus:
     def __init__(self):
         self.listeners = {}
         self.sent = []
+        self.gets = []  # state requests, kept apart from commands
 
     async def subscribe_and_listen(self, topic, callback, *, retain_aware=False):
         self.listeners[topic] = (callback, retain_aware)
@@ -38,6 +39,9 @@ class FakeBus:
         self.listeners.pop(topic, None)
 
     def send_message(self, topic, payload, retain=False, qos=0):
+        if topic.endswith("/get"):
+            self.gets.append((topic, json.loads(payload)))
+            return
         self.sent.append((topic, json.loads(payload) if isinstance(payload, str) else payload))
 
     async def feed(self, topic, payload, retained=False):
@@ -48,14 +52,25 @@ class FakeBus:
 
 
 @pytest.fixture
-async def setup():
+def no_get_spacing(monkeypatch):
+    monkeypatch.setattr(Zigbee2MQTTDevice, "_GET_INTERVAL", 0)
+
+
+async def drained(device):
+    while device._get_task is not None and not device._get_task.done():
+        await asyncio.sleep(0)
+
+
+@pytest.fixture
+async def setup(no_get_spacing):
     bus = FakeBus()
     event_bus = MagicMock()
     device = Zigbee2MQTTDevice(id="zigbee", name="Zigbee", event_bus=event_bus)
     await device.start(bus)
     await bus.feed("zigbee2mqtt/bridge/state", {"state": "online"}, retained=True)
     await bus.feed("zigbee2mqtt/bridge/devices", DEVICES, retained=True)
-    return device, bus, event_bus
+    yield device, bus, event_bus
+    await device.stop()
 
 
 def renamed(ieee, name):
@@ -370,3 +385,102 @@ async def test_manager_passes_brightness_to_the_bridge(setup):
     assert bus.sent[-1] == ("zigbee2mqtt/bulb/set", {"state": "ON", "brightness": 100})
     assert await manager.control_cover("zigbee", f"{BLIND}/state", "CLOSE") is True
     assert bus.sent[-1] == ("zigbee2mqtt/blind/set", {"state": "CLOSE"})
+
+
+# --- asking for state ---------------------------------------------------------
+
+async def test_listed_devices_are_asked_for_their_controllable_state(setup):
+    device, bus, _ = setup
+    await drained(device)
+    gets = dict(bus.gets)
+    assert gets["zigbee2mqtt/plug/get"] == {"state": ""}
+    assert gets["zigbee2mqtt/double_switch/get"] == {"state_l1": "", "state_l2": ""}
+    assert gets["zigbee2mqtt/trv/get"] == {"system_mode": ""}
+    assert "zigbee2mqtt/climate_sensor/get" not in gets  # read-only
+    assert "zigbee2mqtt/lock/get" not in gets  # read-only
+    assert "zigbee2mqtt/blind/get" not in gets  # its state cannot be read on demand (access 3)
+    assert len(bus.gets) == len(gets)
+
+
+async def test_a_second_list_asks_only_new_devices(setup):
+    device, bus, _ = setup
+    await drained(device)
+    before = len(bus.gets)
+    await bus.feed("zigbee2mqtt/bridge/devices", DEVICES)
+    await drained(device)
+    assert len(bus.gets) == before
+    await bus.feed("zigbee2mqtt/bridge/devices", renamed(PLUG, "plug2"))  # a rename is not a new device
+    await drained(device)
+    assert len(bus.gets) == before
+
+
+async def test_a_device_added_later_is_asked(no_get_spacing):
+    bus = FakeBus()
+    device = Zigbee2MQTTDevice(id="zigbee", name="Zigbee")
+    await device.start(bus)
+    await bus.feed("zigbee2mqtt/bridge/state", "online")
+    await bus.feed("zigbee2mqtt/bridge/devices", [d for d in DEVICES if d.get("ieee_address") != PLUG])
+    await drained(device)
+    assert "zigbee2mqtt/plug/get" not in dict(bus.gets)
+    await bus.feed("zigbee2mqtt/bridge/devices", DEVICES)
+    await drained(device)
+    assert [g for g in bus.gets if g[0] == "zigbee2mqtt/plug/get"] == [("zigbee2mqtt/plug/get", {"state": ""})]
+    await bus.feed("zigbee2mqtt/bridge/devices", [d for d in DEVICES if d.get("ieee_address") != PLUG])
+    await bus.feed("zigbee2mqtt/bridge/devices", DEVICES)  # removed and paired again
+    await drained(device)
+    assert len([g for g in bus.gets if g[0] == "zigbee2mqtt/plug/get"]) == 2
+    await device.stop()
+
+
+async def test_nothing_is_asked_while_the_bridge_is_offline_and_all_again_once_back(no_get_spacing):
+    bus = FakeBus()
+    device = Zigbee2MQTTDevice(id="zigbee", name="Zigbee")
+    await device.start(bus)
+    await bus.feed("zigbee2mqtt/bridge/devices", DEVICES, retained=True)
+    await drained(device)
+    assert bus.gets == []
+    await bus.feed("zigbee2mqtt/bridge/state", "online", retained=True)
+    await drained(device)
+    first = len(bus.gets)
+    assert first == 4
+    await bus.feed("zigbee2mqtt/bridge/state", {"state": "online"})  # no change, no new round
+    await drained(device)
+    assert len(bus.gets) == first
+    await bus.feed("zigbee2mqtt/bridge/state", {"state": "offline"})
+    await bus.feed("zigbee2mqtt/bridge/state", {"state": "online"})
+    await drained(device)
+    assert len(bus.gets) == 2 * first
+    await device.stop()
+
+
+async def test_state_requests_are_spaced_and_stop_ends_them(monkeypatch):
+    monkeypatch.setattr(Zigbee2MQTTDevice, "_GET_INTERVAL", 10)
+    bus = FakeBus()
+    device = Zigbee2MQTTDevice(id="zigbee", name="Zigbee")
+    await device.start(bus)
+    await bus.feed("zigbee2mqtt/bridge/state", "online")
+    await bus.feed("zigbee2mqtt/bridge/devices", DEVICES)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert len(bus.gets) == 1
+    task = device._get_task
+    await device.stop()
+    assert task.cancelled() or task.done()
+    assert len(bus.gets) == 1
+
+
+@pytest.mark.parametrize("motor, operation", [("opening", 1), ("closing", 2), ("stopped", 0), ("pause", 0)])
+async def test_cover_movement_from_motor_state(setup, motor, operation):
+    device, bus, _ = setup
+    seen = []
+    device.register_cover_callback(f"{BLIND}/state", seen.append)
+    await bus.feed("zigbee2mqtt/blind", {"position": 40, "motor_state": motor})
+    assert seen[-1]["current_operation"] == operation
+
+
+async def test_cover_moving_still_counts_beside_motor_state(setup):
+    device, bus, _ = setup
+    seen = []
+    device.register_cover_callback(f"{BLIND}/state", seen.append)
+    await bus.feed("zigbee2mqtt/blind", {"position": 40, "moving": "UP", "motor_state": "stopped"})
+    assert seen[-1]["current_operation"] == 1

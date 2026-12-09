@@ -13,15 +13,22 @@ Invariants:
   reports one) is not offline;
 - a payload that cannot be read never replaces what was read before;
 - a retained ``action`` never reaches a callback - it is a past press, not a
-  new one; retained state does, flagged as retained.
+  new one; retained state does, flagged as retained;
+- Zigbee2MQTT does not retain device state by default, so each device with
+  a controllable entity whose state can be read is asked for it
+  (``<name>/get``) once while the bridge is online: when the bridge first
+  lists it, and again after every time the bridge was offline. Requests
+  are spaced so a big network does not flood the broker.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
+from collections import deque
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -42,6 +49,8 @@ _PARSE_IN_THREAD_ABOVE = 64 * 1024
 
 _ON_OFF = ("switch", "light", "climate")
 _MOVING = {"UP": 1, "DOWN": 2}
+_MOTOR_STATE = {"opening": 1, "closing": 2}
+_GETTABLE = 4
 
 
 def _state_word(payload: str) -> str:
@@ -84,6 +93,9 @@ def _call(cb: Callable[..., Any], *args: Any) -> None:
 class Zigbee2MQTTDevice(RemoteDevice):
     """A Zigbee2MQTT bridge reached through the broker boneIO Black is on."""
 
+    #: Seconds between two state requests.
+    _GET_INTERVAL = 0.1
+
     def __init__(
         self,
         *,
@@ -119,6 +131,10 @@ class Zigbee2MQTTDevice(RemoteDevice):
         self._input_callbacks: dict[str, Callable[[bool | None, str | None, bool], None]] = {}
         self._availability_callbacks: dict[str, Callable[[bool], None]] = {}
         self._availability_sent: dict[str, bool] = {}
+        # Devices asked for their state since the bridge last came online.
+        self._asked: set[str] = set()
+        self._gets: deque[tuple[str, list[str]]] = deque()
+        self._get_task: asyncio.Task[None] | None = None
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -129,6 +145,12 @@ class Zigbee2MQTTDevice(RemoteDevice):
 
     async def stop(self) -> None:
         self.bridge_online = False
+        self._gets.clear()
+        task, self._get_task = self._get_task, None
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
         if self._bus is None:
             return
         try:
@@ -187,7 +209,12 @@ class Zigbee2MQTTDevice(RemoteDevice):
             return
         rest = topic[len(prefix):]
         if rest == "bridge/state":
+            was_online = self.bridge_online
             self.bridge_online = _state_word(payload) == "online"
+            if not self.bridge_online:
+                self._asked.clear()
+            elif not was_online:
+                self._ask_for_state()
             self._notify_availability()
         elif rest == "bridge/devices":
             await self._read_devices(payload)
@@ -234,16 +261,44 @@ class Zigbee2MQTTDevice(RemoteDevice):
         self._entities = {e.key: e for d in devices for e in d.entities}
         self._states = {i: s for i, s in self._states.items() if i in self._by_ieee}
         self._online = {i: o for i, o in self._online.items() if i in self._by_ieee}
+        self._asked &= self._by_ieee.keys()  # one removed and paired again is new
         unnamed_states, self._unnamed_states = self._unnamed_states, {}
         unnamed_online, self._unnamed_online = self._unnamed_online, {}
         for name, online in unnamed_online.items():
             if name in self._ieee_by_name:
                 self._online[self._ieee_by_name[name]] = online
         self._notify_availability()
+        self._ask_for_state()
         for name, data in unnamed_states.items():
             if name in self._ieee_by_name:
                 # It came before its device was known: possibly a replay.
                 self._apply_state(self._ieee_by_name[name], data, retained=True)
+
+    def _ask_for_state(self) -> None:
+        """Queue a state request for every listed device not yet asked since the bridge came online."""
+        if not self.bridge_online:
+            return
+        for device in self.devices:
+            if device.ieee in self._asked:
+                continue
+            self._asked.add(device.ieee)
+            props = [e.property for e in device.entities if e.controllable and e.access & _GETTABLE]
+            if props:
+                self._gets.append((device.ieee, props))
+        if self._gets and (self._get_task is None or self._get_task.done()):
+            self._get_task = asyncio.create_task(self._send_gets())
+
+    async def _send_gets(self) -> None:
+        while self._gets:
+            ieee, props = self._gets.popleft()
+            device = self._by_ieee.get(ieee)
+            if self._bus is None or device is None or not self.bridge_online:
+                continue
+            # The name is looked up now: the device may have been renamed meanwhile.
+            self._bus.send_message(
+                f"{self.base_topic}/{device.friendly_name}/get", json.dumps(dict.fromkeys(props, ""))
+            )
+            await asyncio.sleep(self._GET_INTERVAL)
 
     def _apply_state(self, ieee: str, data: dict[str, Any], retained: bool) -> None:
         self._states.setdefault(ieee, {}).update(data)
@@ -270,10 +325,10 @@ class Zigbee2MQTTDevice(RemoteDevice):
                 self._emit_sensor(device, entity, float(value))
 
     def _apply_cover(self, entity: Z2MEntity, data: dict[str, Any]) -> None:
-        keys = [entity.property] + [_sibling(entity, n) for n in ("position", "tilt", "moving")]
+        keys = [entity.property] + [_sibling(entity, n) for n in ("position", "tilt", "moving", "motor_state")]
         if not any(k in data for k in keys):
             return
-        _, pos_key, tilt_key, moving_key = keys
+        _, pos_key, tilt_key, moving_key, motor_key = keys
         previous = self._cover_states.get(entity.key, {})
         position = data.get(pos_key)
         tilt = data.get(tilt_key)
@@ -281,7 +336,7 @@ class Zigbee2MQTTDevice(RemoteDevice):
             "position": position / 100 if isinstance(position, (int, float))
             else {"OPEN": 1.0, "CLOSE": 0.0}.get(data.get(entity.property), previous.get("position")),
             "tilt": tilt / 100 if isinstance(tilt, (int, float)) else previous.get("tilt"),
-            "current_operation": _MOVING.get(data.get(moving_key), 0),
+            "current_operation": _MOVING.get(data.get(moving_key)) or _MOTOR_STATE.get(data.get(motor_key), 0),
         }
         self._cover_states[entity.key] = state
         cb = self._cover_callbacks.get(entity.key)
