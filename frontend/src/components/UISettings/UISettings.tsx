@@ -960,7 +960,7 @@ export default function UISettings() {
     } catch (error) {
       console.error('Error saving the new remote output:', error);
       setSaveStatus(prev => ({ ...prev, [sectionName]: 'error' }));
-      alert(`${t('zigbee.entry_save_failed')}\n${describeSaveError(error)}`);
+      alert(`${t('zigbee.entry_save_failed')}\n${describeSaveError(error, t)}`);
       setTimeout(() => setSaveStatus(prev => ({ ...prev, [sectionName]: 'idle' })), 5000);
       return;
     }

@@ -14,7 +14,8 @@ import { validateAction } from '@/components/UISettings/ActionFields';
 import { actionIsIncomplete, type ActionEntry } from '@/components/UISettings/helpers/actionSummary';
 import { invalidateConfigCache } from '@/api/configCache';
 import axios from '@/api/axios';
-import { flushPendingRemoteOutputs } from '@/components/UISettings/helpers/pendingRemoteOutputs';
+import { describeSaveError, flushPendingRemoteOutputs } from '@/components/UISettings/helpers/pendingRemoteOutputs';
+import { EntryClashError } from '@/api/zigbee';
 import { FaPlug, FaCheck, FaExclamationTriangle } from 'react-icons/fa';
 
 type SaveStatus = 'idle' | 'saving' | 'success' | 'error';
@@ -105,7 +106,9 @@ const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
     } catch (err: unknown) {
       const axiosErr = err as { response?: { status?: number; data?: { detail?: string | { message?: string; errors?: string[] } } } };
       setSaveStatus('error');
-      if (axiosErr.response?.status === 409) {
+      if (err instanceof EntryClashError) {
+        setErrorMessage(describeSaveError(err, t));
+      } else if (axiosErr.response?.status === 409) {
         setErrorMessage(t('quick_action.duplicate_action'));
       } else {
         const detail = axiosErr.response?.data?.detail;

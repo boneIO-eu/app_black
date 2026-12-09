@@ -9,7 +9,7 @@
  * a written entry leaves this list, and the configuration lists it from then on.
  */
 import { useSyncExternalStore } from 'react';
-import { appendSectionEntries } from '@/api/zigbee';
+import { EntryClashError, appendSectionEntries } from '@/api/zigbee';
 import { draftRemoteOutput, type ZigbeeTarget } from './zigbeeEntries';
 
 type Entry = Record<string, string>;
@@ -73,7 +73,8 @@ export async function flushPendingRemoteOutputs(data: unknown): Promise<Entry[] 
 }
 
 /** What a refused save says: the validation errors, else the message. */
-export function describeSaveError(error: unknown): string {
+export function describeSaveError(error: unknown, t: (key: string, params?: Record<string, string>) => string): string {
+  if (error instanceof EntryClashError) return t('zigbee.entry_clash', { id: error.id });
   const detail = (error as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
   if (detail && typeof detail === 'object' && Array.isArray((detail as { errors?: unknown }).errors)) {
     return ((detail as { errors: unknown[] }).errors).join('\n');

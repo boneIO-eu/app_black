@@ -48,6 +48,13 @@ export function useZigbeeBridges(): ZigbeeBridge[] {
   return zigbeeBridgesOf(useLiveRemoteDevices().devices);
 }
 
+/** An entry refused because its id or its entity already has one in the section. */
+export class EntryClashError extends Error {
+  constructor(readonly id: string, readonly section: string) {
+    super(`'${id}' or its entity is already in ${section}`);
+  }
+}
+
 /**
  * Append entries to `remote_outputs` or `remote_inputs` and apply them.
  *
@@ -72,7 +79,7 @@ export async function appendSectionEntries(
   const fresh = entries.filter((e) => !present(e));
   if (fresh.length === 0) return current;
   const clash = fresh.find((e) => ids.has(e.id) || targets.has(target(e)));
-  if (clash) throw new Error(`'${String(clash.id)}' or its entity is already in ${section}`);
+  if (clash) throw new EntryClashError(String(clash.id), section);
   const next = [...current, ...fresh];
   await axios.put(`/api/config/${section}`, next, { timeout: 30_000 });
   await axios.post('/api/config/reload', [section], { timeout: 30_000 }).catch(() => undefined);

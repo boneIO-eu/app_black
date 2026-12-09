@@ -22,7 +22,8 @@ import {
 } from 'react-icons/fa';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { FormInputToggle } from '@/components/UISettings/widgets/FormInputToggle';
-import { flushPendingRemoteOutputs } from '@/components/UISettings/helpers/pendingRemoteOutputs';
+import { describeSaveError, flushPendingRemoteOutputs } from '@/components/UISettings/helpers/pendingRemoteOutputs';
+import { EntryClashError } from '@/api/zigbee';
 
 /** Click types for event-type inputs. */
 const EVENT_CLICK_TYPES = ['single', 'double', 'triple', 'long'] as const;
@@ -518,7 +519,8 @@ const TeachMode: React.FC<TeachModeProps> = ({ open, onClose }) => {
       setSaveStatus('error');
       const status = (err as { response?: { status?: number } })?.response?.status;
       const detail = (err as { response?: { data?: { detail?: { errors?: string[] } } } })?.response?.data?.detail;
-      const msg = status === 409
+      const msg = err instanceof EntryClashError ? describeSaveError(err, t)
+        : status === 409
         ? t('quick_action.duplicate_action')
         : (typeof detail === 'object' && detail?.errors?.join(' ')) || extractErrorDetail(err, t('quick_action.save_error'));
       setErrorMessage(msg);

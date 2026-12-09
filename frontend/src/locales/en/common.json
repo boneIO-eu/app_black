@@ -3791,7 +3791,8 @@
       "enum": "Mode",
       "lock": "Lock",
       "other": "Other"
-    }
+    },
+    "entry_clash": "'{{id}}', or another entry on the same entity, is already on the controller. Reload the page and pick the existing entry."
   },
   "remote_screen": {
     "title": "Live",

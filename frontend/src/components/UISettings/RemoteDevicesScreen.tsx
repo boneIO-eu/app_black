@@ -126,7 +126,7 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
       refresh();
       return true;
     } catch (error) {
-      alert(`${t('remote_screen.entry_failed')}\n${describeSaveError(error)}`);
+      alert(`${t('remote_screen.entry_failed')}\n${describeSaveError(error, t)}`);
       return false;
     } finally {
       setBusy(false);
@@ -146,7 +146,7 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
       const { data } = await axios.post<{ ok?: boolean }>(`/api/remote-devices/${encodeURIComponent(bridgeId)}/zigbee/set`, { ieee, payload });
       if (data?.ok === false) alert(t('remote_screen.unreachable'));
     } catch (error) {
-      alert(describeSaveError(error));
+      alert(describeSaveError(error, t));
     }
     refresh();
   };

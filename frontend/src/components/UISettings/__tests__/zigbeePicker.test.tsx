@@ -36,6 +36,7 @@ import {
 } from '../helpers/zigbeeEntries';
 import {
   clearPendingRemoteOutputs,
+  describeSaveError,
   flushPendingRemoteOutputs,
   pendingRemoteOutputs,
   pickZigbeeTarget,
@@ -188,8 +189,10 @@ describe('saving an action on a picked Zigbee entity', () => {
 
   it('refuses an entry on an entity that already has one on the controller', async () => {
     pickZigbeeTarget({ bridgeId: 'esp', device: { ...plug, friendly_name: 'Relay' }, entity: { ...plug.entities[0], key: 'relay' } }, []);
-    await expect(flushPendingRemoteOutputs({ boneio_output: 'relay_state' })).rejects.toThrow('already in remote_outputs');
+    const refused = await flushPendingRemoteOutputs({ boneio_output: 'relay_state' }).catch((e: unknown) => e);
     expect(put).not.toHaveBeenCalled();
+    const t = vi.fn((key: string, params?: Record<string, string>) => `${key} ${params?.id}`);
+    expect(describeSaveError(refused, t)).toBe('zigbee.entry_clash relay_state');
   });
 
   it('writes nothing when the saved data does not use the picked entity', async () => {

@@ -3790,7 +3790,8 @@
       "enum": "Tryb",
       "lock": "Blokada",
       "other": "Inne"
-    }
+    },
+    "entry_clash": "„{{id}}” albo inny wpis na tej samej encji już jest na sterowniku. Odśwież stronę i wybierz istniejący wpis."
   },
   "remote_screen": {
     "title": "Na żywo",
