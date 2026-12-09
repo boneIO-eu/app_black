@@ -13,32 +13,58 @@ export type LiveRemoteDevice = Record<string, unknown> & { id: string; name?: st
 
 // Every action row of a long form asks; one request answers them all for a while.
 const MAX_AGE_MS = 10_000;
-let cached: { at: number; promise: Promise<LiveRemoteDevice[]> } | null = null;
+let cached: { at: number; promise: Promise<LiveRemoteDevice[] | null> } | null = null;
 
-/** The live remote devices; a failed request reads as none. */
-export function fetchLiveRemoteDevices(fresh = false): Promise<LiveRemoteDevice[]> {
+/** The live remote devices, or null when the request failed (never kept). */
+function loadLiveRemoteDevices(fresh: boolean): Promise<LiveRemoteDevice[] | null> {
   if (!fresh && cached && Date.now() - cached.at < MAX_AGE_MS) return cached.promise;
-  const promise = axios
+  const promise: Promise<LiveRemoteDevice[] | null> = axios
     .get<{ devices?: LiveRemoteDevice[] }>('/api/remote-devices/all')
     .then(({ data }) => (Array.isArray(data?.devices) ? data.devices : []))
-    .catch(() => [] as LiveRemoteDevice[]);
+    .catch(() => {
+      if (cached?.promise === promise) cached = null;
+      return null;
+    });
   cached = { at: Date.now(), promise };
   return promise;
 }
 
+/** The live remote devices; a failed request reads as none. */
+export function fetchLiveRemoteDevices(fresh = false): Promise<LiveRemoteDevice[]> {
+  return loadLiveRemoteDevices(fresh).then((devices) => devices ?? []);
+}
+
 /**
- * The live remote devices, refreshed every `pollMs` while mounted (0: once).
- * Returns them and a function to refresh at once.
+ * The live remote devices, refreshed every `pollMs` while mounted and the
+ * page is shown (0: once). A failed read keeps what was shown, and an answer
+ * older than the one shown is dropped. Returns them and a function to
+ * refresh at once.
  */
 export function useLiveRemoteDevices(pollMs = 0): { devices: LiveRemoteDevice[]; refresh: () => void } {
   const [devices, setDevices] = useState<LiveRemoteDevice[]>([]);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let cancelled = false;
-    const load = (fresh: boolean) => fetchLiveRemoteDevices(fresh).then((d) => { if (!cancelled) setDevices(d); });
-    void load(tick > 0);
-    const timer = pollMs > 0 ? setInterval(() => void load(true), pollMs) : undefined;
-    return () => { cancelled = true; if (timer) clearInterval(timer); };
+    let asked = 0;
+    let shown = 0;
+    const load = (fresh: boolean) => {
+      const seq = ++asked;
+      void loadLiveRemoteDevices(fresh).then((d) => {
+        if (cancelled || d === null || seq < shown) return;
+        shown = seq;
+        setDevices(d);
+      });
+    };
+    load(tick > 0);
+    if (pollMs <= 0) return () => { cancelled = true; };
+    const timer = setInterval(() => { if (!document.hidden) load(true); }, pollMs);
+    const onShown = () => { if (!document.hidden) load(true); };
+    document.addEventListener('visibilitychange', onShown);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onShown);
+    };
   }, [pollMs, tick]);
   return { devices, refresh: () => setTick((n) => n + 1) };
 }
