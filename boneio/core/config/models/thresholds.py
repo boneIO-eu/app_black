@@ -10,9 +10,9 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from pydantic import Field, model_validator
+from pydantic import AfterValidator, Field, model_validator
 
-from boneio.core.config.models.base import Model, Str, section
+from boneio.core.config.models.base import Model, Str, section, unique_resolved_ids
 from boneio.core.config.models.inputs import UNION_TAGS, BinarySensorActions  # noqa: F401 - UNION_TAGS for error paths
 
 
@@ -39,7 +39,7 @@ class Threshold(Model):
 
 SECTION_ADAPTERS = {
     "threshold": section(
-        list[Threshold],
+        Annotated[list[Threshold], AfterValidator(unique_resolved_ids)],
         "Thresholds of boneIO Black: any numeric sensor turned into a binary sensor that runs actions "
         "when its value crosses a bound (pressed) and comes back (released).",
     )

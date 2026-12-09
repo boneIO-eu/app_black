@@ -55,3 +55,8 @@ def test_actions_are_checked_like_an_inputs():
 def test_threshold_is_in_the_schema_and_holds_no_secret():
     assert "threshold" in json.loads(SCHEMA.read_text())["properties"]
     assert "threshold" not in secret_sections()
+
+
+def test_two_thresholds_with_one_id_are_refused():
+    errors = validate_section("threshold", [entry(), entry(sensor_id="adc_tank")], BONEIO)
+    assert errors and "both resolve to the identifier 'salon_za_cieplo'" in errors[0]
