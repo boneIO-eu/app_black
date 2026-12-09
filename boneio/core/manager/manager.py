@@ -1122,6 +1122,12 @@ class Manager:
                 if not isinstance(output, RemoteOutputBase):
                     _LOGGER.warning("Remote output %s not found for action", entity_id)
                     return
+                if output.may_turn_on(
+                    action_definition.get("action_output", TOGGLE), action_definition.get("brightness")
+                ) and not output.check_interlock():
+                    _LOGGER.warning("Interlock active: cannot send %s to remote output '%s'",
+                                    action_definition.get("action_output"), entity_id)
+                    return
                 await self._run_remote_output(
                     output.device_id, output.output_id_on_device, action_definition, idx
                 )
@@ -1326,7 +1332,6 @@ class Manager:
                 effect_speed=action_definition.get("effect_speed"),
                 effect_intensity=action_definition.get("effect_intensity"),
             )
-
 
     async def _run_delayed_action(
         self, input_id: str, action_definition: dict, delay_seconds: float

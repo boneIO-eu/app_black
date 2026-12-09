@@ -262,6 +262,16 @@ class RemoteOutputBase:
         self._interlock_manager = interlock_manager
         self._interlock_groups = interlock_groups
 
+    def may_turn_on(self, command: str, brightness: int | None = None) -> bool:
+        """Whether an output command sent to the device can leave it on when it is off now."""
+        if command in ("OFF", "BRIGHTNESS_DOWN"):
+            return False
+        if command == "TOGGLE":
+            return self._state != ON
+        if command == "SET_BRIGHTNESS":
+            return brightness != 0
+        return True
+
     def check_interlock(self) -> bool:
         """Check if this output can be turned on without violating interlocks.
 

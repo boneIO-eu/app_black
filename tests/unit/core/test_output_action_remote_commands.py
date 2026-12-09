@@ -250,3 +250,53 @@ async def test_transition_longer_than_repeat_interval_is_clamped() -> None:
     assert parsed[0]["repeat_interval"] == 800
     assert [c.kwargs["transition"] for c in remote_devices.control_output.call_args_list] == [0.8, 0.8]
 
+
+def _interlocked_light_manager() -> tuple[Manager, MagicMock, RemoteOutputBase, MagicMock]:
+    from boneio.integration.interlock import SoftwareInterlockManager
+
+    interlock = SoftwareInterlockManager()
+    light = RemoteOutputBase(
+        id="lamp", name="Lamp", device_id="dev", output_id="light_1", remote_source="esphome_api",
+        event_bus=MagicMock(), message_bus=MagicMock(), output_type="light",
+        interlock_manager=interlock, interlock_groups=["g"],
+    )
+    sibling = MagicMock()
+    sibling.state = "ON"
+    interlock.register(light, ["g"])
+    interlock.register(sibling, ["g"])
+    remote_devices = MagicMock()
+    remote_devices.control_output = AsyncMock(return_value=True)
+    remote_devices.cycle_color = AsyncMock(return_value=True)
+    return _manager(light, remote_devices), remote_devices, light, sibling
+
+
+async def test_light_command_on_interlocked_remote_output_is_blocked_by_sibling() -> None:
+    manager, remote_devices, _, _ = _interlocked_light_manager()
+
+    for command in ("ON", "TOGGLE", "SET_BRIGHTNESS", "BRIGHTNESS_UP", "BRIGHTNESS_UP_CYCLE"):
+        await _run(manager, {"action": "output", "boneio_output": "lamp", "action_output": command,
+                             "brightness": 128})
+    await _run(manager, {"action": "output", "boneio_output": "lamp", "action_output": "CYCLE_COLOR",
+                         "colors": [[1, 2, 3]]})
+
+    remote_devices.control_output.assert_not_called()
+    remote_devices.cycle_color.assert_not_called()
+
+
+async def test_light_command_that_cannot_turn_on_passes_interlock() -> None:
+    manager, remote_devices, light, sibling = _interlocked_light_manager()
+
+    await _run(manager, {"action": "output", "boneio_output": "lamp", "action_output": "BRIGHTNESS_DOWN",
+                         "brightness_step": 10})
+    await _run(manager, {"action": "output", "boneio_output": "lamp", "action_output": "OFF",
+                         "transition": "1s"})
+    light._state = "ON"  # a toggle of a lit light turns it off
+    await _run(manager, {"action": "output", "boneio_output": "lamp", "action_output": "TOGGLE",
+                         "transition": "1s"})
+    sibling.state = "OFF"
+    light._state = "OFF"
+    await _run(manager, {"action": "output", "boneio_output": "lamp", "action_output": "ON",
+                         "brightness": 128})
+
+    assert [c.kwargs["action"] for c in remote_devices.control_output.call_args_list] == [
+        "BRIGHTNESS_DOWN", "OFF", "TOGGLE", "ON"]
