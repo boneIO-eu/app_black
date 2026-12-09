@@ -264,6 +264,40 @@ def test_v11_over_mqtt_creates_boneio_black_device_and_targets_boneio_prefix():
                                              retain=False)
 
 
+def test_v11_cover_over_mqtt_targets_boneio_prefix():
+    import asyncio
+
+    from boneio.components.cover.remote import RemoteCoverOutput
+    from boneio.core.manager.manager import Manager
+    from boneio.core.manager.remote import RemoteDeviceManager
+
+    doc = migrate_v11_remote_actions(_doc({"action": "cover_over_mqtt", "boneio_id": "boneio/blk_abc",
+                                           "boneio_cover": "cov_1", "action_cover": "OPEN",
+                                           "action_mqtt_msg": "OPEN"}, devices=[]))
+    bus = MagicMock()
+    devices = RemoteDeviceManager(message_bus=bus, own_serial="blk_self")
+    devices._devices["blk_abc"] = devices._create_device(doc["remote_devices"][0])
+    entry = doc["remote_outputs"][0]
+    cover = RemoteCoverOutput(id=entry["id"], name=entry["name"], device_id=entry["device_id"],
+                              cover_id=entry["output_id"], remote_source=entry["remote_source"],
+                              event_bus=MagicMock(), message_bus=bus)
+    manager = Manager.__new__(Manager)
+    manager.sun = None
+    manager.covers = MagicMock()
+    manager.covers.get_cover.side_effect = lambda i: cover if i == entry["id"] else None
+    manager.remote_devices = devices
+    manager._pending_tilt_restores = {}
+
+    async def run():
+        for idx, d in enumerate(manager.parse_actions("in_01", {"single": _single(doc)})["single"]):
+            await manager._execute_single_action(d, idx)
+
+    asyncio.run(run())
+
+    bus.send_message.assert_called_once_with(topic="boneio/blk_abc/cmd/cover/cov_1/set", payload="OPEN",
+                                             retain=False)
+
+
 # --------------------------------------------------------------- the files
 
 BONEIO = "boneio:\n  name: test\n  config_version: 10\n"
