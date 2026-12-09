@@ -91,6 +91,14 @@ async def test_a_remote_button_is_answered_in_its_own_section(outputs):
     assert reply["inputs"][0]["section"] == "remote_inputs"
 
 
+async def test_a_threshold_is_answered_in_its_own_section(outputs):
+    press = _press("too_warm", "pressed", remote=True)
+    press.state.pin = "threshold:t1"
+    learn._record(press)
+    reply = await learn.wait_for_press(since=None, timeout=1)
+    assert reply["inputs"][0]["section"] == "threshold"
+
+
 async def test_no_press_ends_with_a_cursor_to_continue_from(outputs):
     learn._record(_press())  # pressed before the cursor: already answered
     since = time.time()

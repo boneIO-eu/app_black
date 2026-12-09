@@ -64,7 +64,7 @@ def _record(event: Any) -> None:
         _recent.append((now, "input", {
             "id": event.entity_id, "name": s.name, "click": event.click_type,
             "pin": s.pin, "boneio_input": s.boneio_input or None, "area": s.area,
-            "section": _input_section(s.type, s.remote),
+            "section": _input_section(s.type, s.remote, s.pin),
             "muted": bool(_manager().inputs.muted_for(event.entity_id)),
         }))
     elif event.event_type == "output":
@@ -84,7 +84,10 @@ def install() -> None:
     bus.add_event_listener(event_type="output", entity_id="", listener_id="learn_output", target=_record)
 
 
-def _input_section(input_type: str, remote: bool) -> str:
+def _input_section(input_type: str, remote: bool, pin: str = "") -> str:
+    # A threshold is a remote input by class but has its own section.
+    if (pin or "").startswith("threshold:"):
+        return "threshold"
     if remote:
         return "remote_inputs"
     return "binary_sensor" if input_type == INPUT_SENSOR else "event"
@@ -202,7 +205,7 @@ async def list_inputs():
         {
             "id": i.id, "name": i.name, "pin": i.pin, "boneio_input": i.boneio_input or None,
             "area": getattr(i, "area", None),
-            "section": _input_section(i.input_type, isinstance(i, RemoteInputBase)),
+            "section": _input_section(i.input_type, isinstance(i, RemoteInputBase), i.pin),
         }
         for i in _manager().inputs.get_inputs_list()
     ], "note": "An input that is not in the event or binary_sensor section does not report presses."}

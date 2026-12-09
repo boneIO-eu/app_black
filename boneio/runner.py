@@ -267,6 +267,7 @@ config_modules = [
     {"name": "location", "default": None},
     {"name": "schedule", "default": []},
     {"name": "virtual_switch", "default": []},
+    {"name": "threshold", "default": []},
 ]
 
 

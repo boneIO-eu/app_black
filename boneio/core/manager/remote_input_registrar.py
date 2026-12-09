@@ -29,7 +29,8 @@ from boneio.components.input import (
     RemoteInputBase,
     Zigbee2MQTTInput,
 )
-from boneio.const import EVENT_ENTITY
+from boneio.components.input.threshold import ThresholdInput
+from boneio.const import BINARY_SENSOR, EVENT_ENTITY
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
@@ -329,6 +330,60 @@ class RemoteInputRegistrar:
         )
         return True
 
+    def register_thresholds(
+        self, inputs_dict: dict[str, Any], thresholds_config: list[dict[str, Any]] | None
+    ) -> None:
+        """Register the ``threshold`` section's entries as inputs.
+
+        Each threshold listens to its sensor on the EventBus under the listener
+        id ``threshold_<id>``; :meth:`unregister_thresholds` removes exactly
+        those. An id another input already has is skipped.
+        """
+        event_bus = self._manager._event_bus
+        for cfg in thresholds_config or []:
+            threshold_id = cfg["id"]
+            if threshold_id in inputs_dict:
+                _LOGGER.warning("Threshold '%s': an input with this id already exists. Skipping.", threshold_id)
+                continue
+            raw_actions = {k: v for k, v in (cfg.get("actions") or {}).items() if v}
+            name = cfg.get("name") or threshold_id
+            threshold = ThresholdInput(
+                id=threshold_id,
+                name=name,
+                sensor_id=cfg["sensor_id"],
+                above=cfg.get("above"),
+                below=cfg.get("below"),
+                hysteresis=cfg.get("hysteresis", 0),
+                event_bus=event_bus,
+                actions=self._manager.parse_actions(pin=threshold_id, actions=raw_actions) if raw_actions else {},
+                device_class=cfg.get("device_class"),
+                area=cfg.get("area"),
+                show_in_ha=cfg.get("show_in_ha", False),
+            )
+            inputs_dict[threshold_id] = threshold
+            event_bus.add_event_listener(
+                event_type="sensor",
+                entity_id=threshold.sensor_id,
+                listener_id=f"threshold_{threshold_id}",
+                target=threshold.on_sensor_event,
+            )
+            if threshold.show_in_ha and self._ha_discovery_fn:
+                self._ha_discovery_fn(
+                    ha_type=BINARY_SENSOR,
+                    input_id=threshold_id,
+                    name=name,
+                    device_class=cfg.get("device_class"),
+                    area=cfg.get("area"),
+                )
+            _LOGGER.info("Registered threshold '%s' on sensor '%s'", threshold_id, threshold.sensor_id)
+
+    def unregister_thresholds(self, inputs_dict: dict[str, Any]) -> None:
+        """Remove every threshold from the inputs and stop its sensor listener."""
+        event_bus = self._manager._event_bus
+        for key in [k for k, v in inputs_dict.items() if isinstance(v, ThresholdInput)]:
+            event_bus.remove_event_listener(listener_id=f"threshold_{key}")
+            del inputs_dict[key]
+
     # ------------------------------------------------------------------
     # Unregistration
     # ------------------------------------------------------------------
@@ -355,7 +410,8 @@ class RemoteInputRegistrar:
         """Remove all remote (virtual) input instances.
 
         Used during remote device reload to clean up before re-registering.
-        Removes any input that is a :class:`RemoteInputBase` subclass.
+        Removes any input that is a :class:`RemoteInputBase` subclass, except
+        thresholds, which have their own section and lifecycle.
 
         Args:
             inputs_dict: Shared ``InputManager._inputs`` dictionary.
@@ -365,7 +421,8 @@ class RemoteInputRegistrar:
             device.unregister_input_callback(input_id, owner)
         self._zigbee_callbacks = []
         to_remove = [
-            k for k, v in inputs_dict.items() if isinstance(v, RemoteInputBase)
+            k for k, v in inputs_dict.items()
+            if isinstance(v, RemoteInputBase) and not isinstance(v, ThresholdInput)
         ]
         for key in to_remove:
             del inputs_dict[key]

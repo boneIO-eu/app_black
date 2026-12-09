@@ -60,6 +60,7 @@ class InputManager:
         manager: Parent Manager instance
         event_pins: List of event button configurations
         binary_pins: List of binary sensor configurations
+        thresholds: The ``threshold`` section; each entry becomes an input
     """
 
     def __init__(
@@ -67,6 +68,7 @@ class InputManager:
         manager: Manager,
         event_pins: list[dict],
         binary_pins: list[dict],
+        thresholds: list[dict] | None = None,
     ):
         """Initialize input manager."""
         self._manager = manager
@@ -89,6 +91,9 @@ class InputManager:
 
         # Configure inputs
         self._configure_inputs()
+        # Thresholds are inputs fed by sensors; their actions target the
+        # outputs, covers and virtual switches the manager built before this.
+        self.register_thresholds(thresholds)
 
         # Register global input event listener
         # This catches all input events (entity_id="" means all entities)
@@ -1073,6 +1078,14 @@ class InputManager:
 
     # Keep backward-compatible alias
     unregister_esphome_binary_sensors = unregister_remote_inputs
+
+    def register_thresholds(self, thresholds_config: list[dict[str, Any]] | None) -> None:
+        """Register the ``threshold`` section — delegates to :class:`RemoteInputRegistrar`."""
+        self._remote_registrar.register_thresholds(self._inputs, thresholds_config)
+
+    def unregister_thresholds(self) -> None:
+        """Remove every threshold and its sensor listener."""
+        self._remote_registrar.unregister_thresholds(self._inputs)
 
     # ------------------------------------------------------------------
     # HA Discovery helpers

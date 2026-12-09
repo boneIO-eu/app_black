@@ -1,0 +1,1568 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "threshold": {
+      "description": "Thresholds of boneIO Black: any numeric sensor turned into a binary sensor that runs actions when its value crosses a bound (pressed) and comes back (released).",
+      "items": {
+        "properties": {
+          "id": {
+            "description": "Threshold ID",
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "description": "Display Name",
+            "title": "Name"
+          },
+          "sensor_id": {
+            "description": "Sensor ID (any numeric sensor)",
+            "type": "string",
+            "title": "Sensor id"
+          },
+          "above": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "On above this value",
+            "title": "Above"
+          },
+          "below": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "On below this value",
+            "title": "Below"
+          },
+          "hysteresis": {
+            "default": 0,
+            "description": "Hysteresis",
+            "minimum": 0,
+            "type": [
+              "number",
+              "string"
+            ],
+            "title": "Hysteresis"
+          },
+          "show_in_ha": {
+            "oneOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "yes",
+                  "no",
+                  "true",
+                  "false",
+                  "on",
+                  "off"
+                ],
+                "x-yaml-boolean": true
+              }
+            ],
+            "default": false,
+            "description": "Forward to Home Assistant",
+            "title": "Show in ha"
+          },
+          "area": {
+            "type": "string",
+            "description": "Area (for HA)",
+            "title": "Area"
+          },
+          "device_class": {
+            "type": "string",
+            "description": "Device Class (for HA)",
+            "title": "Device class"
+          },
+          "actions": {
+            "properties": {
+              "pressed": {
+                "items": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/$defs/OutputAction"
+                    },
+                    {
+                      "$ref": "#/$defs/CoverAction"
+                    },
+                    {
+                      "$ref": "#/$defs/MqttAction"
+                    },
+                    {
+                      "$ref": "#/$defs/VirtualSwitchAction"
+                    }
+                  ]
+                },
+                "type": [
+                  "array",
+                  "string"
+                ]
+              },
+              "released": {
+                "items": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/$defs/OutputAction"
+                    },
+                    {
+                      "$ref": "#/$defs/CoverAction"
+                    },
+                    {
+                      "$ref": "#/$defs/MqttAction"
+                    },
+                    {
+                      "$ref": "#/$defs/VirtualSwitchAction"
+                    }
+                  ]
+                },
+                "type": [
+                  "array",
+                  "string"
+                ]
+              }
+            },
+            "type": [
+              "object",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "sensor_id"
+        ],
+        "type": [
+          "object",
+          "string"
+        ]
+      },
+      "type": [
+        "array",
+        "string"
+      ],
+      "title": "Threshold"
+    }
+  },
+  "$defs": {
+    "ActionData": {
+      "properties": {
+        "position": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Position to set cover to for SET_POSITION. 0 means closed, 100 means opened.",
+          "title": "Position"
+        },
+        "tilt_position": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Tilt position to set cover to. 0 means closed, 100 means opened.",
+          "title": "Tilt position"
+        },
+        "always_open_till": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Smart toggle threshold (0-100%).",
+          "markdownDescription": "Smart toggle threshold (0-100%).\n\nPosition threshold for SMART_TOGGLE action.\nIf cover position is at or below this value, it will always open.\nAbove this value, normal toggle behavior applies.",
+          "title": "Always open till"
+        },
+        "tilt_step": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Percent the slats turn per TILT_STEP_OPEN / TILT_STEP_CLOSE (default 10).",
+          "markdownDescription": "Percent the slats turn per TILT_STEP_OPEN / TILT_STEP_CLOSE (default 10).\n\nPercent the slats turn per TILT_STEP_OPEN / TILT_STEP_CLOSE. Left out, 10.\nWith a tilt_duration of 2s, a step of 10 runs the motor for 0.2s.",
+          "title": "Tilt step"
+        }
+      },
+      "type": [
+        "object",
+        "string"
+      ]
+    },
+    "Condition": {
+      "properties": {
+        "type": {
+          "description": "Condition type",
+          "enum": [
+            "time",
+            "date",
+            "state",
+            "sun"
+          ],
+          "markdownDescription": "Condition type\n\nType of condition to check before executing the action.\n- time: Check if current time is within a range (e.g. 05:00-22:00)\n- date: Check if current date is within a range (e.g. 11-01 to 03-31)\n- state: Check if a boneIO entity is in a specific state\n- sun: Check the position of the Sun (needs the `location:` section)",
+          "type": "string",
+          "title": "Type"
+        },
+        "after": {
+          "type": "string",
+          "description": "After (start of range)",
+          "markdownDescription": "After (start of range)\n\nFor time: \"HH:MM\" format (e.g. \"05:00\", \"22:30\")\nFor date: \"MM-DD\" format (e.g. \"11-01\" for November 1st)\nFor sun: a sun anchor, e.g. \"sunrise\", \"civil_dusk\", \"solar_noon\"",
+          "title": "After"
+        },
+        "before": {
+          "type": "string",
+          "description": "Before (end of range)",
+          "markdownDescription": "Before (end of range)\n\nFor time: \"HH:MM\" format (e.g. \"22:00\", \"06:00\")\nFor date: \"MM-DD\" format (e.g. \"03-31\" for March 31st)\nFor sun: a sun anchor, e.g. \"sunset\", \"civil_dawn\"",
+          "title": "Before"
+        },
+        "after_offset": {
+          "description": "Offset from the 'after' anchor (sun only)",
+          "markdownDescription": "Offset from the 'after' anchor (sun only)\n\nShifts the start of the window. Negative is earlier:\nafter: sunset with after_offset: \"-15min\" starts a quarter of an hour\nbefore sunset. Accepts s, min and h; a bare number means seconds.\nLimited to \u00b112 h \u2014 a larger offset is no longer a reference to that\nanchor, and `type: time` says it more clearly.",
+          "maximum": 43200,
+          "minimum": -43200,
+          "type": [
+            "number",
+            "string"
+          ],
+          "title": "After offset"
+        },
+        "before_offset": {
+          "description": "Offset from the 'before' anchor (sun only)",
+          "markdownDescription": "Offset from the 'before' anchor (sun only)\n\nShifts the end of the window. Same format as after_offset.",
+          "maximum": 43200,
+          "minimum": -43200,
+          "type": [
+            "number",
+            "string"
+          ],
+          "title": "Before offset"
+        },
+        "phase": {
+          "enum": [
+            "day",
+            "civil_twilight",
+            "nautical_twilight",
+            "astronomical_twilight",
+            "night",
+            "golden_hour",
+            "blue_hour"
+          ],
+          "type": "string",
+          "description": "Sun phase (sun only)",
+          "markdownDescription": "Sun phase (sun only)\n\nTrue while the Sun is in this phase.\n- day: above the horizon\n- civil_twilight / nautical_twilight / astronomical_twilight: -6/-12/-18\u00b0\n- night: more than 18\u00b0 below the horizon\n- golden_hour: -4\u00b0 to +6\u00b0, blue_hour: -6\u00b0 to -4\u00b0\nGolden and blue hour overlap the others \u2014 they are photographic bands,\nnot separate parts of the day.",
+          "title": "Phase"
+        },
+        "above": {
+          "description": "Sun elevation above (degrees, sun only)",
+          "markdownDescription": "Sun elevation above (degrees, sun only)\n\nTrue while the Sun is higher than this many degrees above the horizon.\nNegative values are below it. Combine with `below` for a band.",
+          "minimum": -90,
+          "maximum": 90,
+          "type": [
+            "integer",
+            "number",
+            "string"
+          ],
+          "title": "Above"
+        },
+        "below": {
+          "description": "Sun elevation below (degrees, sun only)",
+          "markdownDescription": "Sun elevation below (degrees, sun only)\n\nTrue while the Sun is lower than this many degrees above the horizon.",
+          "minimum": -90,
+          "maximum": 90,
+          "type": [
+            "integer",
+            "number",
+            "string"
+          ],
+          "title": "Below"
+        },
+        "entity": {
+          "enum": [
+            "binary_sensor",
+            "cover",
+            "output",
+            "light",
+            "virtual_switch",
+            "remote_input",
+            "remote_output",
+            "remote_cover"
+          ],
+          "type": "string",
+          "description": "Entity type (for state condition)",
+          "markdownDescription": "Entity type (for state condition)\n\nType of boneIO entity to check state of.\nIncludes virtual switches (flags with no hardware behind them) and\nremote entities (outputs/covers/inputs from ESPHome/CAN devices).",
+          "title": "Entity"
+        },
+        "entity_id": {
+          "type": "string",
+          "description": "Entity ID (for state condition)",
+          "markdownDescription": "Entity ID (for state condition)\n\nID of the boneIO entity to check state of.",
+          "title": "Entity id"
+        },
+        "state": {
+          "enum": [
+            "is_on",
+            "is_off",
+            "is_open",
+            "is_closed"
+          ],
+          "type": "string",
+          "description": "Expected state (for state condition)",
+          "markdownDescription": "Expected state (for state condition)\n\nExpected state of the entity.\n- binary_sensor/remote_input: is_on, is_off\n- cover: is_open, is_closed\n- output/light/virtual_switch: is_on, is_off",
+          "title": "State"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": [
+        "object",
+        "string"
+      ]
+    },
+    "Conditions": {
+      "properties": {
+        "mode": {
+          "default": "and",
+          "description": "Condition mode",
+          "enum": [
+            "and",
+            "or"
+          ],
+          "markdownDescription": "Condition mode\n\nHow to combine multiple conditions:\n- and: ALL conditions must be true (default)\n- or: ANY condition must be true",
+          "type": "string",
+          "title": "Mode"
+        },
+        "list": {
+          "description": "List of conditions",
+          "items": {
+            "$ref": "#/$defs/Condition"
+          },
+          "markdownDescription": "List of conditions\n\nList of conditions to evaluate. Combined using the mode (and/or).",
+          "type": [
+            "array",
+            "string"
+          ],
+          "title": "List"
+        }
+      },
+      "required": [
+        "list"
+      ],
+      "type": [
+        "object",
+        "string"
+      ]
+    },
+    "CoverAction": {
+      "properties": {
+        "boneio_output": {
+          "type": "string",
+          "description": "Output ID",
+          "markdownDescription": "Output ID\n\nID of the output to control. This should match the id/boneio_output defined in your output configuration.",
+          "title": "Boneio output"
+        },
+        "boneio_cover": {
+          "description": "Cover ID",
+          "markdownDescription": "Cover ID\n\nID of the cover to control. This should match the id defined in your cover configuration.",
+          "type": "string",
+          "title": "Boneio cover"
+        },
+        "boneio_virtual_switch": {
+          "type": "string",
+          "description": "Virtual switch ID",
+          "markdownDescription": "Virtual switch ID\n\nID of the virtual switch to set. Matches an entry in the\n`virtual_switch:` section \u2014 a flag with no relay behind it, which\nconditions can then read. See docs/VIRTUAL_SWITCHES.md.",
+          "title": "Boneio virtual switch"
+        },
+        "action_cover": {
+          "default": "TOGGLE",
+          "description": "If cover action chosen then what action to perform.",
+          "markdownDescription": "If cover action chosen then what action to perform.\n\nTilt commands, for venetian covers only:\n- TILT: Set the slats to data.tilt_position\n- TILT_OPEN / TILT_CLOSE: Turn the slats fully open / fully shut\n- TILT_STEP_OPEN / TILT_STEP_CLOSE: Turn the slats data.tilt_step percent\n  (default 10) further open / shut on each press, for a short press on a\n  blind's up / down button",
+          "type": "string",
+          "enum": [
+            "CLOSE",
+            "Close",
+            "OPEN",
+            "Open",
+            "SET_POSITION",
+            "SMART_TOGGLE",
+            "STOP",
+            "Set_Position",
+            "Smart_Toggle",
+            "Stop",
+            "TILT",
+            "TILT_CLOSE",
+            "TILT_OPEN",
+            "TILT_STEP_CLOSE",
+            "TILT_STEP_OPEN",
+            "TOGGLE",
+            "TOGGLE_CLOSE",
+            "TOGGLE_OPEN",
+            "Tilt",
+            "Tilt_Close",
+            "Tilt_Open",
+            "Tilt_Step_Close",
+            "Tilt_Step_Open",
+            "Toggle",
+            "Toggle_Close",
+            "Toggle_Open",
+            "close",
+            "open",
+            "set_position",
+            "smart_toggle",
+            "stop",
+            "tilt",
+            "tilt_close",
+            "tilt_open",
+            "tilt_step_close",
+            "tilt_step_open",
+            "toggle",
+            "toggle_close",
+            "toggle_open"
+          ],
+          "title": "Action cover"
+        },
+        "data": {
+          "$ref": "#/$defs/ActionData",
+          "description": "Extra data for cover actions (position, tilt, smart toggle threshold).",
+          "title": "Data"
+        },
+        "restore_tilt": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "yes",
+                "no",
+                "true",
+                "false",
+                "on",
+                "off"
+              ],
+              "x-yaml-boolean": true
+            }
+          ],
+          "default": false,
+          "description": "Restore Tilt After Movement",
+          "markdownDescription": "Restore Tilt After Movement\n\nWhen true, the previous tilt angle is saved before executing this cover action\nand restored after the movement finishes. Only applies to venetian covers.\nExample: pressing a button to close the blinds to 50% and then restoring\nthe slat angle to the previous value.",
+          "title": "Restore tilt"
+        },
+        "brightness": {
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Brightness (0-255)",
+          "markdownDescription": "Brightness (0-255)\n\nBrightness level for SET_BRIGHTNESS action or initial brightness for ON action.\nOnly used for ESPHome light entities. 0 = off, 255 = full brightness.",
+          "title": "Brightness"
+        },
+        "brightness_step": {
+          "maximum": 50,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Brightness step (1-50%)",
+          "markdownDescription": "Brightness step (1-50%)\n\nStep size (in percent) for BRIGHTNESS_UP, BRIGHTNESS_DOWN, BRIGHTNESS_UP_CYCLE \nand BRIGHTNESS_DOWN_CYCLE actions. Default is 10.",
+          "title": "Brightness step"
+        },
+        "color_temp": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Color Temperature (mireds)",
+          "markdownDescription": "Color Temperature (mireds)\n\nColor temperature in mireds. Only for ESPHome lights with color temperature support.\nLower values = cooler (bluer), higher values = warmer (yellower).\nTypical range: 153 (6500K cool) to 500 (2000K warm).",
+          "title": "Color temp"
+        },
+        "rgb": {
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "RGB Color [R, G, B]",
+          "markdownDescription": "RGB Color [R, G, B]\n\nRGB color as list [red, green, blue], each value 0-255.\nOnly for ESPHome lights with RGB support.\nExample: [255, 0, 0] for red, [0, 255, 0] for green, [0, 0, 255] for blue.",
+          "title": "Rgb"
+        },
+        "colors": {
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "Color List for CYCLE_COLOR",
+          "markdownDescription": "Color List for CYCLE_COLOR\n\nList of RGB colors to cycle through on each press.\nEach color is a list of [R, G, B] values (0-255).\nOnly used when action_output is CYCLE_COLOR.\nExample: [[255, 0, 0], [0, 255, 0], [0, 0, 255]]",
+          "title": "Colors"
+        },
+        "presets": {
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "Preset/Effect List for CYCLE_PRESET",
+          "markdownDescription": "Preset/Effect List for CYCLE_PRESET\n\nList of effect names (ESPHome) or effect IDs (WLED) to cycle through on each press.\nFor ESPHome: list of effect name strings, e.g. [\"Rainbow\", \"Strobe\", \"Color Wipe\"]\nFor WLED: list of effect IDs (integers), e.g. [0, 9, 47]\nOnly used when action_output is CYCLE_PRESET.",
+          "title": "Presets"
+        },
+        "effect": {
+          "description": "Effect (ESPHome name or WLED id)",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "title": "Effect"
+        },
+        "palette": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "WLED palette id",
+          "title": "Palette"
+        },
+        "effect_speed": {
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "WLED effect speed (0-255)",
+          "title": "Effect speed"
+        },
+        "effect_intensity": {
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "WLED effect intensity (0-255)",
+          "title": "Effect intensity"
+        },
+        "repeat": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "yes",
+                "no",
+                "true",
+                "false",
+                "on",
+                "off"
+              ],
+              "x-yaml-boolean": true
+            }
+          ],
+          "default": false,
+          "description": "Repeat on Hold",
+          "markdownDescription": "Repeat on Hold\n\nWhen true, this action will be executed repeatedly while the button is held (long press).\nOnly effective for actions under the 'long' click type.\nExample: brightness_up with repeat will increase brightness continuously while holding.",
+          "title": "Repeat"
+        },
+        "repeat_interval": {
+          "default": "800ms",
+          "description": "Repeat Interval",
+          "markdownDescription": "Repeat Interval\n\nMinimum interval between repeated executions.\nOnly used when repeat is true. Default: 800ms.\nMinimum: 200ms (matches periodic event interval).",
+          "type": [
+            "number",
+            "string"
+          ],
+          "x-timeperiod": true,
+          "title": "Repeat interval"
+        },
+        "probability": {
+          "description": "Chance of running",
+          "markdownDescription": "Chance of running\n\nRun this action only some of the time. 1 (the default) always, 0.7\nseven times out of ten, 0 never.\n\nFor presence simulation. `jitter` on a schedule randomises *when* a\nstep happens; this randomises *whether* it happens at all, which is\nthe difference between lights on a timer and somebody living there \u2014\nthree evenings of the same four steps is a pattern an observer can\nread.\n\nDrawn per firing, after the conditions: a `probability` of 0.5 on an\naction whose condition is false still never runs.",
+          "minimum": 0,
+          "maximum": 1,
+          "type": [
+            "integer",
+            "number",
+            "string"
+          ],
+          "title": "Probability"
+        },
+        "delay": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "x-timeperiod": true,
+          "description": "Delay Before Execution",
+          "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nIf the same input triggers a cancel event (see delay_cancel_on)\nduring the wait, the action is cancelled.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected.\nExample: 30s, 2min, 1h",
+          "title": "Delay"
+        },
+        "delay_cancel_on": {
+          "items": {
+            "enum": [
+              "pressed",
+              "released",
+              "single",
+              "double",
+              "long"
+            ],
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "Cancel Delay On Events",
+          "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed action.\nWhen any of these events occur on the same input, the delayed\naction timer is cancelled and the action is not executed.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
+          "title": "Delay cancel on"
+        },
+        "condition": {
+          "$ref": "#/$defs/Condition"
+        },
+        "conditions": {
+          "$ref": "#/$defs/Conditions"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "COVER",
+            "Cover",
+            "cover"
+          ]
+        }
+      },
+      "propertyNames": {
+        "not": {
+          "enum": [
+            "action_mqtt_msg",
+            "topic",
+            "transition"
+          ]
+        }
+      },
+      "required": [
+        "boneio_cover",
+        "action"
+      ],
+      "type": [
+        "object",
+        "string"
+      ]
+    },
+    "MqttAction": {
+      "properties": {
+        "boneio_output": {
+          "type": "string",
+          "description": "Output ID",
+          "markdownDescription": "Output ID\n\nID of the output to control. This should match the id/boneio_output defined in your output configuration.",
+          "title": "Boneio output"
+        },
+        "boneio_cover": {
+          "type": "string",
+          "description": "Cover ID",
+          "markdownDescription": "Cover ID\n\nID of the cover to control. This should match the id defined in your cover configuration.",
+          "title": "Boneio cover"
+        },
+        "boneio_virtual_switch": {
+          "type": "string",
+          "description": "Virtual switch ID",
+          "markdownDescription": "Virtual switch ID\n\nID of the virtual switch to set. Matches an entry in the\n`virtual_switch:` section \u2014 a flag with no relay behind it, which\nconditions can then read. See docs/VIRTUAL_SWITCHES.md.",
+          "title": "Boneio virtual switch"
+        },
+        "topic": {
+          "description": "If mqtt action then topic to send",
+          "type": "string",
+          "title": "Topic"
+        },
+        "data": {
+          "$ref": "#/$defs/ActionData",
+          "description": "Extra data for cover actions (position, tilt, smart toggle threshold).",
+          "title": "Data"
+        },
+        "restore_tilt": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "yes",
+                "no",
+                "true",
+                "false",
+                "on",
+                "off"
+              ],
+              "x-yaml-boolean": true
+            }
+          ],
+          "default": false,
+          "description": "Restore Tilt After Movement",
+          "markdownDescription": "Restore Tilt After Movement\n\nWhen true, the previous tilt angle is saved before executing this cover action\nand restored after the movement finishes. Only applies to venetian covers.\nExample: pressing a button to close the blinds to 50% and then restoring\nthe slat angle to the previous value.",
+          "title": "Restore tilt"
+        },
+        "action_mqtt_msg": {
+          "description": "What message to send to mqtt topic",
+          "type": "string",
+          "title": "Action mqtt msg"
+        },
+        "brightness": {
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Brightness (0-255)",
+          "markdownDescription": "Brightness (0-255)\n\nBrightness level for SET_BRIGHTNESS action or initial brightness for ON action.\nOnly used for ESPHome light entities. 0 = off, 255 = full brightness.",
+          "title": "Brightness"
+        },
+        "brightness_step": {
+          "maximum": 50,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Brightness step (1-50%)",
+          "markdownDescription": "Brightness step (1-50%)\n\nStep size (in percent) for BRIGHTNESS_UP, BRIGHTNESS_DOWN, BRIGHTNESS_UP_CYCLE \nand BRIGHTNESS_DOWN_CYCLE actions. Default is 10.",
+          "title": "Brightness step"
+        },
+        "color_temp": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Color Temperature (mireds)",
+          "markdownDescription": "Color Temperature (mireds)\n\nColor temperature in mireds. Only for ESPHome lights with color temperature support.\nLower values = cooler (bluer), higher values = warmer (yellower).\nTypical range: 153 (6500K cool) to 500 (2000K warm).",
+          "title": "Color temp"
+        },
+        "rgb": {
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "RGB Color [R, G, B]",
+          "markdownDescription": "RGB Color [R, G, B]\n\nRGB color as list [red, green, blue], each value 0-255.\nOnly for ESPHome lights with RGB support.\nExample: [255, 0, 0] for red, [0, 255, 0] for green, [0, 0, 255] for blue.",
+          "title": "Rgb"
+        },
+        "colors": {
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "Color List for CYCLE_COLOR",
+          "markdownDescription": "Color List for CYCLE_COLOR\n\nList of RGB colors to cycle through on each press.\nEach color is a list of [R, G, B] values (0-255).\nOnly used when action_output is CYCLE_COLOR.\nExample: [[255, 0, 0], [0, 255, 0], [0, 0, 255]]",
+          "title": "Colors"
+        },
+        "presets": {
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "Preset/Effect List for CYCLE_PRESET",
+          "markdownDescription": "Preset/Effect List for CYCLE_PRESET\n\nList of effect names (ESPHome) or effect IDs (WLED) to cycle through on each press.\nFor ESPHome: list of effect name strings, e.g. [\"Rainbow\", \"Strobe\", \"Color Wipe\"]\nFor WLED: list of effect IDs (integers), e.g. [0, 9, 47]\nOnly used when action_output is CYCLE_PRESET.",
+          "title": "Presets"
+        },
+        "effect": {
+          "description": "Effect (ESPHome name or WLED id)",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "title": "Effect"
+        },
+        "palette": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "WLED palette id",
+          "title": "Palette"
+        },
+        "effect_speed": {
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "WLED effect speed (0-255)",
+          "title": "Effect speed"
+        },
+        "effect_intensity": {
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "WLED effect intensity (0-255)",
+          "title": "Effect intensity"
+        },
+        "repeat": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "yes",
+                "no",
+                "true",
+                "false",
+                "on",
+                "off"
+              ],
+              "x-yaml-boolean": true
+            }
+          ],
+          "default": false,
+          "description": "Repeat on Hold",
+          "markdownDescription": "Repeat on Hold\n\nWhen true, this action will be executed repeatedly while the button is held (long press).\nOnly effective for actions under the 'long' click type.\nExample: brightness_up with repeat will increase brightness continuously while holding.",
+          "title": "Repeat"
+        },
+        "repeat_interval": {
+          "default": "800ms",
+          "description": "Repeat Interval",
+          "markdownDescription": "Repeat Interval\n\nMinimum interval between repeated executions.\nOnly used when repeat is true. Default: 800ms.\nMinimum: 200ms (matches periodic event interval).",
+          "type": [
+            "number",
+            "string"
+          ],
+          "x-timeperiod": true,
+          "title": "Repeat interval"
+        },
+        "probability": {
+          "description": "Chance of running",
+          "markdownDescription": "Chance of running\n\nRun this action only some of the time. 1 (the default) always, 0.7\nseven times out of ten, 0 never.\n\nFor presence simulation. `jitter` on a schedule randomises *when* a\nstep happens; this randomises *whether* it happens at all, which is\nthe difference between lights on a timer and somebody living there \u2014\nthree evenings of the same four steps is a pattern an observer can\nread.\n\nDrawn per firing, after the conditions: a `probability` of 0.5 on an\naction whose condition is false still never runs.",
+          "minimum": 0,
+          "maximum": 1,
+          "type": [
+            "integer",
+            "number",
+            "string"
+          ],
+          "title": "Probability"
+        },
+        "delay": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "x-timeperiod": true,
+          "description": "Delay Before Execution",
+          "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nIf the same input triggers a cancel event (see delay_cancel_on)\nduring the wait, the action is cancelled.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected.\nExample: 30s, 2min, 1h",
+          "title": "Delay"
+        },
+        "delay_cancel_on": {
+          "items": {
+            "enum": [
+              "pressed",
+              "released",
+              "single",
+              "double",
+              "long"
+            ],
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "Cancel Delay On Events",
+          "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed action.\nWhen any of these events occur on the same input, the delayed\naction timer is cancelled and the action is not executed.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
+          "title": "Delay cancel on"
+        },
+        "condition": {
+          "$ref": "#/$defs/Condition"
+        },
+        "conditions": {
+          "$ref": "#/$defs/Conditions"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "MQTT",
+            "Mqtt",
+            "mqtt"
+          ]
+        }
+      },
+      "propertyNames": {
+        "not": {
+          "enum": [
+            "transition"
+          ]
+        }
+      },
+      "required": [
+        "topic",
+        "action_mqtt_msg",
+        "action"
+      ],
+      "type": [
+        "object",
+        "string"
+      ]
+    },
+    "OutputAction": {
+      "properties": {
+        "boneio_output": {
+          "description": "Output ID",
+          "markdownDescription": "Output ID\n\nID of the output to control. This should match the id/boneio_output defined in your output configuration.",
+          "type": "string",
+          "title": "Boneio output"
+        },
+        "boneio_cover": {
+          "type": "string",
+          "description": "Cover ID",
+          "markdownDescription": "Cover ID\n\nID of the cover to control. This should match the id defined in your cover configuration.",
+          "title": "Boneio cover"
+        },
+        "boneio_virtual_switch": {
+          "type": "string",
+          "description": "Virtual switch ID",
+          "markdownDescription": "Virtual switch ID\n\nID of the virtual switch to set. Matches an entry in the\n`virtual_switch:` section \u2014 a flag with no relay behind it, which\nconditions can then read. See docs/VIRTUAL_SWITCHES.md.",
+          "title": "Boneio virtual switch"
+        },
+        "data": {
+          "$ref": "#/$defs/ActionData",
+          "description": "Extra data for cover actions (position, tilt, smart toggle threshold).",
+          "title": "Data"
+        },
+        "restore_tilt": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "yes",
+                "no",
+                "true",
+                "false",
+                "on",
+                "off"
+              ],
+              "x-yaml-boolean": true
+            }
+          ],
+          "default": false,
+          "description": "Restore Tilt After Movement",
+          "markdownDescription": "Restore Tilt After Movement\n\nWhen true, the previous tilt angle is saved before executing this cover action\nand restored after the movement finishes. Only applies to venetian covers.\nExample: pressing a button to close the blinds to 50% and then restoring\nthe slat angle to the previous value.",
+          "title": "Restore tilt"
+        },
+        "action_output": {
+          "default": "TOGGLE",
+          "description": "If output action chosen then what action to perform.",
+          "markdownDescription": "If output action chosen then what action to perform.\n\nReused by the virtual_switch action, which takes the same three verbs:\nON, OFF and TOGGLE. One concept, not two near-identical fields.\n\nFor a remote light (an entry of remote_outputs), additional actions are available:\n- BRIGHTNESS_UP: Increase brightness by 10% (turns on at 10% if OFF)\n- BRIGHTNESS_DOWN: Decrease brightness by 10% (turns off at 10%)\n- BRIGHTNESS_UP_CYCLE: Like BRIGHTNESS_UP but wraps from 100% to 10%\n- BRIGHTNESS_DOWN_CYCLE: Like BRIGHTNESS_DOWN but wraps from 10% to 100%\n- SET_BRIGHTNESS: Set specific brightness (requires brightness field)\n- CYCLE_COLOR: Cycle through a list of RGB colors on each press (requires colors field)\n- CYCLE_PRESET: Cycle through a list of effects/presets on each press (requires presets field)",
+          "type": "string",
+          "enum": [
+            "BRIGHTNESS_DOWN",
+            "BRIGHTNESS_DOWN_CYCLE",
+            "BRIGHTNESS_UP",
+            "BRIGHTNESS_UP_CYCLE",
+            "Brightness_Down",
+            "Brightness_Down_Cycle",
+            "Brightness_Up",
+            "Brightness_Up_Cycle",
+            "CYCLE_COLOR",
+            "CYCLE_PRESET",
+            "Cycle_Color",
+            "Cycle_Preset",
+            "OFF",
+            "ON",
+            "Off",
+            "On",
+            "SET_BRIGHTNESS",
+            "Set_Brightness",
+            "TOGGLE",
+            "Toggle",
+            "brightness_down",
+            "brightness_down_cycle",
+            "brightness_up",
+            "brightness_up_cycle",
+            "cycle_color",
+            "cycle_preset",
+            "off",
+            "on",
+            "set_brightness",
+            "toggle"
+          ],
+          "title": "Action output"
+        },
+        "brightness": {
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Brightness (0-255)",
+          "markdownDescription": "Brightness (0-255)\n\nBrightness level for SET_BRIGHTNESS action or initial brightness for ON action.\nOnly used for ESPHome light entities. 0 = off, 255 = full brightness.",
+          "title": "Brightness"
+        },
+        "brightness_step": {
+          "maximum": 50,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Brightness step (1-50%)",
+          "markdownDescription": "Brightness step (1-50%)\n\nStep size (in percent) for BRIGHTNESS_UP, BRIGHTNESS_DOWN, BRIGHTNESS_UP_CYCLE \nand BRIGHTNESS_DOWN_CYCLE actions. Default is 10.",
+          "title": "Brightness step"
+        },
+        "color_temp": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Color Temperature (mireds)",
+          "markdownDescription": "Color Temperature (mireds)\n\nColor temperature in mireds. Only for ESPHome lights with color temperature support.\nLower values = cooler (bluer), higher values = warmer (yellower).\nTypical range: 153 (6500K cool) to 500 (2000K warm).",
+          "title": "Color temp"
+        },
+        "rgb": {
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "RGB Color [R, G, B]",
+          "markdownDescription": "RGB Color [R, G, B]\n\nRGB color as list [red, green, blue], each value 0-255.\nOnly for ESPHome lights with RGB support.\nExample: [255, 0, 0] for red, [0, 255, 0] for green, [0, 0, 255] for blue.",
+          "title": "Rgb"
+        },
+        "transition": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "x-timeperiod": true,
+          "description": "Transition Time",
+          "markdownDescription": "Transition Time\n\nTime to transition to the new state. Only for ESPHome/WLED lights. Example: 500ms, 1s",
+          "title": "Transition"
+        },
+        "colors": {
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "Color List for CYCLE_COLOR",
+          "markdownDescription": "Color List for CYCLE_COLOR\n\nList of RGB colors to cycle through on each press.\nEach color is a list of [R, G, B] values (0-255).\nOnly used when action_output is CYCLE_COLOR.\nExample: [[255, 0, 0], [0, 255, 0], [0, 0, 255]]",
+          "title": "Colors"
+        },
+        "presets": {
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "Preset/Effect List for CYCLE_PRESET",
+          "markdownDescription": "Preset/Effect List for CYCLE_PRESET\n\nList of effect names (ESPHome) or effect IDs (WLED) to cycle through on each press.\nFor ESPHome: list of effect name strings, e.g. [\"Rainbow\", \"Strobe\", \"Color Wipe\"]\nFor WLED: list of effect IDs (integers), e.g. [0, 9, 47]\nOnly used when action_output is CYCLE_PRESET.",
+          "title": "Presets"
+        },
+        "effect": {
+          "description": "Effect (ESPHome name or WLED id)",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "title": "Effect"
+        },
+        "palette": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "WLED palette id",
+          "title": "Palette"
+        },
+        "effect_speed": {
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "WLED effect speed (0-255)",
+          "title": "Effect speed"
+        },
+        "effect_intensity": {
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "WLED effect intensity (0-255)",
+          "title": "Effect intensity"
+        },
+        "repeat": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "yes",
+                "no",
+                "true",
+                "false",
+                "on",
+                "off"
+              ],
+              "x-yaml-boolean": true
+            }
+          ],
+          "default": false,
+          "description": "Repeat on Hold",
+          "markdownDescription": "Repeat on Hold\n\nWhen true, this action will be executed repeatedly while the button is held (long press).\nOnly effective for actions under the 'long' click type.\nExample: brightness_up with repeat will increase brightness continuously while holding.",
+          "title": "Repeat"
+        },
+        "repeat_interval": {
+          "default": "800ms",
+          "description": "Repeat Interval",
+          "markdownDescription": "Repeat Interval\n\nMinimum interval between repeated executions.\nOnly used when repeat is true. Default: 800ms.\nMinimum: 200ms (matches periodic event interval).",
+          "type": [
+            "number",
+            "string"
+          ],
+          "x-timeperiod": true,
+          "title": "Repeat interval"
+        },
+        "probability": {
+          "description": "Chance of running",
+          "markdownDescription": "Chance of running\n\nRun this action only some of the time. 1 (the default) always, 0.7\nseven times out of ten, 0 never.\n\nFor presence simulation. `jitter` on a schedule randomises *when* a\nstep happens; this randomises *whether* it happens at all, which is\nthe difference between lights on a timer and somebody living there \u2014\nthree evenings of the same four steps is a pattern an observer can\nread.\n\nDrawn per firing, after the conditions: a `probability` of 0.5 on an\naction whose condition is false still never runs.",
+          "minimum": 0,
+          "maximum": 1,
+          "type": [
+            "integer",
+            "number",
+            "string"
+          ],
+          "title": "Probability"
+        },
+        "delay": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "x-timeperiod": true,
+          "description": "Delay Before Execution",
+          "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nIf the same input triggers a cancel event (see delay_cancel_on)\nduring the wait, the action is cancelled.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected.\nExample: 30s, 2min, 1h",
+          "title": "Delay"
+        },
+        "delay_cancel_on": {
+          "items": {
+            "enum": [
+              "pressed",
+              "released",
+              "single",
+              "double",
+              "long"
+            ],
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "Cancel Delay On Events",
+          "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed action.\nWhen any of these events occur on the same input, the delayed\naction timer is cancelled and the action is not executed.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
+          "title": "Delay cancel on"
+        },
+        "condition": {
+          "$ref": "#/$defs/Condition"
+        },
+        "conditions": {
+          "$ref": "#/$defs/Conditions"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "OUTPUT",
+            "Output",
+            "output"
+          ]
+        }
+      },
+      "propertyNames": {
+        "not": {
+          "enum": [
+            "action_mqtt_msg",
+            "topic"
+          ]
+        }
+      },
+      "required": [
+        "boneio_output",
+        "action"
+      ],
+      "type": [
+        "object",
+        "string"
+      ]
+    },
+    "VirtualSwitchAction": {
+      "properties": {
+        "boneio_output": {
+          "type": "string",
+          "description": "Output ID",
+          "markdownDescription": "Output ID\n\nID of the output to control. This should match the id/boneio_output defined in your output configuration.",
+          "title": "Boneio output"
+        },
+        "boneio_cover": {
+          "type": "string",
+          "description": "Cover ID",
+          "markdownDescription": "Cover ID\n\nID of the cover to control. This should match the id defined in your cover configuration.",
+          "title": "Boneio cover"
+        },
+        "boneio_virtual_switch": {
+          "description": "Virtual switch ID",
+          "markdownDescription": "Virtual switch ID\n\nID of the virtual switch to set. Matches an entry in the\n`virtual_switch:` section \u2014 a flag with no relay behind it, which\nconditions can then read. See docs/VIRTUAL_SWITCHES.md.",
+          "type": "string",
+          "title": "Boneio virtual switch"
+        },
+        "topic": {
+          "type": "string",
+          "description": "If mqtt action then topic to send",
+          "title": "Topic"
+        },
+        "action_cover": {
+          "default": "TOGGLE",
+          "description": "If cover action chosen then what action to perform.",
+          "markdownDescription": "If cover action chosen then what action to perform.\n\nTilt commands, for venetian covers only:\n- TILT: Set the slats to data.tilt_position\n- TILT_OPEN / TILT_CLOSE: Turn the slats fully open / fully shut\n- TILT_STEP_OPEN / TILT_STEP_CLOSE: Turn the slats data.tilt_step percent\n  (default 10) further open / shut on each press, for a short press on a\n  blind's up / down button",
+          "type": "string",
+          "enum": [
+            "CLOSE",
+            "Close",
+            "OPEN",
+            "Open",
+            "SET_POSITION",
+            "SMART_TOGGLE",
+            "STOP",
+            "Set_Position",
+            "Smart_Toggle",
+            "Stop",
+            "TILT",
+            "TILT_CLOSE",
+            "TILT_OPEN",
+            "TILT_STEP_CLOSE",
+            "TILT_STEP_OPEN",
+            "TOGGLE",
+            "TOGGLE_CLOSE",
+            "TOGGLE_OPEN",
+            "Tilt",
+            "Tilt_Close",
+            "Tilt_Open",
+            "Tilt_Step_Close",
+            "Tilt_Step_Open",
+            "Toggle",
+            "Toggle_Close",
+            "Toggle_Open",
+            "close",
+            "open",
+            "set_position",
+            "smart_toggle",
+            "stop",
+            "tilt",
+            "tilt_close",
+            "tilt_open",
+            "tilt_step_close",
+            "tilt_step_open",
+            "toggle",
+            "toggle_close",
+            "toggle_open"
+          ],
+          "title": "Action cover"
+        },
+        "data": {
+          "$ref": "#/$defs/ActionData",
+          "description": "Extra data for cover actions (position, tilt, smart toggle threshold).",
+          "title": "Data"
+        },
+        "restore_tilt": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "yes",
+                "no",
+                "true",
+                "false",
+                "on",
+                "off"
+              ],
+              "x-yaml-boolean": true
+            }
+          ],
+          "default": false,
+          "description": "Restore Tilt After Movement",
+          "markdownDescription": "Restore Tilt After Movement\n\nWhen true, the previous tilt angle is saved before executing this cover action\nand restored after the movement finishes. Only applies to venetian covers.\nExample: pressing a button to close the blinds to 50% and then restoring\nthe slat angle to the previous value.",
+          "title": "Restore tilt"
+        },
+        "action_output": {
+          "default": "TOGGLE",
+          "description": "If output action chosen then what action to perform.",
+          "markdownDescription": "If output action chosen then what action to perform.\n\nReused by the virtual_switch action, which takes the same three verbs:\nON, OFF and TOGGLE. One concept, not two near-identical fields.\n\nFor a remote light (an entry of remote_outputs), additional actions are available:\n- BRIGHTNESS_UP: Increase brightness by 10% (turns on at 10% if OFF)\n- BRIGHTNESS_DOWN: Decrease brightness by 10% (turns off at 10%)\n- BRIGHTNESS_UP_CYCLE: Like BRIGHTNESS_UP but wraps from 100% to 10%\n- BRIGHTNESS_DOWN_CYCLE: Like BRIGHTNESS_DOWN but wraps from 10% to 100%\n- SET_BRIGHTNESS: Set specific brightness (requires brightness field)\n- CYCLE_COLOR: Cycle through a list of RGB colors on each press (requires colors field)\n- CYCLE_PRESET: Cycle through a list of effects/presets on each press (requires presets field)",
+          "type": "string",
+          "enum": [
+            "BRIGHTNESS_DOWN",
+            "BRIGHTNESS_DOWN_CYCLE",
+            "BRIGHTNESS_UP",
+            "BRIGHTNESS_UP_CYCLE",
+            "Brightness_Down",
+            "Brightness_Down_Cycle",
+            "Brightness_Up",
+            "Brightness_Up_Cycle",
+            "CYCLE_COLOR",
+            "CYCLE_PRESET",
+            "Cycle_Color",
+            "Cycle_Preset",
+            "OFF",
+            "ON",
+            "Off",
+            "On",
+            "SET_BRIGHTNESS",
+            "Set_Brightness",
+            "TOGGLE",
+            "Toggle",
+            "brightness_down",
+            "brightness_down_cycle",
+            "brightness_up",
+            "brightness_up_cycle",
+            "cycle_color",
+            "cycle_preset",
+            "off",
+            "on",
+            "set_brightness",
+            "toggle"
+          ],
+          "title": "Action output"
+        },
+        "action_mqtt_msg": {
+          "type": "string",
+          "description": "What message to send to mqtt topic",
+          "title": "Action mqtt msg"
+        },
+        "brightness": {
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Brightness (0-255)",
+          "markdownDescription": "Brightness (0-255)\n\nBrightness level for SET_BRIGHTNESS action or initial brightness for ON action.\nOnly used for ESPHome light entities. 0 = off, 255 = full brightness.",
+          "title": "Brightness"
+        },
+        "brightness_step": {
+          "maximum": 50,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Brightness step (1-50%)",
+          "markdownDescription": "Brightness step (1-50%)\n\nStep size (in percent) for BRIGHTNESS_UP, BRIGHTNESS_DOWN, BRIGHTNESS_UP_CYCLE \nand BRIGHTNESS_DOWN_CYCLE actions. Default is 10.",
+          "title": "Brightness step"
+        },
+        "color_temp": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Color Temperature (mireds)",
+          "markdownDescription": "Color Temperature (mireds)\n\nColor temperature in mireds. Only for ESPHome lights with color temperature support.\nLower values = cooler (bluer), higher values = warmer (yellower).\nTypical range: 153 (6500K cool) to 500 (2000K warm).",
+          "title": "Color temp"
+        },
+        "rgb": {
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "RGB Color [R, G, B]",
+          "markdownDescription": "RGB Color [R, G, B]\n\nRGB color as list [red, green, blue], each value 0-255.\nOnly for ESPHome lights with RGB support.\nExample: [255, 0, 0] for red, [0, 255, 0] for green, [0, 0, 255] for blue.",
+          "title": "Rgb"
+        },
+        "transition": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "x-timeperiod": true,
+          "description": "Transition Time",
+          "markdownDescription": "Transition Time\n\nTime to transition to the new state. Only for ESPHome/WLED lights. Example: 500ms, 1s",
+          "title": "Transition"
+        },
+        "colors": {
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "Color List for CYCLE_COLOR",
+          "markdownDescription": "Color List for CYCLE_COLOR\n\nList of RGB colors to cycle through on each press.\nEach color is a list of [R, G, B] values (0-255).\nOnly used when action_output is CYCLE_COLOR.\nExample: [[255, 0, 0], [0, 255, 0], [0, 0, 255]]",
+          "title": "Colors"
+        },
+        "presets": {
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "Preset/Effect List for CYCLE_PRESET",
+          "markdownDescription": "Preset/Effect List for CYCLE_PRESET\n\nList of effect names (ESPHome) or effect IDs (WLED) to cycle through on each press.\nFor ESPHome: list of effect name strings, e.g. [\"Rainbow\", \"Strobe\", \"Color Wipe\"]\nFor WLED: list of effect IDs (integers), e.g. [0, 9, 47]\nOnly used when action_output is CYCLE_PRESET.",
+          "title": "Presets"
+        },
+        "effect": {
+          "description": "Effect (ESPHome name or WLED id)",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "title": "Effect"
+        },
+        "palette": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "WLED palette id",
+          "title": "Palette"
+        },
+        "effect_speed": {
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "WLED effect speed (0-255)",
+          "title": "Effect speed"
+        },
+        "effect_intensity": {
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "WLED effect intensity (0-255)",
+          "title": "Effect intensity"
+        },
+        "repeat": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "yes",
+                "no",
+                "true",
+                "false",
+                "on",
+                "off"
+              ],
+              "x-yaml-boolean": true
+            }
+          ],
+          "default": false,
+          "description": "Repeat on Hold",
+          "markdownDescription": "Repeat on Hold\n\nWhen true, this action will be executed repeatedly while the button is held (long press).\nOnly effective for actions under the 'long' click type.\nExample: brightness_up with repeat will increase brightness continuously while holding.",
+          "title": "Repeat"
+        },
+        "repeat_interval": {
+          "default": "800ms",
+          "description": "Repeat Interval",
+          "markdownDescription": "Repeat Interval\n\nMinimum interval between repeated executions.\nOnly used when repeat is true. Default: 800ms.\nMinimum: 200ms (matches periodic event interval).",
+          "type": [
+            "number",
+            "string"
+          ],
+          "x-timeperiod": true,
+          "title": "Repeat interval"
+        },
+        "probability": {
+          "description": "Chance of running",
+          "markdownDescription": "Chance of running\n\nRun this action only some of the time. 1 (the default) always, 0.7\nseven times out of ten, 0 never.\n\nFor presence simulation. `jitter` on a schedule randomises *when* a\nstep happens; this randomises *whether* it happens at all, which is\nthe difference between lights on a timer and somebody living there \u2014\nthree evenings of the same four steps is a pattern an observer can\nread.\n\nDrawn per firing, after the conditions: a `probability` of 0.5 on an\naction whose condition is false still never runs.",
+          "minimum": 0,
+          "maximum": 1,
+          "type": [
+            "integer",
+            "number",
+            "string"
+          ],
+          "title": "Probability"
+        },
+        "delay": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "x-timeperiod": true,
+          "description": "Delay Before Execution",
+          "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nIf the same input triggers a cancel event (see delay_cancel_on)\nduring the wait, the action is cancelled.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected.\nExample: 30s, 2min, 1h",
+          "title": "Delay"
+        },
+        "delay_cancel_on": {
+          "items": {
+            "enum": [
+              "pressed",
+              "released",
+              "single",
+              "double",
+              "long"
+            ],
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "Cancel Delay On Events",
+          "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed action.\nWhen any of these events occur on the same input, the delayed\naction timer is cancelled and the action is not executed.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
+          "title": "Delay cancel on"
+        },
+        "condition": {
+          "$ref": "#/$defs/Condition"
+        },
+        "conditions": {
+          "$ref": "#/$defs/Conditions"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "VIRTUAL_SWITCH",
+            "Virtual_Switch",
+            "virtual_switch"
+          ]
+        }
+      },
+      "required": [
+        "boneio_virtual_switch",
+        "action"
+      ],
+      "type": [
+        "object",
+        "string"
+      ]
+    }
+  }
+}

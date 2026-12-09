@@ -7928,6 +7928,151 @@
       "title": "Schedule",
       "markdownDescription": "Time and sun driven schedules \u2014 run actions without anyone pressing anything.\n\nEvery other action in boneIO is started by a person or by an input. This\nsection is the exception: a schedule fires on its own, at a clock time or\nat a moment defined by the Sun.\n\nExample \u2014 close the covers a quarter of an hour before sunset, but only\nin the dark half of the year:\n\n  schedule:\n    - id: covers_evening\n      name: Covers at dusk\n      trigger:\n        type: sun\n        event: sunset\n        offset: \"-15min\"\n      condition:\n        type: date\n        after: \"10-01\"\n        before: \"04-30\"\n      actions:\n        - action: cover\n          boneio_cover: living_room\n          action_cover: CLOSE\n\nA sun trigger needs the `location:` section. See docs/SUN.md."
     },
+    "threshold": {
+      "description": "Thresholds of boneIO Black: any numeric sensor turned into a binary sensor that runs actions when its value crosses a bound (pressed) and comes back (released).",
+      "items": {
+        "properties": {
+          "id": {
+            "description": "Threshold ID",
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "description": "Display Name",
+            "title": "Name"
+          },
+          "sensor_id": {
+            "description": "Sensor ID (any numeric sensor)",
+            "type": "string",
+            "title": "Sensor id"
+          },
+          "above": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "On above this value",
+            "title": "Above"
+          },
+          "below": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "On below this value",
+            "title": "Below"
+          },
+          "hysteresis": {
+            "default": 0,
+            "description": "Hysteresis",
+            "minimum": 0,
+            "type": [
+              "number",
+              "string"
+            ],
+            "title": "Hysteresis"
+          },
+          "show_in_ha": {
+            "oneOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "yes",
+                  "no",
+                  "true",
+                  "false",
+                  "on",
+                  "off"
+                ],
+                "x-yaml-boolean": true
+              }
+            ],
+            "default": false,
+            "description": "Forward to Home Assistant",
+            "title": "Show in ha"
+          },
+          "area": {
+            "type": "string",
+            "description": "Area (for HA)",
+            "title": "Area"
+          },
+          "device_class": {
+            "type": "string",
+            "description": "Device Class (for HA)",
+            "title": "Device class"
+          },
+          "actions": {
+            "properties": {
+              "pressed": {
+                "items": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/$defs/OutputAction"
+                    },
+                    {
+                      "$ref": "#/$defs/CoverAction"
+                    },
+                    {
+                      "$ref": "#/$defs/MqttAction"
+                    },
+                    {
+                      "$ref": "#/$defs/VirtualSwitchAction"
+                    }
+                  ]
+                },
+                "type": [
+                  "array",
+                  "string"
+                ]
+              },
+              "released": {
+                "items": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/$defs/OutputAction"
+                    },
+                    {
+                      "$ref": "#/$defs/CoverAction"
+                    },
+                    {
+                      "$ref": "#/$defs/MqttAction"
+                    },
+                    {
+                      "$ref": "#/$defs/VirtualSwitchAction"
+                    }
+                  ]
+                },
+                "type": [
+                  "array",
+                  "string"
+                ]
+              }
+            },
+            "type": [
+              "object",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "sensor_id"
+        ],
+        "type": [
+          "object",
+          "string"
+        ]
+      },
+      "type": [
+        "array",
+        "string"
+      ],
+      "title": "Threshold"
+    },
     "irrigation": {
       "description": "Irrigation controllers \u2014 manage watering zones with schedules, per-zone intervals, and master valve support.",
       "items": {

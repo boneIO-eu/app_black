@@ -250,6 +250,11 @@ def _bases() -> list[tuple[str, dict, tuple, bool]]:
          (), False),
         ("logger", {"default": "INFO", "logs": {"boneio.core": "debug"}}, (), False),
         ("areas", {"id": "living", "name": "Living room"}, (), False),
+        ("threshold", {"id": "too_warm", "sensor_id": "t1", "above": 25}, (), False),
+        ("threshold", {"id": "comfort", "name": "Comfort", "sensor_id": "t1", "above": 18, "below": 25.5,
+                       "hysteresis": 0.5, "show_in_ha": True, "area": "living", "device_class": "heat",
+                       "actions": {"pressed": [dict(ACTIONS[0])], "released": [dict(ACTIONS[3])]}},
+         (), False),
     ]
     return bases
 

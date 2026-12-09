@@ -960,6 +960,7 @@ _ACTION_BEARING_SECTIONS = {
     "binary_sensor": "actions",
     "local_inputs": "actions",
     "remote_inputs": "actions",
+    "threshold": "actions",
 }
 
 

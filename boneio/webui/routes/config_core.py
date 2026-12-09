@@ -832,9 +832,9 @@ async def _section_errors(section: str, data: dict | list) -> list[str]:
     """
     errors: list[str] = []
     stored = None
-    if section in ("event", "binary_sensor", "remote_inputs") and isinstance(data, list):
+    if section in ("event", "binary_sensor", "remote_inputs", "threshold") and isinstance(data, list):
         stored = await _stored_section(section)
-    if section in ("event", "binary_sensor") and isinstance(data, list):
+    if section in ("event", "binary_sensor", "threshold") and isinstance(data, list):
         # A sun condition on a device with no coordinates fails open at
         # runtime, so the action keeps firing and nothing looks broken. Save
         # time is the only point where it is visible.

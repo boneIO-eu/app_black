@@ -140,6 +140,7 @@ class Manager:
         location: dict[str, Any] | None = None,
         schedule: list[dict] | None = None,
         virtual_switch: list[dict] | None = None,
+        threshold: list[dict] | None = None,
         web_active: bool = False,
         web_port: int = 8090,
         early_oled_device: Any | None = None,
@@ -280,6 +281,7 @@ class Manager:
             manager=self,
             event_pins=event_pins,
             binary_pins=binary_pins,
+            thresholds=threshold,
         )
 
         # 6. DisplayManager (depends on sensors, inputs, outputs)
@@ -1467,8 +1469,8 @@ class Manager:
         # (possibly a remote output) when it is parsed, on registration.
         self.register_remote_outputs()
         await self.register_remote_inputs()
-        # Broadcast all input states so frontend picks up new/removed remote inputs
-        self.inputs._broadcast_all_input_states()
+        # A threshold's actions hold the remote outputs they target, just remade.
+        await self._reload_thresholds()
         _LOGGER.info("Remote devices configuration reloaded successfully")
 
     async def _reload_remote_inputs(self) -> None:
@@ -1486,6 +1488,13 @@ class Manager:
         # Broadcast all input states so frontend picks up new/removed remote inputs
         self.inputs._broadcast_all_input_states()
         _LOGGER.info("Remote inputs configuration reloaded successfully")
+
+    async def _reload_thresholds(self) -> None:
+        """Rebuild the ``threshold`` section: old listeners off, new ones on."""
+        self.inputs.unregister_thresholds()
+        self.inputs.register_thresholds(self._config_helper.get_config().get("threshold"))
+        # Broadcast all input states so the panel picks up new/removed thresholds
+        self.inputs._broadcast_all_input_states()
 
     async def register_remote_inputs(self) -> None:
         """Register remote inputs from the ``remote_inputs`` config section.
@@ -1920,6 +1929,7 @@ class Manager:
             "location": self._reload_location,  # Coordinates for sun-based features
             "schedule": self._reload_schedule,  # Time and sun driven schedules
             "virtual_switch": self._reload_virtual_switches,  # Flags read by conditions
+            "threshold": self._reload_thresholds,  # Numeric sensors as binary inputs; after their targets
             "oled": self.display.reload_oled,  # OLED display screens, screensaver
             "usage_history": lambda: self.usage_history.configure(
                 (self._config_helper.get_config() or {}).get("usage_history")

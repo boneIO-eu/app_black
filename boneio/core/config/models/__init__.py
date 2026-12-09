@@ -48,6 +48,7 @@ _MODULES = {
     "template": "templates",
     "virtual_switch": "virtual_switches",
     "schedule": "schedules",
+    "threshold": "thresholds",
     "irrigation": "irrigation",
     "sensor": "sensors",
     "boneio": "system",
