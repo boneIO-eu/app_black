@@ -741,6 +741,11 @@ class RemoteOutputBase:
         return self._on_disconnect
 
     @property
+    def supports_brightness(self) -> bool:
+        """Whether the remote light can be dimmed."""
+        return self._supports_brightness
+
+    @property
     def is_remote(self) -> bool:
         """Whether this is a remote output — always True."""
         return True

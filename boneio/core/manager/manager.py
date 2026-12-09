@@ -76,6 +76,22 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+def _remote_light_dims(config: dict, device_id: str, output_id: str) -> bool:
+    """Whether a remote device's light can be dimmed, as its config says.
+
+    Every WLED output dims; an ESPHome light dims if its discovery found
+    brightness among its color modes.
+    """
+    for device in config.get("remote_devices") or []:
+        if (device or {}).get("id") != device_id:
+            continue
+        if device.get("protocol") == "wled":
+            return True
+        lights = (device.get("esphome_api") or {}).get("lights") or []
+        return any(light.get("id") == output_id and light.get("supports_brightness") for light in lights)
+    return False
+
+
 class Manager:
     """Main application manager - orchestrates all subsystems.
 
@@ -1678,26 +1694,9 @@ class Manager:
 
             else:
                 # ── Output path (switch / light / valve) ────────────────
-                # Determine brightness support from device entity data
-                sup_brightness = False
-                if output_type == "light":
-                    device = self.remote_devices.get_device(device_id)
-                    if device is not None:
-                        # WLED: all outputs support brightness. Imported here
-                        # rather than at module level: wled pulls aiohttp, which
-                        # is ~2s of imports on a BeagleBone, on the startup path
-                        # of every controller whether or not it has a WLED.
-                        from boneio.core.remote.wled import WLEDRemoteDevice
-
-                        if isinstance(device, WLEDRemoteDevice):
-                            sup_brightness = True
-                        else:
-                            # ESPHome: check _lights list for supports_brightness flag
-                            lights_list: list[dict] = getattr(device, "_lights", [])
-                            for light in lights_list:
-                                if light.get("id") == output_id:
-                                    sup_brightness = bool(light.get("supports_brightness", False))
-                                    break
+                # Read from the config, not the live device: remote devices are
+                # set up in the background, after this runs at startup.
+                sup_brightness = output_type == "light" and _remote_light_dims(config, device_id, output_id)
 
                 remote_output = RemoteOutputBase(
                     id=entity_id,
@@ -2189,6 +2188,10 @@ class Manager:
                         "Interlock active: cannot set brightness on '%s'",
                         device_id,
                     )
+                    return
+                if getattr(target_device, "is_remote", False):
+                    # Sent to the device; its state comes back from there.
+                    await target_device.async_set_brightness(brightness_val)
                     return
                 target_device.set_brightness(brightness_val)
                 await target_device.async_send_state()  # setting brightness sends no state of itself
