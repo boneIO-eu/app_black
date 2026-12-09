@@ -484,6 +484,23 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
       }
     }
 
+    if (sectionType === 'remote_devices') {
+      // Its entries stay, listed as without a device until moved or deleted.
+      const deviceId = item.id as string;
+      const entries = [
+        ...allOutputs.filter((o) => o.device_id === deviceId)
+          .map((o) => ({ type: t('sections.remote_outputs'), name: String(o.name || remoteOutputId(o)), actionType: '' })),
+        ...allRemoteInputs.filter((i) => i.device_id === deviceId)
+          .map((i) => ({ type: t('sections.remote_inputs'), name: String(i.name || i.id || ''), actionType: '' })),
+      ];
+      if (entries.length > 0) {
+        setDeleteIndex(index);
+        setAffectedActions(entries);
+        setDeleteConfirmOpen(true);
+        return;
+      }
+    }
+
     if (['output', 'output_group', 'cover', 'remote_outputs'].includes(sectionType)) {
       const itemId = getItemId(item);
       const affected = findAffectedActions(itemId);
@@ -502,7 +519,7 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
     if (deleteIndex === null) return;
     const item = value[deleteIndex];
 
-    if (sectionType === 'areas') {
+    if (sectionType === 'areas' || sectionType === 'remote_devices') {
       const newValue = value.filter((_, i) => i !== deleteIndex);
       onChange(newValue);
       setDeleteConfirmOpen(false);

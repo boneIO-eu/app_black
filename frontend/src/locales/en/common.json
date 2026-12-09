@@ -380,6 +380,8 @@
     "area_in_use_title": "Warning: Area is in use",
     "area_in_use_message": "This area is assigned to the following items. After deleting the area, these items will lose their area assignment.",
     "items_using_area": "Items using this area",
+    "device_in_use_message": "These entries use this device. They stay in the configuration, listed as entries without a device, and stop working until you point them at another device or delete them.",
+    "entries_using_device": "Entries using this device",
     "delete_anyway": "Delete anyway",
     "hostname_title": "Change Hostname",
     "hostname_description": "Change the system hostname. The hostname identifies the device on the network.",

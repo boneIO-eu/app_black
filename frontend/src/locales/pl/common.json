@@ -380,6 +380,8 @@
     "area_in_use_title": "Uwaga: Obszar jest używany",
     "area_in_use_message": "Ten obszar jest przypisany do poniższych elementów. Po usunięciu obszaru, te elementy stracą przypisanie do obszaru.",
     "items_using_area": "Elementy używające tego obszaru",
+    "device_in_use_message": "Tego urządzenia używają poniższe wpisy. Zostaną w konfiguracji jako wpisy bez urządzenia i przestaną działać, dopóki nie wskażesz im innego urządzenia albo ich nie usuniesz.",
+    "entries_using_device": "Wpisy używające tego urządzenia",
     "delete_anyway": "Usuń mimo to",
     "hostname_title": "Zmiana Hostname",
     "hostname_description": "Zmień nazwę hosta systemu. Hostname identyfikuje urządzenie w sieci.",
