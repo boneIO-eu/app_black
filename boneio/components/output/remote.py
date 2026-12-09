@@ -445,8 +445,9 @@ class RemoteOutputBase:
         )
 
         # Enforce interlock: if turned ON externally and violating interlock,
-        # immediately send OFF command to the remote device.
-        if new_state and self._enforce_interlock and not self.check_interlock():
+        # immediately send OFF command to the remote device. An output taken
+        # out of remote_outputs never acts on its device from a report.
+        if new_state and self._enforce_interlock and not self.unregistered and not self.check_interlock():
             _LOGGER.warning(
                 "Remote output '%s' turned ON externally, violating interlock — forcing OFF",
                 self._id,

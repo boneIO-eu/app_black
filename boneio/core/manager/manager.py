@@ -1771,8 +1771,10 @@ class Manager:
     def unregister_remote_outputs(self) -> dict[str, Any]:
         """Remove all remote outputs and covers from their managers.
 
-        A Zigbee2MQTT bridge keeps every callback registered on a property, so
-        theirs are taken off it: a removed entry must stop following its device.
+        Their device callbacks are taken off, so a removed entry stops
+        following its device; it can no longer bind to one lazily either. This
+        runs before ``register_remote_outputs``: ESPHome and WLED keep one
+        callback per entity, and a successor's must not be the one removed.
         A removed output refuses to turn on from now on. It stays in its
         interlock groups until ``register_remote_outputs`` has put its
         successor there.
@@ -1787,12 +1789,15 @@ class Manager:
         for oid in remote_ids:
             output = removed[oid] = self.outputs._outputs.pop(oid)
             output.unregistered = True
+            output._remote_devices_ref = None
             device = getattr(output, "_device_manager", None)
             if isinstance(device, Zigbee2MQTTDevice):
                 device.unregister_output_callback(output.output_id_on_device, output.on_remote_state_change)
                 device.unregister_availability_callback(
                     output.output_id_on_device, output.on_device_availability_change
                 )
+            elif hasattr(device, "unregister_output_callback"):
+                device.unregister_output_callback(output.output_id_on_device)
             _LOGGER.debug("Unregistered remote output: %s", oid)
 
         remote_cover_ids = [cid for cid, c in self.covers._covers.items() if getattr(c, "is_remote", False)]
@@ -1802,6 +1807,8 @@ class Manager:
             if isinstance(device, Zigbee2MQTTDevice):
                 device.unregister_cover_callback(cover.cover_id, cover.on_remote_state_change)
                 device.unregister_availability_callback(cover.cover_id, cover.on_device_availability_change)
+            elif hasattr(device, "unregister_cover_callback"):
+                device.unregister_cover_callback(cover.cover_id)
             _LOGGER.debug("Unregistered remote cover: %s", cid)
         return removed
 

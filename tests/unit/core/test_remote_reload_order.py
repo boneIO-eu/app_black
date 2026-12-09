@@ -23,6 +23,7 @@ from boneio.components.template.thermostat import BoneIOThermostat  # noqa: E402
 from boneio.core.manager.manager import Manager  # noqa: E402
 from boneio.core.manager.outputs import OutputManager  # noqa: E402
 from boneio.core.manager.templates import TemplateManager  # noqa: E402
+from boneio.core.remote.esphome import ESPHomeRemoteDevice  # noqa: E402
 from boneio.integration.interlock import SoftwareInterlockManager  # noqa: E402
 
 CONFIG = {
@@ -296,3 +297,56 @@ async def test_a_removed_remote_output_still_held_refuses_to_turn_on(caplog) -> 
     old._device_manager.control_output.assert_not_awaited()
     await old.async_turn_off()
     old._device_manager.control_output.assert_awaited_once()
+
+
+ESP_ENTRY = {"id": "pompa", "name": "Pompa", "remote_source": "esphome_api", "device_id": "esp",
+             "output_id": "pompa", "interlock_group": "brama", "enforce_interlock": True}
+
+
+def _esphome(manager) -> tuple[ESPHomeRemoteDevice, _Relay]:
+    """An ESPHome output that forces itself off when it comes on beside an ON interlock member."""
+    device = ESPHomeRemoteDevice(id="esp", name="ESP", host="esp.local")
+    device.control_output = AsyncMock(return_value=True)
+    manager.remote_devices.get_device.return_value = device
+    manager.outputs._interlock_manager = SoftwareInterlockManager()
+    manager._config_helper.get_config.return_value = {"remote_outputs": [ESP_ENTRY]}
+    manager.register_remote_outputs()
+    local = _Relay("zamek", state="ON")
+    manager.outputs._interlock_manager.register(local, ["brama"])
+    return device, local
+
+
+async def _device_reports_on(device: ESPHomeRemoteDevice) -> None:
+    callback = device._output_callbacks.get("pompa")
+    if callback is not None:
+        callback(True)
+    await asyncio.sleep(0.15)  # the forced OFF waits 0.1 s for the state to settle
+
+
+async def test_a_removed_esphome_output_with_enforce_interlock_leaves_its_device_alone() -> None:
+    """Gone from remote_outputs, it neither hears its device nor switches it off."""
+    manager, _ = _manager()
+    device, _ = _esphome(manager)
+    old = manager.outputs.get_output("pompa")
+    manager._config_helper.get_config.return_value = {}
+
+    await manager._reload_remote_outputs()
+
+    assert "pompa" not in device._output_callbacks
+    await _device_reports_on(device)
+    old.on_remote_state_change(True)
+    await asyncio.sleep(0.15)
+    device.control_output.assert_not_awaited()
+
+
+async def test_a_kept_esphome_output_still_enforces_its_interlock_after_a_reload() -> None:
+    manager, _ = _manager()
+    device, _ = _esphome(manager)
+
+    await manager._reload_remote_outputs()
+
+    current = manager.outputs.get_output("pompa")
+    assert device._output_callbacks["pompa"] == current.on_remote_state_change
+    await _device_reports_on(device)
+    device.control_output.assert_awaited_once()
+    assert device.control_output.await_args.kwargs["action"] == "OFF"
