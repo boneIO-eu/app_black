@@ -3,10 +3,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import CoverAction from './CoverAction';
-import RemoteCoverAction from './RemoteCoverAction';
+import { remoteCoverEntities } from './helpers';
 import { ACTION_COVER_OPTIONS } from './options';
 import type { RemoteDevice } from './types';
-import type { CoverEntity } from '@/types/config';
+import type { CoverEntity, OutputEntity } from '@/types/config';
 
 vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
@@ -71,18 +71,21 @@ function renderRemote(protocol: string) {
     mqtt: { covers: [{ id: 'blind', name: 'Blind', kind: 'venetian' }] },
     _can_covers: [{ id: 'blind', name: 'Blind', tilt: true }],
   } as unknown as RemoteDevice;
+  const entry = { id: 'hall_blind', device_id: 'dev', output_id: 'blind', output_type: 'cover' } as OutputEntity;
   render(
-    <RemoteCoverAction
-      action={{ action: 'remote_cover', remote_device: 'dev', cover_id: 'blind', action_cover: 'TILT_STEP_CLOSE' }}
+    <CoverAction
+      action={{ action: 'cover', boneio_cover: 'hall_blind', action_cover: 'TILT_STEP_CLOSE' }}
       onUpdate={vi.fn()}
       t={(key: string) => key}
-      allRemoteDevices={[device]}
+      allCovers={remoteCoverEntities([entry], [device])}
+      allAreas={[]}
       actionCoverOptions={ACTION_COVER_OPTIONS}
+      isCoverSaved={() => true}
     />,
   );
 }
 
-describe('RemoteCoverAction - tilt step', () => {
+describe('CoverAction on a remote cover - tilt step', () => {
   afterEach(() => cleanup());
 
   it.each(['esphome_api', 'can'])('over %s asks for the step', (protocol) => {

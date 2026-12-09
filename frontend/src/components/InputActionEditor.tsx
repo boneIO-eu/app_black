@@ -49,17 +49,10 @@ const InputActionEditor: React.FC<InputActionEditorProps> = ({
   preferredArea,
 }) => {
   // Same rules as the input editor's updateAction: switching the type drops
-  // the old type's fields, and choosing another remote device or output
-  // clears what only made sense for the previous one.
+  // the old type's fields.
   const handleUpdate = useCallback((field: string, value: unknown) => {
     if (field === 'action') {
       onChange(cleanActionFields(String(value), action) as ActionEntry);
-    } else if (field === 'remote_device') {
-      onChange(applyActionUpdate(action, '__batch', {
-        remote_device: value, output_id: undefined, cover_id: undefined, presets: undefined, colors: undefined,
-      }));
-    } else if (field === 'output_id') {
-      onChange(applyActionUpdate(action, '__batch', { output_id: value, presets: undefined, colors: undefined }));
     } else {
       onChange(applyActionUpdate(action, field, value));
     }

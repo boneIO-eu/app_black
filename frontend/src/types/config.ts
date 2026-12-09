@@ -17,10 +17,7 @@ export type ActionType =
   | 'output' | 'OUTPUT' | 'Output'
   | 'cover' | 'COVER' | 'Cover'
   | 'mqtt' | 'MQTT' | 'Mqtt'
-  | 'output_over_mqtt' | 'OUTPUT_OVER_MQTT' | 'Output_Over_Mqtt'
-  | 'cover_over_mqtt' | 'COVER_OVER_MQTT' | 'Cover_Over_Mqtt'
-  | 'remote_output' | 'REMOTE_OUTPUT' | 'Remote_Output'
-  | 'remote_cover' | 'REMOTE_COVER' | 'Remote_Cover'
+  | 'virtual_switch' | 'VIRTUAL_SWITCH' | 'Virtual_Switch'
   | 'esphome_switch' | 'ESPHOME_SWITCH' | 'Esphome_Switch'
   | 'esphome_light' | 'ESPHOME_LIGHT' | 'Esphome_Light'
   | 'esphome_cover' | 'ESPHOME_COVER' | 'Esphome_Cover';
@@ -78,14 +75,6 @@ export interface Action {
   action_output?: OutputAction;
   /** MQTT message payload */
   action_mqtt_msg?: string;
-  /** BoneIO device ID for remote actions */
-  boneio_id?: string;
-  /** Remote device ID (from remote_devices section) */
-  remote_device?: string;
-  /** Remote output ID (for remote_output action) */
-  output_id?: string;
-  /** Remote cover ID (for remote_cover action) */
-  cover_id?: string;
   /** Extra data (for cover position/tilt) */
   data?: ActionData;
   /** Restore tilt position after cover movement (action-level, venetian only) */

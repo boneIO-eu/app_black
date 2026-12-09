@@ -15,6 +15,10 @@ import type {
 import type { ConfigRecord } from '@/types/jsonSchema';
 import type { OutputGroupRecord } from '../ActionFields/types';
 
+/** Whether an action drives the entry with this id. */
+const targets = (action: { pin?: string; boneio_output?: string; boneio_cover?: string }, itemId: string): boolean =>
+  action.pin === itemId || action.boneio_output === itemId || action.boneio_cover === itemId;
+
 interface AffectedAction {
   type: string;
   name: string;
@@ -150,10 +154,10 @@ export function useItemActions({
   }, [allOutputs, allOutputGroups, allCovers, allBinarySensors, allEvents, allSensors, allModbusDevices, allVirtualEnergySensors, t]);
 
   /**
-   * Find all actions in events and binary_sensors that reference the given item ID.
-   * For remote_devices, checks remote_device field in remote_output and remote_cover actions.
+   * Find all actions in events and binary_sensors that reference the given item ID:
+   * an output, output group, cover or remote_outputs entry.
    */
-  const findAffectedActions = useCallback((itemId: string, isRemoteDevice: boolean = false): AffectedAction[] => {
+  const findAffectedActions = useCallback((itemId: string): AffectedAction[] => {
     const affected: AffectedAction[] = [];
 
     allEvents.forEach((event) => {
@@ -161,22 +165,12 @@ export function useItemActions({
       ['single', 'double', 'long'].forEach((pressType) => {
         const actions = event.actions?.[pressType] || [];
         actions.forEach((action) => {
-          if (isRemoteDevice) {
-            if (action.remote_device === itemId) {
-              affected.push({
-                type: t('array_table_widget.event'),
-                name: eventName,
-                actionType: `${pressType} → ${action.action || 'remote_output'}`
-              });
-            }
-          } else {
-            if (action.pin === itemId || action.boneio_output === itemId) {
-              affected.push({
-                type: t('array_table_widget.event'),
-                name: eventName,
-                actionType: `${pressType} → ${action.action || 'output'}`
-              });
-            }
+          if (targets(action, itemId)) {
+            affected.push({
+              type: t('array_table_widget.event'),
+              name: eventName,
+              actionType: `${pressType} → ${action.action || 'output'}`
+            });
           }
         });
       });
@@ -187,22 +181,12 @@ export function useItemActions({
       ['pressed', 'released'].forEach((pressType) => {
         const actions = sensor.actions?.[pressType] || [];
         actions.forEach((action) => {
-          if (isRemoteDevice) {
-            if (action.remote_device === itemId) {
-              affected.push({
-                type: t('array_table_widget.binary_sensor'),
-                name: sensorName,
-                actionType: `${pressType} → ${action.action || 'remote_output'}`
-              });
-            }
-          } else {
-            if (action.pin === itemId || action.boneio_output === itemId) {
-              affected.push({
-                type: t('array_table_widget.binary_sensor'),
-                name: sensorName,
-                actionType: `${pressType} → ${action.action || 'output'}`
-              });
-            }
+          if (targets(action, itemId)) {
+            affected.push({
+              type: t('array_table_widget.binary_sensor'),
+              name: sensorName,
+              actionType: `${pressType} → ${action.action || 'output'}`
+            });
           }
         });
       });
@@ -215,7 +199,7 @@ export function useItemActions({
    * Remove actions that reference the given item ID from events and binary_sensors.
    * Returns the updated data for immediate saving.
    */
-  const removeOrphanedActions = useCallback((itemId: string, isRemoteDevice: boolean = false): { updatedEvents: EventEntity[] | null, updatedSensors: BinarySensorEntity[] | null } => {
+  const removeOrphanedActions = useCallback((itemId: string): { updatedEvents: EventEntity[] | null, updatedSensors: BinarySensorEntity[] | null } => {
     let updatedEvents: EventEntity[] | null = null;
     let updatedSensors: BinarySensorEntity[] | null = null;
 
@@ -224,10 +208,7 @@ export function useItemActions({
         const updatedActions: EventActions = {};
         ['single', 'double', 'long'].forEach((pressType) => {
           const actions = event.actions?.[pressType] || [];
-          updatedActions[pressType] = actions.filter((action) => {
-            if (isRemoteDevice) return action.remote_device !== itemId;
-            return action.pin !== itemId && action.boneio_output !== itemId;
-          });
+          updatedActions[pressType] = actions.filter((action) => !targets(action, itemId));
         });
         return { ...event, actions: updatedActions };
       });
@@ -239,10 +220,7 @@ export function useItemActions({
         const updatedActions: BinarySensorActions = {};
         ['pressed', 'released'].forEach((pressType) => {
           const actions = sensor.actions?.[pressType] || [];
-          updatedActions[pressType] = actions.filter((action) => {
-            if (isRemoteDevice) return action.remote_device !== itemId;
-            return action.pin !== itemId && action.boneio_output !== itemId;
-          });
+          updatedActions[pressType] = actions.filter((action) => !targets(action, itemId));
         });
         return { ...sensor, actions: updatedActions };
       });

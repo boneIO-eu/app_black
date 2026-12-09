@@ -1,4 +1,5 @@
 import type { OutputEntity } from '@/types/config';
+import { remoteOutputId } from '../ActionFields/helpers';
 
 /**
  * Extended output entity with guaranteed id field.
@@ -7,7 +8,7 @@ export type NormalizedOutput = OutputEntity & { id: string };
 
 /**
  * Normalize output entity to ensure it has an ID.
- * Strategy: explicit 'id' > 'boneio_output' > 'name' (slugified)
+ * Strategy: explicit 'id' > 'boneio_output' > a remote output's device_output > 'name' (slugified)
  */
 export function normalizeOutput(output: OutputEntity & { boneio_output?: string }, index: number = 0): NormalizedOutput {
   // If id is already set, use it
@@ -18,6 +19,11 @@ export function normalizeOutput(output: OutputEntity & { boneio_output?: string 
   // Use boneio_output as id if available
   if (output.boneio_output) {
     return { ...output, id: output.boneio_output };
+  }
+
+  // A remote_outputs entry: the id the controller registers it by
+  if (output.device_id && output.output_id) {
+    return { ...output, id: remoteOutputId(output) };
   }
   
   // Slugify name as fallback

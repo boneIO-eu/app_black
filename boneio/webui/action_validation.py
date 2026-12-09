@@ -23,10 +23,6 @@ ACTION_ALLOWED_FIELDS: dict[str, set[str]] = {
     # virtual switches landed, but missing here, so saving an input that used
     # it was refused as an unknown action type.
     "virtual_switch": {"boneio_virtual_switch", "action_output"},
-    "output_over_mqtt": {"boneio_id", "boneio_output", "action_output", "action_mqtt_msg"},
-    "cover_over_mqtt": {"boneio_id", "boneio_cover", "action_cover", "action_mqtt_msg"},
-    "remote_output": {"remote_device", "output_id", "action_output"} | set(LIGHT_FIELDS),
-    "remote_cover": {"remote_device", "cover_id", "action_cover", "data", "restore_tilt"},
 }
 
 SHARED_FIELDS: set[str] = {
@@ -285,22 +281,18 @@ def validate_section_actions(
 
 
 #: The fields an action names its target with, by action type, as the runtime
-#: looks the target up. ``*_over_mqtt`` point at another controller and
-#: ``mqtt`` at a topic: nothing here to check them against.
+#: looks the target up. A remote output or cover is an output or cover like
+#: any other; ``mqtt`` points at a topic, with nothing here to check it against.
 _TARGET_FIELDS: dict[str, tuple[str, ...]] = {
     "output": ("boneio_output",),
     "cover": ("boneio_cover",),
     "virtual_switch": ("boneio_virtual_switch",),
-    "remote_output": ("remote_device", "output_id"),
-    "remote_cover": ("remote_device", "cover_id"),
 }
 
 _TARGET_NAMES = {
     "output": "no output or output group '{0}'",
     "cover": "no cover '{0}'",
     "virtual_switch": "no virtual switch '{0}'",
-    "remote_output": "remote device '{0}' has no output '{1}'",
-    "remote_cover": "remote device '{0}' has no cover '{1}'",
 }
 
 
@@ -365,14 +357,6 @@ def target_check(manager) -> Callable[[tuple[str, ...]], bool]:
             return bool(manager.outputs.get_output(key) or manager.outputs.get_output_group(key))
         if kind == "cover":
             return bool(manager.covers.get_cover(strip_accents(ids[0])))
-        if kind == "virtual_switch":
-            return bool(manager.virtual_switches.get(ids[0]))
-        device = manager.remote_devices.get_all_available_devices().get(ids[0])
-        if device is None:
-            return False
-        listed = device.outputs if kind == "remote_output" else device.covers
-        known = {str(e.get("id")) for e in listed or [] if isinstance(e, dict)}
-        # A device that has not reported what it has yet cannot be checked.
-        return not known or ids[1] in known
+        return bool(manager.virtual_switches.get(ids[0]))
 
     return exists

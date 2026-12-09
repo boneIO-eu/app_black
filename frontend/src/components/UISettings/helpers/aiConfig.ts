@@ -11,7 +11,7 @@ import type { JsonSchema } from '@/types/jsonSchema';
 import type { OutputGroupRecord } from '../ActionFields/types';
 import { normalizeOutputs } from './outputUtils';
 import { normalizeCovers } from './coverUtils';
-import { validateAction } from '../ActionFields/helpers';
+import { remoteCoverEntities, validateAction } from '../ActionFields/helpers';
 
 export type AiEntityType = 'event' | 'binary_sensor';
 
@@ -125,10 +125,6 @@ const ACTION_ALLOWED_FIELDS = new Set([
   'action_cover',
   'action_output',
   'action_mqtt_msg',
-  'boneio_id',
-  'remote_device',
-  'output_id',
-  'cover_id',
   'data',
   'brightness',
   'brightness_step',
@@ -181,7 +177,9 @@ function getWebUiHelpUrl(): string {
  */
 function getLocalOutputOptions(allOutputs: OutputEntity[] = [], allOutputGroups: OutputGroupRecord[] = [], allAreas: AreaEntity[] = []) {
   const areaMap = new Map(allAreas.map((area) => [area.id, area.name]));
-  const outputs = normalizeOutputs(allOutputs as Array<OutputEntity & { boneio_output?: string }>).map((output) => ({
+  // A remote cover is offered with the covers.
+  const notCovers = allOutputs.filter((o) => !(o.device_id && o.output_type?.toLowerCase() === 'cover'));
+  const outputs = normalizeOutputs(notCovers as Array<OutputEntity & { boneio_output?: string }>).map((output) => ({
     id: output.id,
     name: output.name || output.id,
     output_type: output.kind || 'switch',
@@ -320,8 +318,6 @@ export function buildAiConfigContext<T extends SupportedEntity>({
           actionSummary[slot] = slotActions.map((a) => {
             if (a.action === 'output') return `output:${a.boneio_output || '?'} ${a.action_output || 'TOGGLE'}`;
             if (a.action === 'cover') return `cover:${a.boneio_cover || '?'} ${a.action_cover || 'TOGGLE'}`;
-            if (a.action === 'remote_output') return `remote:${a.remote_device || '?'}/${a.output_id || '?'}`;
-            if (a.action === 'remote_cover') return `remote_cover:${a.remote_device || '?'}/${a.cover_id || '?'}`;
             if (a.action === 'mqtt') return `mqtt:${a.topic || '?'}`;
             return a.action || '?';
           });
@@ -350,7 +346,7 @@ export function buildAiConfigContext<T extends SupportedEntity>({
     action_output_options: actionOutputOptions,
     action_cover_options: actionCoverOptions,
     available_outputs: getLocalOutputOptions(allOutputs, allOutputGroups, allAreas),
-    available_covers: getLocalCoverOptions(allCovers, allAreas),
+    available_covers: getLocalCoverOptions([...allCovers, ...remoteCoverEntities(allOutputs, allRemoteDevices)], allAreas),
     available_areas: allAreas.map((area) => ({ id: area.id, name: area.name })),
     available_remote_devices: allRemoteDevices.map((device) => ({
       id: device.id,
@@ -377,7 +373,7 @@ export function buildAiConfigPrompt<T extends SupportedEntity>(params: BuildAiCo
     'The JSON response must have this shape:',
     '{"version":1,"entity_type":"event|binary_sensor","apply_to":"current_form","changes":{...}}',
     'Only include fields that should be changed.',
-    'For actions, use the exact field names expected by boneIO, e.g. action, boneio_output, action_output, boneio_cover, action_cover, remote_device, output_id, cover_id.',
+    'For actions, use the exact field names expected by boneIO, e.g. action, boneio_output, action_output, boneio_cover, action_cover.',
     'When clearing an optional scalar field, use null. When clearing actions for a slot, use an empty array.',
     '',
     'Output types and action guidance:',
@@ -389,8 +385,8 @@ export function buildAiConfigPrompt<T extends SupportedEntity>(params: BuildAiCo
     'Remote devices:',
     '- available_remote_devices lists devices connected via ESPHome API, WLED, or MQTT.',
     '- Each remote device has outputs, covers, and binary_sensors arrays.',
-    '- To control a remote output, use action: "remote_output", remote_device: "<device_id>", output_id: "<output_id>", action_output: "TOGGLE".',
-    '- To control a remote cover, use action: "remote_cover", remote_device: "<device_id>", cover_id: "<cover_id>", action_cover: "TOGGLE".',
+    '- A remote output or cover is controlled through its entry in available_outputs or available_covers, like a local one:',
+    '  action: "output", boneio_output: "<id>" or action: "cover", boneio_cover: "<id>". A remote device output with no such entry cannot be controlled yet.',
     '- Remote device binary_sensors are available as inputs for remote input configuration.',
     '',
     'Context JSON:',

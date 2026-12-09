@@ -11,7 +11,7 @@ import { normalizeCovers } from '../helpers/coverUtils';
 import SearchableEntityPicker from '../SearchableEntityPicker';
 import type { EntityItem } from '../EntitySelectDropdown';
 import type { CoverActionProps } from './types';
-import { TILT_ACTIONS, coverDataForAction, formatActionLabel } from './helpers';
+import { TILT_ACTIONS, coverDataForAction, filterCoverActionsByPosition, formatActionLabel } from './helpers';
 import TiltStepField from './TiltStepField';
 
 /**
@@ -68,11 +68,11 @@ const CoverAction: React.FC<CoverActionProps> = ({
 
   const isVenetian = selectedCover?.platform === 'venetian';
 
-  /** Filter action options: show tilt actions only for venetian covers. */
+  /** Filter action options: tilt only for venetian covers, SET_POSITION unless the cover reports no positioning. */
   const filteredCoverOptions = useMemo(() => {
-    if (isVenetian) return actionCoverOptions;
-    return actionCoverOptions.filter(opt => !TILT_ACTIONS.includes(opt));
-  }, [actionCoverOptions, isVenetian]);
+    const options = isVenetian ? actionCoverOptions : actionCoverOptions.filter(opt => !TILT_ACTIONS.includes(opt));
+    return filterCoverActionsByPosition(options, selectedCover);
+  }, [actionCoverOptions, isVenetian, selectedCover]);
 
   return (
     <>
@@ -84,9 +84,11 @@ const CoverAction: React.FC<CoverActionProps> = ({
           value={selectedCoverId}
           onChange={(value: string) => {
             handleUpdate('boneio_cover', value);
-            // If switching from venetian to non-venetian, clear tilt action
+            // A command the new cover does not take (tilt, positioning) goes back to TOGGLE
             const newCover = normalizeCovers(allCovers).find(c => c.id === value);
-            if (newCover?.platform !== 'venetian' && !!action.action_cover && TILT_ACTIONS.includes(action.action_cover)) {
+            const unsupported = (newCover?.platform !== 'venetian' && TILT_ACTIONS.includes(action.action_cover || ''))
+              || !filterCoverActionsByPosition([action.action_cover || ''], newCover).length;
+            if (!!action.action_cover && unsupported) {
               onUpdate('action_cover', 'TOGGLE');
               onUpdate('data', undefined);
             }
@@ -170,7 +172,9 @@ const CoverAction: React.FC<CoverActionProps> = ({
         </div>
       )}
 
-      {(action.action_cover === 'TILT_STEP_OPEN' || action.action_cover === 'TILT_STEP_CLOSE') && (
+      {/* MQTT sends another boneIO Black only the action name, which then turns its own default step */}
+      {(action.action_cover === 'TILT_STEP_OPEN' || action.action_cover === 'TILT_STEP_CLOSE')
+        && selectedCover?.protocol !== 'mqtt' && (
         <TiltStepField data={action.data} onChange={(data) => onUpdate('data', data)} t={t} />
       )}
 

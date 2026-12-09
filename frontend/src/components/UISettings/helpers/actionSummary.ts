@@ -5,7 +5,7 @@
  * is ~250px tall whether it says one thing or ten, which turned "this switch
  * turns on two lights" into a page of scrolling.
  */
-import { formatActionLabel } from '../ActionFields/helpers';
+import { formatActionLabel, remoteOutputId } from '../ActionFields/helpers';
 import { resolveId } from './slugifyId';
 
 /** One action, as the config carries it. Its fields depend on `action`. */
@@ -16,6 +16,9 @@ export interface NamedEntity {
   id?: string;
   name?: string;
   boneio_output?: string;
+  /** A remote_outputs entry: its device and output, for the id it is registered by. */
+  device_id?: string;
+  output_id?: string;
 }
 
 /** The lists a summary needs to turn an id into the name someone gave it.
@@ -26,7 +29,6 @@ export interface SummaryEntities {
   allOutputs?: readonly NamedEntity[];
   allCovers?: readonly NamedEntity[];
   allVirtualSwitches?: readonly NamedEntity[];
-  allRemoteDevices?: readonly NamedEntity[];
 }
 
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -39,10 +41,6 @@ const str = (value: unknown): string => (typeof value === 'string' ? value : '')
 const join = (verb: string, target: string): string =>
   target ? `${verb}: ${target}` : verb;
 
-/** "thing @ device", or just whichever half exists. */
-const at = (thing: string, device: string): string =>
-  thing && device ? `${thing} @ ${device}` : thing || device;
-
 /** Give each entry the id it is known by, for lists whose id may come from the name. */
 function withResolvedIds(entities: readonly NamedEntity[] | undefined): NamedEntity[] {
   return (entities || []).map((entity) => ({ ...entity, id: resolveId(entity) }));
@@ -52,7 +50,7 @@ function withResolvedIds(entities: readonly NamedEntity[] | undefined): NamedEnt
 function nameOf(id: string, entities: readonly NamedEntity[] | undefined): string {
   if (!id) return '';
   const match = (entities || []).find(
-    (entity) => entity.id === id || entity.boneio_output === id,
+    (entity) => entity.id === id || entity.boneio_output === id || remoteOutputId(entity) === id,
   );
   const name = str(match?.name).trim();
   return name || id;
@@ -90,25 +88,14 @@ export function actionSummary(
       line = join(verb('action_output', 'TOGGLE'), nameOf(str(action.boneio_output), entities.allOutputs));
       break;
     case 'cover':
-      line = join(verb('action_cover', 'TOGGLE'), nameOf(str(action.boneio_cover), entities.allCovers));
+      // A remote cover is a remote_outputs entry, listed with the outputs.
+      line = join(verb('action_cover', 'TOGGLE'), nameOf(str(action.boneio_cover), [...(entities.allCovers || []), ...(entities.allOutputs || [])]));
       break;
     case 'virtual_switch':
       line = join(verb('action_output', 'TOGGLE'), nameOf(str(action.boneio_virtual_switch), withResolvedIds(entities.allVirtualSwitches)));
       break;
     case 'mqtt':
       line = join('MQTT', str(action.topic));
-      break;
-    case 'output_over_mqtt':
-      line = join(verb('action_output', 'TOGGLE'), at(str(action.boneio_output), str(action.boneio_id)));
-      break;
-    case 'cover_over_mqtt':
-      line = join(verb('action_cover', 'TOGGLE'), at(str(action.boneio_cover), str(action.boneio_id)));
-      break;
-    case 'remote_output':
-      line = join(verb('action_output', 'TOGGLE'), at(str(action.output_id), nameOf(str(action.remote_device), entities.allRemoteDevices)));
-      break;
-    case 'remote_cover':
-      line = join(verb('action_cover', 'TOGGLE'), at(str(action.cover_id), nameOf(str(action.remote_device), entities.allRemoteDevices)));
       break;
     default:
       line = kind;
@@ -137,14 +124,6 @@ export function actionIsIncomplete(action: ActionEntry): boolean {
       return !action.boneio_virtual_switch;
     case 'mqtt':
       return !action.topic;
-    case 'output_over_mqtt':
-      return !action.boneio_output || !action.boneio_id;
-    case 'cover_over_mqtt':
-      return !action.boneio_cover || !action.boneio_id;
-    case 'remote_output':
-      return !action.output_id || !action.remote_device;
-    case 'remote_cover':
-      return !action.cover_id || !action.remote_device;
     default:
       return false;
   }

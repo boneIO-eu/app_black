@@ -18,6 +18,7 @@ import { SettingsPage, SettingsCard } from './ui';
 import type { Action, AreaEntity, RemoteDeviceEntity } from '@/types/config';
 import type { ConfigRecord, JsonSchema } from '@/types/jsonSchema';
 import type { OutputGroupRecord } from './ActionFields/types';
+import { remoteOutputId } from './ActionFields/helpers';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -26,10 +27,9 @@ import type { OutputGroupRecord } from './ActionFields/types';
 /** A single parsed binding from an input to an output/cover. */
 interface Binding {
   clickType: string;
-  actionType: string; // 'output' | 'cover' | 'remote_output' | 'remote_cover' | 'mqtt' | etc.
-  targetId: string;   // boneio_output / boneio_cover / output_id etc.
+  actionType: string; // 'output' | 'cover'
+  targetId: string;   // boneio_output / boneio_cover
   actionValue: string; // TOGGLE / ON / OFF / OPEN / CLOSE / STOP
-  remoteDevice?: string;
 }
 
 /** Resolved input row. */
@@ -49,7 +49,8 @@ interface OutputColumn {
   id: string;       // unique key used in matrix
   name: string;
   area?: string;
-  type: 'output' | 'cover' | 'remote_output' | 'remote_cover';
+  /** A remote output that is not a cover is 'remote'; a remote cover is a 'cover' with a remoteDevice. */
+  type: 'output' | 'cover' | 'remote';
   remoteDevice?: string;
   outputType?: string; // 'light' | 'switch' | 'valve' | 'cover' | 'none'
 }
@@ -100,8 +101,7 @@ interface RawOutput {
   area?: string;
   output_type?: string;
   device_class?: string;
-  boneio_id?: string;
-  remote_device?: string;
+  device_id?: string;
   output_id?: string;
 }
 
@@ -236,39 +236,16 @@ function bindingTooltip(b: Binding, t: (key: string) => string): string {
 /**
  * Extract target ID from an action definition.
  */
-function extractTargetId(action: Action): { targetId: string; actionType: string; actionValue: string; remoteDevice?: string } {
+function extractTargetId(action: Action): { targetId: string; actionType: string; actionValue: string } {
   const actionType = action.action || 'output';
-  let targetId = '';
-  let actionValue = '';
-  let remoteDevice: string | undefined;
-
-  switch (actionType) {
-    case 'output':
-      targetId = action.boneio_output || '';
-      actionValue = action.action_output || 'TOGGLE';
-      break;
-    case 'cover':
-      targetId = action.boneio_cover || '';
-      actionValue = action.action_cover || 'TOGGLE';
-      break;
-    case 'remote_output':
-      remoteDevice = action.boneio_id || '';
-      targetId = remoteDevice ? `${remoteDevice}/${action.output_id || ''}` : (action.output_id || '');
-      actionValue = action.action_output || 'TOGGLE';
-      break;
-    case 'remote_cover':
-      remoteDevice = action.boneio_id || '';
-      targetId = remoteDevice ? `${remoteDevice}/${action.cover_id || ''}` : (action.cover_id || '');
-      actionValue = action.action_cover || 'TOGGLE';
-      break;
-    default:
-      // mqtt, etc. — skip for now
-      targetId = '';
-      actionValue = action.action_output || action.action_cover || '';
-      break;
+  if (actionType === 'output') {
+    return { targetId: action.boneio_output || '', actionType, actionValue: action.action_output || 'TOGGLE' };
   }
-
-  return { targetId, actionType, actionValue, remoteDevice };
+  if (actionType === 'cover') {
+    return { targetId: action.boneio_cover || '', actionType, actionValue: action.action_cover || 'TOGGLE' };
+  }
+  // mqtt, virtual_switch — no output column to bind to
+  return { targetId: '', actionType, actionValue: action.action_output || action.action_cover || '' };
 }
 
 // ---------------------------------------------------------------------------
@@ -278,7 +255,7 @@ function extractTargetId(action: Action): { targetId: string; actionType: string
 /**
  * Parse all inputs (local + remote) into InputRow[].
  */
-function extractInputs(formData: BindingFormData): InputRow[] {
+export function extractInputs(formData: BindingFormData): InputRow[] {
   const rows: InputRow[] = [];
   const clickTypes = ['single', 'double', 'triple', 'long', 'pressed', 'released',
     'double_then_long', 'single_then_long', 'double_then_single'];
@@ -292,9 +269,9 @@ function extractInputs(formData: BindingFormData): InputRow[] {
     for (const ct of clickTypes) {
       const actions = input.actions?.[ct] || [];
       for (const action of actions) {
-        const { targetId, actionType, actionValue, remoteDevice } = extractTargetId(action);
+        const { targetId, actionType, actionValue } = extractTargetId(action);
         if (targetId) {
-          bindings.push({ clickType: ct, actionType, targetId, actionValue, remoteDevice });
+          bindings.push({ clickType: ct, actionType, targetId, actionValue });
         }
       }
     }
@@ -319,9 +296,9 @@ function extractInputs(formData: BindingFormData): InputRow[] {
     for (const ct of clickTypes) {
       const actions = input.actions?.[ct] || [];
       for (const action of actions) {
-        const { targetId, actionType, actionValue, remoteDevice } = extractTargetId(action);
+        const { targetId, actionType, actionValue } = extractTargetId(action);
         if (targetId) {
-          bindings.push({ clickType: ct, actionType, targetId, actionValue, remoteDevice });
+          bindings.push({ clickType: ct, actionType, targetId, actionValue });
         }
       }
     }
@@ -342,7 +319,7 @@ function extractInputs(formData: BindingFormData): InputRow[] {
 /**
  * Extract all outputs and covers into OutputColumn[].
  */
-function extractOutputs(formData: BindingFormData): OutputColumn[] {
+export function extractOutputs(formData: BindingFormData): OutputColumn[] {
   const cols: OutputColumn[] = [];
 
   // Local outputs (skip output_type: cover/none — cover relays and disabled outputs)
@@ -374,21 +351,17 @@ function extractOutputs(formData: BindingFormData): OutputColumn[] {
     });
   }
 
-  // Remote outputs
+  // Remote outputs, under the id output and cover actions reach them by
   const remoteOutputs = formData.remote_outputs || [];
   for (let i = 0; i < remoteOutputs.length; i++) {
     const ro = remoteOutputs[i];
-    const device = ro.boneio_id || ro.remote_device || '';
-    const outputId = ro.id || ro.output_id || '';
-    const id = device ? `${device}/${outputId}` : (outputId || `remote_out_${i}`);
-    // Remote covers should appear as 'cover' type, not 'remote_output'
-    const isRemoteCover = (ro.output_type || '').toLowerCase() === 'cover';
+    const id = remoteOutputId(ro) || `remote_out_${i}`;
     cols.push({
       id,
-      name: ro.name || ro.id || outputId,
+      name: ro.name || id,
       area: ro.area || undefined,
-      type: isRemoteCover ? 'cover' : 'remote_output',
-      remoteDevice: device,
+      type: (ro.output_type || '').toLowerCase() === 'cover' ? 'cover' : 'remote',
+      remoteDevice: ro.device_id || '',
       outputType: ro.output_type,
     });
   }
@@ -410,7 +383,7 @@ function StatsBanner({ inputs, outputs, t }: {
   const remoteInputs = inputs.filter(i => i.type === 'remote');
   const localOutputs = outputs.filter(o => o.type === 'output');
   const localCovers = outputs.filter(o => o.type === 'cover');
-  const remoteOutputs = outputs.filter(o => o.type === 'remote_output' || o.type === 'remote_cover');
+  const remoteOutputs = outputs.filter(o => o.type === 'remote');
 
   const boundLocalInputs = localInputs.filter(i => i.bindings.length > 0);
   const boundRemoteInputs = remoteInputs.filter(i => i.bindings.length > 0);
@@ -537,7 +510,7 @@ function UnconfiguredSection({ inputs, outputs, t }: {
   const freeLocalCovers = outputs.filter(o => o.type === 'cover' && !allTargetIds.has(o.id));
 
   const freeRemoteInputs = inputs.filter(i => i.type === 'remote' && i.bindings.length === 0);
-  const freeRemoteOutputs = outputs.filter(o => (o.type === 'remote_output' || o.type === 'remote_cover') && !allTargetIds.has(o.id));
+  const freeRemoteOutputs = outputs.filter(o => o.type === 'remote' && !allTargetIds.has(o.id));
 
   const hasLocalFree = freeLocalInputs.length > 0 || freeLocalOutputs.length > 0 || freeLocalCovers.length > 0;
   const hasRemoteFree = freeRemoteInputs.length > 0 || freeRemoteOutputs.length > 0;
@@ -1288,23 +1261,11 @@ const BindingMatrix: React.FC<BindingMatrixProps> = ({ formData, sections, onSav
 
   /** Open inline edit dialog for an output. */
   const handleEditOutput = useCallback((output: OutputColumn) => {
-    // Map OutputColumn type to formData section
-    const sectionMap: Record<string, string> = {
-      output: 'output',
-      cover: 'cover',
-      remote_output: 'remote_outputs',
-      remote_cover: 'remote_covers',
-    };
-    const section = sectionMap[output.type] || 'output';
+    // A remote output or cover lives in remote_outputs, under its registered id
+    const section = output.remoteDevice !== undefined ? 'remote_outputs' : output.type;
     const items = (formData[section] || []) as RawOutput[];
     const idx = items.findIndex((item, i) => {
-      if (output.type === 'remote_output' || output.type === 'remote_cover') {
-        // Remote: reconstruct composite id
-        const device = item.boneio_id || item.remote_device || '';
-        const outputId = item.id || item.output_id || '';
-        const compositeId = device ? `${device}/${outputId}` : (outputId || `remote_out_${i}`);
-        return compositeId === output.id;
-      }
+      if (section === 'remote_outputs') return (remoteOutputId(item) || `remote_out_${i}`) === output.id;
       return (item.id || '') === output.id;
     });
     if (idx < 0) return;

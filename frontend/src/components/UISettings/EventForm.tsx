@@ -172,12 +172,6 @@ const EventForm: React.FC<EventFormProps> = ({
         }
       }
       list[index] = current;
-    } else if (field === 'remote_device') {
-      // Clear dependent fields when changing remote device
-      list[index] = { ...list[index], [field]: value, output_id: undefined, cover_id: undefined, presets: undefined, colors: undefined };
-    } else if (field === 'output_id') {
-      // Clear presets/colors when changing output
-      list[index] = { ...list[index], [field]: value, presets: undefined, colors: undefined };
     } else {
       list[index] = { ...list[index], [field]: value };
     }

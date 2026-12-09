@@ -22,10 +22,6 @@ GPIO = "gpio"
 PCA = "pca"
 ACTIONS = "actions"
 ACTION = "action"
-OUTPUT_OVER_MQTT = "output_over_mqtt"
-COVER_OVER_MQTT = "cover_over_mqtt"
-REMOTE_OUTPUT = "remote_output"
-REMOTE_COVER = "remote_cover"
 SWITCH = "switch"
 LIGHT = "light"
 BUTTON = "button"
@@ -60,8 +56,8 @@ output_actions = {
     TOGGLE: "async_toggle",
 }
 
-#: What a remote light takes besides the command, on remote_output and on an
-#: output action that reaches a remote output.
+#: What a remote light takes besides the command, on an output action that
+#: reaches a remote output.
 LIGHT_FIELDS = (
     "brightness", "brightness_step", "color_temp", "rgb", "transition",
     "effect", "palette", "effect_speed", "effect_intensity",

@@ -4,6 +4,7 @@ import {
   buildPresenceSimulation,
   isGenerated,
   mergeGenerated,
+  presenceLightOptions,
   type PresenceOptions,
 } from './presenceSimulation';
 
@@ -165,21 +166,29 @@ describe('isGenerated', () => {
 });
 
 describe('remote lights', () => {
-  const remotes = { 'remote:esp_hall/lamp': { remote_device: 'esp_hall', output_id: 'lamp' } };
+  const formData = {
+    output: [{ id: 'out_living', output_type: 'light' }],
+    remote_outputs: [
+      { device_id: 'esp-hall', output_id: 'lamp', output_type: 'light', name: 'Hall lamp' },
+      { id: 'garden', device_id: 'z2m', output_id: 'plug', output_type: 'switch' },
+      { id: 'blind', device_id: 'esp', output_id: 'c1', output_type: 'cover' },
+    ],
+  };
 
-  it('switches a remote light with remote_output, never a local output action', () => {
-    const { schedules, virtualSwitch } = build({ lights: ['out_living', 'remote:esp_hall/lamp'], remotes });
+  it('offers a remote output under the id the controller registers it by', () => {
+    const ids = presenceLightOptions(formData).map((o) => o.id);
+    expect(ids).toEqual(['out_living', 'esp_hall_lamp', 'garden']);
+  });
+
+  it('switches a remote light with an output action on its remote_outputs id', () => {
+    const { schedules, virtualSwitch } = build({ lights: ['out_living', 'esp_hall_lamp'] });
     const all = [
       ...schedules.flatMap((s) => s.actions as Record<string, unknown>[]),
       ...Object.values((virtualSwitch.actions as Record<string, Record<string, unknown>[]>)),
     ].flat() as Record<string, unknown>[];
-    const remoteActions = all.filter((a) => a.action === 'remote_output');
+    const remote = all.filter((a) => a.boneio_output === 'esp_hall_lamp');
 
-    expect(remoteActions.length).toBeGreaterThan(0);
-    for (const action of remoteActions) {
-      expect(action).toMatchObject({ remote_device: 'esp_hall', output_id: 'lamp' });
-      expect(action).not.toHaveProperty('boneio_output');
-    }
-    expect(all.some((a) => a.boneio_output === 'remote:esp_hall/lamp')).toBe(false);
+    expect(remote.length).toBeGreaterThan(0);
+    for (const action of all) expect(action.action).toBe('output');
   });
 });

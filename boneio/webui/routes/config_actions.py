@@ -194,16 +194,9 @@ _ACTION_TARGET_FIELDS: dict[str, tuple[str, ...]] = {
     "cover": ("boneio_cover",),
     "virtual_switch": ("boneio_virtual_switch",),
     "mqtt": ("topic",),
-    "output_over_mqtt": ("boneio_id", "boneio_output"),
-    "cover_over_mqtt": ("boneio_id", "boneio_cover"),
-    "remote_output": ("remote_device", "output_id"),
-    "remote_cover": ("remote_device", "cover_id"),
 }
 
-VALID_ACTION_TYPES = {
-    "output", "cover", "remote_output", "remote_cover",
-    "mqtt", "output_over_mqtt", "cover_over_mqtt",
-}
+VALID_ACTION_TYPES = {"output", "cover", "mqtt"}
 
 
 def _validate_click_type(click_type: str) -> str:
@@ -244,8 +237,6 @@ def _build_action(payload: dict) -> dict:
     output_id = payload.get("output_id", "").strip()
     cover_id = payload.get("cover_id", "").strip()
     action = payload.get("action", "TOGGLE").strip()
-    remote_device = payload.get("remote_device", "").strip()
-    boneio_id = payload.get("boneio_id", "").strip()
     topic = payload.get("topic", "").strip()
     mqtt_msg = payload.get("action_mqtt_msg", "").strip()
 
@@ -267,30 +258,10 @@ def _build_action(payload: dict) -> dict:
             raise HTTPException(status_code=422, detail="cover_id is required for cover action")
         new_action.update({"boneio_cover": cover_id, "action_cover": action})
 
-    elif action_type == "remote_output":
-        if not remote_device or not output_id:
-            raise HTTPException(status_code=422, detail="remote_device and output_id are required for remote_output")
-        new_action.update({"remote_device": remote_device, "output_id": output_id, "action_output": action})
-
-    elif action_type == "remote_cover":
-        if not remote_device or not cover_id:
-            raise HTTPException(status_code=422, detail="remote_device and cover_id are required for remote_cover")
-        new_action.update({"remote_device": remote_device, "cover_id": cover_id, "action_cover": action})
-
     elif action_type == "mqtt":
         if not topic:
             raise HTTPException(status_code=422, detail="topic is required for mqtt action")
         new_action.update({"topic": topic, "action_mqtt_msg": mqtt_msg})
-
-    elif action_type == "output_over_mqtt":
-        if not boneio_id or not output_id:
-            raise HTTPException(status_code=422, detail="boneio_id and output_id are required for output_over_mqtt")
-        new_action.update({"boneio_id": boneio_id, "boneio_output": output_id, "action_output": action})
-
-    elif action_type == "cover_over_mqtt":
-        if not boneio_id or not cover_id:
-            raise HTTPException(status_code=422, detail="boneio_id and cover_id are required for cover_over_mqtt")
-        new_action.update({"boneio_id": boneio_id, "boneio_cover": cover_id, "action_cover": action})
 
     return new_action
 
@@ -531,8 +502,6 @@ def _describe_action(act: dict) -> dict:
         "target": (
             act.get("boneio_output")
             or act.get("boneio_cover")
-            or act.get("output_id")
-            or act.get("cover_id")
             or act.get("boneio_virtual_switch")
             or act.get("switch_id")
             or act.get("light_id")
@@ -547,7 +516,6 @@ def _describe_action(act: dict) -> dict:
             or act.get("action_mqtt_msg")
             or "?"
         ),
-        "remote_device": act.get("remote_device") or act.get("boneio_id") or None,
         # As the YAML spells it, so an editor can load it and send it back.
         "raw": plain_time_periods(act),
     }

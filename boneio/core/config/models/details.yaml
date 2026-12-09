@@ -83,7 +83,7 @@ fields:
     Reused by the virtual_switch action, which takes the same three verbs:
     ON, OFF and TOGGLE. One concept, not two near-identical fields.
 
-    For ESPHome lights, additional actions are available:
+    For a remote light (an entry of remote_outputs), additional actions are available:
     - BRIGHTNESS_UP: Increase brightness by 10% (turns on at 10% if OFF)
     - BRIGHTNESS_DOWN: Decrease brightness by 10% (turns off at 10%)
     - BRIGHTNESS_UP_CYCLE: Like BRIGHTNESS_UP but wraps from 100% to 10%
@@ -114,9 +114,6 @@ fields:
     Each color is a list of [R, G, B] values (0-255).
     Only used when action_output is CYCLE_COLOR.
     Example: [[255, 0, 0], [0, 255, 0], [0, 0, 255]]
-  _Action.cover_id: |
-    ID of the cover on the remote device.
-    Example: "cover_living_room", "blinds_bedroom"
   _Action.delay: |
     Wait this amount of time before executing the action.
     If the same input triggers a cancel event (see delay_cancel_on)
@@ -129,10 +126,6 @@ fields:
     When any of these events occur on the same input, the delayed
     action timer is cancelled and the action is not executed.
     Example: ['pressed'] — cancel OFF delay when motion re-detected.
-  _Action.output_id: |
-    ID of the output/switch/light on the remote device.
-    For ESPHome: can be switch or light entity.
-    Example: "relay_1", "light_kitchen", "ceiling_light"
   _Action.presets: |
     List of effect names (ESPHome) or effect IDs (WLED) to cycle through on each press.
     For ESPHome: list of effect name strings, e.g. ["Rainbow", "Strobe", "Color Wipe"]
@@ -150,10 +143,6 @@ fields:
 
     Drawn per firing, after the conditions: a `probability` of 0.5 on an
     action whose condition is false still never runs.
-  _Action.remote_device: |
-    ID of the remote device (from remote_devices section).
-    Works with both BoneIO (MQTT) and ESPHome (native API) devices.
-    Example: "salon_boneio", "garage_esp"
   _Action.repeat: |
     When true, this action will be executed repeatedly while the button is held (long press).
     Only effective for actions under the 'long' click type.
@@ -317,8 +306,6 @@ fields:
     Optional friendly name shown in Home Assistant. If not set, uses id.
   CoverAction.boneio_cover: |
     ID of the cover to control. This should match the id defined in your cover configuration.
-  CoverOverMqttAction.boneio_cover: |
-    ID of the cover to control. This should match the id defined in your cover configuration.
   EsphomeApiBlock.covers: |
     List of covers discovered or manually configured
   EsphomeApiBlock.encryption_key: |
@@ -445,15 +432,6 @@ fields:
   OutputGroup.outputs: |
     List of output identifiers to include in this group.
     Use the effective_id of each output (boneio_output or custom id).
-  OutputOverMqttAction.boneio_output: |
-    ID of the output to control. This should match the id/boneio_output defined in your output configuration.
-  RemoteCoverAction.cover_id: |
-    ID of the cover on the remote device.
-    Example: "cover_living_room", "blinds_bedroom"
-  RemoteCoverAction.remote_device: |
-    ID of the remote device (from remote_devices section).
-    Works with both BoneIO (MQTT) and ESPHome (native API) devices.
-    Example: "salon_boneio", "garage_esp"
   RemoteDevice.device_type: |
     Type of remote device. Affects how commands are formatted:
     - boneio_black: Another boneIO Black device
@@ -561,14 +539,6 @@ fields:
   RemoteOutput.show_in_ha: |
     Whether to publish HA autodiscovery for this remote output.
     Set to false if the ESPHome device already publishes its own entity.
-  RemoteOutputAction.output_id: |
-    ID of the output/switch/light on the remote device.
-    For ESPHome: can be switch or light entity.
-    Example: "relay_1", "light_kitchen", "ceiling_light"
-  RemoteOutputAction.remote_device: |
-    ID of the remote device (from remote_devices section).
-    Works with both BoneIO (MQTT) and ESPHome (native API) devices.
-    Example: "salon_boneio", "garage_esp"
   Schedule.catch_up: |
     Default 15 minutes. A restart that takes a minute catches up; a
     device that was off all day does not suddenly close the covers at

@@ -1,7 +1,7 @@
 """Tests for action field validation in the WebUI config route.
 
 Covers _validate_action_fields and _validate_section_actions to ensure
-that hybrid action configs (e.g. remote_output + boneio_id) are rejected
+that hybrid action configs (e.g. output + topic) are rejected
 before being written to disk.
 """
 
@@ -40,7 +40,7 @@ class TestValidateActionFields:
         }) is None
 
     def test_output_with_boneio_id_returns_error(self):
-        """output action must not carry boneio_id (belongs to output_over_mqtt)."""
+        """A field no action type has is refused, even a left-over one."""
         err = _validate_action_fields({
             "action": "output",
             "boneio_output": "OUT_01",
@@ -75,96 +75,30 @@ class TestValidateActionFields:
             "action_mqtt_msg": "ON",
         }) is None
 
-    # --- output_over_mqtt ---
+    # --- a remote light, through output ---
 
-    def test_valid_output_over_mqtt_action(self):
+    def test_valid_output_action_with_light_fields(self):
         assert _validate_action_fields({
-            "action": "output_over_mqtt",
-            "boneio_id": "boneio_led",
-            "boneio_output": "OUT_03",
+            "action": "output",
+            "boneio_output": "lamp",
             "action_output": "ON",
-        }) is None
-
-    def test_output_over_mqtt_with_remote_device_returns_error(self):
-        """output_over_mqtt must not carry remote_device (belongs to remote_output)."""
-        err = _validate_action_fields({
-            "action": "output_over_mqtt",
-            "boneio_id": "boneio_led",
-            "boneio_output": "OUT_03",
-            "remote_device": "some_esp",
-        })
-        assert err is not None
-        assert "remote_device" in err
-
-    # --- remote_output (the main bug scenario) ---
-
-    def test_valid_remote_output_action(self):
-        assert _validate_action_fields({
-            "action": "remote_output",
-            "remote_device": "boneio_led",
-            "output_id": "chr_02",
-            "action_output": "TOGGLE",
             "brightness": 200,
             "transition": "1s",
+            "effect": 3,
         }) is None
 
-    def test_remote_output_with_boneio_id_returns_error(self):
-        """The primary bug: user switched from output_over_mqtt to remote_output,
-        boneio_id was left in the action object."""
-        err = _validate_action_fields({
-            "action": "remote_output",
-            "remote_device": "boneio_led",
-            "output_id": "chr_02",
-            "boneio_id": "boneio_led",   # stale field from output_over_mqtt
-        })
-        assert err is not None
-        assert "boneio_id" in err
-
-    def test_remote_output_with_boneio_output_returns_error(self):
-        err = _validate_action_fields({
-            "action": "remote_output",
-            "remote_device": "boneio_led",
-            "output_id": "chr_02",
-            "boneio_output": "OUT_01",   # stale field from output action
-        })
-        assert err is not None
-        assert "boneio_output" in err
-
-    def test_remote_output_with_topic_returns_error(self):
-        err = _validate_action_fields({
-            "action": "remote_output",
-            "remote_device": "boneio_led",
-            "output_id": "chr_02",
-            "topic": "home/light/set",   # stale field from mqtt
-        })
-        assert err is not None
-
-    # --- remote_cover ---
-
-    def test_valid_remote_cover_action(self):
-        assert _validate_action_fields({
-            "action": "remote_cover",
-            "remote_device": "esp_home",
-            "cover_id": "blinds_01",
-            "action_cover": "TOGGLE",
-        }) is None
-
-    def test_remote_cover_with_boneio_id_returns_error(self):
-        err = _validate_action_fields({
-            "action": "remote_cover",
-            "remote_device": "esp_home",
-            "cover_id": "blinds_01",
-            "boneio_id": "boneio_remote",
-        })
-        assert err is not None
+    @pytest.mark.parametrize("kind", ["remote_output", "remote_cover", "output_over_mqtt", "cover_over_mqtt"])
+    def test_the_types_migration_v11_rewrites_are_unknown(self, kind):
+        err = _validate_action_fields({"action": kind})
+        assert err is not None and kind in err
 
     # --- shared fields always allowed ---
 
     def test_shared_fields_preserved_for_all_types(self):
         for action_type, extra in [
             ("output",           {"boneio_output": "OUT_01"}),
-            ("remote_output",    {"remote_device": "d", "output_id": "o"}),
-            ("output_over_mqtt", {"boneio_id": "x", "boneio_output": "OUT_01"}),
+            ("cover",            {"boneio_cover": "blind"}),
+            ("mqtt",             {"topic": "t", "action_mqtt_msg": "m"}),
         ]:
             action = {
                 "action": action_type,
@@ -204,7 +138,7 @@ class TestValidateSectionActions:
                 "boneio_input": "IN_01",
                 "actions": {
                     "single": [{"action": "output", "boneio_output": "OUT_01"}],
-                    "double": [{"action": "remote_output", "remote_device": "led", "output_id": "ch1"}],
+                    "double": [{"action": "cover", "boneio_cover": "blind"}],
                 },
             }
         ]
@@ -213,9 +147,8 @@ class TestValidateSectionActions:
     def test_hybrid_action_in_event_section_auto_cleaned(self):
         """Stale fields are auto-stripped by validate_section_actions."""
         action = {
-            "action": "remote_output",
-            "remote_device": "boneio_led",
-            "output_id": "chr_02",
+            "action": "output",
+            "boneio_output": "led_chr_02",
             "action_output": "TOGGLE",
             "boneio_id": "boneio_led",   # stale field
             "brightness": 255,
@@ -235,9 +168,9 @@ class TestValidateSectionActions:
 
     def test_multiple_stale_fields_auto_cleaned(self):
         """Multiple actions with stale fields are all auto-cleaned."""
-        action1 = {"action": "remote_output", "remote_device": "d", "output_id": "o", "boneio_id": "x"}
+        action1 = {"action": "output", "boneio_output": "d_o", "boneio_id": "x"}
         action2 = {"action": "output", "boneio_output": "OUT_01", "remote_device": "x"}
-        action3 = {"action": "output_over_mqtt", "boneio_id": "y", "boneio_output": "OUT_02", "topic": "bad"}
+        action3 = {"action": "cover", "boneio_cover": "blind", "topic": "bad"}
         data = [
             {
                 "name": "Btn_A",
@@ -272,10 +205,9 @@ class TestValidateSectionActions:
     def test_hybrid_action_in_binary_sensor_section_auto_cleaned(self):
         """Stale fields in binary_sensor section are auto-stripped."""
         action = {
-            "action": "cover_over_mqtt",
-            "boneio_id": "main",
+            "action": "cover",
             "boneio_cover": "blind",
-            "remote_device": "stale",   # stale from remote_cover
+            "remote_device": "stale",   # stale field
         }
         data = [
             {
@@ -457,7 +389,6 @@ class TestDelayFieldsPreserved:
 
     @pytest.mark.parametrize("action_type,extra", [
         ("cover", {"boneio_cover": "cover1", "action_cover": "TILT"}),
-        ("remote_cover", {"remote_device": "dev1", "cover_id": "c1", "action_cover": "TILT"}),
     ])
     def test_clean_keeps_restore_tilt(self, action_type, extra):
         action = {"action": action_type, "restore_tilt": True, **extra}
@@ -648,13 +579,10 @@ class TestUnknownTargets:
         data = self._entry({"action": "output", "boneio_output": "OUT_99"})
         assert unknown_targets("event", data, data, self._exists()) == []
 
-    def test_actions_on_other_controllers_and_topics_are_not_checked(self):
+    def test_topics_are_not_checked(self):
         from boneio.webui.action_validation import unknown_targets
 
-        data = self._entry(
-            {"action": "output_over_mqtt", "boneio_output": "x", "boneio_id": "b", "action_mqtt_msg": "m"},
-            {"action": "mqtt", "topic": "t", "action_mqtt_msg": "m"},
-        )
+        data = self._entry({"action": "mqtt", "topic": "t", "action_mqtt_msg": "m"})
         assert unknown_targets("event", data, [], self._exists()) == []
 
     def test_the_running_manager_is_asked(self):
@@ -662,7 +590,6 @@ class TestUnknownTargets:
 
         from boneio.webui.action_validation import target_check
 
-        sensor = SimpleNamespace(outputs=[{"id": "relay1"}], covers=[])
         manager = SimpleNamespace(
             outputs=SimpleNamespace(
                 get_output=lambda i: i == "OUT_01" or None,
@@ -670,16 +597,8 @@ class TestUnknownTargets:
             ),
             covers=SimpleNamespace(get_cover=lambda i: None),
             virtual_switches=SimpleNamespace(get=lambda i: i == "away" or None),
-            remote_devices=SimpleNamespace(
-                get_all_available_devices=lambda: {"shelly": sensor, "esp": SimpleNamespace(outputs=[], covers=[])}
-            ),
         )
         exists = target_check(manager)
         assert exists(("output", "OUT_01")) and exists(("output", "all_lights"))
         assert not exists(("output", "OUT_99")) and not exists(("cover", "blind"))
         assert exists(("virtual_switch", "away"))
-        assert exists(("remote_output", "shelly", "relay1"))
-        assert not exists(("remote_output", "shelly", "relay2"))
-        assert not exists(("remote_output", "nowhere", "relay1"))
-        # Has not reported its outputs yet: cannot be checked, so not refused.
-        assert exists(("remote_output", "esp", "anything"))

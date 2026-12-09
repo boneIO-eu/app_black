@@ -8,12 +8,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { FaTrash, FaPlay, FaLightbulb, FaCloud, FaWifi, FaSort, FaToggleOn } from 'react-icons/fa';
+import { FaTrash, FaPlay, FaLightbulb, FaCloud, FaSort, FaToggleOn } from 'react-icons/fa';
 import { useTranslation } from '@/hooks/useTranslation';
 import axios from '@/api/axios';
 import type { CoverEntity, OutputEntity, BinarySensorEntity } from '@/types/config';
 import ActionConditions from './ActionFields/ActionConditions';
-import { getDeviceCovers, getDeviceEntities } from './ActionFields/helpers';
+import { remoteCoverEntities } from './ActionFields/helpers';
 import { normalizeCovers } from './helpers/coverUtils';
 import SimpleTimePeriodInput from './widgets/SimpleTimePeriodInput';
 
@@ -26,34 +26,6 @@ const getActionTypeIcon = (type: string) => {
       return <FaSort className="text-blue-500 shrink-0 text-sm" />;
     case 'mqtt':
       return <FaCloud className="text-info shrink-0 text-sm" />;
-    case 'output_over_mqtt':
-      return (
-        <div className="flex gap-0.5 items-center shrink-0">
-          <FaCloud className="text-info text-[10px]" />
-          <FaLightbulb className="text-amber-500 text-[10px]" />
-        </div>
-      );
-    case 'cover_over_mqtt':
-      return (
-        <div className="flex gap-0.5 items-center shrink-0">
-          <FaCloud className="text-info text-[10px]" />
-          <FaSort className="text-blue-500 text-[10px]" />
-        </div>
-      );
-    case 'remote_output':
-      return (
-        <div className="flex gap-0.5 items-center shrink-0">
-          <FaWifi className="text-success text-[10px]" />
-          <FaLightbulb className="text-amber-500 text-[10px]" />
-        </div>
-      );
-    case 'remote_cover':
-      return (
-        <div className="flex gap-0.5 items-center shrink-0">
-          <FaWifi className="text-success text-[10px]" />
-          <FaSort className="text-blue-500 text-[10px]" />
-        </div>
-      );
     case 'virtual_switch':
       return <FaToggleOn className="text-secondary shrink-0 text-sm" />;
     default:
@@ -69,10 +41,6 @@ import {
   VirtualSwitchAction,
   CoverAction,
   MqttAction,
-  OutputOverMqttAction,
-  CoverOverMqttAction,
-  RemoteOutputAction,
-  RemoteCoverAction,
 } from './ActionFields/index';
 import type { ActionDef, ActionInput, ActionUpdate, Area, OutputGroupRecord, RemoteDevice } from './ActionFields/types';
 
@@ -119,7 +87,8 @@ export interface ActionFieldsProps {
 
 /**
  * ActionFields component - renders form fields for configuring actions.
- * Supports multiple action types: output, cover, mqtt, output_over_mqtt, cover_over_mqtt, remote_output, remote_cover.
+ * Supports the action types output, cover, virtual_switch and mqtt; an output
+ * or cover on a remote device is an entry of remote_outputs, picked like any other.
  */
 const ActionFields: React.FC<ActionFieldsProps> = ({
   action: actionInput,
@@ -153,11 +122,12 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
 
   // Action types that need something configured to aim at; the rest
   // (MQTT topics, outputs) always have a target.
+  const covers = [...allCovers, ...remoteCoverEntities(allOutputs, allRemoteDevices)];
+  const coversSaved = savedCovers
+    && [...savedCovers, ...remoteCoverEntities(savedOutputs ?? allOutputs, allRemoteDevices)];
   const targetsExist: Record<string, boolean> = {
     virtual_switch: allVirtualSwitches.length > 0,
-    cover: normalizeCovers(allCovers).length > 0,
-    remote_output: allRemoteDevices.some((d) => getDeviceEntities(d).length > 0),
-    remote_cover: allRemoteDevices.some((d) => getDeviceCovers(d).length > 0),
+    cover: normalizeCovers(covers).length > 0,
   };
   const actionType = action.action || 'output';
   const isLongPress = clickType === 'long' || clickType === 'double_then_long' || clickType === 'single_then_long';
@@ -170,9 +140,9 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
    * Checks if a cover is saved (committed) and can be selected.
    */
   const isCoverSaved = (coverId: string): boolean => {
-    if (!savedCovers) return true;
+    if (!coversSaved) return true;
     // Older callers passed bare ids here, hence the string branch.
-    return savedCovers.some((c: CoverEntity | string) =>
+    return coversSaved.some((c: CoverEntity | string) =>
       typeof c === 'string' ? c === coverId : c.id === coverId);
   };
 
@@ -304,10 +274,10 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
           action={action}
           onUpdate={onUpdate}
           t={t}
-          allCovers={allCovers}
+          allCovers={covers}
           allAreas={allAreas}
           actionCoverOptions={actionCoverOptions}
-          savedCovers={savedCovers}
+          savedCovers={coversSaved}
           isCoverSaved={isCoverSaved}
           preferredArea={preferredArea}
         />
@@ -326,6 +296,7 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
           savedOutputs={savedOutputs}
           savedOutputGroups={savedOutputGroups}
           preferredArea={preferredArea}
+          allRemoteDevices={allRemoteDevices}
         />
       )}
 
@@ -346,52 +317,6 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
           action={action}
           onUpdate={onUpdate}
           t={t}
-        />
-      )}
-
-      {/* Output Over MQTT Action */}
-      {actionType === 'output_over_mqtt' && (
-        <OutputOverMqttAction
-          action={action}
-          onUpdate={onUpdate}
-          t={t}
-          allOutputs={allOutputs}
-          allOutputGroups={allOutputGroups}
-          actionOutputOptions={actionOutputOptions}
-        />
-      )}
-
-      {/* Cover Over MQTT Action */}
-      {actionType === 'cover_over_mqtt' && (
-        <CoverOverMqttAction
-          action={action}
-          onUpdate={onUpdate}
-          t={t}
-          allCovers={allCovers}
-          allAreas={allAreas}
-          actionCoverOptions={actionCoverOptions}
-        />
-      )}
-
-      {/* Remote Output Action (ESPHome, WLED, MQTT) */}
-      {actionType === 'remote_output' && (
-        <RemoteOutputAction
-          action={action}
-          onUpdate={onUpdate}
-          t={t}
-          allRemoteDevices={allRemoteDevices}
-          actionOutputOptions={actionOutputOptions}
-        />
-      )}
-
-      {/* Remote Cover Action (ESPHome, MQTT) */}
-      {actionType === 'remote_cover' && (
-        <RemoteCoverAction
-          action={action}
-          onUpdate={onUpdate}
-          t={t}
-          allRemoteDevices={allRemoteDevices}
-          actionCoverOptions={actionCoverOptions}
         />
       )}
 

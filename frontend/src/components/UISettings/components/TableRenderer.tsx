@@ -80,7 +80,7 @@ const TableRenderer: React.FC<TableRendererProps> = ({
     case 'event':
     case 'local_inputs':
     case 'remote_inputs':
-      return <BinarySensorEventTable {...commonProps} allAreas={allAreas} allOutputs={allOutputs} allCovers={allCovers} allRemoteDevices={allRemoteDevices} />;
+      return <BinarySensorEventTable {...commonProps} allAreas={allAreas} allOutputs={allOutputs} allCovers={allCovers} />;
     case 'modbus':
       return <ModbusBusTable {...commonProps} />;
     case 'modbus_devices':

@@ -18,17 +18,10 @@ import {
   PRESENCE_FLAG,
   buildPresenceSimulation,
   mergeGenerated,
+  presenceLightOptions,
+  type OutputOption,
   type PresenceOptions,
-  type RemoteTarget,
 } from './helpers/presenceSimulation';
-
-interface OutputOption {
-  id: string;
-  label: string;
-  area?: string;
-  isLight: boolean;
-  remote?: boolean;
-}
 
 interface PresenceSimulationWizardProps {
   open: boolean;
@@ -39,59 +32,8 @@ interface PresenceSimulationWizardProps {
   formData: Record<string, unknown>;
 }
 
-type Entry = Record<string, unknown>;
-
-const typeOf = (entry: Entry) => String(entry.output_type || '').toLowerCase();
-
-/** Everything that could be a light, local relays and remote outputs alike. */
-function buildOutputOptions(formData: Record<string, unknown>): {
-  outputs: OutputOption[];
-  remotes: Record<string, RemoteTarget>;
-} {
-  const list = (key: string) => (Array.isArray(formData[key]) ? formData[key] as Entry[] : []);
-  const areaNames: Record<string, string> = Object.fromEntries(
-    list('areas').map((area) => [String(area.id), String(area.name || area.id)]),
-  );
-  const areaOf = (entry: Entry) =>
-    entry.area ? areaNames[String(entry.area)] || String(entry.area) : undefined;
-  // A cover or valve relay switched on at dusk is not a lamp coming on — it
-  // is a blind driving or water running. Only what could be a light is offered.
-  const couldBeLight = (entry: Entry) => !NOT_A_LIGHT.has(typeOf(entry));
-
-  const local: OutputOption[] = list('output')
-    .filter(couldBeLight)
-    .map((output) => ({
-      id: String(output.boneio_output || output.id || ''),
-      label: String(output.name || output.boneio_output || output.id || ''),
-      area: areaOf(output),
-      isLight: typeOf(output) === 'light',
-    }))
-    .filter((output) => output.id);
-
-  const remotes: Record<string, RemoteTarget> = {};
-  const remote: OutputOption[] = list('remote_outputs')
-    .filter((output) => couldBeLight(output) && output.device_id && output.output_id)
-    .map((output) => {
-      // Keyed apart from local ids: a remote `relay_1` must not collide with
-      // anything on this board.
-      const id = `remote:${output.device_id}/${output.output_id}`;
-      remotes[id] = { remote_device: String(output.device_id), output_id: String(output.output_id) };
-      return {
-        id,
-        label: String(output.name || output.id || `${output.device_id} · ${output.output_id}`),
-        area: areaOf(output),
-        isLight: typeOf(output) === 'light',
-        remote: true,
-      };
-    });
-
-  return { outputs: [...local, ...remote], remotes };
-}
-
 const STEPS = ['lights', 'timing', 'randomness', 'summary'] as const;
 type Step = typeof STEPS[number];
-
-const NOT_A_LIGHT = new Set(['cover', 'valve', 'none']);
 
 const RANDOMNESS_CHOICES: PresenceOptions['randomness'][] = ['calm', 'normal', 'lively'];
 
@@ -122,7 +64,7 @@ const PresenceSimulationWizard: React.FC<PresenceSimulationWizardProps> = ({
 
   // Built from the config the settings page already holds, so the list is
   // there the moment the dialog opens rather than a round trip later.
-  const { outputs, remotes } = useMemo(() => buildOutputOptions(formData), [formData]);
+  const outputs = useMemo(() => presenceLightOptions(formData), [formData]);
 
   const labels = useMemo(
     () => Object.fromEntries(outputs.map((output) => [output.id, output.label])),
@@ -135,14 +77,13 @@ const PresenceSimulationWizard: React.FC<PresenceSimulationWizardProps> = ({
       endsAt,
       randomness,
       labels,
-      remotes,
       // The generated entries are named, not id-ed, and the name is what the
       // table shows — so it is localised like everything else on the page.
       flagName: t('presence.flag_name'),
       namePrefix: t('presence.name_prefix'),
       endName: t('presence.end_name'),
     }),
-    [lights, endsAt, randomness, labels, remotes, t],
+    [lights, endsAt, randomness, labels, t],
   );
 
   const labelOf = (id: string) => labels[id] || id;

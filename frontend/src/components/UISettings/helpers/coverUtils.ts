@@ -4,7 +4,7 @@ import type { CoverEntity } from '@/types/config';
  * Normalize cover entity to ensure it has an ID.
  * If no explicit ID is set, generates one from open_relay and close_relay.
  */
-export function normalizeCover(cover: CoverEntity, index: number = 0): CoverEntity & { id: string } {
+export function normalizeCover<T extends CoverEntity>(cover: T, index: number = 0): T & { id: string } {
   if (cover.id) {
     return { ...cover, id: cover.id };
   }
@@ -27,7 +27,7 @@ export function normalizeCover(cover: CoverEntity, index: number = 0): CoverEnti
 /**
  * Normalize array of covers to ensure all have IDs
  */
-export function normalizeCovers(covers: CoverEntity[]): Array<CoverEntity & { id: string }> {
+export function normalizeCovers<T extends CoverEntity>(covers: T[]): Array<T & { id: string }> {
   return covers
     .filter(cover => cover && typeof cover === 'object')
     .map((cover, index) => normalizeCover(cover, index));

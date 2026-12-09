@@ -47,10 +47,6 @@ ACTIONS = [
      "data": {"position": 50, "tilt_position": 10, "always_open_till": 20}},
     {"action": "mqtt", "topic": "t", "action_mqtt_msg": "m"},
     {"action": "virtual_switch", "boneio_virtual_switch": "v1"},
-    {"action": "output_over_mqtt", "boneio_output": "out_01", "action_mqtt_msg": "m", "boneio_id": "b"},
-    {"action": "cover_over_mqtt", "boneio_cover": "c1", "action_mqtt_msg": "m", "boneio_id": "b"},
-    {"action": "remote_output", "remote_device": "r", "output_id": "o"},
-    {"action": "remote_cover", "remote_device": "r", "cover_id": "c"},
 ]
 CONDITIONS = [
     {"type": "time", "after": "05:00", "before": "22:00"},
@@ -65,8 +61,7 @@ CONDITIONS = [
 #: The action fields whose rules depend on the action type. The others behave
 #: the same on every type and are mutated on one of them.
 TYPED_FIELDS = {"action", "boneio_output", "boneio_cover", "boneio_virtual_switch", "topic",
-                "action_cover", "action_output", "action_mqtt_msg", "boneio_id", "remote_device",
-                "output_id", "cover_id", "transition"}
+                "action_cover", "action_output", "action_mqtt_msg", "transition"}
 
 
 def _bases() -> list[tuple[str, dict, tuple, bool]]:

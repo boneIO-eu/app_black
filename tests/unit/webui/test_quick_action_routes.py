@@ -142,7 +142,7 @@ class TestActionDef:
 
     @pytest.mark.parametrize("action", [
         {"action": "output", "action_output": "ON"},
-        {"action": "remote_output", "remote_device": "esp1"},
+        {"action": "cover", "action_cover": "OPEN"},
         {"action": "nope"},
         "output",
     ])

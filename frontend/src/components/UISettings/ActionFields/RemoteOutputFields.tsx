@@ -9,9 +9,8 @@ import {
 } from '@/components/ui/select';
 import { rgbToHex, hexToRgb, formatActionLabel, getDeviceEntities } from './helpers';
 import SimpleTimePeriodInput from '../widgets/SimpleTimePeriodInput';
-import RemoteDeviceSelect from '../widgets/RemoteDeviceSelect';
 import type { ESPHomeLightEntity } from '@/types/config';
-import type { ActionDef, ActionUpdate, RemoteDevice, RemoteOutputActionProps, RemoteOutputEntity } from './types';
+import type { ActionDef, ActionUpdate, RemoteDevice, RemoteOutputFieldsProps, RemoteOutputEntity } from './types';
 
 const STEP_BRIGHTNESS_ACTIONS = ['BRIGHTNESS_UP', 'BRIGHTNESS_DOWN', 'BRIGHTNESS_UP_CYCLE', 'BRIGHTNESS_DOWN_CYCLE'];
 // ON/OFF-only actions (no brightness/color/cycle support)
@@ -23,143 +22,49 @@ const CAN_LED_ACTIONS = [...ON_OFF_ACTIONS, 'SET_BRIGHTNESS', ...STEP_BRIGHTNESS
 const FULL_CONTROL_TYPES: ReadonlyArray<RemoteOutputEntity['_type']> = ['light', 'wled_main', 'wled_segment'];
 
 /**
- * Remote Output Action component - handles ESPHome, WLED, and MQTT remote outputs.
+ * The command and light fields of an output action whose target is a remote
+ * output: what that output takes, as its device reports it. A switch or a
+ * plain MQTT output takes ON/OFF/TOGGLE only; an ESPHome light, a WLED segment
+ * or a slave boneIO Black's LED output take more.
  */
-const RemoteOutputAction: React.FC<RemoteOutputActionProps> = ({
+const RemoteOutputFields: React.FC<RemoteOutputFieldsProps> = ({
   action,
   onUpdate,
   t,
-  allRemoteDevices,
+  remoteDevice: selectedDevice,
+  entityId,
   actionOutputOptions,
 }) => {
-  const selectedDevice = allRemoteDevices.find(d => d.id === action.remote_device);
   const allEntities = getDeviceEntities(selectedDevice);
-  const selectedEntity = allEntities.find((o) => o.id === action.output_id);
-  
+  const selectedEntity = allEntities.find((o) => o.id === entityId);
+
   const isEspHome = selectedDevice?.protocol === 'esphome_api';
   const isWled = selectedDevice?.protocol === 'wled';
-  
+
   // ESPHome light detection
   const lights: ESPHomeLightEntity[] = selectedDevice?.esphome_api?.lights || [];
-  const selectedLight = lights.find((l) => l.id === action.output_id);
+  const selectedLight = lights.find((l) => l.id === entityId);
   const isLight = isEspHome && selectedLight;
-  
-  const isCanLedEntity = (entity: RemoteOutputEntity | undefined) =>
-    selectedDevice?.protocol === 'can' && !entity?._type && entity?.type === 'led';
-  const isCanLed = isCanLedEntity(selectedEntity);
-  
-  // Filter action options based on selected entity capabilities:
-  // - ESPHome switch → ON/OFF only
-  // - ESPHome light without supports_brightness → ON/OFF only
-  // - MQTT remote output → ON/OFF only
-  // - WLED / ESPHome dimmable light → full list
+
+  const isCanLed = selectedDevice?.protocol === 'can' && !selectedEntity?._type && selectedEntity?.type === 'led';
+
+  // What the entity takes, as its device reported it; a device that has not
+  // reported yet is offered the full list rather than nothing.
   const filteredActionOptions = ((): string[] => {
     if (!selectedEntity) return actionOutputOptions;
     if (isCanLed) return actionOutputOptions.filter((o: string) => CAN_LED_ACTIONS.includes(o));
-
     const entityType = selectedEntity._type;
-    
-    // ESPHome switch — always ON/OFF only
-    if (entityType === 'switch') {
-      return actionOutputOptions.filter((o: string) => ON_OFF_ACTIONS.includes(o));
-    }
-    
-    // ESPHome light — check supports_brightness
-    if (entityType === 'light' && !selectedLight?.supports_brightness) {
-      return actionOutputOptions.filter((o: string) => ON_OFF_ACTIONS.includes(o));
-    }
-    
-    // MQTT remote output (no _type or generic) — ON/OFF only
-    if (!entityType || (!['light', 'wled_main', 'wled_segment'].includes(entityType))) {
-      return actionOutputOptions.filter((o: string) => ON_OFF_ACTIONS.includes(o));
-    }
-    
-    return actionOutputOptions;
+    const onOffOnly = entityType === 'switch'
+      || (entityType === 'light' && !selectedLight?.supports_brightness)
+      || !FULL_CONTROL_TYPES.includes(entityType);
+    return onOffOnly ? actionOutputOptions.filter((o: string) => ON_OFF_ACTIONS.includes(o)) : actionOutputOptions;
   })();
-  
+
   // Default action is TOGGLE
   const effectiveAction = action.action_output || 'TOGGLE';
 
   return (
     <>
-      {/* Remote Device Selection */}
-      <RemoteDeviceSelect
-        value={action.remote_device || ''}
-        onChange={(value) => onUpdate('remote_device', value)}
-        allRemoteDevices={allRemoteDevices}
-        label={t('event_form.remote_device')}
-        placeholder={t('event_form.select_remote_device')}
-      />
-
-      {/* Output/Entity Selection */}
-      <div className="form-control mb-3">
-        <label className="label">
-          <span className="label-text font-medium">{t('event_form.output_id')}</span>
-        </label>
-        <Select
-          value={action.output_id || ''}
-          onValueChange={(value) => {
-            onUpdate('output_id', value);
-            // Reset action_output if current action is not valid for new entity
-            const newEntity = allEntities.find((o) => o.id === value);
-            const isOnOffOnly = !newEntity || newEntity._type === 'switch' 
-              || (newEntity._type === 'light' && !lights.find((l) => l.id === value)?.supports_brightness)
-              || !FULL_CONTROL_TYPES.includes(newEntity._type);
-            const allowed = isCanLedEntity(newEntity) ? CAN_LED_ACTIONS : isOnOffOnly ? ON_OFF_ACTIONS : null;
-            if (allowed && action.action_output && !allowed.includes(action.action_output)) {
-              onUpdate('action_output', 'TOGGLE');
-            }
-          }}
-          disabled={!action.remote_device}
-        >
-          <SelectTrigger className="w-full input input-bordered h-auto min-h-12 py-2">
-            <SelectValue placeholder={t('event_form.select_output_id')}>
-              {selectedEntity ? (
-                <div className="flex flex-col items-start">
-                  <span className="font-medium">{selectedEntity.name || selectedEntity.id}</span>
-                  <span className="text-xs opacity-60">
-                    {selectedEntity._type === 'light' ? '💡 Light' : 
-                     selectedEntity._type === 'switch' ? '🔌 Switch' : 
-                     selectedEntity._type === 'wled_main' ? '🌈 WLED All' :
-                     selectedEntity._type === 'wled_segment' ? `🌈 Segment ${selectedEntity.len ? `(${selectedEntity.len} LEDs)` : ''}` :
-                     `ID: ${selectedEntity.id}`}
-                  </span>
-                </div>
-              ) : (
-                <span className="opacity-50">{t('event_form.select_output_id')}</span>
-              )}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            {allEntities.map((entity) => (
-              <SelectItem key={entity.id} value={entity.id}>
-                <div className="flex flex-col">
-                  <span className="font-medium">{entity.name || entity.id}</span>
-                  <span className="text-xs opacity-60">
-                    {entity._type === 'light' ? (
-                      <>💡 Light {entity.supports_brightness && '• Dimmable'}</>
-                    ) : entity._type === 'switch' ? (
-                      <>🔌 Switch</>
-                    ) : entity._type === 'wled_main' ? (
-                      <>🌈 Control all LEDs</>
-                    ) : entity._type === 'wled_segment' ? (
-                      <>🌈 Segment {entity.len ? `• ${entity.len} LEDs` : ''}</>
-                    ) : (
-                      <>ID: {entity.id}</>
-                    )}
-                  </span>
-                </div>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {!action.remote_device && (
-          <label className="label">
-            <span className="label-text-alt text-warning">{t('event_form.select_device_first')}</span>
-          </label>
-        )}
-      </div>
-
       {/* Output Action Selection */}
       <div className="form-control mb-3">
         <label className="label">
@@ -856,4 +761,4 @@ const CyclePresetControl: React.FC<CyclePresetControlProps> = ({
   );
 };
 
-export default RemoteOutputAction;
+export default RemoteOutputFields;

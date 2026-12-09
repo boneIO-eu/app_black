@@ -69,7 +69,6 @@ interface ActionBinding {
   actionType: string;
   target: string;
   action: string;
-  remoteDevice?: string | null;
   /** Raw action dict as stored in the YAML config */
   raw: Record<string, unknown>;
 }
@@ -351,7 +350,6 @@ const TeachMode: React.FC<TeachModeProps> = ({ open, onClose }) => {
           actionType: String(a.action_type ?? '?'),
           target: String(a.target ?? '?'),
           action: String(a.action ?? '?'),
-          remoteDevice: (a.remote_device as string | null) ?? null,
           raw: (a.raw as Record<string, unknown>) ?? {},
         })));
       } catch {

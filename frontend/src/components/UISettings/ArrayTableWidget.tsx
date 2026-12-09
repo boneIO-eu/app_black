@@ -6,6 +6,7 @@ import { useTranslation } from '../../hooks/useTranslation';
 
 // Extracted components & hooks
 import { useItemActions } from './hooks/useItemActions';
+import { remoteOutputId } from './ActionFields/helpers';
 import { useImportExport } from './hooks/useImportExport';
 import { validateItem, areAllItemsUsed } from './helpers/itemValidation';
 import TableRenderer from './components/TableRenderer';
@@ -32,6 +33,8 @@ interface ItemKeys {
   name?: string;
   boneio_input?: string;
   boneio_output?: string;
+  device_id?: string;
+  output_id?: string;
   open_relay?: string;
   close_relay?: string;
   address?: string | number;
@@ -418,6 +421,7 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
     if (sectionType === 'output') return item.id || item.boneio_output || '';
     if (sectionType === 'output_group') return item.id || '';
     if (sectionType === 'cover') return item.id || (item.open_relay && item.close_relay ? `cover_${item.open_relay}_${item.close_relay}`.toLowerCase() : '');
+    if (sectionType === 'remote_outputs') return remoteOutputId(item);
     if (sectionType === 'remote_devices' || sectionType === 'modbus') return item.id || '';
     return '';
   };
@@ -437,9 +441,9 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
       }
     }
 
-    if (['output', 'output_group', 'cover', 'remote_devices'].includes(sectionType)) {
+    if (['output', 'output_group', 'cover', 'remote_outputs'].includes(sectionType)) {
       const itemId = getItemId(item);
-      const affected = findAffectedActions(itemId, sectionType === 'remote_devices');
+      const affected = findAffectedActions(itemId);
       if (affected.length > 0) {
         setDeleteIndex(index);
         setAffectedActions(affected);
@@ -466,10 +470,9 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
     }
 
     const itemId = getItemId(item);
-    const isRemoteDevice = sectionType === 'remote_devices';
     const hasEventActions = affectedActions.some(a => a.type === t('array_table_widget.event'));
     const hasBSActions = affectedActions.some(a => a.type === t('array_table_widget.binary_sensor'));
-    const { updatedEvents, updatedSensors } = removeOrphanedActions(itemId, isRemoteDevice);
+    const { updatedEvents, updatedSensors } = removeOrphanedActions(itemId);
 
     const newValue = value.filter((_, i) => i !== deleteIndex);
     onChange(newValue);

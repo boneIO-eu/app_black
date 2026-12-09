@@ -80,9 +80,14 @@ describe('actionSummary', () => {
     expect(actionSummary({ action: 'output' }, t)).toBe('Toggle');
   });
 
-  it('drops the separator of a remote target that is not chosen yet', () => {
-    expect(actionSummary({ action: 'remote_output', action_output: 'ON', output_id: 'lamp' }, t))
-      .toBe('Turn on: lamp');
+  it('names a remote output and a remote cover by their remote_outputs entry', () => {
+    const allOutputs = [
+      { device_id: 'esp-hall', output_id: 'lamp', name: 'Hall lamp' },
+      { id: 'blind', device_id: 'esp', output_id: 'c1', name: 'Blind' },
+    ];
+    expect(actionSummary({ action: 'output', action_output: 'ON', boneio_output: 'esp_hall_lamp' }, t, { allOutputs }))
+      .toBe('Turn on: Hall lamp');
+    expect(actionSummary({ action: 'cover', boneio_cover: 'blind' }, t, { allOutputs })).toBe('Toggle: Blind');
   });
 });
 
@@ -103,8 +108,4 @@ describe('actionIsIncomplete', () => {
     expect(actionIsIncomplete({ action: 'output', boneio_output: 'out_01' })).toBe(false);
   });
 
-  it('needs both halves of a remote target', () => {
-    expect(actionIsIncomplete({ action: 'remote_output', output_id: 'lamp' })).toBe(true);
-    expect(actionIsIncomplete({ action: 'remote_output', output_id: 'lamp', remote_device: 'esp' })).toBe(false);
-  });
 });

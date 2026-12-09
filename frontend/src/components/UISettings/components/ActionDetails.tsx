@@ -6,7 +6,7 @@ import React from 'react';
 import { useTranslation } from '@/hooks/useTranslation';
 import { normalizeCovers } from '../helpers/coverUtils';
 import { normalizeOutputs } from '../helpers/outputUtils';
-import type { AreaEntity, CoverEntity, OutputEntity, RemoteDeviceEntity } from '@/types/config';
+import type { AreaEntity, CoverEntity, OutputEntity } from '@/types/config';
 import type { ActionCondition, ActionDef } from '../ActionFields/types';
 
 /** A binary_sensor / event item: only its action lists are read here. */
@@ -19,7 +19,6 @@ interface ActionDetailsProps {
   allAreas: AreaEntity[];
   allOutputs: OutputEntity[];
   allCovers: CoverEntity[];
-  allRemoteDevices: RemoteDeviceEntity[];
 }
 
 /**
@@ -138,14 +137,13 @@ function ConditionBadges({ action }: { action: ActionDef }) {
 }
 
 /**
- * Resolve action target display text (output name, cover name, remote device).
+ * Resolve action target display text (output name, cover name, topic).
  */
 function resolveActionTarget(
   action: ActionDef,
   allOutputs: OutputEntity[],
   allCovers: CoverEntity[],
   allAreas: AreaEntity[],
-  allRemoteDevices: RemoteDeviceEntity[],
 ): { target: string; verb: string; areaName: string } {
   let target = '';
   let areaName = '';
@@ -168,18 +166,6 @@ function resolveActionTarget(
     }
   } else if (action.topic) {
     target = action.topic;
-  } else if (action.remote_device) {
-    const device = allRemoteDevices.find(rd => rd.id === action.remote_device);
-    const deviceName = device?.name || action.remote_device;
-    let targetName = '';
-    if (action.output_id) {
-      const remoteOutput = device?.mqtt?.outputs?.find((o) => o.id === action.output_id);
-      targetName = remoteOutput?.name || action.output_id;
-    } else if (action.cover_id) {
-      const remoteCover = device?.mqtt?.covers?.find((c) => c.id === action.cover_id);
-      targetName = remoteCover?.name || action.cover_id;
-    }
-    target = targetName ? `${deviceName} → ${targetName}` : deviceName;
   }
 
   const verb = action.action_output || action.action_cover || '';
@@ -190,7 +176,7 @@ function resolveActionTarget(
 /**
  * Renders the expanded action details panel for a binary_sensor/event item.
  */
-const ActionDetails: React.FC<ActionDetailsProps> = ({ item, allAreas, allOutputs, allCovers, allRemoteDevices }) => {
+const ActionDetails: React.FC<ActionDetailsProps> = ({ item, allAreas, allOutputs, allCovers }) => {
   const { t } = useTranslation();
   const getLabel = useActionLabels();
   // Same wording as the action type picker in the form.
@@ -219,7 +205,7 @@ const ActionDetails: React.FC<ActionDetailsProps> = ({ item, allAreas, allOutput
             <div className="font-semibold text-base-content/70 sm:pt-0.5">{getLabel(type)}</div>
             <div className="space-y-1.5 min-w-0">
               {actions?.map((action: ActionDef, idx: number) => {
-                const { target, verb, areaName } = resolveActionTarget(action, allOutputs, allCovers, allAreas, allRemoteDevices);
+                const { target, verb, areaName } = resolveActionTarget(action, allOutputs, allCovers, allAreas);
                 return (
                   <div key={idx} className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
                     <span className="badge badge-primary badge-xs shrink-0">{typeLabel(action.action)}</span>

@@ -177,12 +177,6 @@ const BinarySensorForm: React.FC<BinarySensorFormProps> = ({
         } else {
           updatedActions[index] = { ...updatedActions[index], [field]: value };
         }
-      } else if (field === 'remote_device') {
-        // Clear dependent fields when changing remote device
-        updatedActions[index] = { ...updatedActions[index], [field]: value, output_id: undefined, cover_id: undefined, presets: undefined, colors: undefined };
-      } else if (field === 'output_id') {
-        // Clear presets/colors when changing output
-        updatedActions[index] = { ...updatedActions[index], [field]: value, presets: undefined, colors: undefined };
       } else {
         updatedActions[index] = { ...updatedActions[index], [field]: value };
       }

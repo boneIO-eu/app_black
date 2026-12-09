@@ -22,7 +22,6 @@ from boneio.const import (
     BUTTON,
     CAN,
     COVER,
-    COVER_OVER_MQTT,
     ENABLED,
     LIGHT_FIELDS,
     MQTT,
@@ -31,9 +30,6 @@ from boneio.const import (
     ON,
     ONLINE,
     OUTPUT,
-    OUTPUT_OVER_MQTT,
-    REMOTE_COVER,
-    REMOTE_OUTPUT,
     SCHEDULE,
     SET_BRIGHTNESS,
     STATE,
@@ -777,8 +773,8 @@ class Manager:
                     action_to_execute = output_actions.get(action_output)
                     if isinstance(output, RemoteOutputBase):
                         # Anything beyond a plain on/off/toggle goes to the device
-                        # as remote_output sends it; a plain one through the
-                        # object, so its interlock and momentary apply.
+                        # as a command; a plain one through the object, so its
+                        # interlock and momentary apply.
                         parsed_action = {"action": action, "pin": stripped_entity_id,
                                          "action_output": action_output}
                         if _copy_light_fields(parsed_action, action_definition) or not action_to_execute:
@@ -843,7 +839,7 @@ class Manager:
                     cover = self.covers.get_cover(stripped_entity_id)
                     action_to_execute = cover_actions.get(action_cover)
                     if isinstance(cover, RemoteCoverOutput) and action_to_execute:
-                        # The device runs the command, as remote_cover sends it.
+                        # The device runs the command, with its data.
                         parsed_action = {
                             "action": action,
                             "pin": stripped_entity_id,
@@ -882,73 +878,6 @@ class Manager:
                         parsed_actions[click_type].append(parsed_action)
                         continue
                     _LOGGER.warning("MQTT action missing topic or message for %s", pin)
-
-                elif action == OUTPUT_OVER_MQTT:
-                    boneio_id = action_definition.get("boneio_id")
-                    action_output = action_definition.get("action_output", TOGGLE)
-                    action_to_execute = output_actions.get(action_output.upper())
-                    if boneio_id and action_to_execute:
-                        parsed_action = {
-                            "action": action,
-                            "boneio_id": boneio_id,
-                            "action_output": action_output,
-                        }
-                        _copy_long_press_meta(parsed_action, action_definition)
-                        parsed_actions[click_type].append(parsed_action)
-                        continue
-                    _LOGGER.warning("OUTPUT_OVER_MQTT action missing data for %s", pin)
-
-                elif action == COVER_OVER_MQTT:
-                    boneio_id = action_definition.get("boneio_id")
-                    action_cover = action_definition.get("action_cover", TOGGLE)
-                    action_to_execute = cover_actions.get(action_cover.upper())
-                    if boneio_id and action_to_execute:
-                        parsed_action = {
-                            "action": action,
-                            "boneio_id": boneio_id,
-                            "action_cover": action_cover,
-                        }
-                        _copy_long_press_meta(parsed_action, action_definition)
-                        parsed_actions[click_type].append(parsed_action)
-                        continue
-                    _LOGGER.warning("COVER_OVER_MQTT action missing data for %s", pin)
-
-                elif action == REMOTE_OUTPUT:
-                    # Remote output on another device (via remote_devices)
-                    remote_device = action_definition.get("remote_device")
-                    output_id = action_definition.get("output_id")
-                    action_output = action_definition.get("action_output", "TOGGLE")
-                    if remote_device and output_id:
-                        parsed_action = {
-                            "action": action,
-                            "remote_device": remote_device,
-                            "output_id": output_id,
-                            "action_output": action_output,
-                        }
-                        _copy_light_fields(parsed_action, action_definition)
-                        _copy_long_press_meta(parsed_action, action_definition)
-                        parsed_actions[click_type].append(parsed_action)
-                        continue
-                    _LOGGER.warning("REMOTE_OUTPUT action missing remote_device or output_id for %s", pin)
-
-                elif action == REMOTE_COVER:
-                    # Remote cover on another device (via remote_devices)
-                    remote_device = action_definition.get("remote_device")
-                    cover_id = action_definition.get("cover_id")
-                    action_cover = action_definition.get("action_cover", "TOGGLE")
-                    extra_data = action_definition.get("data", {})
-                    if remote_device and cover_id:
-                        parsed_action = {
-                            "action": action,
-                            "remote_device": remote_device,
-                            "cover_id": cover_id,
-                            "action_cover": action_cover,
-                            "extra_data": extra_data,
-                        }
-                        _copy_long_press_meta(parsed_action, action_definition)
-                        parsed_actions[click_type].append(parsed_action)
-                        continue
-                    _LOGGER.warning("REMOTE_COVER action missing remote_device or cover_id for %s", pin)
 
         return parsed_actions
 
@@ -1122,7 +1051,6 @@ class Manager:
         # Resolve entity_id once based on action type to avoid duplicate guards.
         entity_id: str | None = None
         action_to_execute: str | None = None
-        remote_device_id: str | None = None
 
         if action in (OUTPUT, COVER):
             entity_id = action_definition.get("pin") or action_definition.get(
@@ -1154,17 +1082,6 @@ class Manager:
             if not entity_id or not action_to_execute:
                 _LOGGER.warning(
                     "Missing entity ID or action_to_execute for %s action", action
-                )
-                return
-
-        elif action in (REMOTE_OUTPUT, REMOTE_COVER):
-            remote_device_id = action_definition.get("remote_device")
-            entity_id = action_definition.get(
-                "output_id" if action == REMOTE_OUTPUT else "cover_id"
-            )
-            if not remote_device_id or not entity_id:
-                _LOGGER.warning(
-                    "Missing remote_device or entity ID for %s action", action
                 )
                 return
 
@@ -1224,34 +1141,6 @@ class Manager:
             finally:
                 cover._from_action = False
                 cover._action_tilt_restore = False
-
-        elif action == OUTPUT_OVER_MQTT:
-            boneio_id = action_definition.get("boneio_id")
-            output_id = action_definition.get("boneio_output") or action_definition.get("pin")
-            action_output = action_definition.get("action_output")
-            self.send_message(
-                topic=f"{boneio_id}/cmd/output/{output_id}/set",
-                payload=action_output,
-                retain=False,
-            )
-
-        elif action == COVER_OVER_MQTT:
-            boneio_id = action_definition.get("boneio_id")
-            cover_id = action_definition.get("boneio_cover") or action_definition.get("pin")
-            action_cover = action_definition.get("action_cover")
-            self.send_message(
-                topic=f"{boneio_id}/cmd/cover/{cover_id}/set",
-                payload=action_cover,
-                retain=False,
-            )
-
-        elif action == REMOTE_OUTPUT:
-            assert entity_id and remote_device_id  # guaranteed by guard above
-            await self._run_remote_output(remote_device_id, entity_id, action_definition, idx)
-
-        elif action == REMOTE_COVER:
-            assert entity_id and remote_device_id  # guaranteed by guard above
-            await self._run_remote_cover(remote_device_id, entity_id, action_definition)
 
     async def _run_remote_cover(self, device_id: str, cover_id: str, action_definition: dict) -> None:
         """Send a cover command with its data to a cover on a remote device.

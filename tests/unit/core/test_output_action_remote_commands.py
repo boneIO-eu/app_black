@@ -1,9 +1,8 @@
-"""An output action on a remote output carries every command remote_output has.
+"""An output action on a remote output carries every command a remote light takes.
 
-The output action reaches an entry of ``remote_outputs`` the way
-``remote_output`` reaches the device directly: light fields, brightness
-commands and colour/preset cycles go to ``RemoteDeviceManager`` with the
-entry's device and output id. ON/OFF/TOGGLE without light fields go through
+The output action reaches an entry of ``remote_outputs``: light fields,
+brightness commands and colour/preset cycles go to ``RemoteDeviceManager``
+with the entry's device and output id. ON/OFF/TOGGLE without light fields go through
 the output object, so interlock and momentary still apply.
 """
 
@@ -82,11 +81,6 @@ async def test_output_action_on_remote_output_passes_light_fields() -> None:
 async def test_output_action_cycle_color_on_remote_output() -> None:
     colors = [[255, 0, 0], [0, 255, 0]]
 
-    legacy_mgr, legacy_device = _esphome_manager()
-    legacy = _manager(_remote_output(), legacy_mgr)
-    await _run(legacy, {"action": "remote_output", "remote_device": "dev", "output_id": "light_1",
-                        "action_output": "CYCLE_COLOR", "colors": colors}, times=3)
-
     mgr, device = _esphome_manager()
     manager = _manager(_remote_output(), mgr)
     await _run(manager, {"action": "output", "boneio_output": "lamp", "action_output": "CYCLE_COLOR",
@@ -97,8 +91,6 @@ async def test_output_action_cycle_color_on_remote_output() -> None:
 
     assert sent(device) == [("light_1", "ON", (255, 0, 0)), ("light_1", "ON", (0, 255, 0)),
                             ("light_1", "ON", (255, 0, 0))]
-    assert sent(device) == sent(legacy_device)
-    assert set(mgr._cycle_state) == set(legacy_mgr._cycle_state)
 
 
 async def test_output_action_cycle_preset_on_remote_output() -> None:
@@ -243,9 +235,8 @@ async def test_transition_longer_than_repeat_interval_is_clamped() -> None:
 
     parsed = await _run(manager, {"action": "output", "boneio_output": "lamp", "action_output": "BRIGHTNESS_UP",
                                   "transition": "2s", "repeat": True, "repeat_interval": "800ms"})
-    await _run(manager, {"action": "remote_output", "remote_device": "dev", "output_id": "light_1",
-                         "action_output": "BRIGHTNESS_UP", "transition": "2s", "repeat": True,
-                         "repeat_interval": "800ms"})
+    await _run(manager, {"action": "output", "boneio_output": "lamp", "action_output": "BRIGHTNESS_UP",
+                         "transition": "2s", "repeat": True, "repeat_interval": "800ms"})
 
     assert parsed[0]["repeat_interval"] == 800
     assert [c.kwargs["transition"] for c in remote_devices.control_output.call_args_list] == [0.8, 0.8]

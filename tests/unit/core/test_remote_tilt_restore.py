@@ -4,7 +4,7 @@ Tests verify that:
 1. get_cover_state returns state for ESPHome devices
 2. wait_for_cover_idle polls until cover reaches IDLE
 3. _restore_remote_tilt waits for IDLE and sends set_tilt
-4. REMOTE_COVER action dispatch schedules tilt restore when restore_tilt=True
+4. A cover action on a remote cover schedules tilt restore when restore_tilt=True
 5. Previous restore tasks are cancelled on new action
 6. No restore is scheduled when tilt is 0 or unknown
 """
@@ -292,11 +292,22 @@ class TestRestoreRemoteTilt:
         assert "esp32:gabinet" not in manager._pending_tilt_restores
 
 
-# ==================== REMOTE_COVER dispatch integration ====================
+# ==================== remote cover action dispatch ====================
+
+
+def _covers() -> MagicMock:
+    """A cover manager holding one remote cover, ``blind``, on esp32's ``gabinet``."""
+    from boneio.components.cover.remote import RemoteCoverOutput
+
+    cover = RemoteCoverOutput(id="blind", name="Blind", device_id="esp32", cover_id="gabinet",
+                              remote_source="esphome_api", event_bus=MagicMock())
+    covers = MagicMock()
+    covers.get_cover.side_effect = lambda i: cover if i == "blind" else None
+    return covers
 
 
 class TestRemoteCoverRestoreTiltDispatch:
-    """Test REMOTE_COVER action dispatch with restore_tilt flag."""
+    """A cover action on a remote cover, dispatched with the restore_tilt flag."""
 
     async def test_no_restore_by_default(self):
         """By default, no tilt restore task should be created."""
@@ -304,6 +315,7 @@ class TestRemoteCoverRestoreTiltDispatch:
 
         manager = MagicMock(spec=Manager)
         manager._pending_tilt_restores = {}
+        manager.covers = _covers()
 
         device = _make_esphome_device()
         remote_mgr = _make_remote_manager(device=device)
@@ -311,9 +323,9 @@ class TestRemoteCoverRestoreTiltDispatch:
         manager.remote_devices = remote_mgr
 
         action_def = {
-            "action": "remote_cover",
-            "remote_device": "esp32",
-            "cover_id": "gabinet",
+            "action": "cover",
+            "pin": "blind",
+            "remote_command": True,
             "action_cover": "CLOSE",
         }
 
@@ -332,6 +344,7 @@ class TestRemoteCoverRestoreTiltDispatch:
 
         manager = MagicMock(spec=Manager)
         manager._pending_tilt_restores = {}
+        manager.covers = _covers()
 
         device = _make_esphome_device(tilt=0.65, current_operation=0)
         remote_mgr = _make_remote_manager(device=device)
@@ -340,9 +353,9 @@ class TestRemoteCoverRestoreTiltDispatch:
         manager._restore_remote_tilt = AsyncMock()
 
         action_def = {
-            "action": "remote_cover",
-            "remote_device": "esp32",
-            "cover_id": "gabinet",
+            "action": "cover",
+            "pin": "blind",
+            "remote_command": True,
             "action_cover": "CLOSE",
             "restore_tilt": True,
         }
@@ -371,6 +384,7 @@ class TestRemoteCoverRestoreTiltDispatch:
 
         manager = MagicMock(spec=Manager)
         manager._pending_tilt_restores = {}
+        manager.covers = _covers()
 
         device = _make_esphome_device(tilt=None)
         remote_mgr = _make_remote_manager(device=device)
@@ -378,9 +392,9 @@ class TestRemoteCoverRestoreTiltDispatch:
         manager.remote_devices = remote_mgr
 
         action_def = {
-            "action": "remote_cover",
-            "remote_device": "esp32",
-            "cover_id": "gabinet",
+            "action": "cover",
+            "pin": "blind",
+            "remote_command": True,
             "action_cover": "CLOSE",
             "restore_tilt": True,
         }
@@ -399,6 +413,7 @@ class TestRemoteCoverRestoreTiltDispatch:
 
         manager = MagicMock(spec=Manager)
         manager._pending_tilt_restores = {}
+        manager.covers = _covers()
 
         device = _make_esphome_device(tilt=0.0)
         remote_mgr = _make_remote_manager(device=device)
@@ -406,9 +421,9 @@ class TestRemoteCoverRestoreTiltDispatch:
         manager.remote_devices = remote_mgr
 
         action_def = {
-            "action": "remote_cover",
-            "remote_device": "esp32",
-            "cover_id": "gabinet",
+            "action": "cover",
+            "pin": "blind",
+            "remote_command": True,
             "action_cover": "CLOSE",
             "restore_tilt": True,
         }
@@ -427,6 +442,7 @@ class TestRemoteCoverRestoreTiltDispatch:
 
         manager = MagicMock(spec=Manager)
         manager._pending_tilt_restores = {}
+        manager.covers = _covers()
 
         device = _make_esphome_device(tilt=0.65, current_operation=0)
         remote_mgr = _make_remote_manager(device=device)
@@ -440,9 +456,9 @@ class TestRemoteCoverRestoreTiltDispatch:
         manager._pending_tilt_restores["esp32:gabinet"] = old_task
 
         action_def = {
-            "action": "remote_cover",
-            "remote_device": "esp32",
-            "cover_id": "gabinet",
+            "action": "cover",
+            "pin": "blind",
+            "remote_command": True,
             "action_cover": "CLOSE",
             "restore_tilt": True,
         }
@@ -470,17 +486,18 @@ class TestRemoteCoverRestoreTiltDispatch:
                 pass
 
 
-# ==================== REMOTE_COVER extra data filtering ====================
+# ==================== remote cover extra data filtering ====================
 
 
 class TestRemoteCoverExtraData:
-    """REMOTE_COVER passes only the data its action reads."""
+    """A cover action on a remote cover passes only the data its command reads."""
 
     async def _dispatch(self, action_cover: str, extra_data: dict[str, Any]) -> AsyncMock:
         from boneio.core.manager.manager import Manager
 
         manager = MagicMock(spec=Manager)
         manager._pending_tilt_restores = {}
+        manager.covers = _covers()
         remote_mgr = _make_remote_manager()
         remote_mgr.control_cover = AsyncMock(return_value=True)
         manager.remote_devices = remote_mgr
@@ -489,9 +506,9 @@ class TestRemoteCoverExtraData:
         )
         manager._run_remote_cover = Manager._run_remote_cover.__get__(manager, Manager)
         await manager._execute_single_action({
-            "action": "remote_cover",
-            "remote_device": "esp32",
-            "cover_id": "gabinet",
+            "action": "cover",
+            "pin": "blind",
+            "remote_command": True,
             "action_cover": action_cover,
             "extra_data": extra_data,
         })

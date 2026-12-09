@@ -178,14 +178,6 @@ class _Action(Model):
     restore_tilt: bool = Field(False, description="Restore Tilt After Movement")
     action_output: OutputCommand = Field("TOGGLE", description="If output action chosen then what action to perform.")
     action_mqtt_msg: str | None = Field(None, description="What message to send to mqtt topic")
-    boneio_id: str | None = Field(
-        None,
-        description="boneIO id to perform action on. Use only with action type `output_over_mqtt` or "
-        "`cover_over_mqtt`.",
-    )
-    remote_device: str | None = Field(None, description="Remote Device ID")
-    output_id: str | None = Field(None, description="Remote Output ID")
-    cover_id: str | None = Field(None, description="Remote Cover ID")
     brightness: Annotated[int, Field(ge=0, le=255)] | None = Field(None, description="Brightness (0-255)")
     brightness_step: Annotated[int, Field(ge=1, le=50)] | None = Field(None, description="Brightness step (1-50%)")
     color_temp: int | None = Field(None, description="Color Temperature (mireds)")
@@ -193,6 +185,12 @@ class _Action(Model):
     transition: Period | None = Field(None, description="Transition Time")
     colors: list | None = Field(None, description="Color List for CYCLE_COLOR")
     presets: list | None = Field(None, description="Preset/Effect List for CYCLE_PRESET")
+    effect: str | int | None = Field(None, description="Effect (ESPHome name or WLED id)")
+    palette: int | None = Field(None, description="WLED palette id")
+    effect_speed: Annotated[int, Field(ge=0, le=255)] | None = Field(None, description="WLED effect speed (0-255)")
+    effect_intensity: Annotated[int, Field(ge=0, le=255)] | None = Field(
+        None, description="WLED effect intensity (0-255)",
+    )
     repeat: bool = Field(False, description="Repeat on Hold")
     repeat_interval: Period = Field("800ms", validate_default=True, description="Repeat Interval")
     probability: Annotated[Union[float, int], Field(ge=0, le=1)] | None = Field(None, description="Chance of running")
@@ -205,22 +203,19 @@ class _Action(Model):
 
 
 class OutputAction(_Action):
-    forbidden = frozenset({"topic", "action_cover", "action_mqtt_msg", "boneio_id",
-                           "remote_device", "output_id", "cover_id"})
+    forbidden = frozenset({"topic", "action_cover", "action_mqtt_msg"})
     action: Literal["output"]
     boneio_output: str
 
 
 class CoverAction(_Action):
-    forbidden = frozenset({"topic", "action_output", "action_mqtt_msg", "boneio_id",
-                           "remote_device", "output_id", "cover_id", "transition"})
+    forbidden = frozenset({"topic", "action_output", "action_mqtt_msg", "transition"})
     action: Literal["cover"]
     boneio_cover: str
 
 
 class MqttAction(_Action):
-    forbidden = frozenset({"action_cover", "action_output", "boneio_id", "remote_device",
-                           "output_id", "cover_id", "transition"})
+    forbidden = frozenset({"action_cover", "action_output", "transition"})
     action: Literal["mqtt"]
     topic: str
     action_mqtt_msg: str
@@ -231,47 +226,11 @@ class VirtualSwitchAction(_Action):
     boneio_virtual_switch: str
 
 
-class OutputOverMqttAction(_Action):
-    forbidden = frozenset({"action_cover", "remote_device", "output_id", "cover_id", "transition"})
-    action: Literal["output_over_mqtt"]
-    boneio_output: str
-    action_mqtt_msg: str
-    boneio_id: str
-
-
-class CoverOverMqttAction(_Action):
-    forbidden = frozenset({"topic", "action_output", "remote_device", "output_id",
-                           "cover_id", "transition"})
-    action: Literal["cover_over_mqtt"]
-    boneio_cover: str
-    action_mqtt_msg: str
-    boneio_id: str
-
-
-class RemoteOutputAction(_Action):
-    forbidden = frozenset({"topic", "action_cover", "action_mqtt_msg", "boneio_id", "cover_id"})
-    action: Literal["remote_output"]
-    remote_device: str
-    output_id: str
-
-
-class RemoteCoverAction(_Action):
-    forbidden = frozenset({"topic", "action_output", "action_mqtt_msg", "boneio_id",
-                           "output_id", "transition"})
-    action: Literal["remote_cover"]
-    remote_device: str
-    cover_id: str
-
-
 _ACTIONS = {
     "output": OutputAction,
     "cover": CoverAction,
     "mqtt": MqttAction,
     "virtual_switch": VirtualSwitchAction,
-    "output_over_mqtt": OutputOverMqttAction,
-    "cover_over_mqtt": CoverOverMqttAction,
-    "remote_output": RemoteOutputAction,
-    "remote_cover": RemoteCoverAction,
 }
 #: Union tags in error locations, which are not fields (see models._path).
 UNION_TAGS = frozenset(_ACTIONS)

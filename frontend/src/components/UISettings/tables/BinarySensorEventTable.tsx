@@ -23,21 +23,11 @@ export type BinarySensorOrEventEntity = (BinarySensorEntity | EventEntity) & {
   _device_name?: string;
 };
 
-interface RemoteDeviceEntity {
-  id: string;
-  name?: string;
-  mqtt?: {
-    outputs?: { id: string; name?: string }[];
-    covers?: { id: string; name?: string }[];
-  };
-}
-
 interface BinarySensorEventTableProps {
   items: BinarySensorOrEventEntity[];
   allAreas: AreaEntity[];
   allOutputs?: OutputEntity[];
   allCovers?: CoverEntity[];
-  allRemoteDevices?: RemoteDeviceEntity[];
   onEdit: (index: number) => void;
   onDelete: (index: number) => void;
 }
@@ -47,7 +37,6 @@ const BinarySensorEventTable: React.FC<BinarySensorEventTableProps> = ({
   allAreas,
   allOutputs = [],
   allCovers = [],
-  allRemoteDevices = [],
   onEdit, 
   onDelete 
 }) => {
@@ -165,7 +154,7 @@ const BinarySensorEventTable: React.FC<BinarySensorEventTableProps> = ({
               ]}
             >
               {isExpanded && itemHasActions && (
-                <ActionDetails item={item} allAreas={allAreas} allOutputs={allOutputs} allCovers={allCovers} allRemoteDevices={allRemoteDevices} />
+                <ActionDetails item={item} allAreas={allAreas} allOutputs={allOutputs} allCovers={allCovers} />
               )}
             </MobileCard>
           );
@@ -253,7 +242,7 @@ const BinarySensorEventTable: React.FC<BinarySensorEventTableProps> = ({
                     <tr>
                       <td className="w-8 p-2" />
                       <td colSpan={5 + extraCols} className="pt-0 pb-2">
-                        <ActionDetails item={item} allAreas={allAreas} allOutputs={allOutputs} allCovers={allCovers} allRemoteDevices={allRemoteDevices} />
+                        <ActionDetails item={item} allAreas={allAreas} allOutputs={allOutputs} allCovers={allCovers} />
                       </td>
                     </tr>
                   )}

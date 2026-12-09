@@ -7,6 +7,8 @@
  * running at runtime. The wizard is a shortcut, not a layer.
  */
 
+import { remoteOutputId } from '../ActionFields/helpers';
+
 /** Everything generated carries this prefix, so a second run can recognise its
  *  own output and replace it instead of adding a second copy. */
 export const PRESENCE_PREFIX = 'presence_';
@@ -38,15 +40,63 @@ export interface PresenceOptions {
   namePrefix?: string;
   /** What the final "everything off" schedule is called. */
   endName?: string;
-  /** Lights that live on a remote device, keyed by the id used in `lights`.
-   *  They are switched with a `remote_output` action — `output` would name a
-   *  relay on this board that does not exist. */
-  remotes?: Record<string, RemoteTarget>;
 }
 
-export interface RemoteTarget {
-  remote_device: string;
-  output_id: string;
+/** One output the wizard offers. */
+export interface OutputOption {
+  id: string;
+  label: string;
+  area?: string;
+  isLight: boolean;
+  remote?: boolean;
+}
+
+type Entry = Record<string, unknown>;
+
+const NOT_A_LIGHT = new Set(['cover', 'valve', 'none']);
+
+/**
+ * Everything that could be a light, local relays and remote outputs alike,
+ * each under the id an output action reaches it by — a remote output's
+ * registered remote_outputs id.
+ */
+export function presenceLightOptions(formData: Record<string, unknown>): OutputOption[] {
+  const list = (key: string) => (Array.isArray(formData[key]) ? formData[key] as Entry[] : []);
+  const typeOf = (entry: Entry) => String(entry.output_type || '').toLowerCase();
+  const areaNames: Record<string, string> = Object.fromEntries(
+    list('areas').map((area) => [String(area.id), String(area.name || area.id)]),
+  );
+  const areaOf = (entry: Entry) =>
+    entry.area ? areaNames[String(entry.area)] || String(entry.area) : undefined;
+  // A cover or valve relay switched on at dusk is not a lamp coming on — it
+  // is a blind driving or water running. Only what could be a light is offered.
+  const couldBeLight = (entry: Entry) => !NOT_A_LIGHT.has(typeOf(entry));
+
+  const local: OutputOption[] = list('output')
+    .filter(couldBeLight)
+    .map((output) => ({
+      id: String(output.boneio_output || output.id || ''),
+      label: String(output.name || output.boneio_output || output.id || ''),
+      area: areaOf(output),
+      isLight: typeOf(output) === 'light',
+    }))
+    .filter((output) => output.id);
+
+  const remote: OutputOption[] = list('remote_outputs')
+    .filter(couldBeLight)
+    .map((output) => {
+      const id = remoteOutputId(output as { id?: string; device_id?: string; output_id?: string });
+      return {
+        id,
+        label: String(output.name || id),
+        area: areaOf(output),
+        isLight: typeOf(output) === 'light',
+        remote: true,
+      };
+    })
+    .filter((output) => output.id);
+
+  return [...local, ...remote];
 }
 
 export interface PresenceResult {
@@ -79,17 +129,13 @@ function toClock(minutes: number): string {
   return `${pad(Math.floor(wrapped / 60))}:${pad(wrapped % 60)}`;
 }
 
-/** The action that switches one light, local or remote. */
+/** The action that switches one light, local or remote alike. */
 function switchAction(
-  options: PresenceOptions,
   light: string,
   state: 'ON' | 'OFF',
   extra: Record<string, unknown> = {},
 ): Record<string, unknown> {
-  const remote = options.remotes?.[light];
-  return remote
-    ? { action: 'remote_output', remote_device: remote.remote_device, output_id: remote.output_id, action_output: state, ...extra }
-    : { action: 'output', boneio_output: light, action_output: state, ...extra };
+  return { action: 'output', boneio_output: light, action_output: state, ...extra };
 }
 
 /** The gate every generated schedule carries: only while the flag is on. */
@@ -143,8 +189,8 @@ export function buildPresenceSimulation(options: PresenceOptions): PresenceResul
         // Turning the previous one off as the next comes on is what makes it
         // look like someone walking through the house rather than the whole
         // ground floor lighting up.
-        ...(first ? [] : [switchAction(options, lights[index - 1], 'OFF', { probability })]),
-        switchAction(options, light, 'ON', { probability }),
+        ...(first ? [] : [switchAction(lights[index - 1], 'OFF', { probability })]),
+        switchAction(light, 'ON', { probability }),
       ],
     });
     preview.push({ at: first ? `~${cap}` : `~${at}`, label: light });
@@ -160,7 +206,7 @@ export function buildPresenceSimulation(options: PresenceOptions): PresenceResul
       // No probability here, ever. A step that might not happen is realistic;
       // a light that might not go off burns until morning and announces that
       // nobody is home, which is the opposite of the point.
-      actions: lights.map((light) => switchAction(options, light, 'OFF')),
+      actions: lights.map((light) => switchAction(light, 'OFF')),
     });
     preview.push({ at: options.endsAt, label: 'off' });
   }
@@ -176,7 +222,7 @@ export function buildPresenceSimulation(options: PresenceOptions): PresenceResul
       // passed with the flag off. The schedule cannot help — its moment is
       // gone — but this can, because it carries its own conditions.
       on_turn_on: lights.length === 0 ? [] : [
-        switchAction(options, lights[0], 'ON', {
+        switchAction(lights[0], 'ON', {
           conditions: {
             mode: 'and',
             list: [
@@ -187,7 +233,7 @@ export function buildPresenceSimulation(options: PresenceOptions): PresenceResul
         }),
       ],
       // Cleaning up: coming home must put back whatever the simulation left on.
-      on_turn_off: lights.map((light) => switchAction(options, light, 'OFF')),
+      on_turn_off: lights.map((light) => switchAction(light, 'OFF')),
     },
   };
 

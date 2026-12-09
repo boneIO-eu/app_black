@@ -10,7 +10,8 @@ import SearchableEntityPicker from '../SearchableEntityPicker';
 import type { EntityItem } from '../EntitySelectDropdown';
 import type { OutputActionProps, OutputGroupEntity, OutputGroupRecord } from './types';
 import type { OutputEntity } from '@/types/config';
-import { formatActionLabel } from './helpers';
+import { LIGHT_FIELDS, formatActionLabel, remoteOutputId } from './helpers';
+import RemoteOutputFields from './RemoteOutputFields';
 
 /** Output actions supported by local light/switch outputs. */
 const OUTPUT_ONLY_ACTIONS = ['TOGGLE', 'ON', 'OFF'];
@@ -19,9 +20,13 @@ const OUTPUT_ONLY_ACTIONS = ['TOGGLE', 'ON', 'OFF'];
 const isOutputGroup = (group: OutputGroupRecord): group is OutputGroupRecord & OutputGroupEntity =>
   !!group && typeof group === 'object' && !!group.id;
 
+/** The id an output entry is reached by: its own, or a remote output's registered one. */
+const outputId = (output: OutputEntity): string => output.id || output.boneio_output || remoteOutputId(output);
+
 /**
- * Output Action component - handles local boneIO outputs.
+ * Output Action component - local outputs, output groups and remote outputs.
  * Uses SearchableEntityPicker for output selection with search, area grouping and recent items.
+ * A remote output takes the commands and light fields its device reports.
  */
 const OutputAction: React.FC<OutputActionProps> = ({
   action,
@@ -30,32 +35,35 @@ const OutputAction: React.FC<OutputActionProps> = ({
   allOutputs,
   allOutputGroups,
   allAreas = [],
-  actionOutputOptions: _actionOutputOptions,
+  actionOutputOptions,
   savedOutputs,
   savedOutputGroups,
   preferredArea,
+  allRemoteDevices = [],
 }) => {
-  // Wrapper for onUpdate that removes deprecated 'pin' field
-  const handleUpdate = (field: string, value: unknown) => {
-    if (action.pin) {
-      onUpdate('pin', undefined);
+  const target = action.boneio_output || action.pin || '';
+  const remoteEntry = allOutputs.find((o) => !!o.device_id && outputId(o) === target);
+
+  /** A new target: drop the deprecated 'pin' and what only the old target took. */
+  const selectTarget = (value: string) => {
+    const changes: Record<string, unknown> = { pin: undefined, boneio_output: value };
+    for (const key of LIGHT_FIELDS) changes[key] = undefined;
+    if (action.action_output && !OUTPUT_ONLY_ACTIONS.includes(action.action_output)) {
+      changes.action_output = 'TOGGLE';
     }
-    onUpdate(field, value);
+    onUpdate('__batch', changes);
   };
 
   /**
    * Check if an output is saved (committed) by comparing with saved data.
    */
-  const isOutputSaved = (outputId: string, isGroup: boolean): boolean => {
+  const isOutputSaved = (id: string, isGroup: boolean): boolean => {
     if (isGroup) {
       if (!savedOutputGroups) return true;
-      return savedOutputGroups.some((g) => g.id === outputId);
+      return savedOutputGroups.some((g) => g.id === id);
     }
     if (!savedOutputs) return true;
-    return savedOutputs.some((o) => {
-      const id = o.id || o.boneio_output;
-      return id === outputId;
-    });
+    return savedOutputs.some((o) => outputId(o) === id);
   };
 
   /** Get short label for output type, using i18n translations. */
@@ -85,12 +93,11 @@ const OutputAction: React.FC<OutputActionProps> = ({
           typeof output === 'object' &&
           ot !== 'cover' &&
           ot !== 'none' &&
-          (output.id || output.boneio_output)
+          outputId(output)
         );
       })
       .map((output: OutputEntity): EntityItem => {
-        // The filter above keeps only outputs with one of the two ids.
-        const id = output.id || output.boneio_output || '';
+        const id = outputId(output);
         const saved = isOutputSaved(id, false);
         const outputType = output.output_type;
         return {
@@ -129,8 +136,8 @@ const OutputAction: React.FC<OutputActionProps> = ({
           <span className="label-text font-medium">{t('event_form.output')}</span>
         </label>
         <SearchableEntityPicker
-          value={action.boneio_output || action.pin || ''}
-          onChange={(value: string) => handleUpdate('boneio_output', value)}
+          value={target}
+          onChange={selectTarget}
           items={outputItems}
           allAreas={allAreas}
           placeholder={t('event_form.select_output')}
@@ -139,26 +146,37 @@ const OutputAction: React.FC<OutputActionProps> = ({
         />
       </div>
 
-      <div className="form-control mb-3">
-        <label className="label">
-          <span className="label-text font-medium">{t('event_form.action_output')}</span>
-        </label>
-        <Select
-          value={action.action_output || 'TOGGLE'}
-          onValueChange={(value) => onUpdate('action_output', value)}
-        >
-          <SelectTrigger className="w-full">
-            <SelectValue placeholder="Select action..." />
-          </SelectTrigger>
-          <SelectContent>
-            {OUTPUT_ONLY_ACTIONS.map((option: string) => (
-              <SelectItem key={option} value={option}>
-                {formatActionLabel(option, t)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+      {remoteEntry ? (
+        <RemoteOutputFields
+          action={action}
+          onUpdate={onUpdate}
+          t={t}
+          remoteDevice={allRemoteDevices.find((d) => d.id === remoteEntry.device_id)}
+          entityId={remoteEntry.output_id || ''}
+          actionOutputOptions={actionOutputOptions}
+        />
+      ) : (
+        <div className="form-control mb-3">
+          <label className="label">
+            <span className="label-text font-medium">{t('event_form.action_output')}</span>
+          </label>
+          <Select
+            value={action.action_output || 'TOGGLE'}
+            onValueChange={(value) => onUpdate('action_output', value)}
+          >
+            <SelectTrigger className="w-full">
+              <SelectValue placeholder="Select action..." />
+            </SelectTrigger>
+            <SelectContent>
+              {OUTPUT_ONLY_ACTIONS.map((option: string) => (
+                <SelectItem key={option} value={option}>
+                  {formatActionLabel(option, t)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
     </>
   );
 };

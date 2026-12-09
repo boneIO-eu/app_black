@@ -41,15 +41,13 @@ event:
     actions:
       single:
         # Naciśnij IN_01 na masterze → toggle OUT_01 na SLAVE (node_id=5)
-        - action: remote_output
-          remote_device: can_5
-          output_id: "0"
+        - action: output
+          boneio_output: slave_out_01
           action_output: TOGGLE
       double:
         # Podwójne kliknięcie → toggle OUT_02 na SLAVE
-        - action: remote_output
-          remote_device: can_5
-          output_id: "1"
+        - action: output
+          boneio_output: slave_out_02
           action_output: TOGGLE
 
   - id: IN_02
@@ -57,10 +55,23 @@ event:
     actions:
       single:
         # IN_02 na masterze → wyłącz OUT_01 na SLAVE
-        - action: remote_output
-          remote_device: can_5
-          output_id: "0"
+        - action: output
+          boneio_output: slave_out_01
           action_output: "OFF"
+
+# Wyjścia SLAVE'a (node_id=5) widziane na masterze: akcja `output` steruje
+# nimi tak samo jak lokalnymi wyjściami.
+remote_outputs:
+  - id: slave_out_01
+    name: Slave OUT_01
+    remote_source: can
+    device_id: can_5
+    output_id: "0"
+  - id: slave_out_02
+    name: Slave OUT_02
+    remote_source: can
+    device_id: can_5
+    output_id: "1"
 
 # Moduł boneIO Edge Input 4 na tej samej magistrali. Master sam nadaje mu
 # numer węzła (LSS); moduł jest rozpoznawany po serialu, nie po numerze.
@@ -84,9 +95,8 @@ remote_inputs:
     show_in_ha: true
     actions:
       single:
-        - action: remote_output
-          remote_device: can_5
-          output_id: "0"
+        - action: output
+          boneio_output: slave_out_01
           action_output: TOGGLE
   - id: korytarz_kontaktron_2
     name: Korytarz kontaktron 2

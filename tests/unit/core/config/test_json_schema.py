@@ -32,7 +32,7 @@ def test_an_action_type_lists_only_its_own_fields():
     _, defs = section_schema("event")
     mqtt = defs["MqttAction"]
     assert {"topic", "action_mqtt_msg"} <= set(mqtt["properties"])
-    assert not {"action_output", "action_cover", "boneio_id"} & set(mqtt["properties"])
+    assert not {"action_output", "action_cover"} & set(mqtt["properties"])
     assert set(mqtt["required"]) == {"action", "topic", "action_mqtt_msg"}
     # A field the type makes required keeps the description it has on every type.
     assert defs["OutputAction"]["properties"]["boneio_output"]["description"] == "Output ID"
@@ -41,7 +41,7 @@ def test_an_action_type_lists_only_its_own_fields():
 def test_an_action_type_refuses_another_types_fields():
     _, defs = section_schema("event")
     refused = defs["OutputAction"]["propertyNames"]["not"]["enum"]
-    assert {"topic", "action_mqtt_msg", "boneio_id"} <= set(refused)
+    assert {"topic", "action_mqtt_msg"} <= set(refused)
     # Start-up fills action_cover: TOGGLE into every action; the model takes it.
     assert "action_cover" not in refused
 

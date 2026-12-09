@@ -1,24 +1,30 @@
 import { convertTimeperiodToMilliseconds } from '../helpers/configSchemaUtils';
-import type { ActionCondition, ActionDef, ActionInput, CoverActionData, RemoteCoverEntity, RemoteDevice, RemoteOutputEntity } from './types';
+import type { OutputEntity } from '@/types/config';
+import type { ActionCondition, ActionDef, ActionInput, CoverActionData, PickerCover, RemoteCoverEntity, RemoteDevice, RemoteOutputEntity } from './types';
+
+/** What a remote light takes besides the command, as boneio/const.py LIGHT_FIELDS. */
+export const LIGHT_FIELDS = [
+  'brightness', 'brightness_step', 'color_temp', 'rgb', 'transition',
+  'effect', 'palette', 'effect_speed', 'effect_intensity',
+  'colors', 'presets',
+];
+
+/**
+ * The id the controller registers a remote_outputs entry under: its own, or
+ * the device and its output joined, as boneio/core/manager/manager.py builds it.
+ */
+export const remoteOutputId = (entry: { id?: string; device_id?: string; output_id?: string }): string =>
+  entry.id || (entry.device_id && entry.output_id ? `${entry.device_id}_${entry.output_id}`.replace(/-/g, '_') : '');
 
 /**
  * Fields allowed per action type. When switching action type,
  * only these fields (plus 'action') are preserved.
  */
 const ALLOWED_FIELDS_BY_ACTION: Record<string, string[]> = {
-  output: ['boneio_output', 'action_output'],
+  output: ['boneio_output', 'action_output', ...LIGHT_FIELDS],
   cover: ['boneio_cover', 'action_cover', 'data', 'restore_tilt'],
   mqtt: ['topic', 'action_mqtt_msg'],
   virtual_switch: ['boneio_virtual_switch', 'action_output'],
-  output_over_mqtt: ['boneio_id', 'boneio_output', 'action_output', 'action_mqtt_msg'],
-  cover_over_mqtt: ['boneio_id', 'boneio_cover', 'action_cover', 'action_mqtt_msg', 'data'],
-  remote_output: [
-    'remote_device', 'output_id', 'action_output',
-    'brightness', 'brightness_step', 'color_temp', 'rgb', 'transition',
-    'effect', 'palette', 'effect_speed', 'effect_intensity',
-    'colors', 'presets',
-  ],
-  remote_cover: ['remote_device', 'cover_id', 'action_cover', 'data', 'restore_tilt'],
 };
 
 /** Fields shared across all action types (always preserved). */
@@ -158,16 +164,22 @@ export const validateAction = (input: ActionInput, t: (key: string) => string): 
   
   const actionType = action.action.toLowerCase();
   
-  if (actionType === 'output' || actionType === 'output_over_mqtt') {
+  if (actionType === 'output') {
     if (!action.boneio_output) return t('event_form.validation_output_required');
+    if (action.action_output === 'CYCLE_COLOR' && (!action.colors || action.colors.length === 0)) {
+      return t('event_form.validation_colors_required');
+    }
+    if (action.action_output === 'CYCLE_PRESET' && (!action.presets || action.presets.length === 0)) {
+      return t('event_form.validation_presets_required');
+    }
   }
   
-  if (actionType === 'cover' || actionType === 'cover_over_mqtt') {
+  if (actionType === 'cover') {
     if (!action.boneio_cover) return t('event_form.validation_cover_required');
   }
   
   // TILT action requires tilt_position, SET_POSITION requires position
-  if (['cover', 'cover_over_mqtt', 'remote_cover', 'esphome_cover'].includes(actionType)) {
+  if (['cover', 'esphome_cover'].includes(actionType)) {
     const coverAction = action.action_cover || action.action_esphome_cover;
     if (coverAction === 'TILT' && (action.data?.tilt_position === undefined || action.data?.tilt_position === null || action.data?.tilt_position === '')) {
       return t('event_form.validation_tilt_position_required');
@@ -179,26 +191,6 @@ export const validateAction = (input: ActionInput, t: (key: string) => string): 
   
   if (actionType === 'mqtt') {
     if (!action.topic) return t('event_form.validation_topic_required');
-  }
-  
-  if (actionType === 'output_over_mqtt' || actionType === 'cover_over_mqtt') {
-    if (!action.boneio_id) return t('event_form.validation_boneio_id_required');
-  }
-  
-  if (actionType === 'remote_output') {
-    if (!action.remote_device) return t('event_form.validation_remote_device_required');
-    if (!action.output_id) return t('event_form.validation_output_id_required');
-    if (action.action_output === 'CYCLE_COLOR' && (!action.colors || action.colors.length === 0)) {
-      return t('event_form.validation_colors_required');
-    }
-    if (action.action_output === 'CYCLE_PRESET' && (!action.presets || action.presets.length === 0)) {
-      return t('event_form.validation_presets_required');
-    }
-  }
-  
-  if (actionType === 'remote_cover') {
-    if (!action.remote_device) return t('event_form.validation_remote_device_required');
-    if (!action.cover_id) return t('event_form.validation_cover_id_required');
   }
   
   // Transition must not exceed repeat_interval when repeat is enabled
@@ -408,3 +400,24 @@ export const getDeviceCovers = (device: RemoteDevice | undefined): RemoteCoverEn
     ? (device.esphome_api?.covers || [])
     : (device.mqtt?.covers || []);
 };
+
+/**
+ * The remote_outputs entries that are covers, as the cover picker lists them:
+ * under their registered id, venetian when their device reports tilt.
+ */
+export const remoteCoverEntities = (outputs: OutputEntity[], devices: RemoteDevice[]): PickerCover[] =>
+  outputs
+    .filter((o) => !!o.device_id && o.output_type?.toLowerCase() === 'cover' && !!remoteOutputId(o))
+    .map((o) => {
+      const device = devices.find((d) => d.id === o.device_id);
+      const reported = getDeviceCovers(device).find((c) => c.id === o.output_id);
+      const cover: PickerCover = {
+        id: remoteOutputId(o),
+        name: o.name,
+        area: o.area,
+        platform: coverSupportsTilt(reported) ? 'venetian' : 'time_based',
+        protocol: device?.protocol,
+      };
+      if (reported && 'supports_position' in reported) cover.supports_position = reported.supports_position !== false;
+      return cover;
+    });

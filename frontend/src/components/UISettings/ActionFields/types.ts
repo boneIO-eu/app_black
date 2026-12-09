@@ -59,12 +59,12 @@ export type CoverActionData = {
 export type ActionDef = {
   action?: string;
 
-  // output / virtual_switch / output_over_mqtt / remote_output
+  // output / virtual_switch
   boneio_output?: string;
   boneio_virtual_switch?: string;
   action_output?: string;
 
-  // cover / cover_over_mqtt / remote_cover
+  // cover
   boneio_cover?: string;
   action_cover?: string;
   /** Legacy ESPHome cover verb, still honoured by the validator. */
@@ -72,15 +72,11 @@ export type ActionDef = {
   data?: CoverActionData;
   restore_tilt?: boolean;
 
-  // mqtt / *_over_mqtt
+  // mqtt
   topic?: string;
   action_mqtt_msg?: string;
-  boneio_id?: string;
 
-  // remote_output / remote_cover
-  remote_device?: string;
-  output_id?: string;
-  cover_id?: string;
+  // output on a remote light
   brightness?: number;
   brightness_step?: number;
   color_temp?: number;
@@ -130,6 +126,13 @@ export type OutputGroupEntity = {
   area?: string;
 };
 
+/** A cover the cover action can pick. A remote_outputs cover carries what its
+ *  device reports: whether it can be positioned, and the device's protocol. */
+export type PickerCover = CoverEntity & {
+  supports_position?: boolean;
+  protocol?: string;
+};
+
 /** A cover on a remote device, whichever protocol reported it. */
 export type RemoteCoverEntity = {
   id: string;
@@ -138,8 +141,8 @@ export type RemoteCoverEntity = {
   supports_tilt?: boolean;
 };
 
-/** One selectable target of a remote_output action. `_type` tells them apart;
- *  plain MQTT outputs carry none. */
+/** One output a remote device reports. `_type` tells them apart; plain MQTT
+ *  outputs carry none. */
 export type RemoteOutputEntity =
   | (ESPHomeSwitchEntity & { _type: 'switch' })
   | (ESPHomeLightEntity & { _type: 'light' })
@@ -153,14 +156,12 @@ export interface BaseActionProps {
   t: (key: string) => string;
 }
 
-export interface RemoteOutputActionProps extends BaseActionProps {
-  allRemoteDevices: RemoteDevice[];
+export interface RemoteOutputFieldsProps extends BaseActionProps {
+  /** The device the remote_outputs entry is on. */
+  remoteDevice: RemoteDevice | undefined;
+  /** The entry's output_id: the output on that device. */
+  entityId: string;
   actionOutputOptions: string[];
-}
-
-export interface RemoteCoverActionProps extends BaseActionProps {
-  allRemoteDevices: RemoteDevice[];
-  actionCoverOptions: string[];
 }
 
 export interface OutputActionProps extends BaseActionProps {
@@ -172,10 +173,12 @@ export interface OutputActionProps extends BaseActionProps {
   savedOutputGroups?: OutputGroupRecord[];
   /** Area ID of the input being configured — used to prioritize outputs from the same area. */
   preferredArea?: string;
+  /** For a remote_outputs target: what its device reports, for the light fields. */
+  allRemoteDevices?: RemoteDevice[];
 }
 
 export interface CoverActionProps extends BaseActionProps {
-  allCovers: CoverEntity[];
+  allCovers: PickerCover[];
   allAreas: Area[];
   actionCoverOptions: string[];
   savedCovers?: CoverEntity[];
@@ -186,14 +189,3 @@ export interface CoverActionProps extends BaseActionProps {
 
 export type MqttActionProps = BaseActionProps;
 
-export interface OutputOverMqttActionProps extends BaseActionProps {
-  allOutputs: OutputEntity[];
-  allOutputGroups: OutputGroupRecord[];
-  actionOutputOptions: string[];
-}
-
-export interface CoverOverMqttActionProps extends BaseActionProps {
-  allCovers: CoverEntity[];
-  allAreas: Area[];
-  actionCoverOptions: string[];
-}

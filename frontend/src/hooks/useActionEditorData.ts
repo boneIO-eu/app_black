@@ -5,10 +5,7 @@ import type { BinarySensorEntity, CoverEntity, OutputEntity } from '@/types/conf
 import type { Area, RemoteDevice } from '@/components/UISettings/ActionFields/types';
 
 /** Action types an input can run — mirrors boneio/core/config/models/inputs.py. */
-export const INPUT_ACTION_TYPES = [
-  'output', 'cover', 'virtual_switch', 'mqtt',
-  'output_over_mqtt', 'cover_over_mqtt', 'remote_output', 'remote_cover',
-];
+export const INPUT_ACTION_TYPES = ['output', 'cover', 'virtual_switch', 'mqtt'];
 
 /** Commands for an output action, as the input editor offers them. */
 export const ACTION_OUTPUT_OPTIONS = [
@@ -51,7 +48,8 @@ const list = <T,>(value: unknown): T[] => (Array.isArray(value) ? (value as T[])
  * Add the WLED effects, palettes and segments to each WLED remote device.
  *
  * They live in .wled_cache.json rather than config.yaml, and without them the
- * effect and preset pickers of a remote output action have nothing to offer.
+ * effect and preset pickers of an output action on a WLED light have nothing
+ * to offer.
  * Mutates the devices in place. Failing to reach the cache is not an error:
  * the pickers are simply hidden.
  */

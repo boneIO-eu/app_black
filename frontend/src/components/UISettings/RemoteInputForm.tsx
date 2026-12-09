@@ -145,7 +145,7 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
   const rawActionTypeOptions =
     (schema?.items?.properties?.actions?.properties?.single?.items?.properties?.action?.enum as string[] | undefined) ||
     (schema?.items?.properties?.actions?.properties?.pressed?.items?.properties?.action?.enum as string[] | undefined) || [
-      'mqtt', 'output', 'cover', 'output_over_mqtt', 'cover_over_mqtt', 'remote_output', 'remote_cover',
+      'mqtt', 'output', 'cover',
     ];
   // Deduplicate: schema may provide both uppercase and lowercase variants
   const actionTypeOptions = [...new Set(rawActionTypeOptions.map((o: string) => o.toLowerCase()))] as string[];
@@ -180,10 +180,6 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
         else cur[k] = v;
       }
       updated[index] = cur;
-    } else if (field === 'remote_device') {
-      updated[index] = { ...updated[index], [field]: value, output_id: undefined, cover_id: undefined, presets: undefined, colors: undefined };
-    } else if (field === 'output_id') {
-      updated[index] = { ...updated[index], [field]: value, presets: undefined, colors: undefined };
     } else if (field === 'boneio_output' || field === 'boneio_cover') {
       const { pin, ...rest } = updated[index] || {};
       updated[index] = { ...rest, [field]: value };
