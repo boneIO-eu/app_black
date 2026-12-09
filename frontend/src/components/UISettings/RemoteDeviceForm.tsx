@@ -104,12 +104,14 @@ const RemoteDeviceForm: React.FC<RemoteDeviceFormProps> = ({ data, onChange }) =
   /**
    * Discover ESPHome entities via API
    */
-  const discoverEsphomeEntities = async () => {
-    const esphomeConfig = data?.esphome_api || {};
+  const discoverEsphomeEntities = async (override: Partial<ESPHomeApiConfig> = {}) => {
+    const esphomeConfig = { ...(data?.esphome_api || {}), ...override };
     if (!esphomeConfig.host) {
       setDiscoveryError(t('remote_devices.esphome_host_required') || 'Host is required');
       return;
     }
+    // A pasted key shows in its field at once, and stays there if reading fails.
+    if (Object.keys(override).length) onChange({ ...data, esphome_api: esphomeConfig });
 
     setIsDiscovering(true);
     setDiscoveryError(null);
@@ -147,6 +149,11 @@ const RemoteDeviceForm: React.FC<RemoteDeviceFormProps> = ({ data, onChange }) =
       setIsDiscovering(false);
     }
   };
+
+  const esp = data?.esphome_api;
+  const hasEsphomeEntities = !!(
+    esp?.switches?.length || esp?.lights?.length || esp?.covers?.length || esp?._discovered_binary_sensors?.length
+  );
 
   // Output management
   const outputs: OutputItem[] = data?.mqtt?.outputs || [];
@@ -368,8 +375,17 @@ const RemoteDeviceForm: React.FC<RemoteDeviceFormProps> = ({ data, onChange }) =
             <input
               type="password"
               className="input input-bordered w-full"
+              // A device found, nothing read from it yet: what it needs next is its key.
+              autoFocus={!!data?.esphome_api?.host && !data?.esphome_api?.encryption_key && !hasEsphomeEntities}
               value={data?.esphome_api?.encryption_key || ''}
               onChange={(e) => handleEsphomeApiChange('encryption_key', e.target.value)}
+              onPaste={(e) => {
+                // The key is one token: a paste replaces the field and reads the device at once.
+                const key = e.clipboardData.getData('text').trim();
+                if (!key || !data?.esphome_api?.host) return;
+                e.preventDefault();
+                void discoverEsphomeEntities({ encryption_key: key });
+              }}
               placeholder={t('remote_devices.esphome_encryption_key_placeholder') || 'Base64 encoded (optional)'}
             />
           </div>
@@ -379,7 +395,7 @@ const RemoteDeviceForm: React.FC<RemoteDeviceFormProps> = ({ data, onChange }) =
             <button
               type="button"
               className={`btn btn-primary ${isDiscovering ? 'loading' : ''}`}
-              onClick={discoverEsphomeEntities}
+              onClick={() => discoverEsphomeEntities()}
               disabled={isDiscovering || !data?.esphome_api?.host}
             >
               <FaSync className={`mr-2 ${isDiscovering ? 'animate-spin' : ''}`} />

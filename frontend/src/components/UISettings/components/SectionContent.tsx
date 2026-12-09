@@ -21,6 +21,7 @@ import { normalizeCovers } from '../helpers/coverUtils';
 import { busIdsOf } from '../helpers/modbusBus';
 import type { ConfigSection, SettingsFormData } from '../types/section';
 import type { ConfigRecord } from '@/types/jsonSchema';
+import type { AutodiscoveredDevice } from '../tables/RemoteDeviceTable';
 import UsageHistoryForm from '../UsageHistoryForm';
 
 interface SectionContentProps {
@@ -33,6 +34,8 @@ interface SectionContentProps {
   schemaLoaded: boolean;
   editItemName?: string;
   onEditItemOpened?: () => void;
+  /** A device to open, filled in, for adding (a link from the MCP add tool). */
+  addDevice?: AutodiscoveredDevice;
   onSectionChange: (sectionName: string, data: unknown) => void;
   onSaveSection: (sectionName: string, data?: unknown) => Promise<void>;
   onLoxValidationChange?: (isValid: boolean) => void;
@@ -79,6 +82,7 @@ function ArraySectionContent({
   isDirty,
   editItemName,
   onEditItemOpened,
+  addDevice,
   onSectionChange,
   onSaveSection,
 }: Omit<SectionContentProps, 'schemaLoaded'>) {
@@ -153,6 +157,7 @@ function ArraySectionContent({
       onSaveSection={onSaveSection}
       editItemName={editItemName}
       onEditItemOpened={onEditItemOpened}
+      addDevice={addDevice}
       title={t(`sections.${activeSection}`)}
     />
   );
@@ -253,6 +258,7 @@ export default function SectionContent({
   schemaLoaded,
   editItemName,
   onEditItemOpened,
+  addDevice,
   onSectionChange,
   onSaveSection,
   onLoxValidationChange,
@@ -281,6 +287,7 @@ export default function SectionContent({
             isDirty={isDirty}
             editItemName={editItemName}
             onEditItemOpened={onEditItemOpened}
+            addDevice={addDevice}
             onSectionChange={onSectionChange}
             onSaveSection={onSaveSection}
           />

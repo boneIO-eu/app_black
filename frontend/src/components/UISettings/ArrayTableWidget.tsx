@@ -82,6 +82,8 @@ export interface ArrayTableWidgetProps {
   editItemName?: string;
   /** Callback when edit item has been opened (to clear URL query param) */
   onEditItemOpened?: () => void;
+  /** A remote device to open for adding, filled in (from URL query params) */
+  addDevice?: AutodiscoveredDevice;
 }
 
 /** Check if section is an input-type (binary_sensor, event, or merged local_inputs). */
@@ -92,7 +94,7 @@ const isInputSection = (s: string) => s === 'binary_sensor' || s === 'event' || 
  * Uses regular table with Edit buttons, @rjsf form only appears in modal.
  * This prevents automatic onChange calls during editing.
  */
-const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChange, schema, title: _title, uiSchema, sectionType = 'other', isDirty = false, extraActions, deviceType, allBinarySensors = [], allEvents = [], allOutputs = [], allOutputGroups = [], allCovers = [], expanders = [], allAreas = [], allSensors = [], allModbusDevices = [], modbusBusIds = [], allVirtualEnergySensors = [], allRemoteDevices = [], allRemoteInputs = [], allVirtualSwitches = [], savedOutputs, savedOutputGroups, savedCovers, onUpdateEvents, onUpdateBinarySensors, onSaveSection, editItemName, onEditItemOpened }) => {
+const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChange, schema, title: _title, uiSchema, sectionType = 'other', isDirty = false, extraActions, deviceType, allBinarySensors = [], allEvents = [], allOutputs = [], allOutputGroups = [], allCovers = [], expanders = [], allAreas = [], allSensors = [], allModbusDevices = [], modbusBusIds = [], allVirtualEnergySensors = [], allRemoteDevices = [], allRemoteInputs = [], allVirtualSwitches = [], savedOutputs, savedOutputGroups, savedCovers, onUpdateEvents, onUpdateBinarySensors, onSaveSection, editItemName, onEditItemOpened, addDevice }) => {
   const { t } = useTranslation();
 
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
@@ -331,6 +333,15 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
     setAttemptedSubmit(false);
     setIsModalOpen(true);
   };
+
+  // Opened once per link: clearing the URL afterwards makes a later link a new object.
+  const addDeviceProcessedRef = useRef<AutodiscoveredDevice | null>(null);
+  useEffect(() => {
+    if (!addDevice || sectionType !== 'remote_devices' || addDeviceProcessedRef.current === addDevice) return;
+    addDeviceProcessedRef.current = addDevice;
+    handleAddFromDiscovery(addDevice);
+    onEditItemOpened?.();
+  }, [addDevice, sectionType, onEditItemOpened]);
 
   const handleCancel = () => {
     // Closing mid-save would let another edit start on the list it replaces.

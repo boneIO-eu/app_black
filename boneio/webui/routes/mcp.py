@@ -364,8 +364,9 @@ TOOLS = (
     Tool("boneio_add_discovered_device",
          "Add one device boneio_discover_devices found to remote_devices: a boneIO controller by its id, "
          "a WLED or ESPHome device by its host, or a device on CAN by its serial (with its inputs in "
-         "remote_inputs). The controller builds the entry itself; an ESPHome "
-         "device that needs an encryption key or password must be added in the panel. Filed for "
+         "remote_inputs). The controller builds the entry itself; for an ESPHome "
+         "device that needs an encryption key or password the error carries a panel link: give it "
+         "to the person, who pastes the key there. Filed for "
          "approval with a propose key, saved at once with a write key.",
          {"kind": {"type": "string", "enum": ["boneio", "esphome", "wled", "edge_input4", "can_black"]},
           "device_id": {"type": "string", "description": "For a boneIO controller: its id from discovery."},
