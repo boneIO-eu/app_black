@@ -113,6 +113,10 @@ _VIEWER_WRITES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("POST", r"^/api/templates/alarms/[^/]+/command$"),
         # Remote (ESPHome/WLED) entities already configured on the device
         ("POST", r"^/api/remote-devices/[^/]+/(output|cover)/[^/]+/action$"),
+        # A Zigbee device on a configured bridge, by IEEE: a socket, a
+        # thermostat head's setpoint or mode. Any property the device marks
+        # settable, which includes its own settings (child lock, calibration).
+        ("POST", r"^/api/remote-devices/[^/]+/zigbee/set$"),
         # Reads the Modbus UI performs over POST because they carry a body.
         ("POST", r"^/api/modbus/get$"),
         # An on-demand read of the on-board power monitor: a POST only because

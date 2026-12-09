@@ -143,7 +143,47 @@ async def get_loaded_sensors(manager: Manager = Depends(get_manager)):
             entry["attributes"] = sensor._attributes
         result["sun"].append(entry)
 
+    result["zigbee2mqtt"] = _zigbee_sensors(manager)
+    result["threshold"] = _thresholds(manager)
     return result
+
+
+def _zigbee_sensors(manager: Manager) -> list[dict]:
+    """Numeric entities of the configured Zigbee2MQTT bridges; reading one needs no entry."""
+    remote = getattr(manager, "remote_devices", None)
+    if not remote:
+        return []
+    out = []
+    for bridge in remote.get_all_available_devices().values():
+        if bridge.protocol.value != "zigbee2mqtt":
+            continue
+        for device in bridge.devices:
+            state = bridge.state_of(device.ieee)
+            out.extend(
+                {
+                    "id": bridge.sensor_entity_id(entity.ieee, entity.property),
+                    "name": f"{device.friendly_name} {entity.label}",
+                    "unit": entity.unit,
+                    "state": state.get(entity.property),
+                    "device_id": bridge.id,
+                    "diagnostic": entity.diagnostic,
+                }
+                for entity in device.entities
+                if entity.kind == "numeric"
+            )
+    return out
+
+
+def _thresholds(manager: Manager) -> list[dict]:
+    """The running thresholds: binary sensors fed by a numeric one."""
+    from boneio.components.input.threshold import ThresholdInput
+
+    inputs = getattr(manager, "inputs", None)
+    return [
+        {"id": i.id, "name": i.name, "sensor_id": i.sensor_id, "state": i.is_active}
+        for i in (inputs.get_inputs_list() if inputs is not None else [])
+        if isinstance(i, ThresholdInput)
+    ]
 
 
 def _power_monitor_devices(manager: Manager) -> list:

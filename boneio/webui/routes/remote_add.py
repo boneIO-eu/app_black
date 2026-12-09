@@ -4,7 +4,8 @@
 This route builds the one new entry itself, from what discovery reports, and
 takes no secret: a boneIO controller announced over MQTT, a WLED device, an
 ESPHome device that answers without credentials, or an Edge Input 4 module
-or a slave Black the CAN master found (with their inputs in remote_inputs). The section is then
+or a slave Black the CAN master found (with their inputs in remote_inputs), or a
+Zigbee2MQTT bridge that announced itself on the broker. The section is then
 saved as the panel saves it - every existing entry passes through with its
 secrets masked and put back - or, for a key that may only propose, filed for
 an administrator to approve.
@@ -33,7 +34,7 @@ INPUTS_SECTION = "remote_inputs"
 
 
 class NewDevice(BaseModel):
-    kind: Literal["boneio", "esphome", "wled", "edge_input4", "can_black"]
+    kind: Literal["boneio", "esphome", "wled", "edge_input4", "can_black", "zigbee2mqtt"]
     #: An Edge Input 4 or a slave Black on CAN: its serial, as the CAN panel lists it.
     serial: str | None = None
     #: A boneIO controller: its id, as discovery lists it.
@@ -41,6 +42,8 @@ class NewDevice(BaseModel):
     #: An ESPHome or WLED device: where it answers.
     host: str | None = None
     port: int | None = None
+    #: A Zigbee2MQTT bridge: its base topic, as discovery lists it.
+    base_topic: str | None = None
     name: str | None = None
     rationale: str = ""
 
@@ -152,7 +155,26 @@ def _can_black_inputs(body: NewDevice, device: dict) -> list[dict]:
     ]
 
 
+def _zigbee2mqtt_entry(body: NewDevice) -> dict:
+    """Only a bridge seen on the broker: the entry subscribes ``<base_topic>/#``."""
+    base = body.base_topic or "zigbee2mqtt"
+    remote = getattr(config_core._get_app_state().manager, "remote_devices", None)
+    if not remote or not remote.zigbee2mqtt_bridge_seen(base):
+        raise HTTPException(
+            status_code=404, detail=f"No Zigbee2MQTT bridge has announced itself on {base}/bridge/state."
+        )
+    return {
+        "id": _slug(body.name or base),
+        "name": body.name or ("Zigbee2MQTT" if base == "zigbee2mqtt" else f"Zigbee2MQTT {base}"),
+        "protocol": "zigbee2mqtt",
+        "device_type": "zigbee2mqtt",
+        "zigbee2mqtt": {"base_topic": base},
+    }
+
+
 async def _entry(body: NewDevice) -> dict:
+    if body.kind == "zigbee2mqtt":
+        return _zigbee2mqtt_entry(body)
     if body.kind == "edge_input4":
         return _edge_input4_entry(body)
     if body.kind == "can_black":
@@ -232,6 +254,12 @@ async def add_discovered_device(body: NewDevice, request: Request):
     serial = (entry.get("can") or {}).get("serial")
     if serial and any(serial == str((d.get("can") or {}).get("serial", "")).lower() for d in current):
         raise HTTPException(status_code=409, detail=f"The CAN device {serial} is already configured.")
+    base = (entry.get("zigbee2mqtt") or {}).get("base_topic")
+    if base and any(
+        d.get("protocol") == "zigbee2mqtt" and (d.get("zigbee2mqtt") or {}).get("base_topic", "zigbee2mqtt") == base
+        for d in current
+    ):
+        raise HTTPException(status_code=409, detail=f"A Zigbee2MQTT bridge on {base} is already configured.")
 
     boneio = await config_core._stored_boneio()
     changes = {SECTION: [*current, entry]}

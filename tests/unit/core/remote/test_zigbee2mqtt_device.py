@@ -369,7 +369,8 @@ async def test_manager_builds_starts_and_stops_the_bridge():
     assert "z2m/#" in bus.listeners
 
     await manager.stop_all_connections()
-    assert bus.listeners == {}
+    # Only the listener for bridges to propose, which lives as long as the manager.
+    assert set(bus.listeners) == {"+/bridge/state"}
 
     await manager.reload(config)
     assert "z2m/#" in bus.listeners and manager.get_device("zigbee") is not device

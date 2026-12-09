@@ -68,7 +68,14 @@ INSTRUCTIONS = (
     "the press, and let the mute end before the check press after saving. Then change "
     "the input's actions in its section (event, binary_sensor or remote_inputs, as the tools "
     "report), boneio_validate, boneio_save or boneio_propose, and ask the person to press "
-    "again: boneio_wait_for_press shows whether the right output now switches."
+    "again: boneio_wait_for_press shows whether the right output now switches. "
+    "Another device's output (a Zigbee socket, an ESPHome relay, another controller's output) is "
+    "driven one way only: an entry in remote_outputs, then an action 'output' (or 'cover') naming "
+    "that entry's id. With a propose key that is two proposals, the action's after the entry's was "
+    "approved. Zigbee devices are named by IEEE address, never by friendly name: an entry's "
+    "output_id or input_id is the entity's key from boneio_discover_devices (<ieee>/<property>, "
+    "a button press <ieee>/action/<value>), and an entity whose entry is set already has one. "
+    "To act when a sensor crosses a value, add a threshold section entry on its sensor_id."
 )
 
 
@@ -234,6 +241,12 @@ async def _discover(request: Request, args: dict) -> Any:
         for device in remote.autodiscovered_to_dict().values():
             found["boneio_over_mqtt"].append({**device, "configured": device.get("id") in configured})
         found["managing_this_controller"] = list(remote.get_managed_by_devices().values())
+        found["zigbee2mqtt_bridges"] = list(remote.zigbee2mqtt_proposals())
+        found["zigbee2mqtt"] = [
+            _zigbee_for_agent(device.to_dict(), config)
+            for device in remote.get_all_available_devices().values()
+            if device.protocol.value == "zigbee2mqtt"
+        ]
     canopen = getattr(config_core._get_app_state().manager, "canopen", None)
     if canopen is not None and canopen.handles_modules:
         # Edge Input 4 modules and slave Blacks the CAN master found, by serial.
@@ -260,6 +273,16 @@ async def _discover(request: Request, args: dict) -> Any:
         )
     # What another device announces is not ours to vouch for: masked like the config.
     return mask_secrets(found, AGENT_SECRET_KEYS)
+
+
+def _zigbee_for_agent(element: dict, config: dict) -> dict:
+    """A configured bridge as the panel sees it, without the diagnostic entities."""
+    from boneio.webui.routes.remote_devices import zigbee2mqtt_view
+
+    element = zigbee2mqtt_view(element, config)
+    for device in element.get("devices", []):
+        device["entities"] = [e for e in device["entities"] if not e.get("diagnostic")]
+    return element
 
 
 async def _add_discovered(request: Request, args: dict) -> Any:
@@ -356,22 +379,25 @@ TOOLS = (
     Tool("boneio_discover_devices",
          "Other devices this controller can see: boneIO controllers announced over MQTT (with their "
          "outputs and covers, and whether they are configured here yet), controllers that manage this "
-         "one, Edge Input 4 modules and slave boneIO Black controllers on CAN (on a CAN master), and "
-         "with scan_network also ESPHome and WLED devices found on the local network.",
+         "one, Edge Input 4 modules and slave boneIO Black controllers on CAN (on a CAN master), "
+         "Zigbee2MQTT bridges on the broker not configured yet, the devices and entities of the "
+         "configured bridges (by IEEE address, with the remote_outputs/remote_inputs entry on each), "
+         "and with scan_network also ESPHome and WLED devices found on the local network.",
          {"scan_network": {"type": "boolean",
                            "description": "Also look for ESPHome and WLED devices by mDNS; takes about 3 seconds."}},
          (), "GET", "/api/remote-devices/autodiscovered", _discover),
     Tool("boneio_add_discovered_device",
          "Add one device boneio_discover_devices found to remote_devices: a boneIO controller by its id, "
-         "a WLED or ESPHome device by its host, or a device on CAN by its serial (with its inputs in "
-         "remote_inputs). The controller builds the entry itself; an ESPHome "
+         "a WLED or ESPHome device by its host, a device on CAN by its serial (with its inputs in "
+         "remote_inputs), or a Zigbee2MQTT bridge by its base_topic. The controller builds the entry itself; an ESPHome "
          "device that needs an encryption key or password must be added in the panel. Filed for "
          "approval with a propose key, saved at once with a write key.",
-         {"kind": {"type": "string", "enum": ["boneio", "esphome", "wled", "edge_input4", "can_black"]},
+         {"kind": {"type": "string", "enum": ["boneio", "esphome", "wled", "edge_input4", "can_black", "zigbee2mqtt"]},
           "device_id": {"type": "string", "description": "For a boneIO controller: its id from discovery."},
           "serial": {"type": "string", "description": "For a device on CAN: its serial from discovery."},
           "host": {"type": "string", "description": "For ESPHome or WLED: the host or IP from discovery."},
           "port": {"type": "integer"},
+          "base_topic": {"type": "string", "description": "For a Zigbee2MQTT bridge: its base topic from discovery."},
           "name": {"type": "string", "description": "Display name; discovery's name if left out."},
           "rationale": {"type": "string", "description": "Why, for the reviewer."}},
          ("kind",), "POST", "/api/remote-devices/add-discovered", _add_discovered),

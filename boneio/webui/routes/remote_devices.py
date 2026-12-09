@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -58,6 +58,13 @@ class RemoteOutputAction(BaseModel):
     action: str  # ON, OFF, TOGGLE
 
 
+class ZigbeeSet(BaseModel):
+    """Properties to set on one device of a Zigbee2MQTT bridge."""
+
+    ieee: str
+    payload: dict[str, Any]
+
+
 class RemoteCoverAction(BaseModel):
     """Model for remote cover action request."""
     
@@ -97,7 +104,11 @@ async def get_autodiscovered_devices(manager: Manager = Depends(get_manager)):
     
     devices = manager.remote_devices.autodiscovered_to_dict()
     _LOGGER.debug("Autodiscovered devices: %s", list(devices.keys()))
-    return {"devices": list(devices.values())}
+    return {
+        "devices": list(devices.values()),
+        # Kept apart: these are bridges to add, not devices to drive.
+        "zigbee2mqtt": manager.remote_devices.zigbee2mqtt_proposals(),
+    }
 
 
 @router.delete("/autodiscovered/{device_id}")
@@ -165,7 +176,64 @@ async def get_all_available_devices(manager: Manager = Depends(get_manager)):
         return {"devices": []}
     
     all_devices = manager.remote_devices.get_all_available_devices()
-    return {"devices": [device.to_dict() for device in all_devices.values()]}
+    config = manager.config_helper.get_config() or {}
+    return {
+        "devices": [
+            zigbee2mqtt_view(device.to_dict(), config)
+            if device.protocol.value == "zigbee2mqtt"
+            else device.to_dict()
+            for device in all_devices.values()
+        ]
+    }
+
+
+def _entry_ids(entries: Any, device_id: str, key: str) -> dict[str, str]:
+    """``<ieee>/...`` address -> the id the manager gives the entry, first entry wins."""
+    found: dict[str, str] = {}
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict) or entry.get("remote_source") != "zigbee2mqtt":
+            continue
+        if entry.get("device_id") != device_id or not entry.get(key):
+            continue
+        address = str(entry[key])
+        if key == "output_id":
+            entry_id = str(entry.get("id") or "").strip() or f"{device_id}_{address}".replace("-", "_")
+        else:
+            entry_id = str(entry.get("id") or f"{device_id}_{address}")
+        found.setdefault(address, entry_id)
+    return found
+
+
+def zigbee2mqtt_view(element: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+    """A bridge's ``to_dict()`` with the configured entries pointing at each entity.
+
+    Every entity gets ``entry``: the id of the ``remote_outputs`` entry on it,
+    else of the ``remote_inputs`` one, else None (always None for an action).
+    An action entity also gets ``entries``: action value -> remote input id.
+    The bridge gets ``overlapping_mqtt_inputs``: mqtt remote inputs whose
+    topic lies under its base topic, which the broker hands to both.
+    """
+    device_id = element["id"]
+    outputs = _entry_ids(config.get("remote_outputs"), device_id, "output_id")
+    inputs = _entry_ids(config.get("remote_inputs"), device_id, "input_id")
+    for device in element.get("devices", []):
+        for entity in device["entities"]:
+            key = entity["key"]
+            if entity["kind"] == "action":
+                entity["entry"] = None
+                prefix = f"{key}/"
+                entity["entries"] = {a[len(prefix):]: i for a, i in inputs.items() if a.startswith(prefix)}
+            else:
+                entity["entry"] = outputs.get(key) or inputs.get(key)
+    prefix = f"{element.get('base_topic', 'zigbee2mqtt')}/"
+    element["overlapping_mqtt_inputs"] = [
+        str(entry.get("id") or f"{entry.get('device_id')}_{entry.get('input_id')}")
+        for entry in config.get("remote_inputs") or []
+        if isinstance(entry, dict)
+        and entry.get("remote_source") == "mqtt"
+        and str(entry.get("topic") or f"{entry.get('device_id')}/input/{entry.get('input_id')}").startswith(prefix)
+    ]
+    return element
 
 
 class ESPHomeDiscoverRequest(BaseModel):
@@ -545,6 +613,37 @@ async def control_remote_output(
         raise HTTPException(status_code=500, detail="Failed to send command to remote device")
     
     return {"status": "success"}
+
+
+@router.post("/{device_id}/zigbee/set")
+async def set_zigbee_properties(
+    device_id: str,
+    body: ZigbeeSet,
+    manager: Manager = Depends(get_manager),
+):
+    """Set properties of one device on a Zigbee2MQTT bridge, with no entry for it.
+
+    Only properties the device marks settable (with a light's or cover's
+    brightness, colour, position and tilt) pass. ``ok`` is False when the
+    device is out of reach and nothing was sent.
+
+    Raises:
+        HTTPException: 404 for no such bridge or device, 422 for an empty
+            payload or one naming a property that cannot be set.
+    """
+    device = manager.remote_devices.get_device(device_id) if manager.remote_devices else None
+    if device is None or device.protocol.value != "zigbee2mqtt":
+        raise HTTPException(status_code=404, detail="No Zigbee2MQTT bridge with that id is configured.")
+    settable = cast(Any, device).settable_properties(body.ieee)
+    if settable is None:
+        raise HTTPException(status_code=404, detail="The bridge lists no device with that IEEE address.")
+    refused = sorted(set(body.payload) - settable)
+    if not body.payload or refused:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Not settable on this device: {', '.join(refused)}" if refused else "Nothing to set.",
+        )
+    return {"ok": await cast(Any, device).set_property(body.ieee, body.payload)}
 
 
 @router.post("/{device_id}/cover/{cover_id}/action")

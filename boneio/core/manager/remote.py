@@ -32,6 +32,10 @@ _LOGGER = logging.getLogger(__name__)
 DISCOVERY_TOPIC_PREFIX = "boneio"
 DISCOVERY_SUBTOPIC = "discovery"
 
+#: Where Zigbee2MQTT bridges say whether they are up. ``+`` matches one level
+#: only, so a bridge on a base topic like ``home/zigbee2mqtt`` is not found.
+BRIDGE_STATE_TOPIC = "+/bridge/state"
+
 
 class RemoteDeviceManager:
     """Manager for remote devices.
@@ -75,6 +79,9 @@ class RemoteDeviceManager:
         self._cycle_state: dict[str, int] = {}
         self._pending_config: list[dict[str, Any]] | None = remote_devices_config
         self._initialized = False
+        # Zigbee2MQTT base topic -> whether its bridge said it is online.
+        self._z2m_bridges: dict[str, bool] = {}
+        self._listening_for_bridges = False
 
     def add_device(self, device: RemoteDevice) -> None:
         """Dynamically add a remote device (e.g., from CAN autodiscovery).
@@ -393,6 +400,7 @@ class RemoteDeviceManager:
         # immediately (lightweight)
         self._start_wled_ws_listeners()
         await self._start_zigbee2mqtt()
+        await self._listen_for_zigbee2mqtt_bridges()
 
         # 3. Start ESPHome connections after delay
         esphome_devices = [
@@ -446,6 +454,46 @@ class RemoteDeviceManager:
                 await cast(Any, device).start(self._message_bus)
             except Exception as e:
                 _LOGGER.error("Failed to start Zigbee2MQTT bridge '%s': %s", device_id, e)
+
+    async def _listen_for_zigbee2mqtt_bridges(self) -> None:
+        """Subscribe the bridge state topic, once for the manager's lifetime."""
+        if self._message_bus is None or self._listening_for_bridges:
+            return
+        self._listening_for_bridges = True
+        try:
+            await self._message_bus.subscribe_and_listen(BRIDGE_STATE_TOPIC, self._on_bridge_state)
+        except Exception as e:
+            self._listening_for_bridges = False
+            _LOGGER.error("Cannot listen for Zigbee2MQTT bridges: %s", e)
+
+    async def _on_bridge_state(self, topic: str, payload: str) -> None:
+        """Remember the bridge; a base topic no bridge may be configured on is never kept."""
+        from boneio.core.config.models.remote_devices import Zigbee2mqttBlock
+        from boneio.core.remote.zigbee2mqtt import _state_word
+
+        base = topic.split("/", 1)[0]
+        try:
+            Zigbee2mqttBlock(base_topic=base)
+        except ValueError:
+            return
+        self._z2m_bridges[base] = _state_word(payload) == "online"
+
+    def zigbee2mqtt_bridge_seen(self, base_topic: str) -> bool:
+        """Whether a bridge on this base topic has announced itself, online or not."""
+        return base_topic in self._z2m_bridges
+
+    def zigbee2mqtt_proposals(self) -> list[dict[str, Any]]:
+        """Online bridges on base topics no configured bridge uses, ready to be added."""
+        configured = {
+            getattr(device, "base_topic", None)
+            for device in self._devices.values()
+            if device.protocol == RemoteDeviceProtocol.ZIGBEE2MQTT
+        }
+        return [
+            {"kind": "zigbee2mqtt", "base_topic": base, "online": True}
+            for base, online in sorted(self._z2m_bridges.items())
+            if online and base not in configured
+        ]
 
     async def stop_all_connections(self) -> None:
         """Stop all persistent connections.

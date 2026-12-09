@@ -50,6 +50,7 @@ _PARSE_IN_THREAD_ABOVE = 64 * 1024
 _ON_OFF = ("switch", "light", "climate")
 _MOVING = {"UP": 1, "DOWN": 2}
 _MOTOR_STATE = {"opening": 1, "closing": 2}
+_SETTABLE = 2
 _GETTABLE = 4
 
 
@@ -172,6 +173,25 @@ class Zigbee2MQTTDevice(RemoteDevice):
 
     def sensor_entity_id(self, ieee: str, prop: str) -> str:
         return f"{self.id}_{ieee}_{prop}"
+
+    def settable_properties(self, ieee: str) -> set[str] | None:
+        """What a ``/set`` to this device may carry; None for a device not in the list.
+
+        Every entity Zigbee2MQTT marks settable, and the brightness, colour,
+        position and tilt of a settable light or cover - those come as
+        features of the light or cover, not as entities of their own.
+        """
+        device = self._by_ieee.get(ieee)
+        if device is None:
+            return None
+        settable = {e.property for e in device.entities if e.access & _SETTABLE}
+        settable |= {
+            _sibling(e, name)
+            for e in device.entities
+            if e.kind in ("light", "cover") and e.access & _SETTABLE
+            for name in e.features
+        }
+        return settable
 
     def get_output_is_on(self, output_id: str) -> bool | None:
         entity = self._entities.get(output_id)
@@ -513,6 +533,8 @@ class Zigbee2MQTTDevice(RemoteDevice):
                         "value_off": e.value_off,
                         "features": list(e.features),
                         "value": self.state_of(d.ieee).get(e.property),
+                        # What a thermostat or threshold names this sensor by.
+                        "sensor_id": self.sensor_entity_id(e.ieee, e.property) if e.kind == "numeric" else None,
                     }
                     for e in d.entities
                 ],
