@@ -402,6 +402,23 @@ export const getDeviceCovers = (device: RemoteDevice | undefined): RemoteCoverEn
     : (device.mqtt?.covers || []);
 };
 
+/** A device the remote output form offers: one with outputs to pick from (a Zigbee bridge lists its own live). */
+export const remoteDeviceHasOutputs = (device: RemoteDevice): boolean => {
+  // WLED devices always have at least "main" output
+  if (device.protocol === 'wled' || device.protocol === 'zigbee2mqtt') return true;
+  const sw = device.esphome_api?.switches || device.mqtt?.outputs || [];
+  const li = device.esphome_api?.lights || [];
+  const cv = device.esphome_api?.covers || [];
+  return sw.length > 0 || li.length > 0 || cv.length > 0;
+};
+
+/** A device the remote input form offers: one with inputs to pick from (a Zigbee bridge lists its own live). */
+export const remoteDeviceHasInputs = (device: RemoteDevice): boolean => {
+  if (device.protocol === 'can' || device.protocol === 'zigbee2mqtt') return true;
+  const bs = device.esphome_api?.binary_sensors || device.esphome_api?._discovered_binary_sensors;
+  return !!bs && bs.length > 0;
+};
+
 /**
  * The remote_outputs entries that are covers, as the cover picker lists them:
  * under their registered id, venetian when their device reports tilt. A

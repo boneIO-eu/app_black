@@ -22,18 +22,32 @@ describe('ArrayTableWidget add for a remote device', () => {
 
   it('opens a new remote_inputs entry on the device, once', () => {
     const opened = vi.fn();
-    render(
+    const widget = (addItemFor?: string) => (
       <ArrayTableWidget
         value={[]}
         onChange={vi.fn()}
         schema={{}}
         sectionType="remote_inputs"
         allRemoteDevices={[{ id: 'ein4', protocol: 'can' }] as never}
-        addItemFor="ein4"
+        addItemFor={addItemFor}
         onEditItemOpened={opened}
-      />,
+      />
     );
+    const { rerender } = render(widget('ein4'));
     expect(JSON.parse(screen.getByTestId('item').textContent!)).toEqual({ device_id: 'ein4', remote_source: 'can' });
+    rerender(widget('ein4'));
     expect(opened).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens it again when the next link names the same device', () => {
+    const opened = vi.fn();
+    const widget = (addItemFor?: string) => (
+      <ArrayTableWidget value={[]} onChange={vi.fn()} schema={{}} sectionType="remote_inputs"
+        allRemoteDevices={[{ id: 'ein4', protocol: 'can' }] as never} addItemFor={addItemFor} onEditItemOpened={opened} />
+    );
+    const { rerender } = render(widget('ein4'));
+    rerender(widget(undefined));
+    rerender(widget('ein4'));
+    expect(opened).toHaveBeenCalledTimes(2);
   });
 });

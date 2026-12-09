@@ -100,12 +100,15 @@ describe('RemoteDevicesScreen', () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith('/api/remote-devices/zigbee/zigbee/set', { ieee: '0xa', payload: { state: 'OFF' } }));
   });
 
-  it('opens the add form of a section on any remote device, a CAN module with no output', async () => {
+  it("opens a section's add form on a device, where that form has something on it to pick", async () => {
     const Where = () => { const l = useLocation(); return <span data-testid="at">{l.pathname + l.search}</span>; };
     render(
       <MemoryRouter>
         <RemoteDevicesScreen
-          devices={[{ id: 'esp', name: 'ESP', protocol: 'esphome_api' }, { id: 'ein4', name: 'EIN4', protocol: 'can' }]}
+          devices={[
+            { id: 'esp', name: 'ESP', protocol: 'esphome_api', esphome_api: { switches: [{ id: 'relay' }] } },
+            { id: 'ein4', name: 'EIN4', protocol: 'can' },
+          ] as never}
           remoteOutputs={[]}
           remoteInputs={[]}
           takenOutputIds={[]}
@@ -118,7 +121,9 @@ describe('RemoteDevicesScreen', () => {
     fireEvent.click(screen.getByText('remote_screen.add_input'));
     expect(screen.getByTestId('at').textContent).toBe('/settings/remote_inputs?add=ein4');
 
+    fireEvent.click(screen.getByText('EIN4'));
     fireEvent.click(screen.getByText('ESP'));
+    expect(screen.queryByText('remote_screen.add_input')).toBeNull();
     fireEvent.click(screen.getByText('remote_screen.add_output'));
     expect(screen.getByTestId('at').textContent).toBe('/settings/remote_outputs?add=esp');
   });

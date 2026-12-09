@@ -15,6 +15,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { canInputOptions } from '@/components/canNodes';
 import { useZigbeeBridges } from '@/api/zigbee';
 import { zigbeeInputOptions } from './helpers/zigbeeEntries';
+import { remoteDeviceHasInputs } from './ActionFields/helpers';
 import ActionFields, { validateAction, cleanActionFields } from './ActionFields';
 import AiConfigAssistant from './AiConfigAssistant';
 import AreaSelect from './widgets/AreaSelect';
@@ -347,12 +348,7 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
             <SelectContent>
               <SelectItem value="_none_">{t('remote_devices.select_device')}</SelectItem>
               {allRemoteDevices
-                .filter((device) => {
-                  // Only show devices that have inputs to pick from; a Zigbee bridge lists its own live
-                  if (device.protocol === 'can' || device.protocol === 'zigbee2mqtt') return true;
-                  const bs = device.esphome_api?.binary_sensors || device.esphome_api?._discovered_binary_sensors;
-                  return bs && bs.length > 0;
-                })
+                .filter(remoteDeviceHasInputs)
                 .map((device) => {
                   const protocolLabel =
                     device.protocol === 'esphome_api' ? 'ESPHome API' :

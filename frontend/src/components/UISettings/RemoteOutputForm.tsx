@@ -20,6 +20,7 @@ import SimpleTimePeriodInput from './widgets/SimpleTimePeriodInput';
 import { sanitizeId } from './helpers/idValidation';
 import { TabsBox } from '@/components/ui/tabs-box';
 import { useZigbeeBridges } from '@/api/zigbee';
+import { remoteDeviceHasOutputs } from './ActionFields/helpers';
 import { COVER_KINDS, OUTPUT_KINDS, controllableTargets, entityLabel } from './helpers/zigbeeEntries';
 import {
   Select,
@@ -261,14 +262,7 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
   const outputTypeLocked = (isLightEntity && supportsBrightness) || isWledDevice;
 
   /* ---------- devices with outputs ---------- */
-  const devicesWithOutputs = allRemoteDevices.filter((device) => {
-    // WLED devices always have at least "main" output; a Zigbee bridge lists its own live
-    if (device.protocol === 'wled' || device.protocol === 'zigbee2mqtt') return true;
-    const sw = device.esphome_api?.switches || device.mqtt?.outputs || [];
-    const li = device.esphome_api?.lights || [];
-    const cv = device.esphome_api?.covers || [];
-    return sw.length > 0 || li.length > 0 || cv.length > 0;
-  });
+  const devicesWithOutputs = allRemoteDevices.filter(remoteDeviceHasOutputs);
 
   return (
     <div className="space-y-4">

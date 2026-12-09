@@ -16,7 +16,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { useTranslation } from '@/hooks/useTranslation';
 import { CONFIG_SAVED_ELSEWHERE } from '@/components/canNodes';
 import { NoticeCallout } from './ui';
-import { remoteOutputId } from './ActionFields/helpers';
+import { remoteDeviceHasInputs, remoteDeviceHasOutputs, remoteOutputId } from './ActionFields/helpers';
+import type { RemoteDevice } from './ActionFields/types';
 import { describeSaveError } from './helpers/pendingRemoteOutputs';
 import {
   COVER_KINDS,
@@ -239,7 +240,8 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
   };
 
   /** The device's entries, and a new one on it in the section's own form. */
-  const entryList = (deviceId: string, protocol?: string) => {
+  const entryList = (device: RemoteDevice) => {
+    const deviceId = device.id;
     const outputs = remoteOutputs.filter((o) => o.device_id === deviceId);
     const inputs = remoteInputs.filter((i) => i.device_id === deviceId);
     const add = (section: 'remote_outputs' | 'remote_inputs', label: string) => (
@@ -250,9 +252,9 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
     );
     const adders = isAdmin && (
       <div className="flex flex-wrap gap-2 mt-2">
-        {/* A CAN module's outputs are not remote_outputs entries. */}
-        {protocol !== 'can' && add('remote_outputs', 'remote_screen.add_output')}
-        {add('remote_inputs', 'remote_screen.add_input')}
+        {/* Only where the section's form has something on the device to pick. */}
+        {remoteDeviceHasOutputs(device) && add('remote_outputs', 'remote_screen.add_output')}
+        {remoteDeviceHasInputs(device) && add('remote_inputs', 'remote_screen.add_input')}
       </div>
     );
     if (outputs.length + inputs.length === 0) {
@@ -308,7 +310,7 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
                 {bridge?.devices.map((d) => zigbeeDevice(bridge, d))}
                 <div>
                   <h4 className="text-sm font-medium mb-1">{t('remote_screen.entries')}</h4>
-                  {entryList(id, device.protocol)}
+                  {entryList(device as RemoteDevice)}
                 </div>
               </div>
             )}

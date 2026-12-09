@@ -227,7 +227,12 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
 
   // A new entry on the device the Remote devices screen was showing.
   useEffect(() => {
-    if (!addItemFor || (sectionType !== 'remote_outputs' && sectionType !== 'remote_inputs')) return;
+    // Gone from the URL: the next link to the same device opens a form again.
+    if (!addItemFor) {
+      if (editItemProcessedRef.current?.startsWith('add:')) editItemProcessedRef.current = null;
+      return;
+    }
+    if (sectionType !== 'remote_outputs' && sectionType !== 'remote_inputs') return;
     if (editItemProcessedRef.current === `add:${addItemFor}`) return;
     const device = allRemoteDevices.find((d) => d.id === addItemFor);
     if (!device) return;
