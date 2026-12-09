@@ -33,6 +33,7 @@ import {
   outputCandidates,
   OUTPUT_KINDS,
   type ZigbeeBridge,
+  uniqueId,
 } from '../helpers/zigbeeEntries';
 import {
   clearPendingRemoteOutputs,
@@ -99,6 +100,14 @@ describe('Zigbee entries', () => {
     const keys = outputCandidates([bridge], OUTPUT_KINDS, [{ device_id: 'zigbee', output_id: '0xb/state_l1' }])
       .map((c) => c.entity.key);
     expect(keys).toEqual(['0xa/state', '0xb/state_l2']);
+  });
+});
+
+describe('uniqueId', () => {
+  it('numbers the fallback for an empty base, never a bare _2', () => {
+    expect(uniqueId('', [])).toBe('zigbee');
+    expect(uniqueId('', ['zigbee'])).toBe('zigbee_2');
+    expect(uniqueId('lampa', ['lampa', 'lampa_2'])).toBe('lampa_3');
   });
 });
 

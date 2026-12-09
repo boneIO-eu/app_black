@@ -93,8 +93,9 @@ export function entityLabel(entity: ZigbeeEntity): string {
 /** An id built from `base`, made unique against `taken` with _2, _3, ... */
 export function uniqueId(base: string, taken: Iterable<string>): string {
   const used = new Set(taken);
-  let id = base || 'zigbee';
-  for (let n = 2; used.has(id); n++) id = `${base}_${n}`;
+  const stem = base || 'zigbee';
+  let id = stem;
+  for (let n = 2; used.has(id); n++) id = `${stem}_${n}`;
   return id;
 }
 
