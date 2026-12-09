@@ -82,6 +82,8 @@ export const RELOAD_SECTIONS: SectionDefinition[] = [
   // Actions that fire on their own. Under Control rather than Device: it
   // drives outputs and covers, it is not a fact about the hardware.
   { name: 'schedule', icon: '⏰', translationKey: 'sections.schedule', group: 'control' },
+  // A numeric sensor read as a binary input: actions when it crosses a bound.
+  { name: 'threshold', icon: '📏', translationKey: 'sections.threshold', group: 'control' },
 
   { name: 'modbus_devices', icon: '📱', translationKey: 'sections.modbus_devices', group: 'connections' },
   { name: 'remote_devices', icon: '🌐', translationKey: 'sections.remote_devices', group: 'connections' },
@@ -181,6 +183,7 @@ export const ARRAY_SECTIONS = [
   'board_sensors',
   'virtual_switch',
   'schedule',
+  'threshold',
 ] as const;
 
 /**

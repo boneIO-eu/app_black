@@ -1149,6 +1149,7 @@ export default function UISettings() {
           // section wrote the file and changed nothing until a restart.
           'virtual_switch',
           'schedule',
+          'threshold',
         ];
         if (reloadableSections.includes(sectionName)) {
           try {

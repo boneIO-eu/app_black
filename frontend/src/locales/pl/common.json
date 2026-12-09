@@ -753,7 +753,8 @@
       "schedule": "Akcje, które uruchamiają się same, o wyznaczonej godzinie albo w momencie zależnym od słońca. Wszystko inne w boneIO czeka na człowieka lub na wejście — harmonogramy nie.",
       "virtual_switch": "Przełącznik wł/wył, za którym nie stoi żaden przekaźnik. Służy do warunkowania innych akcji, żeby przycisk działał tylko gdy tryb w rodzaju wieczornego jest włączony.",
       "proposals": "Zmiany konfiguracji zaproponowane przez asystenta AI kluczem API, czekające na Twoje zatwierdzenie.",
-      "usage_history": "Godzinowe zestawienia, jak używane są wyjścia, rolety i przyciski — trzymane na sterowniku, żeby asystent AI mógł na ich podstawie proponować automatyzacje. Wyłączone, dopóki tego nie włączysz; wyłączenie kasuje zebrane dane. To, co czyta AI, trafia do jego dostawcy: historia pokazuje, kiedy ktoś jest w domu."
+      "usage_history": "Godzinowe zestawienia, jak używane są wyjścia, rolety i przyciski — trzymane na sterowniku, żeby asystent AI mógł na ich podstawie proponować automatyzacje. Wyłączone, dopóki tego nie włączysz; wyłączenie kasuje zebrane dane. To, co czyta AI, trafia do jego dostawcy: historia pokazuje, kiedy ktoś jest w domu.",
+      "threshold": "Próg zamienia dowolny czujnik liczbowy — temperaturę, moc, pomiar z Modbus czy Zigbee — w wejście binarne: akcje ruszają, gdy wartość przekroczy granicę, i drugi raz, gdy wróci. Działa też jako warunek w innych akcjach."
     },
     "logger": "Logger",
     "boneio": "boneIO",
@@ -784,7 +785,8 @@
     "schedule": "Harmonogramy",
     "virtual_switch": "Przełączniki wirtualne",
     "proposals": "Propozycje AI",
-    "usage_history": "Historia użycia dla AI"
+    "usage_history": "Historia użycia dla AI",
+    "threshold": "Progi"
   },
   "mcp": {
     "info_title": "Konfiguracja MCP23017",
@@ -3806,5 +3808,30 @@
     "entry_failed": "Nie udało się zapisać wpisu.",
     "unreachable": "Urządzenie jest poza zasięgiem — nic nie zostało wysłane.",
     "overlap_warning": "Te wejścia MQTT nasłuchują tematów tego mostu Zigbee2MQTT i dostają każdą wiadomość podwójnie: {{ids}}. Lepiej zastąpić je wejściami na encjach Zigbee."
+  },
+  "threshold": {
+    "sensor": "Czujnik",
+    "sensor_hint": "Każdy działający czujnik liczbowy, także Zigbee.",
+    "select_sensor": "Wybierz czujnik…",
+    "id_hint": "Identyfikator powstanie z nazwy.",
+    "above": "Powyżej",
+    "above_hint": "Próg jest przekroczony, gdy wartość jest wyższa.",
+    "below": "Poniżej",
+    "below_hint": "Próg jest przekroczony, gdy wartość jest niższa. Z oboma polami: gdy wartość jest między nimi.",
+    "hysteresis": "Histereza",
+    "hysteresis_hint": "O ile wartość musi się cofnąć za granicę, zanim próg uzna powrót. Chroni przed serią akcji przy wahaniach.",
+    "pressed": "Po przekroczeniu",
+    "pressed_hint": "Gdy wartość przejdzie przez granicę.",
+    "released": "Po powrocie",
+    "released_hint": "Gdy wartość wróci za granicę o histerezę.",
+    "no_actions": "Brak akcji.",
+    "show_in_ha": "Pokaż w Home Assistant jako czujnik binarny",
+    "not_in_ha": "Bez Home Assistant",
+    "error_name_required": "Podaj nazwę progu.",
+    "error_id_duplicate": "Inny próg ma już ten identyfikator.",
+    "error_sensor_required": "Wybierz czujnik.",
+    "error_bound_required": "Ustaw granicę: powyżej, poniżej albo obie.",
+    "error_band": "Przy obu granicach próg działa między nimi, więc „poniżej” musi być większe niż „powyżej”.",
+    "error_hysteresis": "Histereza nie może być ujemna."
   }
 }

@@ -426,7 +426,7 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
     if (sectionType === 'output_group') return item.id || '';
     if (sectionType === 'cover') return item.id || (item.open_relay && item.close_relay ? `cover_${item.open_relay}_${item.close_relay}`.toLowerCase() : '');
     if (sectionType === 'remote_outputs') return remoteOutputId(item);
-    if (sectionType === 'remote_devices' || sectionType === 'modbus') return item.id || '';
+    if (sectionType === 'remote_devices' || sectionType === 'modbus' || sectionType === 'threshold') return item.id || '';
     return '';
   };
 

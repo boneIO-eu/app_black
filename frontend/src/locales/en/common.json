@@ -810,7 +810,8 @@
       "schedule": "Actions that run on their own, at a clock time or at a moment defined by the Sun. Everything else in boneIO waits for a person or an input — schedules do not.",
       "virtual_switch": "An on/off flag with no relay behind it. Use it to qualify other actions, so that a button works only while a mode such as evening mode is on.",
       "proposals": "Configuration changes an AI assistant proposed with an API key, waiting for your approval.",
-      "usage_history": "Hourly counts of how outputs, covers and buttons are used, kept on the controller, for an AI assistant to suggest automations from. Off unless you turn it on; turning it off deletes what was collected. What an AI reads goes to its vendor: the history shows when somebody is at home."
+      "usage_history": "Hourly counts of how outputs, covers and buttons are used, kept on the controller, for an AI assistant to suggest automations from. Off unless you turn it on; turning it off deletes what was collected. What an AI reads goes to its vendor: the history shows when somebody is at home.",
+      "threshold": "A threshold turns any numeric sensor (a temperature, a power reading, a Modbus or Zigbee value) into a binary input: actions run when the value crosses a bound, and again when it comes back. It also works as a condition in other actions."
     },
     "logger": "Logger",
     "boneio": "boneIO",
@@ -841,7 +842,8 @@
     "schedule": "Schedules",
     "virtual_switch": "Virtual switches",
     "proposals": "AI proposals",
-    "usage_history": "Usage history for AI"
+    "usage_history": "Usage history for AI",
+    "threshold": "Thresholds"
   },
   "mcp": {
     "info_title": "MCP23017 Configuration",
@@ -3807,5 +3809,30 @@
     "entry_failed": "The entry could not be saved.",
     "unreachable": "The device is out of reach; nothing was sent.",
     "overlap_warning": "These MQTT inputs listen to this Zigbee2MQTT bridge's topics and get every message twice: {{ids}}. Better replace them with inputs on the Zigbee entities."
+  },
+  "threshold": {
+    "sensor": "Sensor",
+    "sensor_hint": "Any numeric sensor that is running, Zigbee ones too.",
+    "select_sensor": "Pick a sensor…",
+    "id_hint": "The identifier is made from the name.",
+    "above": "Above",
+    "above_hint": "Crossed while the value is higher.",
+    "below": "Below",
+    "below_hint": "Crossed while the value is lower. With both: while the value is between them.",
+    "hysteresis": "Hysteresis",
+    "hysteresis_hint": "How far back past the bound the value must go before the threshold counts it as back. Keeps a wavering value from firing a series of actions.",
+    "pressed": "When crossed",
+    "pressed_hint": "When the value passes the bound.",
+    "released": "When back",
+    "released_hint": "When the value comes back past the bound by the hysteresis.",
+    "no_actions": "No actions.",
+    "show_in_ha": "Show in Home Assistant as a binary sensor",
+    "not_in_ha": "Not in Home Assistant",
+    "error_name_required": "Give the threshold a name.",
+    "error_id_duplicate": "Another threshold already has this identifier.",
+    "error_sensor_required": "Pick a sensor.",
+    "error_bound_required": "Set a bound: above, below, or both.",
+    "error_band": "With both bounds the threshold is on between them, so below must be greater than above.",
+    "error_hysteresis": "The hysteresis cannot be negative."
   }
 }
