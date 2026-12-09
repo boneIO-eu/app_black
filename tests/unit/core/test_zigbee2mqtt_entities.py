@@ -414,3 +414,27 @@ async def test_an_output_removed_on_reload_stops_listening():
     assert not any(device._output_callbacks.values())
     assert not any(device._cover_callbacks.values())
     assert not any(device._availability_callbacks.values())
+
+
+# --- refused entries ----------------------------------------------------------
+
+async def test_a_zigbee_output_on_a_device_that_is_not_a_bridge_is_skipped_on_reload(caplog):
+    manager, _, _ = await started()
+    manager.remote_devices.add_device(SimpleNamespace(id="esp", name="ESP", protocol=MagicMock()))
+    cfg = config()
+    cfg["remote_outputs"].insert(0, {"id": "zle", "remote_source": "zigbee2mqtt", "device_id": "esp",
+                                     "output_id": f"{PLUG}/state", "output_type": "light"})
+    manager._config_helper.get_config.return_value = cfg
+    await manager._reload_remote_outputs()
+
+    assert manager.outputs.get_output("zle") is None
+    assert manager.outputs.get_output("gniazdko") is not None
+    assert manager.covers.get_cover("roleta") is not None
+    assert "is not a Zigbee2MQTT bridge" in caplog.text
+
+
+@pytest.mark.parametrize("input_id", [f"{PILOT}/action", f"{PILOT}/action/"])
+def test_a_bare_zigbee_action_entry_is_refused(input_id):
+    with pytest.raises(ValidationError, match="action/<value>"):
+        RemoteInput.model_validate({"remote_source": "zigbee2mqtt", "device_id": "zigbee",
+                                    "input_id": input_id, "mode": "event"})

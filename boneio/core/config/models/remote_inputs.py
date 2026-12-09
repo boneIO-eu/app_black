@@ -44,9 +44,14 @@ class RemoteInput(Model):
         # the device when the input registers).
         if self.remote_source == "can" and not (self.input_id.isdigit() and 1 <= int(self.input_id) <= 64):
             raise ValueError("input_id: a CAN input is a number, 1-4 on an Edge Input 4, the IN number on a Black")
-        # A button press is not a state: in binary_sensor mode it would do nothing.
-        if self.remote_source == "zigbee2mqtt" and "/action/" in self.input_id and self.mode != "event":
-            raise ValueError("mode: a Zigbee2MQTT action (<ieee>/action/<value>) is a button, use mode: event")
+        if self.remote_source == "zigbee2mqtt":
+            prop = self.input_id.partition("/")[2]
+            # Each action value is its own button; the bare property never fires.
+            if prop in ("action", "action/"):
+                raise ValueError("input_id: a Zigbee2MQTT button is one action value, <ieee>/action/<value>")
+            # A button press is not a state: in binary_sensor mode it would do nothing.
+            if prop.startswith("action/") and self.mode != "event":
+                raise ValueError("mode: a Zigbee2MQTT action (<ieee>/action/<value>) is a button, use mode: event")
         return self
 
 

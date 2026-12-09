@@ -1540,6 +1540,19 @@ class Manager:
                 _LOGGER.error("Remote output config missing device_id or output_id: %s", out_cfg)
                 continue
 
+            if remote_source == "zigbee2mqtt":
+                from boneio.core.remote.zigbee2mqtt import Zigbee2MQTTDevice
+
+                device = self.remote_devices.get_device(device_id)
+                if device is not None and not isinstance(device, Zigbee2MQTTDevice):
+                    _LOGGER.error(
+                        "Remote output '%s' uses remote_source 'zigbee2mqtt', but device '%s' is not a "
+                        "Zigbee2MQTT bridge (protocol: zigbee2mqtt). Skipping.",
+                        out_cfg.get("id") or output_id,
+                        device_id,
+                    )
+                    continue
+
             # Build entity ID
             entity_id = out_cfg.get("id", "").strip()
             if not entity_id:
