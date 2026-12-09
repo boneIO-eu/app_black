@@ -353,8 +353,8 @@ async def test_a_kept_esphome_output_still_enforces_its_interlock_after_a_reload
 
 
 async def test_an_entry_id_with_spaces_and_accents_is_found_by_an_action_naming_it() -> None:
-    """Actions look an output up by its id with accents and spaces taken out;
-    a remote entry is registered under the same form, as a local output is."""
+    """An entry keeps its id as written (its MQTT topics and HA entity are
+    named by it), and an action naming it finds it under that id."""
     manager, _ = _manager()
     entry = {**CONFIG["remote_outputs"][0], "id": "Gniazdko łazienka", "name": "Gniazdko łazienka"}
     manager._config_helper.get_config.return_value = {**CONFIG, "remote_outputs": [entry]}
@@ -365,7 +365,9 @@ async def test_an_entry_id_with_spaces_and_accents_is_found_by_an_action_naming_
 
     (action,) = parsed["single"]
     output = manager.outputs.get_output(action["pin"])
-    assert output is not None and output.name == "Gniazdko łazienka"
+    assert output is not None and output is manager.outputs.get_output("Gniazdko łazienka")
+    from boneio.webui.action_validation import target_check
+    assert target_check(manager)(("output", "Gniazdko łazienka"))
     output.async_toggle = AsyncMock()
     await manager._execute_single_action(action, 0)
     output.async_toggle.assert_awaited_once()

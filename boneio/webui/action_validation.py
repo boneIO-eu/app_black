@@ -357,11 +357,12 @@ def target_check(manager) -> Callable[[tuple[str, ...]], bool]:
 
     def exists(target: tuple[str, ...]) -> bool:
         kind, *ids = target
+        # As actions find them: by the id as written, else without accents and spaces.
         if kind == "output":
-            key = strip_accents(ids[0])
-            return bool(manager.outputs.get_output(key) or manager.outputs.get_output_group(key))
+            return any(manager.outputs.get_output(key) or manager.outputs.get_output_group(key)
+                       for key in (ids[0], strip_accents(ids[0])))
         if kind == "cover":
-            return bool(manager.covers.get_cover(strip_accents(ids[0])))
+            return any(manager.covers.get_cover(key) for key in (ids[0], strip_accents(ids[0])))
         return bool(manager.virtual_switches.get(ids[0]))
 
     return exists

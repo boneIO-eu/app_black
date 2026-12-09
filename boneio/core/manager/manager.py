@@ -723,6 +723,16 @@ class Manager:
         _LOGGER.info("Received update install command: %s", payload)
         await self.update_manager.handle_install_command(payload)
 
+    @staticmethod
+    def _registered_id(entity_id: str, find: Callable[[str], Any]) -> str:
+        """The id an action's target is registered under.
+
+        An entry is registered under its id as written; an output known only
+        by its name, under the name with accents and spaces taken out. The id
+        as written wins when something is registered under it.
+        """
+        return entity_id if find(entity_id) else strip_accents(entity_id)
+
     def parse_actions(self, pin: str, actions: dict) -> dict:
         """Parse actions configuration.
 
@@ -734,7 +744,6 @@ class Manager:
             Parsed actions dictionary
         """
         from boneio.const import TOPIC
-        from boneio.core.utils import strip_accents
 
         def _copy_long_press_meta(parsed_action: dict, action_definition: dict) -> None:
             """Copy long press meta fields (duration thresholds, repeat), delay, and conditions to parsed action."""
@@ -787,7 +796,9 @@ class Manager:
                 if action == OUTPUT:
                     # Support both new 'boneio_output' and legacy 'pin' for backward compatibility
                     entity_id = action_definition.get("boneio_output") or action_definition.get("pin")
-                    stripped_entity_id = strip_accents(entity_id)
+                    stripped_entity_id = self._registered_id(
+                        entity_id, lambda i: self.outputs.get_output(i) or self.outputs.get_output_group(i)
+                    )
                     action_output = str(action_definition.get("action_output") or TOGGLE).upper()
                     output = self.outputs.get_output(stripped_entity_id) or self.outputs.get_output_group(
                         stripped_entity_id
@@ -855,7 +866,7 @@ class Manager:
                 elif action == COVER:
                     # Support both new 'boneio_cover' and legacy 'pin' for backward compatibility
                     entity_id = action_definition.get("boneio_cover") or action_definition.get("pin")
-                    stripped_entity_id = strip_accents(entity_id)
+                    stripped_entity_id = self._registered_id(entity_id, self.covers.get_cover)
                     action_cover = action_definition.get("action_cover", TOGGLE)
                     extra_data = action_definition.get("data", {})
                     cover = self.covers.get_cover(stripped_entity_id)
@@ -1593,9 +1604,8 @@ class Manager:
                     )
                     continue
 
-            # Build entity ID: in the form actions look it up by, as local
-            # outputs and covers are registered.
-            entity_id = strip_accents(out_cfg.get("id", "").strip())
+            # Build entity ID
+            entity_id = out_cfg.get("id", "").strip()
             if not entity_id:
                 entity_id = f"{device_id}_{output_id}".replace("-", "_")
 
