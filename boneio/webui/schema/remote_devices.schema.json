@@ -24,7 +24,8 @@
               "mqtt",
               "esphome_api",
               "wled",
-              "can"
+              "can",
+              "zigbee2mqtt"
             ],
             "markdownDescription": "Protocol\n\nCommunication protocol to use:\n- mqtt: Standard MQTT (boneIO Black, ESPHome, other MQTT devices)",
             "type": "string",
@@ -38,7 +39,8 @@
               "esphome",
               "wled",
               "generic",
-              "edge_input4"
+              "edge_input4",
+              "zigbee2mqtt"
             ],
             "markdownDescription": "Device Type\n\nType of remote device. Affects how commands are formatted:\n- boneio_black: Another boneIO Black device\n- esphome: ESPHome device\n- generic: Generic device (custom topic format)",
             "type": "string",
@@ -486,6 +488,28 @@
               ]
             },
             "title": "Can"
+          },
+          "zigbee2mqtt": {
+            "properties": {
+              "base_topic": {
+                "default": "zigbee2mqtt",
+                "description": "Base Topic",
+                "pattern": "^[^#+/]([^#+]*[^#+/])?$",
+                "type": "string",
+                "title": "Base topic"
+              }
+            },
+            "type": [
+              "object",
+              "string"
+            ],
+            "description": "Zigbee2MQTT Bridge",
+            "x-dependencies": {
+              "protocol": [
+                "zigbee2mqtt"
+              ]
+            },
+            "title": "Zigbee2mqtt"
           }
         },
         "required": [

@@ -1,8 +1,9 @@
-"""The ``remote_devices`` section: other controllers, ESPHome, WLED and CAN modules.
+"""The ``remote_devices`` section: other controllers, ESPHome, WLED, CAN modules
+and Zigbee2MQTT bridges.
 
 A protocol's block
-(``mqtt``, ``esphome_api``, ``wled``, ``can``) is only allowed on a device of
-that protocol.
+(``mqtt``, ``esphome_api``, ``wled``, ``can``, ``zigbee2mqtt``) is only allowed
+on a device of that protocol.
 """
 
 from __future__ import annotations
@@ -77,14 +78,22 @@ class CanBlock(Model):
     )
 
 
+class Zigbee2mqttBlock(Model):
+    # Subscribed as <base_topic>/#, so no wildcards and no empty level at
+    # either end.
+    base_topic: str = Field(
+        "zigbee2mqtt", description="Base Topic", pattern=r"^[^#+/]([^#+]*[^#+/])?$"
+    )
+
+
 class RemoteDevice(Model):
     # A null reads as "None", as config.yaml always has; see Model.nullable.
     nullable = frozenset({"id"})
 
     id: Str = Field(description="Device ID")
     name: str = Field(description="Device Name")
-    protocol: Literal["mqtt", "esphome_api", "wled", "can"] = Field(description="Protocol")
-    device_type: Literal["boneio_black", "esphome", "wled", "generic", "edge_input4"] = Field(
+    protocol: Literal["mqtt", "esphome_api", "wled", "can", "zigbee2mqtt"] = Field(description="Protocol")
+    device_type: Literal["boneio_black", "esphome", "wled", "generic", "edge_input4", "zigbee2mqtt"] = Field(
         "boneio_black", description="Device Type"
     )
     mqtt: MqttBlock | None = Field(
@@ -101,11 +110,16 @@ class RemoteDevice(Model):
     can: CanBlock | None = Field(
         None, description="CAN Module", json_schema_extra={"x-dependencies": {"protocol": ["can"]}}
     )
+    zigbee2mqtt: Zigbee2mqttBlock | None = Field(
+        None,
+        description="Zigbee2MQTT Bridge",
+        json_schema_extra={"x-dependencies": {"protocol": ["zigbee2mqtt"]}},
+    )
 
     @model_validator(mode="after")
     def _block_fits_protocol(self) -> RemoteDevice:
         wrong = [
-            k for k in ("mqtt", "esphome_api", "wled", "can") if getattr(self, k) is not None and self.protocol != k
+            k for k in ("mqtt", "esphome_api", "wled", "can", "zigbee2mqtt") if getattr(self, k) is not None and self.protocol != k
         ]
         if wrong:
             raise ValueError(f"{', '.join(wrong)}: only allowed with protocol {' / '.join(wrong)}")

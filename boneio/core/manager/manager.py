@@ -262,6 +262,7 @@ class Manager:
             remote_devices_config=remote_devices,
             own_serial=config_helper.serial_number,
             name=self.config_helper.name,
+            event_bus=event_bus,
         )
         self.register_remote_outputs()
 

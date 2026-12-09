@@ -26,6 +26,7 @@ class RemoteDeviceProtocol(StrEnum):
     ESPHOME_UDP = "esphome_udp"
     ESPHOME_API = "esphome_api"
     WLED = "wled"
+    ZIGBEE2MQTT = "zigbee2mqtt"
 
 
 class RemoteDeviceType(StrEnum):
@@ -37,6 +38,7 @@ class RemoteDeviceType(StrEnum):
     WLED = "wled"
     GENERIC = "generic"
     EDGE_INPUT4 = "edge_input4"
+    ZIGBEE2MQTT = "zigbee2mqtt"
 
 
 class RemoteDevice(ABC):

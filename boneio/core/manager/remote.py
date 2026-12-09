@@ -21,6 +21,7 @@ from boneio.core.remote.base import (
 from boneio.core.remote.mqtt import MQTTRemoteDevice
 
 if TYPE_CHECKING:
+    from boneio.core.events import EventBus
     from boneio.core.messaging import MessageBus
     from boneio.core.remote.esphome import ESPHomeRemoteDevice
     from boneio.core.remote.wled import WLEDRemoteDevice
@@ -50,6 +51,7 @@ class RemoteDeviceManager:
         remote_devices_config: list[dict[str, Any]] | None = None,
         own_serial: str | None = None,
         name: str | None = None,
+        event_bus: EventBus | None = None,
     ) -> None:
         """Initialize remote device manager.
 
@@ -57,8 +59,10 @@ class RemoteDeviceManager:
             message_bus: Message bus for MQTT communication
             remote_devices_config: List of remote device configurations
             own_serial: Serial number of this device (to exclude from autodiscovery)
+            event_bus: Where devices that read sensors (Zigbee2MQTT) report them
         """
         self._message_bus = message_bus
+        self._event_bus = event_bus
         self._devices: dict[str, RemoteDevice] = {}
         self._own_serial = own_serial
         self._name = name
@@ -239,6 +243,16 @@ class RemoteDeviceManager:
             return self._create_esphome_device(device_id, name, config)
         elif protocol == RemoteDeviceProtocol.WLED:
             return self._create_wled_device(device_id, name, config)
+        elif protocol == RemoteDeviceProtocol.ZIGBEE2MQTT:
+            from boneio.core.remote.zigbee2mqtt import Zigbee2MQTTDevice
+
+            block = config.get("zigbee2mqtt") or {}
+            return Zigbee2MQTTDevice(
+                id=device_id,
+                name=name,
+                base_topic=block.get("base_topic") or "zigbee2mqtt",
+                event_bus=self._event_bus,
+            )
         else:
             _LOGGER.error("Unsupported protocol '%s' for device '%s'", protocol, device_id)
             return None
@@ -375,8 +389,10 @@ class RemoteDeviceManager:
             self._pending_config = None
         self._initialized = True
 
-        # 2. Start WLED WebSocket listeners immediately (lightweight)
+        # 2. Start WLED WebSocket listeners and Zigbee2MQTT subscriptions
+        # immediately (lightweight)
         self._start_wled_ws_listeners()
+        await self._start_zigbee2mqtt()
 
         # 3. Start ESPHome connections after delay
         esphome_devices = [
@@ -419,6 +435,18 @@ class RemoteDeviceManager:
             except Exception as e:
                 _LOGGER.error("Failed to start WLED WS for '%s': %s", device_id, e)
 
+    async def _start_zigbee2mqtt(self) -> None:
+        """Subscribe every Zigbee2MQTT bridge; returns without waiting for the broker."""
+        if self._message_bus is None:
+            return
+        for device_id, device in self._devices.items():
+            if device.protocol != RemoteDeviceProtocol.ZIGBEE2MQTT:
+                continue
+            try:
+                await cast(Any, device).start(self._message_bus)
+            except Exception as e:
+                _LOGGER.error("Failed to start Zigbee2MQTT bridge '%s': %s", device_id, e)
+
     async def stop_all_connections(self) -> None:
         """Stop all persistent connections.
 
@@ -433,6 +461,8 @@ class RemoteDeviceManager:
                 elif device.protocol == RemoteDeviceProtocol.WLED:
                     await cast(Any, device).close()
                     _LOGGER.info("Closed session for WLED device '%s'", device_id)
+                elif device.protocol == RemoteDeviceProtocol.ZIGBEE2MQTT:
+                    await cast(Any, device).stop()
             except Exception as e:
                 _LOGGER.error("Failed to stop connection for device '%s': %s", device_id, e)
 
@@ -554,6 +584,9 @@ class RemoteDeviceManager:
                 effect_intensity=effect_intensity,
             )
             return True  # Optimistic: task is scheduled
+
+        if device.protocol == RemoteDeviceProtocol.ZIGBEE2MQTT:
+            return await cast(Any, device).control_output(output_id=output_id, action=action, brightness=brightness)
 
         from boneio.core.remote.can import BlackDevice
 
@@ -772,8 +805,9 @@ class RemoteDeviceManager:
         if remote_devices_config:
             await self._configure_devices(remote_devices_config)
 
-        # Start WLED WS listeners immediately
+        # Start WLED WS listeners and Zigbee2MQTT subscriptions immediately
         self._start_wled_ws_listeners()
+        await self._start_zigbee2mqtt()
 
         # Start ESPHome connections immediately (no delay for reload)
         await self._start_esphome_connections_immediate()
