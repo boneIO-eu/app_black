@@ -1469,8 +1469,8 @@ class Manager:
         # (possibly a remote output) when it is parsed, on registration.
         self.register_remote_outputs()
         await self.register_remote_inputs()
-        # A threshold's actions hold the remote outputs they target, just remade.
-        await self._reload_thresholds()
+        # Broadcast all input states so frontend picks up new/removed remote inputs
+        self.inputs._broadcast_all_input_states()
         _LOGGER.info("Remote devices configuration reloaded successfully")
 
     async def _reload_remote_inputs(self) -> None:

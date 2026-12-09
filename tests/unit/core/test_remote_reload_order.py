@@ -99,3 +99,32 @@ async def test_a_reload_of_several_sections_brings_the_targets_back_first() -> N
     assert result["status"] == "success"
     assert order.index("remote_outputs") < order.index("remote_inputs")
     assert order.index("virtual_switch") < order.index("schedule")
+
+
+async def test_an_input_action_on_a_remote_output_survives_a_remote_outputs_reload() -> None:
+    """Parsed actions name their target; the object is looked up when they run.
+
+    A remote_outputs reload makes new output objects (the panel saves a new
+    entry each time a Zigbee entity is picked), and nothing re-parses the
+    other sections: an action that kept the old object would drive nothing.
+    """
+    manager, _ = _manager()
+    manager._run_remote_output = AsyncMock()
+    manager.register_remote_outputs()
+    parsed = manager.parse_actions("in_01", {"single": [
+        {"action": "output", "boneio_output": "slave_out_01", "action_output": "TOGGLE"},
+        {"action": "output", "boneio_output": "slave_out_01", "action_output": "ON", "brightness": 50},
+    ]})
+    before = manager.outputs.get_output("slave_out_01")
+
+    await manager._reload_remote_outputs()
+
+    after = manager.outputs.get_output("slave_out_01")
+    assert after is not before
+    after.async_toggle = AsyncMock()
+    toggle, command = parsed["single"]
+    await manager._execute_single_action(toggle, 0)
+    after.async_toggle.assert_awaited_once()
+    await manager._execute_single_action(command, 1)
+    manager._run_remote_output.assert_awaited_once()
+    assert manager._run_remote_output.await_args.args[:2] == (after.device_id, after.output_id_on_device)
