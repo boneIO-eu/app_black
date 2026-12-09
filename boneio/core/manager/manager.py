@@ -258,6 +258,17 @@ class Manager:
         self.usage_history = UsageHistory(self, Path(config_file_path).parent / USAGE_FILENAME)
         self.usage_history.configure((self._config_helper.get_config() or {}).get("usage_history"))
 
+        # 4a. Remote devices and the outputs and covers of theirs listed in
+        # remote_outputs. Before anything whose actions may target one: an
+        # output or cover action finds its target when it is parsed.
+        self.remote_devices = RemoteDeviceManager(
+            message_bus=message_bus,
+            remote_devices_config=remote_devices,
+            own_serial=config_helper.serial_number,
+            name=self.config_helper.name,
+        )
+        self.register_remote_outputs()
+
         # 4b. Virtual switches — flags with no hardware, read by conditions and
         # set by actions. Before anything whose actions may target one: the
         # inputs here, the scheduler below. Their own actions resolve outputs
@@ -281,14 +292,6 @@ class Manager:
             early_oled_device=self._early_oled_device,
         )
 
-        # 7. RemoteDeviceManager (optional - for controlling remote devices)
-        self.remote_devices = RemoteDeviceManager(
-            message_bus=message_bus,
-            remote_devices_config=remote_devices,
-            own_serial=config_helper.serial_number,
-            name=self.config_helper.name,
-        )
-
         # 8. BlackDiscoveryPublisher (publishes device info for autodiscovery of neighboring BoneIO devices)
         self._discovery_publisher = BlackDiscoveryPublisher(
             manager=self,
@@ -309,10 +312,6 @@ class Manager:
         # configures them as a template platform.
         non_irrigation_templates = [e for e in template if e.get("platform") != "irrigation"]
         irrigation_from_template = [e for e in template if e.get("platform") == "irrigation"]
-
-        # Register remote outputs (must be after OutputManager and RemoteDeviceManager,
-        # but before IrrigationManager which needs to find remote outputs in OutputManager)
-        self.register_remote_outputs()
 
         self.templates = TemplateManager(
             manager=self,
