@@ -207,7 +207,7 @@ export default function OutputsView({error}: {error: string | null}) {
       stateOnlyOutputs: categorized.state_only,
       remoteOutputs: remote,
     };
-  }, [outputs, sortMode]);
+  }, [outputs, remoteDevices, sortMode]);
 
   // Get valid groups
   const validGroups = useMemo(() => 
