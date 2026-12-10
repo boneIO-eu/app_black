@@ -508,6 +508,25 @@ async def test_a_momentary_turn_read_raw_from_the_file_turns_the_output_off():
     assert [p for t, p in bus.sent if t == "zigbee2mqtt/plug/set"] == [{"state": "ON"}, {"state": "OFF"}]
 
 
+async def test_a_momentary_turn_off_at_its_point_in_time_reports_the_new_state():
+    """The scheduler calls back with a datetime: the turn-off still sends its state event."""
+    from boneio.core.events import utcnow
+
+    cfg = config()
+    cfg["remote_outputs"][0]["momentary_turn_on"] = "30s"
+    manager, _, bus = await started(cfg)
+    output = manager.outputs.get_output("gniazdko")
+    assert await output.async_turn_on() is True
+    output._cancel_momentary()
+    events = []
+    output._event_bus.trigger_event = events.append
+
+    await output._momentary_callback(utcnow(), output.async_turn_off)
+
+    assert output.state == "OFF"
+    assert [e.state.state for e in events] == ["OFF"]
+
+
 async def test_a_pending_momentary_turn_off_carries_over_a_remote_outputs_reload():
     cfg = config()
     cfg["remote_outputs"][0]["momentary_turn_on"] = "30s"

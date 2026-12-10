@@ -684,12 +684,13 @@ class RemoteOutputBase:
         self._schedule_momentary(*due)
 
     @callback
-    async def _momentary_callback(self, timestamp: float, action: Any) -> None:
+    async def _momentary_callback(self, timestamp: Any, action: Any) -> None:
         """Execute the scheduled momentary turn-on or turn-off."""
         _LOGGER.info("Momentary callback at %s for remote output %s", timestamp, self._name)
         self._momentary_action = None
         self._momentary_due = None
-        await action(timestamp=timestamp)
+        # The scheduler passes a datetime; the state event takes epoch seconds.
+        await action()
 
     # -- Adjustable duration -------------------------------------------------
 
