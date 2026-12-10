@@ -181,6 +181,44 @@ async def test_state_from_zigbee2mqtt_becomes_an_output_event():
     assert manager.outputs.get_output("gniazdko").state == "ON"
 
 
+async def test_remote_output_and_cover_states_name_the_device_entity_they_drive():
+    """The panel hides a device's own tile when an entry already shows that entity."""
+    manager, _, bus = await started()
+    await bus.feed("zigbee2mqtt/plug", {"state": "ON"})
+    await bus.feed("zigbee2mqtt/blind", {"state": "OPEN", "position": 40})
+    assert events(manager, OutputEvent, "gniazdko")[-1].state.remote_target == f"zigbee/{PLUG}/state"
+    assert events(manager, CoverEvent, "roleta")[-1].state.remote_target == f"zigbee/{BLIND}/state"
+
+
+async def test_a_connecting_panel_learns_which_device_entity_each_entry_drives():
+    """The first burst of states carries remote_target too, not only later changes."""
+    from unittest.mock import MagicMock
+    from starlette.websockets import WebSocketState
+    from boneio.webui.app import send_initial_states
+
+    manager, _, _ = await started()
+    snapshot = MagicMock()
+    snapshot._startup_complete = True
+    snapshot.inputs.get_inputs_list.return_value = []
+    snapshot.outputs.get_all_outputs.return_value = {"gniazdko": manager.outputs.get_output("gniazdko")}
+    snapshot.outputs.get_all_output_groups.return_value = {}
+    snapshot.covers.get_all_covers.return_value = {"roleta": manager.covers.get_cover("roleta")}
+    snapshot.virtual_switches.all.return_value = []
+    snapshot.modbus.get_all_coordinators.return_value = {}
+    sent = []
+    websocket = MagicMock()
+    websocket.application_state = WebSocketState.CONNECTED
+
+    async def send_json(payload):
+        sent.append(payload)
+
+    websocket.send_json = send_json
+    await send_initial_states(websocket, snapshot)
+    targets = {p["state"]["id"]: p["state"].get("remote_target") for p in sent if "state" in p}
+    assert targets["gniazdko"] == f"zigbee/{PLUG}/state"
+    assert targets["roleta"] == f"zigbee/{BLIND}/state"
+
+
 async def test_a_zigbee_output_follows_availability_and_refuses_commands_while_offline():
     manager, _, bus = await started()
     output = manager.outputs.get_output("gniazdko")

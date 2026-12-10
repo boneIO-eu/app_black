@@ -485,6 +485,7 @@ async def send_initial_states(
                     duration_max=getattr(output, "duration_max", None) if _adj_enabled else None,
                     duration_unit=getattr(output, "duration_unit", None) if _adj_enabled else None,
                     remote=getattr(output, "is_remote", False),
+                    remote_target=getattr(output, "remote_target", None),
                     brightness=getattr(output, "_brightness", None),
                 )
                 update = OutputEvent(entity_id=output.id, state=output_state)
@@ -545,6 +546,7 @@ async def send_initial_states(
                     timestamp=cover.last_timestamp,
                     current_operation=cover.current_operation,
                     area=getattr(cover, "area", None),
+                    remote_target=getattr(cover, "remote_target", None),
                 )
                 if getattr(cover, "kind", None) == "venetian":
                     cover_state.tilt = getattr(cover, "tilt", 0)

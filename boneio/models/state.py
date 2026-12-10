@@ -46,6 +46,8 @@ class OutputState(BaseModel):
     duration_unit: str | None = None
     # Remote output flag
     remote: bool = False
+    # "<device_id>/<output_id>" of the device entity a remote output drives
+    remote_target: str | None = None
     # Brightness (0-255) for dimmable lights
     brightness: int | None = None
 
@@ -61,6 +63,8 @@ class CoverState(BaseModel):
     tilt: int = 0  # Tilt position (0-100)
     kind: str
     area: str | None = None
+    # "<device_id>/<cover_id>" of the device entity a remote cover drives
+    remote_target: str | None = None
 
 
 class SensorState(BaseModel):

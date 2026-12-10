@@ -156,10 +156,12 @@ export default function OutputsView({error}: {error: string | null}) {
       .filter(isOutputEvent)
       .map(e => e.state);
 
-    // Add remote device outputs (only CAN devices — legacy approach)
+    // Add remote device outputs (only CAN devices — legacy approach), except
+    // those a remote_outputs entry already shows.
+    const entries = new Set(allOutputs.map(o => o.remote_target).filter(Boolean));
     remoteDevices.forEach(device => {
       if (device.protocol === 'can' && device.outputs) {
-        device.outputs.forEach((out) => {
+        device.outputs.filter((out) => !entries.has(`${device.id}/${out.id}`)).forEach((out) => {
           allOutputs.push({
             id: `remote_${device.id}_${out.id}`,
             name: `${device.name} - ${out.name}`,
@@ -216,9 +218,10 @@ export default function OutputsView({error}: {error: string | null}) {
   // Get valid covers
   const validCovers = useMemo(() => {
     const allCovers = covers.filter(isCoverEvent).map(c => c.state as CoverState);
+    const coverEntries = new Set(allCovers.map(c => c.remote_target).filter(Boolean));
     remoteDevices.forEach(device => {
       if (device.protocol === 'can' && device.covers) {
-        device.covers.forEach((cov) => {
+        device.covers.filter((cov) => !coverEntries.has(`${device.id}/${cov.id}`)).forEach((cov) => {
           allCovers.push({
             id: `remote_${device.id}_${cov.id}`,
             name: `${device.name} - ${cov.name}`,

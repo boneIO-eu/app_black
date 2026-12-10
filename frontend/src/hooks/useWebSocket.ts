@@ -42,6 +42,8 @@ export interface OutputState {
   duration_unit?: string | null;
   // Remote output flag
   remote?: boolean;
+  /** "<device_id>/<output_id>" of the device entity a remote output drives. */
+  remote_target?: string | null;
   // Brightness (0-255) for dimmable remote lights
   brightness?: number | null;
 }
@@ -65,6 +67,8 @@ export interface CoverState {
   remote?: boolean;
   /** Area/zone assigned to this cover. */
   area?: string;
+  /** "<device_id>/<cover_id>" of the device entity a remote cover drives. */
+  remote_target?: string | null;
 }
 
 export interface CoverEvent {

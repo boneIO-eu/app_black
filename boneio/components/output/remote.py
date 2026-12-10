@@ -595,6 +595,7 @@ class RemoteOutputBase:
             timestamp=self._last_timestamp,
             area=self.area,
             remote=True,
+            remote_target=self.remote_target,
             brightness=self._brightness,
             interlock_groups=self._interlock_groups,
         )
@@ -836,6 +837,11 @@ class RemoteOutputBase:
     def output_id_on_device(self) -> str:
         """Entity object_id on the remote device."""
         return self._output_id
+
+    @property
+    def remote_target(self) -> str:
+        """``<device_id>/<output_id>``: the device entity this output drives."""
+        return f"{self._device_id}/{self._output_id}"
 
     @property
     def remote_source(self) -> str:

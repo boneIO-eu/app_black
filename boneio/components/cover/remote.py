@@ -110,6 +110,11 @@ class RemoteCoverOutput:
         return self._device_id
 
     @property
+    def remote_target(self) -> str:
+        """``<device_id>/<cover_id>``: the device entity this cover drives."""
+        return f"{self._device_id}/{self._cover_id}"
+
+    @property
     def cover_id(self) -> str:
         """The cover's id on its remote device."""
         return self._cover_id
@@ -214,6 +219,7 @@ class RemoteCoverOutput:
             position=self._position,
             tilt=self._tilt,
             area=self.area,
+            remote_target=self.remote_target,
         )
         self._event_bus.trigger_event(CoverEvent(entity_id=self._id, state=event))
 
