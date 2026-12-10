@@ -92,29 +92,70 @@ async def test_errors_propagate_from_the_worker_thread(monkeypatch) -> None:
     assert error == "GitHub API request failed: boom"
 
 
-def test_fetch_requests_the_largest_page(monkeypatch) -> None:
-    """The default page of 30 lets dev prereleases push stable ones off the list."""
+class _Response:
+    def __init__(self, payload, status_code=200):
+        self._payload = payload
+        self.status_code = status_code
+        self.text = str(payload)
+
+    def json(self):
+        return self._payload
+
+
+def _github(monkeypatch, page, latest, latest_status=200) -> dict:
+    """Answer the releases page and /releases/latest; record the page params."""
     import requests
 
     seen: dict = {}
 
-    class _Response:
-        status_code = 200
-
-        @staticmethod
-        def json():
-            return []
-
     def fake_get(url, params=None, timeout=None):
+        if url.endswith("/latest"):
+            return _Response(latest, latest_status)
         seen["params"] = params
-        return _Response()
+        return _Response(page)
 
     monkeypatch.setattr(requests, "get", fake_get)
+    return seen
 
-    update_routes._fetch_github_releases()
 
-    assert seen["params"] == {"per_page": 100}
+def test_latest_stable_is_kept_when_dev_releases_fill_the_page(monkeypatch) -> None:
+    """A short page of dev prereleases must not hide the stable update."""
+    dev = [{"tag_name": f"v1.7.0.dev{n}", "prerelease": True} for n in range(10, 0, -1)]
+    seen = _github(monkeypatch, list(dev), {"tag_name": "v1.6.7", "prerelease": False})
 
+    releases, error = update_routes._fetch_github_releases()
+
+    assert error is None
+    assert seen["params"] == {"per_page": 10}
+    assert [r["tag_name"] for r in releases] == [r["tag_name"] for r in dev] + ["v1.6.7"]
+
+
+def test_latest_stable_already_on_the_page_is_not_repeated(monkeypatch) -> None:
+    page = [{"tag_name": "v1.6.7"}, {"tag_name": "v1.6.6"}]
+    _github(monkeypatch, page, {"tag_name": "v1.6.7"})
+
+    releases, _ = update_routes._fetch_github_releases()
+
+    assert [r["tag_name"] for r in releases] == ["v1.6.7", "v1.6.6"]
+
+
+def test_no_stable_release_yet_is_not_an_error(monkeypatch) -> None:
+    _github(monkeypatch, [{"tag_name": "v1.7.0.dev1"}], {"message": "Not Found"}, 404)
+
+    releases, error = update_routes._fetch_github_releases()
+
+    assert error is None
+    assert [r["tag_name"] for r in releases] == ["v1.7.0.dev1"]
+
+
+def test_a_failed_latest_request_is_not_cached_as_a_full_list(monkeypatch) -> None:
+    """Caching the page alone would hide the stable update for the TTL."""
+    _github(monkeypatch, [{"tag_name": "v1.7.0.dev1"}], {"message": "rate limited"}, 403)
+
+    releases, error = update_routes._fetch_github_releases()
+
+    assert releases is None and "rate limited" in error
+    assert update_routes._GITHUB_RELEASES_CACHE["data"] is None
 
 
 def test_cache_keeps_only_what_the_callers_read(monkeypatch) -> None:
@@ -122,8 +163,6 @@ def test_cache_keeps_only_what_the_callers_read(monkeypatch) -> None:
     notes carry the whole changelog. Kept as is, it sat in the cache between
     checks and every 4-hourly check left the process megabytes bigger.
     """
-    import requests
-
     release = {
         "tag_name": "v1.7.0",
         "prerelease": False,
@@ -135,14 +174,7 @@ def test_cache_keeps_only_what_the_callers_read(monkeypatch) -> None:
         "assets": [{"name": "boneio.whl"}],
     }
 
-    class _Response:
-        status_code = 200
-
-        @staticmethod
-        def json():
-            return [dict(release)]
-
-    monkeypatch.setattr(requests, "get", lambda url, params=None, timeout=None: _Response())
+    _github(monkeypatch, [dict(release)], dict(release))
 
     releases, error = update_routes._fetch_github_releases()
 

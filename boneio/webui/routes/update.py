@@ -49,14 +49,13 @@ _GITHUB_RELEASES_CACHE: dict = {
     "fetched_at": 0.0,
 }
 _GITHUB_RELEASES_TTL = 900  # 15 minutes in seconds
-# GitHub returns 30 releases per page by default, newest *created* first. Dev
-# prereleases outnumber stable ones, so a page that small eventually drops the
-# latest stable release and stable devices are never offered an update. 100 is
-# the API maximum.
-_GITHUB_RELEASES_PER_PAGE = 100
-# What the update check and the version list read. A page of 100 is 3 MB of
-# JSON and 23 MB once parsed (dev release notes carry the whole changelog), so
-# only these fields are kept and the notes are cut to what HA takes.
+# The newest releases, plus the latest stable one asked for on its own: dev
+# prereleases outnumber stable ones and would push it off a short page. A page
+# of 100 was 3 MB of JSON (dev release notes carry the whole changelog), which
+# GitHub often broke off mid-way and which grew the process on every check.
+_GITHUB_RELEASES_PER_PAGE = 10
+# What the update check and the version list read; the notes are cut to what
+# HA takes.
 _RELEASE_FIELDS = ("tag_name", "prerelease", "html_url", "published_at", "name")
 _RELEASE_NOTES_CHARS = 255
 _fetch_lock: asyncio.Lock | None = None
@@ -124,7 +123,7 @@ def _fetch_github_releases(repo: str = "boneIO-eu/app_black") -> tuple[list | No
 
 
 def _download_releases(repo: str) -> tuple[list | None, str | None]:
-    """One GitHub round trip; the result goes to the cache on success."""
+    """Two GitHub round trips; the result goes to the cache on success."""
     try:
         import requests
     except ImportError:
@@ -135,18 +134,27 @@ def _download_releases(repo: str) -> tuple[list | None, str | None]:
         response = requests.get(
             api_url, params={"per_page": _GITHUB_RELEASES_PER_PAGE}, timeout=10
         )
+        if response.status_code != 200:
+            return None, f"Failed to fetch releases: {response.text}"
+        page = response.json()
+        latest = requests.get(f"{api_url}/latest", timeout=10)
     except Exception as exc:
         return None, f"GitHub API request failed: {exc}"
 
-    if response.status_code != 200:
-        return None, f"Failed to fetch releases: {response.text}"
+    # 404: the repository has no stable release yet.
+    if latest.status_code == 200:
+        latest_release = latest.json()
+        if all(r.get("tag_name") != latest_release.get("tag_name") for r in page):
+            page.append(latest_release)
+    elif latest.status_code != 404:
+        return None, f"Failed to fetch the latest release: {latest.text}"
 
     releases = [
         {
             **{field: release.get(field) for field in _RELEASE_FIELDS},
             "body": (release.get("body") or "")[:_RELEASE_NOTES_CHARS],
         }
-        for release in response.json()
+        for release in page
     ]
 
     # Store in cache
