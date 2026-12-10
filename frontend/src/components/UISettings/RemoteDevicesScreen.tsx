@@ -15,6 +15,7 @@ import { appendSectionEntries, useLiveRemoteDevices } from '@/api/zigbee';
 import { useAuth } from '@/hooks/useAuth';
 import { useTranslation } from '@/hooks/useTranslation';
 import { CONFIG_SAVED_ELSEWHERE, type SavedEntries } from '@/components/canNodes';
+import { NumericInput } from '@/components/ui/NumericInput';
 import { NoticeCallout } from './ui';
 import { remoteDeviceHasInputs, remoteDeviceHasOutputs, remoteOutputId } from './ActionFields/helpers';
 import type { RemoteDevice } from './ActionFields/types';
@@ -58,10 +59,12 @@ function shownValue(e: ZigbeeEntity): string {
   return e.unit ? `${text} ${e.unit}` : text;
 }
 
+/** Switched between two values: a toggle, not a choice. */
+const isBinary = (e: ZigbeeEntity): boolean => e.value_on !== undefined && e.value_on !== null && e.kind !== 'climate';
+
 /** The control for a settable entity: a switch, a choice, or a number. */
 const EntityControl: React.FC<{ entity: ZigbeeEntity; onSet: (value: unknown) => void; label: string }> = ({ entity, onSet, label }) => {
-  const binary = entity.value_on !== undefined && entity.value_on !== null && entity.kind !== 'climate';
-  if (binary) {
+  if (isBinary(entity)) {
     return (
       <input
         type="checkbox"
@@ -75,7 +78,7 @@ const EntityControl: React.FC<{ entity: ZigbeeEntity; onSet: (value: unknown) =>
   if (entity.values && entity.values.length > 0) {
     return (
       <select
-        className="select select-bordered select-sm"
+        className="select select-sm w-40"
         aria-label={label}
         value={typeof entity.value === 'string' ? entity.value : ''}
         onChange={(ev) => onSet(ev.target.value)}
@@ -85,22 +88,34 @@ const EntityControl: React.FC<{ entity: ZigbeeEntity; onSet: (value: unknown) =>
       </select>
     );
   }
-  if (entity.kind === 'numeric') {
-    const commit = (raw: string) => { if (raw !== '' && Number(raw) !== entity.value) onSet(Number(raw)); };
-    return (
-      <input
-        type="number"
-        className="input input-bordered input-sm w-24"
-        aria-label={label}
-        defaultValue={typeof entity.value === 'number' ? entity.value : ''}
-        min={entity.value_min ?? undefined}
-        max={entity.value_max ?? undefined}
-        onBlur={(ev) => commit(ev.target.value)}
-        onKeyDown={(ev) => { if (ev.key === 'Enter') commit((ev.target as HTMLInputElement).value); }}
-      />
-    );
-  }
+  if (entity.kind === 'numeric') return <NumberControl entity={entity} onSet={onSet} label={label} />;
   return null;
+};
+
+/** A number sent when the field is left or Enter is pressed. Its own draft,
+ * so a poll bringing a new reading does not overwrite what is being typed. */
+const NumberControl: React.FC<{ entity: ZigbeeEntity; onSet: (value: unknown) => void; label: string }> = ({ entity, onSet, label }) => {
+  const [draft, setDraft] = useState<number | ''>(typeof entity.value === 'number' ? entity.value : '');
+  const min = entity.value_min ?? undefined;
+  const max = entity.value_max ?? undefined;
+  const commit = () => {
+    if (draft === '') return;
+    const value = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, draft));
+    if (value !== entity.value) onSet(value);
+  };
+  return (
+    <NumericInput
+      decimal
+      className="input-sm w-24"
+      aria-label={label}
+      value={draft}
+      min={min}
+      max={max}
+      onChange={setDraft}
+      onBlur={commit}
+      onKeyDown={(ev) => { if (ev.key === 'Enter') commit(); }}
+    />
+  );
 };
 
 const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remoteOutputs, remoteInputs, takenOutputIds }) => {
@@ -202,7 +217,10 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
     return (
       <div key={entity.key} className="flex flex-wrap items-center gap-2 py-1 border-b border-base-200 last:border-0">
         <span className="flex-1 min-w-32">{label}</span>
-        <span className="font-mono text-sm opacity-70">{shownValue(entity)}</span>
+        {/* A choice shows its value itself; a switch and a number keep the reading beside them. */}
+        {!(settable && !isBinary(entity) && entity.values?.length) && (
+          <span className="font-mono text-sm opacity-70">{shownValue(entity)}</span>
+        )}
         {settable && (
           <EntityControl entity={entity} label={label} onSet={(value) => void setProperty(bridge.id, device.ieee, { [entity.property]: value })} />
         )}

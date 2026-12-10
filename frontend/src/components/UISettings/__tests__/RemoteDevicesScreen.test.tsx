@@ -27,6 +27,7 @@ const bridge = {
     ieee: '0xt', friendly_name: 'Głowica', available: true,
     entities: [
       { key: '0xt/current_heating_setpoint', kind: 'numeric', property: 'current_heating_setpoint', label: 'Setpoint', unit: '°C', controllable: false, settable: true, diagnostic: false, value: 20, value_min: 5, value_max: 30, entry: null },
+      { key: '0xt/system_mode', kind: 'climate', property: 'system_mode', label: 'Mode', controllable: true, settable: true, diagnostic: false, value: 'heat', values: ['off', 'heat'], entry: null },
     ],
   }],
 };
@@ -193,6 +194,18 @@ describe('RemoteDevicesScreen', () => {
       bridge.devices[1].entities[0].value = 20;
       vi.useRealTimers();
     }
+  });
+
+  it('shows a choice once, in its select, and takes a decimal comma in a number', async () => {
+    renderScreen();
+    fireEvent.click(screen.getByText('Zigbee'));
+    fireEvent.click(await vi.waitFor(() => screen.getByText('Głowica')));
+    expect((screen.getByLabelText('Mode') as HTMLSelectElement).value).toBe('heat');
+    expect(screen.queryByText('heat', { selector: 'span' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Setpoint'), { target: { value: '21,5' } });
+    fireEvent.keyDown(screen.getByLabelText('Setpoint'), { key: 'Enter' });
+    expect(post).toHaveBeenCalledWith('/api/remote-devices/zigbee/zigbee/set',
+      { ieee: '0xt', payload: { current_heating_setpoint: 21.5 } });
   });
 
   it("gives a viewer the switch but not the device's settings, and makes no entries", async () => {
