@@ -3820,6 +3820,7 @@
     "add_input": "Add input"
   },
   "threshold": {
+    "condition": "Condition",
     "sensor": "Sensor",
     "sensor_hint": "Any numeric sensor that is running, Zigbee ones too. A sensor not on the list (a Modbus reading other than a temperature, an energy meter's power) is used by its ID.",
     "select_sensor": "Pick a sensor…",

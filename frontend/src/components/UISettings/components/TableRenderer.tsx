@@ -19,6 +19,7 @@ import ADCTable from '../tables/ADCTable';
 import BoardSensorsTable from '../tables/BoardSensorsTable';
 import RemoteOutputTable from '../tables/RemoteOutputTable';
 import VirtualSwitchTable from '../tables/VirtualSwitchTable';
+import ThresholdTable, { type ThresholdEntry } from '../tables/ThresholdTable';
 import ScheduleTable from '../tables/ScheduleTable';
 import GenericTable from '../tables/GenericTable';
 import type { AutodiscoveredDevice, RemoteDeviceRow } from '../tables/RemoteDeviceTable';
@@ -103,6 +104,8 @@ const TableRenderer: React.FC<TableRendererProps> = ({
       return <RemoteOutputTable {...commonProps} allAreas={allAreas} allRemoteDevices={allRemoteDevices} />;
     case 'virtual_switch':
       return <VirtualSwitchTable {...commonProps} items={items as SwitchEntry[]} allAreas={allAreas} />;
+    case 'threshold':
+      return <ThresholdTable {...commonProps} items={items as ThresholdEntry[]} />;
     case 'schedule':
       return <ScheduleTable {...commonProps} items={items as ScheduleEntry[]} isDirty={isDirty} />;
     default:

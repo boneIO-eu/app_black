@@ -3819,6 +3819,7 @@
     "add_input": "Dodaj wejście"
   },
   "threshold": {
+    "condition": "Warunek",
     "sensor": "Czujnik",
     "sensor_hint": "Każdy działający czujnik liczbowy, także Zigbee. Czujnika spoza listy (np. odczytu Modbus innego niż temperatura albo mocy z licznika energii) użyj przez jego ID.",
     "select_sensor": "Wybierz czujnik…",
