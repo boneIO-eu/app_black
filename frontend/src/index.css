@@ -294,6 +294,37 @@ body {
   width: 100% !important;
 }
 
+/* Native selects and number fields, drawn like the shared Select trigger.
+   daisyUI draws the select arrow as a filled triangle and focuses fields with
+   a thick outline set 2px off; the Select component next to them has a thin
+   chevron and a soft ring. Matching them here covers every native <select>
+   and <input type="number"> at once instead of each form on its own. */
+.select:not([multiple]) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b8b8b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-position: right 0.625rem center;
+  background-size: 1rem 1rem;
+  padding-inline-end: 2.25rem;
+}
+.select:not([multiple]):open {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b8b8b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m18 15-6-6-6 6'/%3E%3C/svg%3E");
+}
+:is(.select, .input):is(:focus, :focus-within, :open):not(.select-error, .input-error, [aria-invalid="true"]) {
+  --input-color: color-mix(in oklab, var(--color-primary) 70%, transparent);
+}
+:is(.select, .input):is(:focus, :focus-within, :open) {
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--input-color) 25%, transparent);
+}
+input[type="number"] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
 .modbus-sparkline,
 .sparkline-chart {
   position: relative;
