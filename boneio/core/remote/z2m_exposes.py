@@ -34,6 +34,7 @@ class Z2MEntity:
     values: tuple[str, ...] = ()
     value_min: float | None = None
     value_max: float | None = None
+    value_step: float | None = None
     endpoint: str | None = None
     # light: ("brightness", "color_temp", "color"); cover: ("position", "tilt");
     # climate: names of its component properties
@@ -91,6 +92,7 @@ def _entity(ieee: str, raw: dict, kind: str, prop: str, features: tuple[str, ...
         values=tuple(v for v in values if isinstance(v, str)) if isinstance(values, list) else (),
         value_min=_num(raw.get("value_min")),
         value_max=_num(raw.get("value_max")),
+        value_step=_num(raw.get("value_step")),
         endpoint=_str(raw.get("endpoint")),
         features=features,
     )

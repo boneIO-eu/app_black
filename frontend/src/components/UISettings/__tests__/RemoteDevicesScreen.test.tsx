@@ -28,6 +28,12 @@ const bridge = {
     entities: [
       { key: '0xt/current_heating_setpoint', kind: 'numeric', property: 'current_heating_setpoint', label: 'Setpoint', unit: '°C', controllable: false, settable: true, diagnostic: false, value: 20, value_min: 5, value_max: 30, entry: null },
       { key: '0xt/system_mode', kind: 'climate', property: 'system_mode', label: 'Mode', controllable: true, settable: true, diagnostic: false, value: 'heat', values: ['off', 'heat'], entry: null },
+      { key: '0xt/preset', kind: 'enum', property: 'preset', label: 'Preset', controllable: false, settable: true, diagnostic: false, value: 'comfort', values: ['eco', 'comfort', 'boost', 'away'], entry: null },
+    ],
+  }, {
+    ieee: '0xr', friendly_name: 'Roleta', available: true,
+    entities: [
+      { key: '0xr/state', kind: 'cover', property: 'state', label: 'State', controllable: true, settable: true, diagnostic: false, value: null, values: ['OPEN', 'CLOSE', 'STOP'], features: ['position'], entry: null },
     ],
   }],
 };
@@ -173,39 +179,73 @@ describe('RemoteDevicesScreen', () => {
     expect(screen.queryByLabelText('Power')).toBeNull();
   });
 
-  it("lets a viewer set a head's setpoint, and a poll does not wipe what is being typed", async () => {
+  it("lets a viewer type a head's setpoint, and a poll does not wipe what is being typed", async () => {
     auth.isAdmin = false;
     vi.useFakeTimers();
     try {
       renderScreen();
       fireEvent.click(screen.getByText('Zigbee'));
       fireEvent.click(await vi.waitFor(() => screen.getByText('Głowica')));
-      const input = screen.getByLabelText('Setpoint') as HTMLInputElement;
-      fireEvent.change(input, { target: { value: '2' } });
+      fireEvent.click(screen.getByLabelText('Setpoint'));
+      fireEvent.change(screen.getByLabelText('Setpoint'), { target: { value: '2' } });
       bridge.devices[1].entities[0].value = 20.5;
       await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
-      expect(screen.getByText('20.5 °C')).toBeTruthy();
       expect((screen.getByLabelText('Setpoint') as HTMLInputElement).value).toBe('2');
-      fireEvent.change(screen.getByLabelText('Setpoint'), { target: { value: '21' } });
-      fireEvent.blur(screen.getByLabelText('Setpoint'));
+      fireEvent.change(screen.getByLabelText('Setpoint'), { target: { value: '21,5' } });
+      fireEvent.keyDown(screen.getByLabelText('Setpoint'), { key: 'Enter' });
       expect(post).toHaveBeenCalledWith('/api/remote-devices/zigbee/zigbee/set',
-        { ieee: '0xt', payload: { current_heating_setpoint: 21 } });
+        { ieee: '0xt', payload: { current_heating_setpoint: 21.5 } });
     } finally {
       bridge.devices[1].entities[0].value = 20;
       vi.useRealTimers();
     }
   });
 
-  it('shows a choice once, in its select, and takes a decimal comma in a number', async () => {
+  it('sends − and + presses once, a second after the last one, within range', async () => {
+    vi.useFakeTimers();
+    try {
+      renderScreen();
+      fireEvent.click(screen.getByText('Zigbee'));
+      fireEvent.click(await vi.waitFor(() => screen.getByText('Głowica')));
+      for (let i = 0; i < 3; i++) fireEvent.click(screen.getByLabelText('zigbee_look.more'));
+      expect(screen.getByLabelText('Setpoint').textContent).toContain('21.5');
+      await act(async () => { await vi.advanceTimersByTimeAsync(900); });
+      expect(post).not.toHaveBeenCalled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post).toHaveBeenCalledWith('/api/remote-devices/zigbee/zigbee/set',
+        { ieee: '0xt', payload: { current_heating_setpoint: 21.5 } });
+      for (let i = 0; i < 40; i++) fireEvent.click(screen.getByLabelText('zigbee_look.less'));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_100); });
+      expect(post).toHaveBeenLastCalledWith('/api/remote-devices/zigbee/zigbee/set',
+        { ieee: '0xt', payload: { current_heating_setpoint: 5 } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows a short choice as buttons, a long one as a menu tile, once each', async () => {
     renderScreen();
     fireEvent.click(screen.getByText('Zigbee'));
     fireEvent.click(await vi.waitFor(() => screen.getByText('Głowica')));
-    expect((screen.getByLabelText('Mode') as HTMLSelectElement).value).toBe('heat');
-    expect(screen.queryByText('heat', { selector: 'span' })).toBeNull();
-    fireEvent.change(screen.getByLabelText('Setpoint'), { target: { value: '21,5' } });
-    fireEvent.keyDown(screen.getByLabelText('Setpoint'), { key: 'Enter' });
+    expect(screen.getByRole('radio', { name: 'heat' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByText('heat', { selector: 'span.font-mono' })).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'off' }));
     expect(post).toHaveBeenCalledWith('/api/remote-devices/zigbee/zigbee/set',
-      { ieee: '0xt', payload: { current_heating_setpoint: 21.5 } });
+      { ieee: '0xt', payload: { system_mode: 'off' } });
+    expect(screen.queryByRole('radio', { name: 'eco' })).toBeNull();
+    expect(screen.getByLabelText('Preset').textContent).toContain('comfort');
+  });
+
+  it("drives a cover with up, stop and down buttons", async () => {
+    renderScreen();
+    fireEvent.click(screen.getByText('Zigbee'));
+    fireEvent.click(await vi.waitFor(() => screen.getByText('Roleta')));
+    fireEvent.click(screen.getByLabelText('OPEN'));
+    expect(post).toHaveBeenCalledWith('/api/remote-devices/zigbee/zigbee/set',
+      { ieee: '0xr', payload: { state: 'OPEN' } });
+    expect(screen.getByLabelText('STOP')).toBeTruthy();
+    expect(screen.getByLabelText('CLOSE')).toBeTruthy();
   });
 
   it("gives a viewer the switch but not the device's settings, and makes no entries", async () => {

@@ -99,7 +99,7 @@ def test_climate(devices):
     assert lt.kind == "numeric" and not lt.controllable and not (lt.access & 2)
     sp = ent(devices, "trv", "current_heating_setpoint")
     assert sp.kind == "numeric" and sp.access & 2
-    assert (sp.value_min, sp.value_max) == (5, 30)
+    assert (sp.value_min, sp.value_max, sp.value_step) == (5, 30, 0.5)
     assert ent(devices, "trv", "child_lock").kind == "lock"  # e.child_lock() is a Lock expose
 
 

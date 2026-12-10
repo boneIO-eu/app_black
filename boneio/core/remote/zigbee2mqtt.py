@@ -592,6 +592,7 @@ class Zigbee2MQTTDevice(RemoteDevice):
                         "values": list(e.values),
                         "value_min": e.value_min,
                         "value_max": e.value_max,
+                        "value_step": e.value_step,
                         "value_on": e.value_on,
                         "value_off": e.value_off,
                         "features": list(e.features),

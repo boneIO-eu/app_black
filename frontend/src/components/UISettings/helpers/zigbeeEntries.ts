@@ -25,6 +25,7 @@ export interface ZigbeeEntity {
   values?: string[];
   value_min?: number | null;
   value_max?: number | null;
+  value_step?: number | null;
   value_on?: unknown;
   value_off?: unknown;
   features?: string[];

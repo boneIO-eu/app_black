@@ -15,7 +15,8 @@ import { appendSectionEntries, useLiveRemoteDevices } from '@/api/zigbee';
 import { useAuth } from '@/hooks/useAuth';
 import { useTranslation } from '@/hooks/useTranslation';
 import { CONFIG_SAVED_ELSEWHERE, type SavedEntries } from '@/components/canNodes';
-import { NumericInput } from '@/components/ui/NumericInput';
+import { ChoiceControl, CoverControl, StepperControl, isCoverCommand } from './ZigbeeControls';
+import { shownLabel, valueText } from './helpers/zigbeeLook';
 import { NoticeCallout } from './ui';
 import { remoteDeviceHasInputs, remoteDeviceHasOutputs, remoteOutputId } from './ActionFields/helpers';
 import type { RemoteDevice } from './ActionFields/types';
@@ -26,7 +27,6 @@ import {
   OUTPUT_KINDS,
   draftRemoteInput,
   draftRemoteOutput,
-  entityLabel,
   zigbeeBridgesOf,
   type ZigbeeBridge,
   type ZigbeeDevice,
@@ -52,70 +52,38 @@ const inputEntryId = (e: ConfigRecord): string =>
 const isControl = (e: ZigbeeEntity): boolean =>
   [...OUTPUT_KINDS, ...COVER_KINDS].includes(e.kind) || (e.kind === 'numeric' && e.property.includes('setpoint'));
 
-/** The value as read, with its unit. */
-function shownValue(e: ZigbeeEntity): string {
+/** The value as read, with its unit; a known word in the panel's language. */
+function shownValue(e: ZigbeeEntity, t: (key: string) => string): string {
   if (e.value === null || e.value === undefined) return '—';
-  const text = typeof e.value === 'object' ? JSON.stringify(e.value) : String(e.value);
+  const text = typeof e.value === 'object' ? JSON.stringify(e.value)
+    : typeof e.value === 'string' ? valueText(t, e.value) : String(e.value);
   return e.unit ? `${text} ${e.unit}` : text;
 }
 
 /** Switched between two values: a toggle, not a choice. */
 const isBinary = (e: ZigbeeEntity): boolean => e.value_on !== undefined && e.value_on !== null && e.kind !== 'climate';
 
-/** The control for a settable entity: a switch, a choice, or a number. */
+/** The control shows the value itself, so the reading is not repeated beside it. */
+const showsItsValue = (e: ZigbeeEntity): boolean =>
+  !isBinary(e) && (!!e.values?.length || e.kind === 'numeric' || isCoverCommand(e));
+
+/** The control for a settable entity: a switch, cover buttons, a choice, or a number. */
 const EntityControl: React.FC<{ entity: ZigbeeEntity; onSet: (value: unknown) => void; label: string }> = ({ entity, onSet, label }) => {
   if (isBinary(entity)) {
     return (
       <input
         type="checkbox"
-        className="toggle toggle-sm toggle-primary"
+        className="toggle toggle-primary"
         aria-label={label}
         checked={entity.value === entity.value_on}
         onChange={(ev) => onSet(ev.target.checked ? entity.value_on : entity.value_off)}
       />
     );
   }
-  if (entity.values && entity.values.length > 0) {
-    return (
-      <select
-        className="select select-sm w-40"
-        aria-label={label}
-        value={typeof entity.value === 'string' ? entity.value : ''}
-        onChange={(ev) => onSet(ev.target.value)}
-      >
-        {typeof entity.value !== 'string' && <option value="">—</option>}
-        {entity.values.map((v) => <option key={v} value={v}>{v}</option>)}
-      </select>
-    );
-  }
-  if (entity.kind === 'numeric') return <NumberControl entity={entity} onSet={onSet} label={label} />;
+  if (isCoverCommand(entity)) return <CoverControl entity={entity} onSet={onSet} label={label} />;
+  if (entity.values && entity.values.length > 0) return <ChoiceControl entity={entity} onSet={onSet} label={label} />;
+  if (entity.kind === 'numeric') return <StepperControl entity={entity} onSet={onSet} label={label} />;
   return null;
-};
-
-/** A number sent when the field is left or Enter is pressed. Its own draft,
- * so a poll bringing a new reading does not overwrite what is being typed. */
-const NumberControl: React.FC<{ entity: ZigbeeEntity; onSet: (value: unknown) => void; label: string }> = ({ entity, onSet, label }) => {
-  const [draft, setDraft] = useState<number | ''>(typeof entity.value === 'number' ? entity.value : '');
-  const min = entity.value_min ?? undefined;
-  const max = entity.value_max ?? undefined;
-  const commit = () => {
-    if (draft === '') return;
-    const value = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, draft));
-    if (value !== entity.value) onSet(value);
-  };
-  return (
-    <NumericInput
-      decimal
-      className="input-sm w-24"
-      aria-label={label}
-      value={draft}
-      min={min}
-      max={max}
-      onChange={setDraft}
-      onBlur={commit}
-      onKeyDown={(ev) => { if (ev.key === 'Enter') commit(); }}
-    />
-  );
 };
 
 const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remoteOutputs, remoteInputs, takenOutputIds }) => {
@@ -212,14 +180,14 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
   };
 
   const entityRow = (bridge: ZigbeeBridge, device: ZigbeeDevice, entity: ZigbeeEntity) => {
-    const label = entityLabel(entity);
+    const label = shownLabel(t, entity);
     const settable = entity.settable && (isAdmin || isControl(entity));
     return (
-      <div key={entity.key} className="flex flex-wrap items-center gap-2 py-1 border-b border-base-200 last:border-0">
+      <div key={entity.key} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2 border-b border-base-200 last:border-0">
         <span className="flex-1 min-w-32">{label}</span>
         {/* A choice shows its value itself; a switch and a number keep the reading beside them. */}
-        {!(settable && !isBinary(entity) && entity.values?.length) && (
-          <span className="font-mono text-sm opacity-70">{shownValue(entity)}</span>
+        {!(settable && showsItsValue(entity)) && (
+          <span className="font-mono text-sm opacity-70">{shownValue(entity, t)}</span>
         )}
         {settable && (
           <EntityControl entity={entity} label={label} onSet={(value) => void setProperty(bridge.id, device.ieee, { [entity.property]: value })} />

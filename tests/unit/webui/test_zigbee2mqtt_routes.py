@@ -147,7 +147,7 @@ def test_all_shows_the_bridge_its_devices_and_their_entities(api):
     assert plug["available"] is True
     state = _entity(element, PLUG, "state")
     assert {"key", "kind", "property", "label", "unit", "controllable", "diagnostic", "value", "values",
-            "value_min", "value_max", "features", "entry"} <= state.keys()
+            "value_min", "value_max", "value_step", "features", "entry"} <= state.keys()
     assert (state["key"], state["kind"], state["controllable"]) == (f"{PLUG}/state", "switch", True)
     assert _entity(element, CLIMATE, "temperature")["value"] == 21.5
 
