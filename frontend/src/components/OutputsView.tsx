@@ -230,7 +230,7 @@ export default function OutputsView({error}: {error: string | null}) {
             kind: cov.kind || 'standard',
             timestamp: null,
             tilt: cov.tilt || 0,
-            current_operation: cov.current_operation || 'stopped'
+            current_operation: cov.current_operation || 'idle'
           });
         });
       }
