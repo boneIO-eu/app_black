@@ -20,6 +20,7 @@ import base64
 import binascii
 import copy
 import json
+import unicodedata
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -78,6 +79,35 @@ INSTRUCTIONS = (
     "a button press <ieee>/action/<value>), and an entity whose entry is set already has one. "
     "To act when a sensor crosses a value, add a threshold section entry on its sensor_id."
 )
+
+
+def _label(text: str) -> str:
+    """Text a person wrote, fit to quote: one line, printable, no double quotes, 64 characters at most."""
+    kept = "".join(c for c in text.replace('"', "'") if c.isspace() or not unicodedata.category(c).startswith("C"))
+    return " ".join(kept.split())[:64].rstrip()
+
+
+def _introduction() -> tuple[dict, str]:
+    """serverInfo and instructions: each controller under its own name, with its owner's label.
+
+    A client keys its servers by serverInfo.name, so two controllers must not
+    share one. Without a running controller (no config helper) it is plain
+    "boneio".
+    """
+    try:
+        helper = getattr(config_core._get_app_state().manager, "config_helper", None)
+    except HTTPException:
+        helper = None
+    serial, name = getattr(helper, "serial_number", None), getattr(helper, "name", None)
+    if not isinstance(serial, str) or not (serial := _label(serial)):
+        return {"name": "boneio", "version": __version__}, INSTRUCTIONS
+    info = {"name": f"boneio-{serial}", "version": __version__}
+    if isinstance(name, str) and (title := _label(name)):
+        info["title"] = title
+        intro = f'This controller is labelled "{title}" by its owner (serial {serial}). '
+    else:
+        intro = f"This controller's serial is {serial}. "
+    return info, intro + INSTRUCTIONS
 
 
 class _RpcError(Exception):
@@ -569,12 +599,14 @@ async def _modern(request: Request, method: str, params: dict, version: Any) -> 
     if method == "tools/call" and _header_value(request.headers.get("mcp-name")) != params.get("name"):
         raise _mismatch("Mcp-Name does not match the tool name")
     if method == "server/discover":
+        info, instructions = _introduction()
         result = {
             "supportedVersions": list(MODERN_VERSIONS),
             "capabilities": {"tools": {}},
-            "_meta": {"io.modelcontextprotocol/serverInfo": {"name": "boneio", "version": __version__}},
-            "instructions": INSTRUCTIONS,
-            # The same for every caller, and it changes with an upgrade only.
+            "_meta": {"io.modelcontextprotocol/serverInfo": info},
+            "instructions": instructions,
+            # The same for every caller. It changes with an upgrade, or when the
+            # controller is renamed - the boneio section, applied at a restart.
             **_CACHE_PUBLIC,
         }
     elif method == "tools/list":
@@ -593,11 +625,12 @@ async def _legacy(request: Request, method: str, params: dict) -> dict:
     """A request of the era that opens with ``initialize``, served without a session."""
     if method == "initialize":
         asked = params.get("protocolVersion")
+        info, instructions = _introduction()
         return {
             "protocolVersion": asked if asked in LEGACY_VERSIONS else LEGACY_VERSIONS[0],
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "boneio", "version": __version__},
-            "instructions": INSTRUCTIONS,
+            "serverInfo": info,
+            "instructions": instructions,
         }
     version = request.headers.get("mcp-protocol-version")
     if version is not None and version not in LEGACY_VERSIONS:
