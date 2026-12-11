@@ -105,6 +105,12 @@ def is_offline_can_slave(config: dict) -> bool:
         "own_network", False
     )
 
+
+def discovery_wanted(has_mqtt: bool, config_helper: ConfigHelper) -> bool:
+    """Whether to build entity descriptions: someone reads them, the broker or the native API."""
+    return has_mqtt or config_helper.native_api_enabled
+
+
 def _warn_if_setup_required(
     oled_device: Any | None, config_file: str, web_config: dict
 ) -> bool:
@@ -627,17 +633,18 @@ async def async_run(
             published.cancel()
         mqtt_bus.release_discovery_cleanup()
 
-    if has_mqtt:
+    if discovery_wanted(has_mqtt, _config_helper):
         discovery_task = asyncio.create_task(_delayed_discovery())
         tasks.add(discovery_task)
         discovery_task.add_done_callback(tasks.discard)
+    else:
+        # Nobody reads discovery — mark startup complete immediately
+        _draw_startup_status(early_oled_device, "Ready")
+        await manager.mark_startup_complete()
+    if has_mqtt:
         cleanup_task = asyncio.create_task(_release_discovery_cleanup())
         tasks.add(cleanup_task)
         cleanup_task.add_done_callback(tasks.discard)
-    else:
-        # No MQTT — mark startup complete immediately
-        _draw_startup_status(early_oled_device, "Ready")
-        await manager.mark_startup_complete()
 
     # Start cloud registration if enabled
     cloud_reg = None

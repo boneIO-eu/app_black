@@ -93,7 +93,9 @@ class CANSlaveEntities:
     def publish(self, device: Any, serial: str, description: SlaveDescription | None, fw: str | None) -> None:
         """Announce a configured slave's outputs; remove what it no longer has."""
         wanted: dict[tuple[str, str], dict[str, Any]] = {}
-        if description is not None and not description.own_network and self._helper.ha_discovery:
+        if description is not None and not description.own_network and (
+            self._helper.ha_discovery or self._helper.native_api_enabled
+        ):
             for output in description.outputs:
                 ha_type, message = _OUTPUT_MESSAGES.get(output.type, _OUTPUT_MESSAGES["switch"])
                 key = entity_key(device.id, output.id)

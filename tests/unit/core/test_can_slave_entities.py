@@ -37,6 +37,7 @@ def master(monkeypatch, channel, state=None, inputs=()):
     manager, _ = _master(monkeypatch, channel, [DEVICE], list(inputs))
     helper = manager.config_helper
     helper.ha_discovery = True
+    helper.native_api_enabled = False
     helper.ha_discovery_prefix = "homeassistant"
     helper.serial_number = "master1"
     helper.cmd_topic_prefix = "boneio/test/cmd/"
@@ -150,6 +151,20 @@ async def test_a_slave_with_its_own_network_gets_no_entities_here(monkeypatch, c
         # Actions still reach its outputs.
         device = manager.remote_devices.get_device("salon")
         assert [o["id"] for o in device.outputs] == ["hall", "pump"]
+    finally:
+        await slave.stop()
+        if manager.canopen is not None:
+            await manager.canopen.stop()
+
+
+@pytest.mark.parametrize(("ha_discovery", "native_api", "announced"), [(False, True, True), (False, False, False)])
+async def test_slave_entities_are_built_for_the_native_api_alone(monkeypatch, channel, ha_discovery, native_api, announced):
+    manager, slave = master(monkeypatch, channel), make_slave(channel)
+    manager.config_helper.ha_discovery = ha_discovery
+    manager.config_helper.native_api_enabled = native_api
+    try:
+        await started(manager, slave)
+        assert (discovery(manager, "light", "hall") in sent(manager)) is announced
     finally:
         await slave.stop()
         if manager.canopen is not None:
