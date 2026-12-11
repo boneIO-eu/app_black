@@ -115,26 +115,39 @@ async def native_api_socket(websocket: WebSocket) -> None:
         # Sent, not queued: a subscribe read before the first send would
         # take it out of the queue.
         await _send(websocket, hello)
-        async with asyncio.TaskGroup() as tasks:
-            tasks.create_task(_reader(websocket, bus, client, secret))
-            tasks.create_task(_sender(websocket, client, secret))
-    except* _Close as closed:
-        code = closed.exceptions[0].code
-    except* WebSocketDisconnect:
+        await _converse(websocket, bus, client, secret)
+    except _Close as closed:
+        code = closed.code
+    except WebSocketDisconnect:
         code = None
-    except* Exception:
+    except Exception:
         _LOGGER.exception("A native API connection failed")
         code = 1011
     finally:
         bus.clients.discard(client)
-    if (task := asyncio.current_task()) is not None and task.cancelling():
-        # Cancelled from outside while ending of itself: the task group's
-        # error took the cancellation's place, and it is not ours to swallow.
-        raise asyncio.CancelledError
     if code is not None:
         # A client too slow to take a message may not take the close either.
         with contextlib.suppress(Exception):
             await asyncio.wait_for(websocket.close(code), SEND_TIMEOUT)
+
+
+async def _converse(websocket: WebSocket, bus: NativeApiBus, client: Client, secret: str) -> None:
+    """Read and send side by side until one side ends; the other is stopped, and both are gone on return.
+
+    Each side ends only by raising, and that is what this raises. A
+    cancellation from outside goes through as it came.
+    """
+    sides = (
+        asyncio.create_task(_reader(websocket, bus, client, secret)),
+        asyncio.create_task(_sender(websocket, client, secret)),
+    )
+    try:
+        done, _ = await asyncio.wait(sides, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for side in sides:
+            side.cancel()
+        await asyncio.wait(sides)
+    raise next(iter(done)).exception()
 
 
 async def _send(websocket: WebSocket, text: str) -> None:
