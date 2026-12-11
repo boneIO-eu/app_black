@@ -223,3 +223,31 @@ async def test_panel_routes_still_fall_back_to_the_panel():
     response = await _spa_fallback()("settings/web")
     assert response.status_code == 200
     assert str(response.path).endswith("index.html")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [".well-known/oauth-protected-resource", ".well-known/oauth-authorization-server",
+     ".well-known/oauth-protected-resource/api/mcp", ".well-known", ".Well-Known/openid-configuration"],
+)
+@pytest.mark.asyncio
+async def test_well_known_paths_answer_404_json_not_the_panel(path):
+    # An MCP client probing for OAuth metadata parses the answer as JSON;
+    # the panel's index.html with a 200 reads to it as a broken server.
+    response = await _spa_fallback()(path)
+    assert response.status_code == 404
+    assert response.media_type == "application/json"
+
+
+def test_a_stranger_probing_well_known_gets_404_json(store):
+    # Behind the real middleware, with authentication on: no login page, no 401 to retry.
+    app = FastAPI()
+    app.add_api_route("/{filename:path}", _spa_fallback(), methods=["GET"])
+    app.add_middleware(AuthMiddleware)
+    set_allow_anonymous(False)
+    reply = TestClient(app).get("/.well-known/oauth-protected-resource")
+    assert reply.status_code == 404
+    assert reply.headers["content-type"] == "application/json"
+    assert reply.json() == {"detail": "Not Found"}
+    panel = TestClient(app).get("/settings/web")
+    assert panel.status_code == 200 and "text/html" in panel.headers["content-type"]

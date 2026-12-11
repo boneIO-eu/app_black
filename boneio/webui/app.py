@@ -1171,6 +1171,10 @@ if FRONTEND_DIR.exists() and (FRONTEND_DIR / "index.html").exists():
         file_path = (FRONTEND_DIR / filename).resolve()
         if filename and file_path.is_relative_to(FRONTEND_DIR.resolve()) and file_path.exists() and file_path.is_file():
             return FileResponse(str(file_path))
+        if filename.lower().split("/", 1)[0] == ".well-known":
+            # Well-known URIs are read by programs (an MCP client looking for
+            # OAuth metadata) that parse the answer; the panel is not one.
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
         # SPA fallback — never cache index.html
         return FileResponse(
             f"{FRONTEND_DIR}/index.html",
