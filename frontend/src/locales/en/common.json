@@ -2948,6 +2948,8 @@
     "scope_propose_hint": "Reads the configuration, checks changes and proposes them. A proposal is saved only when an administrator approves it under Access → AI proposals. It can also wait for a button press, so it sees live who presses what.",
     "scope_write": "Write",
     "scope_write_hint": "Reads, checks and saves sections without your approval. It cannot change the network and panel settings, MQTT, the controller, remote devices, templates (alarm, gate) or sections that need a restart. It can switch a light or a switch for a few seconds to show which output it is (a switch it should agree with you first); never a cover, a valve or a pulse output such as a gate or a bell. It can also mute one button's actions for up to a minute, to learn it without opening the gate or ringing the bell.",
+    "scope_integration": "Integration",
+    "scope_integration_hint": "For Home Assistant or another boneIO Black: live states and control of every entity over the controller's own API. No access to configuration.",
     "days": "Valid for",
     "days_option": "{{days}} days",
     "create_button": "Create key",

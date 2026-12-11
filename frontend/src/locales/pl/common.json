@@ -2947,6 +2947,8 @@
     "scope_propose_hint": "Czyta konfigurację, sprawdza zmiany i je proponuje. Propozycja zapisuje się dopiero po zatwierdzeniu przez administratora w Dostęp → Propozycje AI. Może też czekać na naciśnięcie przycisku, więc na bieżąco widzi, kto co naciska.",
     "scope_write": "Zapis",
     "scope_write_hint": "Czyta, sprawdza i zapisuje sekcje bez Twojego zatwierdzenia. Nie zmieni ustawień sieci i panelu, MQTT, sterownika, urządzeń zdalnych, szablonów (alarm, brama) ani sekcji wymagających restartu. Może na kilka sekund przełączyć światło albo przełącznik, żeby pokazać, które to wyjście (przełącznik ma najpierw uzgodnić z Tobą); nigdy rolety, zaworu ani wyjścia impulsowego, np. bramy czy dzwonka. Może też na najwyżej minutę wyciszyć akcje jednego przycisku, żeby go poznać bez otwierania bramy czy dzwonienia.",
+    "scope_integration": "Integracja",
+    "scope_integration_hint": "Dla Home Assistant albo innego boneIO Black: stany na żywo i sterowanie każdą encją przez własne API sterownika. Bez dostępu do konfiguracji.",
     "days": "Ważność",
     "days_option": "{{days}} dni",
     "create_button": "Utwórz klucz",

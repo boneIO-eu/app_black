@@ -8,7 +8,7 @@ import { SettingsCard, FormField, FormActions, NoticeCallout } from './UISetting
 import { LoadingState } from '@/components/ui/LoadingState';
 import { MCP_CLIENTS } from './mcpClients';
 
-type Scope = 'read' | 'propose' | 'write';
+type Scope = 'read' | 'propose' | 'write' | 'integration';
 
 interface ApiKey {
   id: string;
@@ -22,7 +22,9 @@ interface ApiKey {
   last_agent?: string;
 }
 
-const SCOPES: Scope[] = ['read', 'propose', 'write'];
+const SCOPES: Scope[] = ['read', 'propose', 'write', 'integration'];
+// An integration key lives in another system's settings, so it lasts a year unless the person picks otherwise.
+const INTEGRATION_DAYS = 365;
 // What the server accepts (boneio/core/auth/api_keys.py LIFETIMES_DAYS).
 const LIFETIMES = [7, 30, 90, 365];
 
@@ -54,6 +56,8 @@ export default function ApiKeysCard() {
   const [days, setDays] = useState(30);
   const [isCreating, setIsCreating] = useState(false);
   const [secret, setSecret] = useState<string | null>(null);
+  // The kind of the key just made: an integration key cannot reach MCP, so it gets no MCP snippet.
+  const [secretScope, setSecretScope] = useState<Scope>('read');
   const [copied, setCopied] = useState(false);
   const [revoking, setRevoking] = useState<string | null>(null);
   const [clientId, setClientId] = useState(MCP_CLIENTS[0].id);
@@ -85,6 +89,7 @@ export default function ApiKeysCard() {
     try {
       const { data } = await axios.post('/api/api-keys', { name, scope, days });
       setSecret(data.secret);
+      setSecretScope(scope);
       setCopied(false);
       setName('');
       await load();
@@ -127,34 +132,38 @@ export default function ApiKeysCard() {
                 {copied ? t('api_keys.copied') : t('api_keys.copy')}
               </button>
             </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span>{t('api_keys.mcp_title')}</span>
-              <select
-                className="select select-bordered select-xs"
-                value={client.id}
-                onChange={(e) => {
-                  setClientId(e.target.value);
-                  setCopiedSnippet(false);
-                }}
-              >
-                {MCP_CLIENTS.map((c) => (
-                  <option key={c.id} value={c.id}>{c.label}</option>
-                ))}
-              </select>
-            </div>
-            <span className="text-xs">{t(`api_keys.mcp_where_${client.where}`)}</span>
-            <div className="flex items-start gap-2">
-              <pre className="flex-1 overflow-x-auto whitespace-pre-wrap break-all rounded bg-base-100 px-2 py-1 text-xs">{snippet}</pre>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={async () => setCopiedSnippet(await copyToClipboard(snippet))}
-              >
-                {copiedSnippet ? t('api_keys.copied') : t('api_keys.copy')}
-              </button>
-            </div>
-            <span className="text-xs">{t(`api_keys.mcp_ca_${client.ca}`)}</span>
-            <span className="text-xs text-base-content/70">{t('api_keys.mcp_web_apps')}</span>
+            {secretScope !== 'integration' && (
+              <>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span>{t('api_keys.mcp_title')}</span>
+                  <select
+                    className="select select-bordered select-xs"
+                    value={client.id}
+                    onChange={(e) => {
+                      setClientId(e.target.value);
+                      setCopiedSnippet(false);
+                    }}
+                  >
+                    {MCP_CLIENTS.map((c) => (
+                      <option key={c.id} value={c.id}>{c.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <span className="text-xs">{t(`api_keys.mcp_where_${client.where}`)}</span>
+                <div className="flex items-start gap-2">
+                  <pre className="flex-1 overflow-x-auto whitespace-pre-wrap break-all rounded bg-base-100 px-2 py-1 text-xs">{snippet}</pre>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={async () => setCopiedSnippet(await copyToClipboard(snippet))}
+                  >
+                    {copiedSnippet ? t('api_keys.copied') : t('api_keys.copy')}
+                  </button>
+                </div>
+                <span className="text-xs">{t(`api_keys.mcp_ca_${client.ca}`)}</span>
+                <span className="text-xs text-base-content/70">{t('api_keys.mcp_web_apps')}</span>
+              </>
+            )}
           </div>
         )}
         {isLoading ? (
@@ -236,7 +245,11 @@ export default function ApiKeysCard() {
               <select
                 className="select select-bordered w-full"
                 value={scope}
-                onChange={(e) => setScope(e.target.value as Scope)}
+                onChange={(e) => {
+                  const next = e.target.value as Scope;
+                  setScope(next);
+                  if (next === 'integration') setDays(INTEGRATION_DAYS);
+                }}
               >
                 {SCOPES.map((s) => (
                   <option key={s} value={s}>{t(`api_keys.scope_${s}`)}</option>
