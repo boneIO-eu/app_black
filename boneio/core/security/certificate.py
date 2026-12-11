@@ -13,7 +13,9 @@ operator believes they fixed it, which is worse than knowing they had not.
 
 from __future__ import annotations
 
+import base64
 import datetime
+import hashlib
 import logging
 import os
 from dataclasses import dataclass, field
@@ -254,6 +256,22 @@ def root_ca() -> bytes | None:
         ).read_bytes()
     except OSError:
         return None
+
+
+def comparison_code(pem: bytes) -> str:
+    """The code a person compares between the panel and a client before trusting this authority.
+
+    The first 80 bits of the certificate's SHA-256 fingerprint, in base32, in
+    four groups of four: ``ABCD-EFGH-IJKL-MNOP``. A client computes the same
+    from the certificate it was given, so this is fixed for good; fewer bits
+    would let a forger search for a root of their own with a matching code.
+
+    Raises:
+        ValueError: If ``pem`` holds no certificate.
+    """
+    der = x509.load_pem_x509_certificate(pem).public_bytes(serialization.Encoding.DER)
+    code = base64.b32encode(hashlib.sha256(der).digest()[:10]).decode()
+    return "-".join(code[i:i + 4] for i in range(0, len(code), 4))
 
 
 #: The public copy of that certificate the packaged Caddy's generator writes

@@ -38,7 +38,7 @@ def test_nothing_native_is_imported_when_disabled(tmp_path: Path):
                        jwt_secret="x" * 32)
         loaded = sorted(name for name in sys.modules if "native_api" in name)
         assert not loaded, loaded
-        assert "/api/native/ws" not in all_paths(app)
+        assert not {{"/api/native/ws", "/api/native/pairing"}} & all_paths(app)
         print("clean")
     """)
     (tmp_path / "config.yaml").write_text("web:\n  port: 8090\n", encoding="utf-8")
@@ -94,6 +94,9 @@ def test_init_app_twice_serves_the_socket_once(tmp_path: Path):
             app.middleware_stack = None
         mounted = [r for r in app.router.routes if getattr(r, "original_router", None) is route.router]
         assert len(mounted) == 1
+        # Ahead of the panel's catch-all, which would answer the pairing GET with index.html.
+        catch_all = [i for i, r in enumerate(app.router.routes) if ":path}" in getattr(r, "path", "")]
+        assert all(app.router.routes.index(mounted[0]) < i for i in catch_all)
         assert route._bus is native
     finally:
         route.set_native_bus(None)

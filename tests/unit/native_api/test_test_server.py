@@ -20,7 +20,8 @@ def _served(tmp_path: Path, serial: str) -> Iterator[tuple[TestClient, str]]:
 
     app, key, _ = load_test_server().build(serial, "Test", tmp_path / serial)
     try:
-        with TestClient(app) as tc:
+        # From the loopback, without TLS, as the test server is reached.
+        with TestClient(app, client=("127.0.0.1", 50000)) as tc:
             yield tc, key
     finally:
         route.set_native_bus(None)

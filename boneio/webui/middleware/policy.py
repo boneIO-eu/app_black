@@ -31,9 +31,11 @@ from boneio.core.auth.models import Role
 
 # Reachable with no token at all. The onboarding routes are open because a
 # device with no account has nothing to authenticate against; they guard
-# themselves by refusing once an admin exists.
+# themselves by refusing once an admin exists. The native API's pairing
+# details are what a client checks before it sends a password: the public
+# certificate authority and its code, nothing that identifies the controller.
 _EXEMPT_PATHS = frozenset(
-    {"/api/login", "/api/auth/required", "/api/version", "/api/init"}
+    {"/api/login", "/api/auth/required", "/api/version", "/api/init", "/api/native/pairing"}
 )
 _EXEMPT_PREFIXES = ("/api/onboarding",)
 

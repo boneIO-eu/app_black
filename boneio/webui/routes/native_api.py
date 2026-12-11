@@ -7,6 +7,8 @@ ASGI, runs first, so ``websocket.client`` is the address the local proxy
 forwarded for. Everything else this socket needs it does itself, before
 accepting:
 
+- the connection is over TLS (``secure_transport``), before the key is
+  looked at or counted;
 - the key comes from the ``Authorization`` header only, never the query
   string, and goes through ``check_api_key`` as an HTTP request's does: it is
   current, of the kind that opens this socket, within its rate, and where it
@@ -19,6 +21,11 @@ Once open, the key is looked at again every RECHECK_SECONDS by the clock and
 before each command, so a key revoked or expired, or an owner no longer an
 administrator, closes the socket within that time whatever the traffic.
 
+``GET /api/native/pairing`` is the one route here without a login: it tells
+a client which authority to pin and the code a person compares with the
+panel, and nothing else. Reading that authority asks a root helper, so the
+answer is kept and one read serves everybody asking meanwhile.
+
 A client costs the controller at most its outbox (``Client``, bounded by
 ``bus.MAX_QUEUE``) and one message being read (MAX_MESSAGE; the server
 itself refuses a larger frame only at its own, much higher, limit). A client
@@ -30,17 +37,22 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 import json
 import logging
 import time
 from typing import Any
 
-from fastapi import APIRouter, WebSocket
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+from fastapi import APIRouter, Request, WebSocket
+from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnect
 
 from boneio.core.native_api.bus import MIN_VERSION, VERSION, Client, NativeApiBus, serialize
 from boneio.core.native_api.commands import CommandError
+from boneio.core.security import certificate as certs
 from boneio.webui.middleware import policy
 from boneio.webui.middleware.auth import check_api_key, current_key
 
@@ -55,16 +67,127 @@ MAX_MESSAGE = 64 * 1024
 SEND_TIMEOUT = 5.0
 #: How often an open socket looks at its key again.
 RECHECK_SECONDS = 5.0
+PAIRING_PATH = "/api/native/pairing"
+#: How long the pairing answer is kept.
+PAIRING_TTL = 60.0
+#: How long "no authority yet" is kept: shorter, as Caddy makes one soon after a first start.
+NOT_READY_TTL = 10.0
 
 router = APIRouter()
 
 _bus: NativeApiBus | None = None
+#: The pairing answer, (kept until, status, body), and what guards reading it.
+_pairing: tuple[float, int, dict[str, Any]] | None = None
+_pairing_lock = asyncio.Lock()
+#: Moves on every forget_pairing, so a read it overtook is not kept.
+_pairing_generation = 0
 
 
 def set_native_bus(bus: NativeApiBus | None) -> None:
-    """The bus the socket serves; without one the socket is not there."""
-    global _bus
+    """The bus the routes serve; without one none of them is there. Pairing is read afresh."""
+    global _bus, _pairing_lock
     _bus = bus
+    # Of the loop that serves from now on: an asyncio lock stays with the
+    # loop it first waited on.
+    _pairing_lock = asyncio.Lock()
+    forget_pairing()
+
+
+def forget_pairing() -> None:
+    """Drop the kept pairing answer: the certificate served or the cloud registration changed."""
+    global _pairing, _pairing_generation
+    _pairing = None
+    _pairing_generation += 1
+
+
+def secure_transport(headers: Headers, scheme: str, host: str | None) -> bool:
+    """Whether the client reached the controller over TLS.
+
+    A proxy's ``X-Forwarded-Proto`` decides when there is one, every value of
+    it ``https``, whoever the peer: forged, it fools only the connection that
+    forged it. Without it, an ``https``/``wss`` scheme or a peer on the
+    loopback (an SSH tunnel, the test server) is secure; ``host`` is the
+    address after ``TrustedProxyMiddleware``.
+    """
+    forwarded = headers.getlist("x-forwarded-proto")
+    if forwarded:
+        return all(item.strip().lower() == "https" for value in forwarded for item in value.split(","))
+    if scheme in ("https", "wss"):
+        return True
+    try:
+        return ipaddress.ip_address(host or "").is_loopback
+    except ValueError:
+        return False
+
+
+def _https_required() -> JSONResponse:
+    return JSONResponse(
+        status_code=403,
+        content={"detail": "The native API is served over HTTPS only.", "code": "https_required"},
+    )
+
+
+def _not_served() -> JSONResponse:
+    return JSONResponse(status_code=404, content={"detail": "Not Found"})
+
+
+@router.get(PAIRING_PATH)
+async def native_api_pairing(request: Request) -> JSONResponse:
+    """What a client pins before it holds any credential: no login, HTTPS only."""
+    if _bus is None:
+        return _not_served()
+    if not secure_transport(request.headers, request.url.scheme, request.client.host if request.client else None):
+        return _https_required()
+    try:
+        status, body = await pairing_answer(getattr(request.app.state, "config_helper", None))
+    except Exception:
+        _LOGGER.exception("Could not tell a native API client how to pair")
+        return JSONResponse(status_code=500, content={"detail": "Internal error", "code": "internal"})
+    return JSONResponse(status_code=status, content=body)
+
+
+async def pairing_answer(helper: Any) -> tuple[int, dict[str, Any]]:
+    """The pairing answer and its status, read at most once per PAIRING_TTL (NOT_READY_TTL while there is no authority).
+
+    Those asking while it is read wait for that read and take its answer.
+    """
+    global _pairing
+    async with _pairing_lock:
+        if _pairing is not None and time.monotonic() < _pairing[0]:
+            return _pairing[1], _pairing[2]
+        generation = _pairing_generation
+        cloud = bool(getattr(helper, "cloud_registration", False))
+        status, body = await asyncio.to_thread(_read_pairing, cloud)
+        if generation == _pairing_generation:
+            ttl = PAIRING_TTL if status == 200 else NOT_READY_TTL
+            _pairing = (time.monotonic() + ttl, status, body)
+        return status, body
+
+
+def _read_pairing(cloud: bool) -> tuple[int, dict[str, Any]]:
+    """How a client is to trust this controller.
+
+    ``hostname`` while a certificate of the owner's own is served and the
+    controller is not registered in the cloud: a client checks it as any
+    other. Otherwise ``pinned``: Caddy's own authority signs what is served for
+    an IP address or a ``.local`` name (in the cloud too, whose certificate
+    covers only the cloud name), and goes out with the code a person
+    compares; only the certificate itself, whatever else the helper printed.
+    """
+    if certs.installed() is not None and not cloud:
+        return 200, {"trust": "hostname", "ca": None, "code": None}
+    pem = certs.root_ca()
+    try:
+        cert = x509.load_pem_x509_certificate(pem) if pem else None
+    except ValueError as err:
+        _LOGGER.warning("The controller's certificate authority cannot be read: %s", err)
+        cert = None
+    if cert is None:
+        return 503, {"detail": "The controller has no certificate authority yet; try again in a minute.",
+                     "code": "ca_not_ready"}
+    ca = cert.public_bytes(serialization.Encoding.PEM)
+    _LOGGER.debug("Pairing details read")
+    return 200, {"trust": "pinned", "ca": ca.decode(), "code": certs.comparison_code(ca)}
 
 
 class _Close(Exception):
@@ -82,6 +205,10 @@ async def native_api_socket(websocket: WebSocket) -> None:
     if bus is None:
         # As if the path were not served at all.
         await websocket.close()
+        return
+    if not secure_transport(websocket.headers, websocket.url.scheme,
+                            websocket.client.host if websocket.client else None):
+        await websocket.send_denial_response(_https_required())
         return
     scheme, _, secret = websocket.headers.get("authorization", "").partition(" ")
     secret = secret.strip() if scheme.lower() == "bearer" else ""

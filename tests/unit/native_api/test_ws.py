@@ -9,65 +9,19 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, call
+from unittest.mock import AsyncMock, call
 
 import pytest
-from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketDenialResponse
 from starlette.websockets import WebSocketDisconnect
 
-from boneio.core.auth.api_keys import ApiKeyStore, KeyScope
+from boneio.core.auth.api_keys import KeyScope
 from boneio.core.auth.models import Role
-from boneio.core.auth.store import USERS_FILENAME, UserStore
 from boneio.core.native_api import bus as bus_module
-from boneio.webui.middleware.auth import (
-    set_allow_anonymous,
-    set_auth_config,
-    set_key_store,
-    set_user_store,
-)
 from boneio.webui.routes import native_api as route
 
-SECRET = "test-secret-for-native-api-tests-32-bytes"
-WS = route.WS_PATH
-
-
-@pytest.fixture
-def native_client(tmp_path, bus, monkeypatch):
-    """The whole application, with an admin's key of every kind, a second admin, and the bus."""
-    from boneio.webui import security_events
-    from boneio.webui.app import init_app
-
-    config = tmp_path / "config.yaml"
-    config.write_text("web:\n  port: 8090\n", encoding="utf-8")
-    users = UserStore(tmp_path / USERS_FILENAME)
-    users.load()
-    users.add_user("pawel", "dobre-haslo", Role.ADMIN)
-    users.add_user("druga", "dobre-haslo", Role.ADMIN)
-    app = init_app(manager=MagicMock(), yaml_config_file=str(config),
-                   config_helper=MagicMock(native_api_enabled=True), auth_config={}, jwt_secret=SECRET)
-    keys = ApiKeyStore.beside(users)
-    set_user_store(users)
-    set_key_store(keys)
-    route.set_native_bus(bus.native)
-    events = []
-    monkeypatch.setattr(security_events, "emit", lambda kind, **kw: events.append((kind, kw)))
-    made = {scope: keys.create(f"key-{scope}", "pawel", scope, 365) for scope in KeyScope}
-    try:
-        with TestClient(app) as tc:
-            yield SimpleNamespace(
-                tc=tc, app=app, users=users, keys=keys, events=events, bus=bus,
-                key=made[KeyScope.INTEGRATION][0], secret=made[KeyScope.INTEGRATION][1],
-                secrets={scope: secret for scope, (_, secret) in made.items()},
-            )
-    finally:
-        route.set_native_bus(None)
-        app.middleware_stack = None
-        set_user_store(None)
-        set_key_store(None)
-        set_auth_config({})
-        set_allow_anonymous(False)
+#: Over TLS: the socket refuses a client that is neither on it nor on the loopback.
+WS = "wss://testserver" + route.WS_PATH
 
 
 def _bearer(secret: str) -> dict[str, str]:

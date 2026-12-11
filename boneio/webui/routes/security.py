@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import socket
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -740,6 +741,7 @@ async def upload_certificate(
         certs.install(cert_pem, key_pem)
     except certs.CertificateError as err:
         raise HTTPException(status_code=500, detail=str(err)) from err
+    _forget_native_pairing()
 
     restarted = await _restart_proxy()
     return {"certificate": info.to_dict(), "proxy_restarted": restarted}
@@ -759,9 +761,20 @@ async def delete_certificate():
         removed = certs.remove()
     except certs.CertificateError as err:
         raise HTTPException(status_code=500, detail=str(err)) from err
+    _forget_native_pairing()
 
     restarted = await _restart_proxy() if removed else False
     return {"removed": removed, "proxy_restarted": restarted}
+
+
+def _forget_native_pairing() -> None:
+    """The native API tells clients how to trust the certificate served; it is told when that changes.
+
+    Only when it is loaded: with the API off nothing of it is imported.
+    """
+    native = sys.modules.get("boneio.webui.routes.native_api")
+    if native is not None:
+        native.forget_pairing()
 
 
 async def _restart_proxy() -> bool:

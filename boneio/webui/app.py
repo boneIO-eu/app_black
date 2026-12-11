@@ -962,6 +962,9 @@ def init_app(
         # The application is module-level and init_app may run more than once.
         if not any(getattr(r, "original_router", None) is native_api_module.router for r in app.router.routes):
             app.include_router(native_api_module.router)
+            # First, not after the panel's catch-all GET, which would answer
+            # its HTTP routes with index.html.
+            app.router.routes.insert(0, app.router.routes.pop())
         native_api_module.set_native_bus(next(
             (bus for bus in getattr(getattr(manager, "message_bus", None), "buses", ()) if isinstance(bus, NativeApiBus)), None
         ))

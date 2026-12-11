@@ -8,6 +8,7 @@ import hashlib
 import logging
 import os
 import re
+import sys
 import threading
 import time
 from pathlib import Path
@@ -735,6 +736,12 @@ async def _apply_cloud_toggle(app_state, previous: object, current: object) -> s
         # Failing the save would suggest otherwise.
         _LOGGER.error("Could not apply the cloud registration change now: %s", err)
         return "unavailable"
+    finally:
+        # The native API's pairing answer depends on cloud registration. Not
+        # imported here: with the API off it is not loaded and has nothing kept.
+        native = sys.modules.get("boneio.webui.routes.native_api")
+        if native is not None:
+            native.forget_pairing()
 
 
 

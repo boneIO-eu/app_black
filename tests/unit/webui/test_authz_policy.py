@@ -32,6 +32,7 @@ from boneio.webui.middleware.policy import (
         "/api/auth/required",
         "/api/onboarding/status",
         "/api/onboarding/admin",
+        "/api/native/pairing",
     ],
 )
 def test_exempt_paths(path):
@@ -39,7 +40,15 @@ def test_exempt_paths(path):
 
 
 @pytest.mark.parametrize(
-    "path", ["/api/config", "/api/outputs/x/toggle", "/api/system/restart"]
+    "path",
+    [
+        "/api/config",
+        "/api/outputs/x/toggle",
+        "/api/system/restart",
+        "/api/native/clients",
+        "/api/native/pairingx",
+        "/api/native/ws",
+    ],
 )
 def test_non_exempt_paths(path):
     assert is_exempt(path) is False

@@ -40,6 +40,7 @@ examples, so the examples are part of the contract.
   | Status | `code` | When |
   |---|---|---|
   | 401 | `api_key_invalid` | no key, or a key that is unknown, revoked or expired, or whose owner is no longer an administrator |
+  | 403 | `https_required` | the connection did not come over HTTPS: a plain connection from anywhere but the controller itself, or a proxy's `X-Forwarded-Proto` other than `https`; checked before the key |
   | 403 | `forbidden` | a key of another kind |
   | 429 | `rate_limited` | the key opened too many connections or made too many requests; the `Retry-After` header says how many seconds to wait |
   | 503 | `too_many_clients` | the controller already serves the most clients it takes (see Limits) |
