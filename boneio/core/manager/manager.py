@@ -2132,9 +2132,9 @@ class Manager:
     async def reconnect_callback(self) -> None:
         """Function to invoke when connection to MQTT is (re-)established.
 
-        Sends online status to MQTT, resends all entity states with retain
-        so that Home Assistant immediately knows device positions after a
-        broker restart, and starts template MQTT subscriptions.
+        The bus has already queued :meth:`resend_states` - online status and
+        every entity state, retained, for a broker that lost them on a
+        restart. This subscribes the remote inputs and starts the automations.
 
         IMPORTANT: This is called on every MQTT reconnect, not just the first
         connection.  Schedule tasks must NOT be restarted here — they are
@@ -2145,9 +2145,6 @@ class Manager:
         """
         # Immediately refresh OLED MQTT status (event-driven, no polling delay)
         self.display.notify_mqtt_state_changed()
-
-        # A restarted broker may have lost its retained messages.
-        await self.resend_states()
 
         # Remote inputs carried over MQTT. On every connect, not just the
         # first: a broker restart drops subscriptions, and an input that

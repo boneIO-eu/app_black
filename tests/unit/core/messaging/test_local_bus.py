@@ -14,6 +14,7 @@ async def test_the_local_bus_connects_once_and_does_not_resend_every_minute(monk
     monkeypatch.setattr(local.asyncio, "sleep", lambda _seconds: real_sleep(0))
     manager = MagicMock()
     manager.reconnect_callback = AsyncMock()
+    manager.resend_states = AsyncMock()
     bus = LocalMessageBus()
     bus.set_manager(manager)
 
@@ -23,4 +24,5 @@ async def test_the_local_bus_connects_once_and_does_not_resend_every_minute(monk
     bus._running = False
     await asyncio.wait_for(task, 1)
 
+    manager.resend_states.assert_awaited_once()
     manager.reconnect_callback.assert_awaited_once()

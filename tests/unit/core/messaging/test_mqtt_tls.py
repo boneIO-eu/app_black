@@ -371,6 +371,7 @@ async def test_a_session_says_it_connected_and_how(config_helper, server_files, 
         client.asyncio_client = client.create_client()
         manager = MagicMock()
         manager.reconnect_callback = AsyncMock()
+        manager.resend_states = AsyncMock()
         client.subscribe = AsyncMock(side_effect=asyncio.CancelledError)
         with caplog.at_level(logging.INFO, logger="boneio.core.messaging.mqtt"):
             with pytest.raises(asyncio.CancelledError):

@@ -454,6 +454,12 @@ class MQTTClient(MessageBus):
         try:
             async with AsyncExitStack() as stack:
                 _ = await stack.enter_async_context(self.asyncio_client)
+                new_session = not self._connection_established
+                if new_session:
+                    # Queued while the queue still keeps one message per
+                    # topic, so a state waiting since before the connection
+                    # and its resend reach the broker once.
+                    await manager.resend_states()
                 self.publish_queue.set_connected(True)
                 # Said once per session, so the log answers "is it connected,
                 # and is it encrypted" without reading the configuration.
@@ -469,7 +475,7 @@ class MQTTClient(MessageBus):
                 messages_task = asyncio.create_task(
                     self.handle_messages(self.asyncio_client.messages, manager.receive_message)
                 )
-                if not self._connection_established:
+                if new_session:
                     self._connection_established = True
                     reconnect_task = asyncio.create_task(
                         manager.reconnect_callback()
