@@ -11,6 +11,7 @@ from boneio.core.messaging.basic import MessageBus
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
+    from boneio.core.messaging.mqtt import MQTTClient
     from boneio.integration.homeassistant import HomeAssistantDiscoveryMessage
 
 _LOGGER = logging.getLogger(__name__)
@@ -34,6 +35,15 @@ class CompositeMessageBus(MessageBus):
         A copy: adding one goes through :meth:`add_bus`.
         """
         return list(self._buses)
+
+    @property
+    def mqtt(self) -> MQTTClient | None:
+        """The MQTT bus, if one is part of this composite."""
+        try:
+            from boneio.core.messaging.mqtt import MQTTClient
+        except ImportError:  # no MQTT client library, so no MQTT bus either
+            return None
+        return next((bus for bus in self._buses if isinstance(bus, MQTTClient)), None)
 
     def send_message(
         self,

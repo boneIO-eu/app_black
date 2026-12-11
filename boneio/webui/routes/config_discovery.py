@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+from typing import TYPE_CHECKING
 
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
@@ -13,7 +14,18 @@ from boneio.core.config.yaml_util import load_config_from_file
 from boneio.core.manager import Manager
 from boneio.webui.routes.config_core import _get_app_state, router
 
+if TYPE_CHECKING:
+    from boneio.core.messaging.mqtt import MQTTClient
+
 _LOGGER = logging.getLogger(__name__)
+
+
+def _mqtt_bus(manager: Manager) -> MQTTClient:
+    """The bus discovery lives on: removing or resending it is for the broker alone."""
+    bus = getattr(manager.message_bus, "mqtt", None)
+    if bus is None:
+        raise HTTPException(status_code=400, detail="MQTT is not enabled")
+    return bus
 
 
 @router.post("/config/remove_ha_discovery")
@@ -27,17 +39,18 @@ async def remove_ha_discovery():
             status_code=400,
             detail="HA Discovery is not enabled",
         )
+    bus = _mqtt_bus(manager)
 
     removed = 0
     for ha_type in config_helper.ha_types:
         topics = dict(config_helper._autodiscovery_messages.get(ha_type, {}))
         for topic in topics:
             _LOGGER.info("Removing HA discovery topic: %s", topic)
-            manager.send_message(topic=topic, payload=None, retain=True)
+            bus.send_message(topic=topic, payload=None, retain=True)
             removed += 1
         config_helper.clear_autodiscovery_type(ha_type)
 
-    manager.send_message(
+    bus.send_message(
         topic=f"{config_helper.topic_prefix}/state",
         payload="offline",
         retain=False,
@@ -62,6 +75,7 @@ async def resend_ha_discovery():
             status_code=400,
             detail="HA Discovery is not enabled",
         )
+    bus = _mqtt_bus(manager)
 
     all_messages: list[tuple[str, dict]] = []
     for ha_type in config_helper.ha_types:
@@ -70,13 +84,13 @@ async def resend_ha_discovery():
 
     removed = 0
     for topic, _ in all_messages:
-        manager.send_message(topic=topic, payload=None, retain=True)
+        bus.send_message(topic=topic, payload=None, retain=True)
         removed += 1
 
     resent = 0
     for topic, payload in all_messages:
         if payload:
-            manager.send_message(topic=topic, payload=payload, retain=True)
+            bus.send_message(topic=topic, payload=payload, retain=True)
             resent += 1
 
     async def _delayed_republish():
