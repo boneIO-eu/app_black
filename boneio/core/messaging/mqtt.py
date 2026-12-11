@@ -253,6 +253,10 @@ class MQTTClient(MessageBus):
 
         await self.asyncio_client.unsubscribe(topics, timeout=timeout, properties=properties)
 
+    def _is_discovery_topic(self, topic: str) -> bool:
+        """Whether ``topic`` is a discovery config under the configured prefix."""
+        return topic.startswith(f"{self._config_helper.ha_discovery_prefix}/") and topic.endswith("/config")
+
     @override
     def send_message(
         self,
@@ -262,13 +266,19 @@ class MQTTClient(MessageBus):
         qos: int = 0,
     ) -> None:
         """Send a message from the manager options.
-        
+
+        With discovery off, nothing under the discovery prefix reaches the
+        broker: every discovery topic is dropped here, removals (empty
+        payloads) included. Every other topic goes through.
+
         Args:
             topic: MQTT topic
             payload: Message payload (will be JSON-encoded if dict, None becomes empty bytes)
             retain: Whether to retain the message
             qos: Quality of Service level (0, 1, or 2)
         """
+        if not self._config_helper.ha_discovery and self._is_discovery_topic(topic):
+            return
         # Handle payload encoding:
         # - dict -> JSON string
         # - None -> empty bytes (for HA Discovery removal)
