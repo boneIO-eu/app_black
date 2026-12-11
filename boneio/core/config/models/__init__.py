@@ -26,6 +26,7 @@ _MODULES = {
     "lox_udp": "misc",
     "mqtt": "system",
     "web": "system",
+    "native_api": "system",
     "logger": "misc",
     "oled": "misc",
     "modbus": "sensors",

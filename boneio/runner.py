@@ -354,6 +354,7 @@ async def async_run(
         ha_child_devices=main_config.get("ha_child_devices", False),
         ha_child_devices_naming=main_config.get("ha_child_devices_naming", "default"),
         serial_override=main_config.get("serial_override"),
+        native_api_enabled=bool((config.get("native_api") or {}).get(ENABLED, False)),
     )
 
     # Which unit this log came from.

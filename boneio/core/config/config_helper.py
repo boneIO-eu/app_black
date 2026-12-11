@@ -71,6 +71,7 @@ class ConfigHelper:
         ha_child_devices: bool = False,
         ha_child_devices_naming: str = "default",
         serial_override: str | None = None,
+        native_api_enabled: bool = False,
     ):
         self._name = name
         self._version = version
@@ -108,6 +109,7 @@ class ConfigHelper:
         self._ha_discovery_prefix = ha_discovery_prefix
         self._send_boneio_autodiscovery = send_boneio_autodiscovery
         self._receive_boneio_autodiscovery = receive_boneio_autodiscovery
+        self._native_api_enabled = native_api_enabled
         self._update_channel = update_channel
         self._cloud_registration = cloud_registration
         self._ha_child_devices = ha_child_devices
@@ -331,6 +333,11 @@ class ConfigHelper:
     @property
     def ha_discovery(self) -> bool:
         return self._ha_discovery
+
+    @property
+    def native_api_enabled(self) -> bool:
+        """Whether clients may connect over the controller's own API."""
+        return self._native_api_enabled
 
     @property
     def version(self) -> str:

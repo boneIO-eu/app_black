@@ -64,6 +64,12 @@ class Web(Model):
     auth: LegacyAuth | None = Field(default_factory=LegacyAuth, description="Auth if defined", json_schema_extra=NULL)
 
 
+class NativeApi(Model):
+    enabled: bool = Field(
+        False, description="Let clients — Home Assistant or another boneIO Black — connect over the controller's own API."
+    )
+
+
 class HaDiscovery(Model):
     enabled: bool = Field(True, description="Enable HA discovery.")
     topic_prefix: str = Field("homeassistant", description="Prefix topic of HA discovery.")
@@ -143,6 +149,10 @@ SECTION_ADAPTERS = {
         "https://boneio.eu/docs/black/0.9.x-dev/configuration/web \n Web section of boneIO Black. It enables web "
         "interface. Default on port 8090.",
         **NULL,
+    ),
+    "native_api": section(
+        NativeApi,
+        "Let clients — Home Assistant or another boneIO Black — connect over the controller's own API.",
     ),
     "mqtt": section(
         Mqtt,

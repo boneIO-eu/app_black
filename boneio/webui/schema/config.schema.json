@@ -2790,6 +2790,38 @@
       "description": "https://boneio.eu/docs/black/0.9.x-dev/configuration/web \n Web section of boneIO Black. It enables web interface. Default on port 8090.",
       "title": "Web"
     },
+    "native_api": {
+      "properties": {
+        "enabled": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "yes",
+                "no",
+                "true",
+                "false",
+                "on",
+                "off"
+              ],
+              "x-yaml-boolean": true
+            }
+          ],
+          "default": false,
+          "description": "Let clients \u2014 Home Assistant or another boneIO Black \u2014 connect over the controller's own API.",
+          "title": "Enabled"
+        }
+      },
+      "type": [
+        "object",
+        "string"
+      ],
+      "description": "Let clients \u2014 Home Assistant or another boneIO Black \u2014 connect over the controller's own API.",
+      "title": "Native api"
+    },
     "logger": {
       "properties": {
         "default": {

@@ -7,7 +7,7 @@ from functools import cache
 #: Sections the running application reads only when it starts: saving one
 #: takes effect after a restart, not a reload.
 RESTART_REQUIRED_SECTIONS = frozenset({
-    "boneio", "mqtt", "lox_udp", "web", "modbus",
+    "boneio", "mqtt", "lox_udp", "web", "native_api", "modbus",
     "mcp23017", "lm75", "ina219", "ina226", "mcp9808", "can",
 })
 
