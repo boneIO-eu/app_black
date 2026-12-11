@@ -19,7 +19,7 @@ from boneio.core.atomic_file import write_atomically
 _LOGGER = logging.getLogger(__name__)
 
 # Current schema version — bump this when adding new migrations
-CURRENT_SCHEMA_VERSION = 11
+CURRENT_SCHEMA_VERSION = 12
 
 # Minimum app version that introduced each schema version.
 # Used by the WebUI to warn before rolling back to an incompatible version.
@@ -36,6 +36,7 @@ SCHEMA_VERSION_APP_MAP: dict[int, str] = {
     9: "1.7.0dev1",   # modbus section → list of buses
     10: "1.7.0dev1",  # buzzer output on 1.1
     11: "1.7.0dev1",  # remote_output/remote_cover/*_over_mqtt → remote_outputs + output/cover action
+    12: "1.7.0dev1",  # an explicit mqtt.ha_discovery.enabled: false → true
 }
 
 
@@ -196,6 +197,12 @@ def _has_legacy_fields(doc: dict) -> bool:
     from boneio.core.config.migrations.v11_remote_actions import has_legacy_actions
 
     if has_legacy_actions(doc):
+        return True
+
+    # v12: discovery switched off in so many words
+    from boneio.core.config.migrations.v12_ha_discovery_on import discovery_switched_off
+
+    if discovery_switched_off(doc):
         return True
 
     # v8: entries that never ran and the section models refuse
@@ -367,4 +374,5 @@ from boneio.core.config.migrations import (
     v9_modbus_buses,  # noqa: E402, F401
     v10_buzzer,  # noqa: E402, F401
     v11_remote_actions,  # noqa: E402, F401
+    v12_ha_discovery_on,  # noqa: E402, F401
 )

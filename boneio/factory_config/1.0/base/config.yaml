@@ -20,7 +20,7 @@ ina226:
 
 
 boneio:
-  config_version: 11
+  config_version: 12
   name: "boneIO Black"
   version: 1.0
 

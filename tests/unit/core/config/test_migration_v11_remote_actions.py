@@ -482,7 +482,7 @@ def test_v11_controller_comes_up_migrated(tmp_path):
 
 def test_v11_runs_from_v10():
     doc, version = run_migrations(_doc({"action": "remote_output", "remote_device": "esp", "output_id": "lamp"}))
-    assert version == CURRENT_SCHEMA_VERSION == 11
+    assert version == CURRENT_SCHEMA_VERSION
     assert _single(doc) == [{"action": "output", "boneio_output": "esp_lamp"}]
 
 
@@ -563,6 +563,8 @@ def test_v11_read_back_mismatch_restores_every_file(tmp_path, monkeypatch):
     def load(path, *args, **kwargs):
         loaded = real(path, *args, **kwargs)
         if str(path) != str(config):  # an !include read on the way
+            return loaded
+        if sys._getframe(1).f_code is not _persist_v11.__code__:  # a later migration's own read
             return loaded
         calls.append(path)
         return {**loaded, "event": []} if len(calls) > 1 else loaded  # the read-back differs

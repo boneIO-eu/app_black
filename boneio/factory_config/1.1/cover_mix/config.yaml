@@ -26,7 +26,7 @@ output: !include outputCoverMix.yaml
 cover: !include cover.yaml
 
 boneio:
-  config_version: 11
+  config_version: 12
   name: "boneIO Black Cover Mix"
   version: 1.1
   device_type: "Cover Mix"
