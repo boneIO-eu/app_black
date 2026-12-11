@@ -123,6 +123,23 @@ class TestReconnectStartsSchedules:
         await mgr.reconnect()
         ctrl.start_schedules.assert_not_called()
 
+    async def test_two_racing_first_starts_start_schedules_once(self):
+        """The offline start and the first broker connection may overlap."""
+        import asyncio
+
+        ctrl = _mock_controller(has_schedule=True, schedule_tasks_running=False)
+        ctrl.start_schedules.side_effect = lambda: ctrl._schedule_tasks.__setitem__(0, MagicMock())
+        mgr = _make_manager_with_controllers({"ctrl_1": ctrl})
+
+        async def subscribe(*_args, **_kwargs):
+            await asyncio.sleep(0)
+
+        mgr._manager.message_bus.subscribe_and_listen = subscribe
+
+        await asyncio.gather(mgr.reconnect(), mgr.reconnect())
+
+        ctrl.start_schedules.assert_called_once()
+
     async def test_controller_without_schedule_not_started(self):
         """Controllers with no schedule should never have start_schedules called."""
         ctrl = _mock_controller(has_schedule=False, schedule_tasks_running=False)

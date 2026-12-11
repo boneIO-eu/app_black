@@ -64,6 +64,11 @@ _LOGGER = logging.getLogger(__name__)
 # wait for, plus headroom for initialising the remote devices themselves.
 DISCOVERY_CLEANUP_HOLD_SECONDS = 180.0
 
+# How long a first MQTT connection may take before automations start without
+# it: the TCP connect (5 s in paho) plus the wait for the broker's CONNACK
+# (10 s in aiomqtt). A refused connection fails at once and retries after 2 s.
+FIRST_CONNECT_GRACE_SECONDS = 15.0
+
 
 # Early OLED is initialized in bonecli.py before runner.
 # Import centralized functions here for use during startup sequence.
@@ -109,6 +114,22 @@ def is_offline_can_slave(config: dict) -> bool:
 def discovery_wanted(has_mqtt: bool, config_helper: ConfigHelper) -> bool:
     """Whether to build entity descriptions: someone reads them, the broker or the native API."""
     return has_mqtt or config_helper.native_api_enabled
+
+
+async def start_automations_if_offline(manager: Manager, mqtt_bus: MQTTClient) -> bool:
+    """Send states and start automations unless the broker connection did.
+
+    With the broker connected, its connect callback has done both. Without
+    it, thermostats would not follow their sensors and irrigation schedules
+    would not run until the broker appears. Should the broker connect
+    meanwhile, both run twice, which is what every reconnect does.
+    """
+    if mqtt_bus.state:
+        return False
+    _LOGGER.info("MQTT broker not connected; sending states and starting automations without it")
+    await manager.resend_states()
+    await manager.start_automations()
+    return True
 
 
 def _warn_if_setup_required(
@@ -645,6 +666,28 @@ async def async_run(
         cleanup_task = asyncio.create_task(_release_discovery_cleanup())
         tasks.add(cleanup_task)
         cleanup_task.add_done_callback(tasks.discard)
+
+    async def _start_automations_without_broker() -> None:
+        """Start automations once a first connection had its chance and failed.
+
+        Waiting ends the moment the broker connects, so a healthy start loses
+        nothing and publishes nothing extra. Caught here for the same reason
+        as the remote devices task: it sits in the main gather.
+        """
+        try:
+            await discovery_published.wait()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(mqtt_bus.wait_until_subscribed(), FIRST_CONNECT_GRACE_SECONDS)
+            await start_automations_if_offline(manager, mqtt_bus)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            _LOGGER.exception("Starting automations without the broker failed")
+
+    if has_mqtt:
+        offline_task = asyncio.create_task(_start_automations_without_broker())
+        tasks.add(offline_task)
+        offline_task.add_done_callback(tasks.discard)
 
     # Start cloud registration if enabled
     cloud_reg = None

@@ -2082,7 +2082,15 @@ class Manager:
         # the light does not come on.
         await self.inputs._remote_registrar.start()
 
-        # Start template entities (subscribe to MQTT command topics)
+        await self.start_automations()
+
+    async def start_automations(self) -> None:
+        """Start thermostats, alarms, gates and irrigation; safe to call again.
+
+        A repeat re-registers the same listeners and subscriptions and
+        republishes retained states. Irrigation starts its schedules only
+        while none are running, so a repeat never moves a pending run.
+        """
         await self.templates.start()
         await self.irrigation.reconnect()
 
