@@ -8,8 +8,6 @@ import logging
 from collections.abc import Awaitable, Callable, Container, Mapping
 from typing import Any, Final
 
-from aiomqtt import Topic
-
 _LOGGER = logging.getLogger(__name__)
 
 #: Key of the metadata a discovery payload carries for this process only.
@@ -38,8 +36,14 @@ def encode_payload(payload: str | int | bytes | dict[str, Any] | None) -> str | 
 def topic_matches(topic: str, topic_filter: str) -> bool:
     """Whether ``topic`` matches an MQTT filter (``+`` and ``#`` wildcards).
 
-    Not a valid topic or filter: no match.
+    A filter without wildcards is compared as text: nearly every listener
+    has one, and this runs for each of them on every message. Not a valid
+    topic or filter: no match.
     """
+    if "+" not in topic_filter and "#" not in topic_filter:
+        return topic == topic_filter
+    from aiomqtt import Topic
+
     try:
         return Topic(topic).matches(topic_filter)
     except (TypeError, ValueError):

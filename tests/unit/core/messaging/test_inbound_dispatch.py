@@ -221,3 +221,10 @@ async def test_the_composite_delivers_once():
     await composite.deliver("elsewhere/x", "ON")
     manager.receive_message.assert_awaited_once()
 
+
+
+def test_a_filter_without_wildcards_matches_its_own_topic_only():
+    assert topic_matches("boneio/blk0001/cmd/output/out1/set", "boneio/blk0001/cmd/output/out1/set") is True
+    assert topic_matches("boneio/blk0001/cmd/output/out1/set", "boneio/blk0001/cmd/output/out1") is False
+    assert topic_matches("zigbee2mqtt/lamp", "zigbee2mqtt/#") is True
+    assert topic_matches("a/b/state", "+/bridge/state") is False
