@@ -952,6 +952,20 @@ def init_app(
     if manager is not None:
         learn_module.install()
 
+    # The native API's socket, only when the configuration turns it on: off,
+    # nothing of it is imported. It serves the bus the runner put in the
+    # composite; with none (a CAN slave without its own network) it is not there.
+    if getattr(config_helper, "native_api_enabled", False) is True:
+        from boneio.core.native_api.bus import NativeApiBus
+        from boneio.webui.routes import native_api as native_api_module
+
+        # The application is module-level and init_app may run more than once.
+        if not any(getattr(r, "original_router", None) is native_api_module.router for r in app.router.routes):
+            app.include_router(native_api_module.router)
+        native_api_module.set_native_bus(next(
+            (bus for bus in getattr(getattr(manager, "message_bus", None), "buses", ()) if isinstance(bus, NativeApiBus)), None
+        ))
+
     # Pre-populate config cache if initial_config provided
     if initial_config is not None:
         # NOTE: no local `import os` here. The module already imports it, and a

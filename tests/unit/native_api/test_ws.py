@@ -47,8 +47,6 @@ def native_client(tmp_path, bus, monkeypatch):
     users.add_user("druga", "dobre-haslo", Role.ADMIN)
     app = init_app(manager=MagicMock(), yaml_config_file=str(config),
                    config_helper=MagicMock(native_api_enabled=True), auth_config={}, jwt_secret=SECRET)
-    if not any(getattr(r, "original_router", None) is route.router for r in app.router.routes):
-        app.include_router(route.router)
     keys = ApiKeyStore.beside(users)
     set_user_store(users)
     set_key_store(keys)

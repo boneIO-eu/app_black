@@ -8,7 +8,7 @@ import logging
 import os
 import signal
 import warnings
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from boneio.const import (
     ADC,
@@ -53,6 +53,10 @@ from boneio.core.state import StateManager
 from boneio.core.system import get_network_info
 from boneio.exceptions import RestartRequestException
 from boneio.hardware.gpio.input import get_gpio_manager
+
+if TYPE_CHECKING:
+    from boneio.core.messaging.composite import CompositeMessageBus
+    from boneio.core.native_api.bus import NativeApiBus
 
 # Filter out cryptography deprecation warning
 warnings.filterwarnings("ignore", category=DeprecationWarning, module="cryptography")
@@ -114,6 +118,32 @@ def is_offline_can_slave(config: dict) -> bool:
 def discovery_wanted(has_mqtt: bool, config_helper: ConfigHelper) -> bool:
     """Whether to build entity descriptions: someone reads them, the broker or the native API."""
     return has_mqtt or config_helper.native_api_enabled
+
+
+def add_native_bus(
+    message_bus: CompositeMessageBus, config_helper: ConfigHelper, offline_slave: bool
+) -> NativeApiBus | None:
+    """The native API's bus, in the composite, when the configuration turns it on.
+
+    Not on a CAN slave without its own network: nobody could connect. Off,
+    nothing of the native API is imported. The web stack is not imported
+    here either: it loads off the event loop, and its route finds this bus
+    in the composite.
+    """
+    if config_helper.native_api_enabled is not True or offline_slave:
+        return None
+    from boneio.core.native_api.bus import NativeApiBus
+
+    native_bus = NativeApiBus(config_helper)
+    message_bus.add_bus(native_bus)
+    return native_bus
+
+
+async def finish_startup(manager: Manager, native_bus: NativeApiBus | None) -> None:
+    """Start-up is over: for the panel, and for the native API's clients."""
+    await manager.mark_startup_complete()
+    if native_bus is not None:
+        native_bus.mark_ready()
 
 
 async def start_automations_if_offline(manager: Manager, mqtt_bus: MQTTClient) -> bool:
@@ -455,6 +485,9 @@ async def async_run(
         else:
             _LOGGER.info("MQTT disabled: using LocalMessageBus for internal routing")
 
+    # Before the Manager, which publishes its first states as it is built.
+    native_bus = add_native_bus(message_bus, _config_helper, offline_slave)
+
     manager_kwargs = {item["name"]: config.get(item["name"], item["default"]) for item in config_modules}
 
     # --- Reuse early OLED device (initialized in bonecli.py) for startup status ---
@@ -628,12 +661,12 @@ async def async_run(
             _draw_startup_status(early_oled_device, "Ready")
             # Brief pause so user sees "Ready" before handoff stops drawing
             await asyncio.sleep(1)
-            await manager.mark_startup_complete()
+            await finish_startup(manager, native_bus)
         except asyncio.CancelledError:
             raise
         except Exception as e:
             _LOGGER.error("Error during delayed discovery: %s", e)
-            await manager.mark_startup_complete()
+            await finish_startup(manager, native_bus)
 
     async def _release_discovery_cleanup() -> None:
         """Let MQTT remove unknown discovery entities once all are registered.
