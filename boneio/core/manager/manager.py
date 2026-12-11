@@ -2070,17 +2070,11 @@ class Manager:
         recalculate the next fire time from "now", potentially skipping
         a schedule that was about to fire.
         """
-        _LOGGER.info("Sending online state.")
-        topic = f"{self._config_helper.topic_prefix}/{STATE}"
-        self.send_message(topic=topic, payload=ONLINE, retain=True)
-
         # Immediately refresh OLED MQTT status (event-driven, no polling delay)
         self.display.notify_mqtt_state_changed()
 
-        # Resend all entity states with retain so HA has correct state
-        # after a broker restart (retained messages may have been lost).
-        _LOGGER.info("Resending all entity states after MQTT reconnect.")
-        await self._resend_all_states()
+        # A restarted broker may have lost its retained messages.
+        await self.resend_states()
 
         # Remote inputs carried over MQTT. On every connect, not just the
         # first: a broker restart drops subscriptions, and an input that
@@ -2091,6 +2085,16 @@ class Manager:
         # Start template entities (subscribe to MQTT command topics)
         await self.templates.start()
         await self.irrigation.reconnect()
+
+    async def resend_states(self) -> None:
+        """Say the controller is online, then send every entity's state again.
+
+        States are retained, so sending them twice is harmless; a bus that
+        came up after the entities did still gets every current value.
+        """
+        _LOGGER.info("Sending online state and resending all entity states.")
+        self.send_message(topic=f"{self._config_helper.topic_prefix}/{STATE}", payload=ONLINE, retain=True)
+        await self._resend_all_states()
 
     async def _resend_all_states(self) -> None:
         """Resend current state of all entities via MQTT with retain.
@@ -2108,6 +2112,12 @@ class Manager:
                     await output.async_send_state()
             except Exception as e:
                 _LOGGER.debug("Error resending output state %s: %s", output.id, e)
+
+        for group in self.outputs.get_all_output_groups().values():
+            try:
+                await group.async_send_state()
+            except Exception as e:
+                _LOGGER.debug("Error resending group state %s: %s", group.id, e)
 
         # Resend cover states (send_state now uses retain=True)
         self.covers._broadcast_all_states()
