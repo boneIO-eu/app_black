@@ -261,6 +261,24 @@ def test_a_write_key_cannot_save_a_section_a_person_changes(device, section):
 # ------------------------------------------------------------------- tools
 
 
+def test_every_tool_has_a_title_and_says_what_it_does_to_the_controller():
+    hints = {}
+    for tool in mcp_routes.TOOLS:
+        listed = tool.definition()
+        assert listed["title"].strip(), tool.name
+        hints[tool.name] = listed["annotations"]
+        assert set(hints[tool.name]) == {"readOnlyHint", "destructiveHint", "idempotentHint"}
+        assert not (hints[tool.name]["readOnlyHint"] and hints[tool.name]["destructiveHint"]), tool.name
+        if tool.method == "GET":
+            assert hints[tool.name]["readOnlyHint"], tool.name
+    assert hints["boneio_get_config"] == {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True}
+    assert hints["boneio_propose"] == {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False}
+    # A section is replaced whole; sending the same one again changes nothing more.
+    assert hints["boneio_save"] == {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True}
+    assert hints["boneio_mute_input"]["idempotentHint"] and not hints["boneio_mute_input"]["readOnlyHint"]
+    assert not hints["boneio_identify_output"]["readOnlyHint"]
+
+
 def test_validate_reports_errors_without_writing(device):
     reply = _call(device, _key(device, KeyScope.PROPOSE), "boneio_validate",
                   section="output", data=[{**OUTPUTS[0], "output_type": "banana"}])

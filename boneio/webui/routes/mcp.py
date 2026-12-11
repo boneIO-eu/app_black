@@ -143,6 +143,12 @@ class Tool:
     method: str
     path: str
     run: Callable[[Request, dict], Awaitable[Any]]
+    title: str
+    #: What a call does to the controller, as the tool annotations tell a
+    #: client: changes nothing; replaces what is there; repeated, does no more.
+    read_only: bool = False
+    destructive: bool = False
+    idempotent: bool = False
 
     def allowed(self, scope, section: str | None = None) -> bool:
         return policy.key_allows(scope, self.method, self.path.format(section=section or "output"))
@@ -150,12 +156,19 @@ class Tool:
     def definition(self) -> dict:
         return {
             "name": self.name,
+            "title": self.title,
             "description": self.description,
             "inputSchema": {
                 "type": "object",
                 "properties": self.properties,
                 "required": list(self.required),
                 "additionalProperties": False,
+            },
+            # A tool that changes nothing destroys nothing and may be repeated.
+            "annotations": {
+                "readOnlyHint": self.read_only,
+                "destructiveHint": self.destructive and not self.read_only,
+                "idempotentHint": self.idempotent or self.read_only,
             },
         }
 
@@ -400,13 +413,16 @@ TOOLS = (
     Tool("boneio_list_sections",
          "Every config section: whether it is configured, how many entries, whether it is changed "
          "in the panel only, and whether it takes effect after a restart.",
-         {}, (), "GET", "/api/config", _list_sections),
+         {}, (), "GET", "/api/config", _list_sections,
+         title="List configuration sections", read_only=True),
     Tool("boneio_get_config",
          "One config section as it is now, secrets masked. Edit this and send it back whole.",
-         {"section": _SECTION}, ("section",), "GET", "/api/config", _get_config),
+         {"section": _SECTION}, ("section",), "GET", "/api/config", _get_config,
+         title="Read a configuration section", read_only=True),
     Tool("boneio_describe_schema",
          "The JSON Schema of one section: the fields, their types and allowed values.",
-         {"section": _SECTION}, ("section",), "GET", "/api/config", _describe_schema),
+         {"section": _SECTION}, ("section",), "GET", "/api/config", _describe_schema,
+         title="Describe a section's schema", read_only=True),
     Tool("boneio_discover_devices",
          "Other devices this controller can see: boneIO controllers announced over MQTT (with their "
          "outputs and covers, and whether they are configured here yet), controllers that manage this "
@@ -416,7 +432,8 @@ TOOLS = (
          "and with scan_network also ESPHome and WLED devices found on the local network.",
          {"scan_network": {"type": "boolean",
                            "description": "Also look for ESPHome and WLED devices by mDNS; takes about 3 seconds."}},
-         (), "GET", "/api/remote-devices/autodiscovered", _discover),
+         (), "GET", "/api/remote-devices/autodiscovered", _discover,
+         title="Discover devices around the controller", read_only=True),
     Tool("boneio_add_discovered_device",
          "Add one device boneio_discover_devices found to remote_devices: a boneIO controller by its id, "
          "a WLED or ESPHome device by its host, a device on CAN by its serial (with its inputs in "
@@ -432,23 +449,27 @@ TOOLS = (
           "base_topic": {"type": "string", "description": "For a Zigbee2MQTT bridge: its base topic from discovery."},
           "name": {"type": "string", "description": "Display name; discovery's name if left out."},
           "rationale": {"type": "string", "description": "Why, for the reviewer."}},
-         ("kind",), "POST", "/api/remote-devices/add-discovered", _add_discovered),
+         ("kind",), "POST", "/api/remote-devices/add-discovered", _add_discovered,
+         title="Add a discovered device"),
     Tool("boneio_usage_summary",
          "How outputs, covers and inputs were used over recent days, by hour (local time), weekdays "
          "and weekends apart: counts, busiest hours, average minutes on. Base automation suggestions "
          "on it - a repeated manual switch at the same hour, a light left on long, covers moved at "
          "sunset - and file them with boneio_propose. Off unless an administrator turned it on.",
          {"days": {"type": "integer", "minimum": 1, "maximum": 90, "description": "Default 14."}},
-         (), "GET", "/api/usage-summary", _usage_summary),
+         (), "GET", "/api/usage-summary", _usage_summary,
+         title="Summarise recent usage", read_only=True),
     Tool("boneio_list_outputs",
          "Every output as it is now: id, name, type, area, state (ON/OFF), whether it is an "
          "impulse relay, and whether boneio_identify_output may switch it ('allowed' or why not).",
-         {}, (), "GET", "/api/learn/outputs", _list_outputs),
+         {}, (), "GET", "/api/learn/outputs", _list_outputs,
+         title="List outputs", read_only=True),
     Tool("boneio_list_inputs",
          "Every input that reports presses: id, name, pin, boneio_input (IN_xx), area, the config "
          "section it is set up in. An input missing from the event and "
          "binary_sensor sections reports nothing until it is added there.",
-         {}, (), "GET", "/api/learn/inputs", _list_inputs),
+         {}, (), "GET", "/api/learn/inputs", _list_inputs,
+         title="List inputs", read_only=True),
     Tool("boneio_wait_for_press",
          "Wait until someone presses an input (a button, or a binary sensor changing), then "
          "return which inputs were pressed, how (single, double, long, pressed, released), and "
@@ -459,7 +480,8 @@ TOOLS = (
          {"since": {"type": "number", "description": "Unix time; presses after it count. Default: 3 seconds ago. "
                                                     "Pass the previous call's cursor to continue."},
           "timeout": {"type": "number", "minimum": 1, "maximum": 55, "description": "Seconds to wait, default 25."}},
-         (), "GET", "/api/learn/press", _wait_for_press),
+         (), "GET", "/api/learn/press", _wait_for_press,
+         title="Wait for a button press", read_only=True),
     Tool("boneio_identify_output",
          "Show a person which output is which: switch it to the other state for a few seconds "
          "and back (an impulse relay gets two pulses, so the lamp ends as it was). Lights only, "
@@ -470,7 +492,8 @@ TOOLS = (
           "seconds": {"type": "number", "minimum": 1, "maximum": 10, "description": "Default 3."},
           "allow_switch": {"type": "boolean",
                            "description": "Only when the person said this switch output may be switched for a moment."}},
-         ("output_id",), "POST", "/api/learn/outputs/x/identify", _identify_output),
+         ("output_id",), "POST", "/api/learn/outputs/x/identify", _identify_output,
+         title="Identify an output by switching it"),
     Tool("boneio_mute_input",
          "Let one input's presses run none of its actions (no output, gate or alarm) for up to "
          "60 s, so a button that already does something can be learned without doing it. Presses "
@@ -479,27 +502,32 @@ TOOLS = (
          "save: that press has to run the new actions.",
          {"input_id": {"type": "string", "description": "An id from boneio_list_inputs."},
           "seconds": {"type": "number", "minimum": 0, "maximum": 60, "description": "Default 30."}},
-         ("input_id",), "POST", "/api/learn/inputs/x/mute", _mute_input),
+         ("input_id",), "POST", "/api/learn/inputs/x/mute", _mute_input,
+         title="Mute an input's actions", idempotent=True),
     Tool("boneio_validate",
          "Check a whole section as a save would, including that the outputs, covers and devices "
          "it names exist. Writes nothing. Returns valid and every error.",
          {"section": _SECTION, "data": _DATA}, ("section", "data"),
-         "POST", "/api/config/{section}/validate", _validate),
+         "POST", "/api/config/{section}/validate", _validate,
+         title="Validate a section", read_only=True),
     Tool("boneio_propose",
          "File a whole section for an administrator to approve in the panel. Refused, with the "
          "reasons, if it would not save. Say why in 'rationale': the administrator reads it.",
          {"section": _SECTION, "data": _DATA,
           "rationale": {"type": "string", "description": "What the change does and why, for the reviewer."}},
-         ("section", "data", "rationale"), "POST", "/api/config/{section}/proposals", _propose),
+         ("section", "data", "rationale"), "POST", "/api/config/{section}/proposals", _propose,
+         title="Propose a section for approval"),
     Tool("boneio_proposal_status",
          "Whether a proposal this key filed is still waiting for approval.",
          {"proposal_id": {"type": "string"}}, ("proposal_id",),
-         "POST", "/api/config/output/proposals", _proposal_status),
+         "POST", "/api/config/output/proposals", _proposal_status,
+         title="Check a proposal", read_only=True),
     Tool("boneio_save",
          "Save a whole section at once, without approval, and apply it. Sections holding secrets "
          "or taking effect after a restart are refused.",
          {"section": _SECTION, "data": _DATA}, ("section", "data"),
-         "PUT", "/api/config/{section}", _save),
+         "PUT", "/api/config/{section}", _save,
+         title="Save a section", destructive=True, idempotent=True),
 )
 _BY_NAME = {tool.name: tool for tool in TOOLS}
 
