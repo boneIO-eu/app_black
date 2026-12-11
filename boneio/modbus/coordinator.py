@@ -835,6 +835,14 @@ class ModbusCoordinator(BasicMqtt, AsyncUpdater, Filter):
         for ha_type, topic, _ in self._heat_pump_discovery():
             self.manager.config_helper.reserve_autodiscovery_msg(ha_type=ha_type, topic=topic)
 
+    async def send_ha_autodiscovery(self) -> None:
+        """Announce this device again, if it has been announced at all.
+
+        A device that has not answered yet announces itself when it does.
+        """
+        if self._discovery_sent:
+            self._discovery_sent = self._send_discovery_for_all_registers()
+
     def _send_discovery_for_all_registers(self) -> datetime:
         """Send discovery message to HA for each register.
 

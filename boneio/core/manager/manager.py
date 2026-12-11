@@ -562,12 +562,28 @@ class Manager:
         await self.inputs.send_ha_autodiscovery()
         await self.covers.send_ha_autodiscovery()
         await self.sensors.send_ha_autodiscovery()
-        await self.modbus.send_ha_autodiscovery()
+        # Modbus devices announce themselves once they first answer.
         await self.display.send_ha_autodiscovery()
         await self.update_manager.send_ha_autodiscovery()
         await self.security_alert.send_ha_autodiscovery()
         await self.templates.send_ha_autodiscovery()
         await self.irrigation.send_ha_autodiscovery()
+
+    async def refresh_area_discovery(self) -> None:
+        """Announce again every entity that carries an area.
+
+        Device identifiers come from area ids, so a renamed area changes the
+        device name and suggested area in place. Only managers whose
+        announcement publishes and nothing more are called.
+        """
+        await self.outputs.send_ha_autodiscovery()
+        await self.inputs.send_ha_autodiscovery()
+        await self.covers.send_ha_autodiscovery()
+        await self.sensors.send_ha_autodiscovery()
+        await self.templates.send_ha_autodiscovery()
+        await self.irrigation.send_ha_autodiscovery()
+        self.virtual_switches.publish_discovery()
+        await self.modbus.send_ha_autodiscovery()
 
     async def republish_all_entity_states(self) -> None:
         """Re-publish current state of all entities to MQTT only.
@@ -1976,7 +1992,7 @@ class Manager:
             "template": self._reload_templates_and_irrigation,  # Thermostats, alarm panels, and irrigation
             "irrigation": self.irrigation.reload_irrigation,  # Irrigation controllers
             "adc": self.sensors.reload_adc_sensors,  # ADC analog sensors
-            "areas": lambda: None,  # Areas are already reloaded in reload_config above
+            "areas": self.refresh_area_discovery,  # Mapping set above; device names follow it
             "location": self._reload_location,  # Coordinates for sun-based features
             "schedule": self._reload_schedule,  # Time and sun driven schedules
             "virtual_switch": self._reload_virtual_switches,  # Flags read by conditions
