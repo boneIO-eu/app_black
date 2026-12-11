@@ -540,6 +540,29 @@ def test_an_output_that_may_not_be_switched_is_refused_with_the_reason(device):
     cover.async_turn_on.assert_not_called()
 
 
+def test_every_number_field_has_a_lower_bound():
+    # Home Assistant drops the type of a number field with no bound, and the
+    # model then sends the number as a string.
+    for tool in mcp_routes.TOOLS:
+        for name, field in tool.properties.items():
+            if field.get("type") in ("integer", "number"):
+                assert "minimum" in field, (tool.name, name)
+
+
+async def test_a_press_wait_ends_inside_a_30_second_client_timeout(monkeypatch):
+    asked = {}
+
+    async def wait(since, timeout):
+        asked["timeout"] = timeout
+        return {"pressed": False}
+
+    monkeypatch.setattr(mcp_routes.learn, "wait_for_press", wait)
+    request = SimpleNamespace(state=SimpleNamespace(api_key=SimpleNamespace(id="k")))
+    await mcp_routes._wait_for_press(request, {})
+    assert asked["timeout"] == 20
+    assert "default 20" in mcp_routes._BY_NAME["boneio_wait_for_press"].properties["timeout"]["description"]
+
+
 async def test_a_new_press_wait_replaces_the_one_a_dropped_agent_left(monkeypatch):
     async def wait(since, timeout):
         await asyncio.sleep(timeout)

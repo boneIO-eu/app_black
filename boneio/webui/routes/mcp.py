@@ -367,7 +367,7 @@ async def _list_inputs(request: Request, args: dict) -> Any:
 
 
 async def _wait_for_press(request: Request, args: dict) -> Any:
-    since, timeout = args.get("since"), args.get("timeout", 25)
+    since, timeout = args.get("since"), args.get("timeout", 20)
     if since is not None and not isinstance(since, int | float):
         raise _ToolError("'since' is a Unix time in seconds, such as the cursor a previous call returned.")
     if not isinstance(timeout, int | float) or not 1 <= timeout <= 55:
@@ -455,7 +455,7 @@ TOOLS = (
           "device_id": {"type": "string", "description": "For a boneIO controller: its id from discovery."},
           "serial": {"type": "string", "description": "For a device on CAN: its serial from discovery."},
           "host": {"type": "string", "description": "For ESPHome or WLED: the host or IP from discovery."},
-          "port": {"type": "integer"},
+          "port": {"type": "integer", "minimum": 1, "maximum": 65535},
           "base_topic": {"type": "string", "description": "For a Zigbee2MQTT bridge: its base topic from discovery."},
           "name": {"type": "string", "description": "Display name; discovery's name if left out."},
           "rationale": {"type": "string", "description": "Why, for the reviewer."}},
@@ -487,9 +487,9 @@ TOOLS = (
          "minutes old count from 'since'. With nothing pressed it returns pressed=false and a "
          "cursor: call again with since=cursor. Motion sensors are inputs too, so if several "
          "inputs answer, ask the person which was theirs.",
-         {"since": {"type": "number", "description": "Unix time; presses after it count. Default: 3 seconds ago. "
+         {"since": {"type": "number", "minimum": 0, "description": "Unix time; presses after it count. Default: 3 seconds ago. "
                                                     "Pass the previous call's cursor to continue."},
-          "timeout": {"type": "number", "minimum": 1, "maximum": 55, "description": "Seconds to wait, default 25."}},
+          "timeout": {"type": "number", "minimum": 1, "maximum": 55, "description": "Seconds to wait, default 20."}},
          (), "GET", "/api/learn/press", _wait_for_press,
          title="Wait for a button press", read_only=True),
     Tool("boneio_identify_output",
