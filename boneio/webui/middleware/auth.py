@@ -532,8 +532,9 @@ def check_api_key(
 def current_key(secret: str) -> ApiKey | None:
     """The key this secret belongs to while it is still good, for a connection it already opened.
 
-    Neither counted against the key's rate nor noted as a use: the
-    connection was, when it opened.
+    Not counted against the key's rate, and where it is used from is not
+    looked at again: both were, when the connection opened. The key's
+    last-used time does move, so the panel shows a connected client as in use.
     """
     return _key_store.authenticate(secret) if _key_store else None
 
