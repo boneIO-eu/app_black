@@ -108,6 +108,16 @@ class CompositeMessageBus(MessageBus):
         for bus in self._buses:
             await bus.unsubscribe_and_stop_listen(topic)
 
+    async def deliver(self, topic: str, payload: str, *, retained: bool = False) -> None:
+        """Deliver on every bus.
+
+        Each listener gets the message once: the MQTT bus and the local bus
+        are never in one composite (the local bus stands in where there is no
+        MQTT), and the other buses deliver nothing.
+        """
+        for bus in self._buses:
+            await bus.deliver(topic, payload, retained=retained)
+
     async def wait_until_subscribed(self) -> None:
         """Wait for every bus: one being up says nothing about another."""
         await asyncio.gather(*(bus.wait_until_subscribed() for bus in self._buses))

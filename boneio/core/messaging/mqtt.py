@@ -25,7 +25,7 @@ from boneio.const import OFFLINE, PAHO, STATE
 from boneio.core.config import ConfigHelper
 from boneio.core.events.bus import GracefulExit
 from boneio.core.messaging import mqtt_tls
-from boneio.core.messaging.dispatch import encode_payload
+from boneio.core.messaging.dispatch import dispatch_inbound, encode_payload, topic_matches
 from boneio.core.messaging.queue import UniqueQueue
 from boneio.models.mqtt import MQTTMessageSend
 
@@ -542,10 +542,10 @@ class MQTTClient(MessageBus):
                     message.topic,
                 )
                 continue
-            callback_start = True
+            discovery_matched = False
             for discovery_topic in self._discovery_topics:
                 if message.topic.matches(discovery_topic):
-                    callback_start = False
+                    discovery_matched = True
                     topic = str(message.topic)
                     if not message.payload:
                         # Already removed, by us or by someone else.
@@ -556,37 +556,34 @@ class MQTTClient(MessageBus):
                         else:
                             self._remove_discovery_entity(topic)
                     break
-            # Every listener whose filter matches gets the message: a wildcard
-            # (a Zigbee2MQTT bridge's <base>/#) must not take it from, or lose
-            # it to, a listener on a topic beneath it. A copy, as a callback may
-            # subscribe or unsubscribe while it runs.
-            for topic, listener_callback in list(self._mqtt_energy_listeners.items()):
-                if message.topic.matches(topic):
-                    callback_start = False
-                    try:
-                        if topic in self._retain_aware_listeners:
-                            # v3.1.1: the broker sets retain only when replaying
-                            # its stored copy on subscribe, never on live ones.
-                            await listener_callback(
-                                str(message.topic), payload, retained=bool(message.retain)
-                            )
-                        else:
-                            await listener_callback(str(message.topic), payload)
-                    except Exception as exc:
-                        _LOGGER.error(
-                            "Error in MQTT listener callback for topic %s: %s",
-                            message.topic, exc, exc_info=True,
-                        )
-            if callback_start:
-                _LOGGER.debug(
-                    "Received message topic: %s, payload: %s",
-                    message.topic,
-                    payload,
-                )
-                try:
-                    await callback(str(message.topic), payload)
-                except Exception as exc:
-                    _LOGGER.error(
-                        "Error handling MQTT message on %s: %s",
-                        message.topic, exc, exc_info=True,
-                    )
+            # v3.1.1: the broker sets retain only when replaying its stored
+            # copy on subscribe, never on live ones.
+            await dispatch_inbound(
+                str(message.topic),
+                payload,
+                listeners=self._mqtt_energy_listeners,
+                retain_aware=self._retain_aware_listeners,
+                fallback=None if discovery_matched else callback,
+                retained=bool(getattr(message, "retain", False)),
+            )
+
+    @override
+    async def deliver(self, topic: str, payload: str, *, retained: bool = False) -> None:
+        """Hand ``topic`` to this bus's listeners as if the broker had sent it.
+
+        Unclaimed, it reaches the manager only when it is a command topic.
+        """
+        manager = self._manager
+        fallback = (
+            manager.receive_message
+            if manager is not None and topic_matches(topic, self._config_helper.subscribe_topic)
+            else None
+        )
+        await dispatch_inbound(
+            topic,
+            payload,
+            listeners=self._mqtt_energy_listeners,
+            retain_aware=self._retain_aware_listeners,
+            fallback=fallback,
+            retained=retained,
+        )

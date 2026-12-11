@@ -1,9 +1,16 @@
-"""What every bus agrees on: how a payload reaches the broker."""
+"""What every bus agrees on: how a payload reaches the broker, and how an
+incoming message reaches its listeners."""
 
 from __future__ import annotations
 
 import json
+import logging
+from collections.abc import Awaitable, Callable, Container, Mapping
 from typing import Any, Final
+
+from aiomqtt import Topic
+
+_LOGGER = logging.getLogger(__name__)
 
 #: Key of the metadata a discovery payload carries for this process only.
 PRIVATE_META_KEY: Final = "_boneio"
@@ -26,3 +33,55 @@ def encode_payload(payload: str | int | bytes | dict[str, Any] | None) -> str | 
     if isinstance(payload, int):
         return str(payload)
     return payload
+
+
+def topic_matches(topic: str, topic_filter: str) -> bool:
+    """Whether ``topic`` matches an MQTT filter (``+`` and ``#`` wildcards).
+
+    Not a valid topic or filter: no match.
+    """
+    try:
+        return Topic(topic).matches(topic_filter)
+    except (TypeError, ValueError):
+        return False
+
+
+async def dispatch_inbound(
+    topic: str,
+    payload: str,
+    *,
+    listeners: Mapping[str, Callable[..., Awaitable[None]]],
+    retain_aware: Container[str],
+    fallback: Callable[[str, str], Awaitable[None]] | None,
+    retained: bool = False,
+) -> bool:
+    """Hand an incoming message to every listener whose filter matches.
+
+    A wildcard listener neither takes a message from, nor loses it to, a
+    listener on a topic beneath it. One failing listener does not stop the
+    others. Listeners registered as retain-aware are also told ``retained``.
+    A message no listener claims goes to ``fallback``, if any. The listeners
+    are read from a copy, as one may subscribe or unsubscribe while it runs.
+
+    Returns:
+        True when a listener took the message.
+    """
+    claimed = False
+    for topic_filter, callback in list(listeners.items()):
+        if not topic_matches(topic, topic_filter):
+            continue
+        claimed = True
+        try:
+            if topic_filter in retain_aware:
+                await callback(topic, payload, retained=retained)
+            else:
+                await callback(topic, payload)
+        except Exception as exc:
+            _LOGGER.error("Error in listener callback for topic %s: %s", topic, exc, exc_info=True)
+    if not claimed and fallback is not None:
+        _LOGGER.debug("Received message topic: %s, payload: %s", topic, payload)
+        try:
+            await fallback(topic, payload)
+        except Exception as exc:
+            _LOGGER.error("Error handling message on %s: %s", topic, exc, exc_info=True)
+    return claimed

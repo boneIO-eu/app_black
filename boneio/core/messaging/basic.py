@@ -84,3 +84,9 @@ class MessageBus(ABC):
         Until then a retained message cannot have arrived yet, so its absence
         means nothing. Buses without a broker return at once.
         """
+
+    async def deliver(self, topic: str, payload: str, *, retained: bool = False) -> None:
+        """Hand an incoming message to this bus's listeners by the broker's rules.
+
+        Buses that route nothing inbound through listeners do nothing.
+        """
