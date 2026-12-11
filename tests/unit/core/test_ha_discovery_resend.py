@@ -27,6 +27,7 @@ from boneio.core.config.config_helper import ConfigHelper
 from boneio.core.manager.inputs import InputManager
 from boneio.core.manager.outputs import OutputManager
 from boneio.core.manager.sensors import SensorManager
+from boneio.core.messaging.dispatch import PRIVATE_META_KEY
 
 
 @pytest.fixture
@@ -114,3 +115,63 @@ def test_sensor_resend_keeps_area_and_skips_hidden(manager):
     assert set(published) == {"ds_salon", "adc_salon"}
     assert published["ds_salon"]["device"]["name"] == "black - Salon"
     assert published["adc_salon"]["device"]["name"] == "black - Salon"
+
+
+@pytest.mark.parametrize(("remote_source", "source"), [("esphome_api", "remote"), ("can", "can")])
+def test_a_remote_output_names_its_device(manager, remote_source, source):
+    outputs = OutputManager.__new__(OutputManager)
+    outputs._manager = manager
+    outputs._ha_topics = set()
+    outputs._configured_output_groups = {}
+    outputs._outputs = {
+        "esp_r": SimpleNamespace(
+            is_remote=True, remote_source=remote_source, device_id="esp1", output_type="switch", name="R",
+            area=None, show_in_ha=True, adjustable_duration_enabled=False,
+        ),
+    }
+
+    _run(outputs.send_ha_autodiscovery())
+
+    assert _published(manager)["esp_r"][PRIVATE_META_KEY] == {
+        "source": source, "id": "esp_r", "area": None, "parent": "esp1"}
+
+
+def test_a_local_output_has_no_parent(manager):
+    outputs = OutputManager.__new__(OutputManager)
+    outputs._manager = manager
+    outputs._ha_topics = set()
+    outputs._configured_output_groups = {}
+    outputs._outputs = {
+        "out1": SimpleNamespace(output_type="switch", name="Out 1", area="salon", show_in_ha=True,
+                                adjustable_duration_enabled=False),
+    }
+
+    _run(outputs.send_ha_autodiscovery())
+
+    assert _published(manager)["out1"][PRIVATE_META_KEY] == {
+        "source": "output", "id": "out1", "area": "salon", "parent": None}
+
+
+@pytest.mark.parametrize(("cls", "source"), [("CANInput", "can"), ("MqttBinarySensorInput", "remote")])
+def test_a_remote_input_keeps_its_device_on_resend(manager, cls, source):
+    """The resend replaces what registration cached, so it must say the same."""
+    import boneio.components.input as inputs_module
+
+    remote = MagicMock(spec=getattr(inputs_module, cls))
+    remote.id = "door"
+    remote.name = "Door"
+    remote.mode = "binary_sensor"
+    remote.device_class = None
+    remote.area = None
+    remote.show_in_ha = True
+    remote.availability_topic = None
+    remote.ha_device = None
+    remote._device_id = "salon"
+    inputs = InputManager.__new__(InputManager)
+    inputs._manager = manager
+    inputs._inputs = {"door": remote}
+
+    _run(inputs.send_ha_autodiscovery())
+
+    assert _published(manager)["door"][PRIVATE_META_KEY] == {
+        "source": source, "id": "door", "area": None, "parent": "salon"}

@@ -30,6 +30,7 @@ from boneio.integration.homeassistant import (
     ha_light_availabilty_message,
     ha_switch_availabilty_message,
     ha_valve_availabilty_message,
+    set_meta,
 )
 
 if TYPE_CHECKING:
@@ -100,7 +101,7 @@ class CANSlaveEntities:
                 ha_type, message = _OUTPUT_MESSAGES.get(output.type, _OUTPUT_MESSAGES["switch"])
                 key = entity_key(device.id, output.id)
                 payload = message(id=key, name=output.name, config_helper=self._helper, device_type=CAN_OUTPUT)
-                wanted[(ha_type, key)] = self._as_slaves(payload, device, serial, fw, output.name)
+                wanted[(ha_type, key)] = self._as_slaves(payload, device, serial, fw, output.name, output.id)
                 self.keys[key] = (device.id, CAN_OUTPUT, output.id)
             for cover in description.covers:
                 key = entity_key(device.id, cover.id)
@@ -109,7 +110,7 @@ class CANSlaveEntities:
                     message(id=key, name=cover.name, device_class=cover.device_class, config_helper=self._helper),
                     key,
                 )
-                wanted[(COVER, key)] = self._as_slaves(payload, device, serial, fw, cover.name)
+                wanted[(COVER, key)] = self._as_slaves(payload, device, serial, fw, cover.name, cover.id)
                 self.keys[key] = (device.id, CAN_COVER, cover.id)
         for ha_type, key in self._published.get(device.id, set()) - set(wanted):
             self._remove(ha_type, key)
@@ -153,10 +154,13 @@ class CANSlaveEntities:
         self._manager.send_message(topic=f"{topic}/pos", payload=json.dumps(pos), retain=True)
 
     def _as_slaves(self, payload: dict[str, Any], device: Any, serial: str, fw: str | None,
-                   name: str) -> dict[str, Any]:
-        """Put an entity under the slave's own device, unavailable while the slave is silent."""
+                   name: str, config_id: str) -> dict[str, Any]:
+        """Put an entity under the slave's own device, unavailable while the slave is silent.
+
+        ``config_id`` is the output's or cover's id on the slave.
+        """
         prefix = self._helper.topic_prefix
-        payload = dict(payload)
+        payload = set_meta(dict(payload), source="can", config_id=config_id, parent=device.id)
         payload["device"] = slave_device(prefix, device, serial, fw)
         payload["name"] = name
         payload["availability"] = [{"topic": f"{prefix}/state"}, {"topic": f"{prefix}/can/{serial}/state"}]

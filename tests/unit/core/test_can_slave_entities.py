@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from boneio.core.manager.can_slave_ha import entity_key
+from boneio.core.messaging.dispatch import PRIVATE_META_KEY
 from boneio.hardware.can.node import NodeKind
 from tests.unit.core.manager.test_can_slave_description import EXPECTED, SLAVE_SERIAL, make_slave
 from tests.unit.core.test_startup_can_module import _master, channel, wait_for  # noqa: F401
@@ -78,6 +79,7 @@ async def test_a_slaves_outputs_are_entities_on_the_master_and_work_both_ways(mo
         assert light["device"]["identifiers"] == [f"boneio/test_can_{SLAVE_SERIAL}"]
         assert light["device"]["name"] == "Salon Black"
         assert {"topic": f"boneio/test/can/{SLAVE_SERIAL}/state"} in light["availability"]
+        assert light[PRIVATE_META_KEY] == {"source": "can", "id": "hall", "area": None, "parent": "salon"}
         assert msgs[discovery(manager, "switch", "pump")]["name"] == "Pompa"
         # Listed once, by the device it is configured as, not again as can_11.
         assert manager.remote_devices.get_all_available_devices()["can_11"].outputs == []
@@ -235,6 +237,7 @@ async def test_a_slaves_inputs_are_on_the_slaves_device(monkeypatch, channel):
         assert sensor["device"]["identifiers"] == light["device"]["identifiers"]
         assert sensor["name"] == "Drzwi"
         assert {"topic": f"boneio/test/can/{SLAVE_SERIAL}/state"} in sensor["availability"]
+        assert sensor[PRIVATE_META_KEY] == {"source": "can", "id": "salon_door", "area": None, "parent": "salon"}
     finally:
         await slave.stop()
         if manager.canopen is not None:

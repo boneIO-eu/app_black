@@ -39,6 +39,7 @@ from boneio.const import (
     STOP,
     TRIPLE,
 )
+from boneio.core.messaging.dispatch import PRIVATE_META_KEY
 from boneio.version import __version__
 
 if TYPE_CHECKING:
@@ -49,6 +50,31 @@ if TYPE_CHECKING:
 # Using dict[str, Any] because different entity types (sensor, light, cover, button, etc.)
 # use different subsets of fields, making a strict TypedDict impractical
 HomeAssistantDiscoveryMessage = dict[str, Any]
+
+_KEEP: Any = object()
+
+
+def set_meta(
+    payload: dict[str, Any],
+    *,
+    source: str | None = _KEEP,
+    config_id: str | None = _KEEP,
+    area: str | None = _KEEP,
+    parent: str | None = _KEEP,
+) -> dict[str, Any]:
+    """Set what ``payload`` describes under ``PRIVATE_META_KEY`` and return it.
+
+    The metadata is ``{"source", "id", "area", "parent"}``: the kind of thing
+    the entity is, its id in the configuration, its area id, and the device
+    it belongs to (a CAN slave, a Modbus device, a remote device). Fields not
+    given keep their value, or are None. The metadata dict is replaced, never
+    changed in place, so a shallow copy of a payload can be given its own.
+    """
+    given = {"source": source, "id": config_id, "area": area, "parent": parent}
+    meta = dict.fromkeys(given) | payload.get(PRIVATE_META_KEY, {})
+    meta |= {key: value for key, value in given.items() if value is not _KEEP}
+    payload[PRIVATE_META_KEY] = meta
+    return payload
 
 
 def ha_availabilty_message(
@@ -63,9 +89,15 @@ def ha_availabilty_message(
     model: str = "boneIO Relay Board",
     web_url: str | None = None,
     area: str | None = None,
+    source: str | None = None,
+    config_id: str | None = None,
+    parent: str | None = None,
     **kwargs,
 ) -> HomeAssistantDiscoveryMessage:
     """Create availability topic for HA.
+
+    ``source``, ``config_id`` and ``parent`` only set the private metadata
+    (see :func:`set_meta`); they default to ``device_type``, ``id`` and None.
     
     Args:
         id: Entity ID
@@ -177,7 +209,7 @@ def ha_availabilty_message(
     # Filter out None values — HA rejects fields like device_class: None
     filtered_kwargs = {k: v for k, v in kwargs.items() if v is not None}
 
-    return {
+    msg = {
         "availability": [{"topic": f"{topic}/{STATE}"}],
         "optimistic": False,
         "device": device_info,
@@ -188,6 +220,7 @@ def ha_availabilty_message(
         # "object_id": f"{topic}{device_type}{id}",
         **filtered_kwargs,
     }
+    return set_meta(msg, source=source or device_type, config_id=config_id or id, area=area, parent=parent)
 
 
 def ha_virtual_energy_sensor_availabilty_message(
@@ -225,6 +258,8 @@ def ha_virtual_energy_sensor_availabilty_message(
         id=id,
         name=name,
         model=model,
+        source="virtual_energy_sensor",
+        config_id=base_id,
         **kwargs
     )
     
@@ -331,6 +366,7 @@ def ha_irrigation_main_switch_message(
         device_type=IRRIGATION,
     )
     msg["device"] = _ha_irrigation_device(ctrl_id, ctrl_name, config_helper)
+    set_meta(msg, source=IRRIGATION, config_id=ctrl_id)
     msg["icon"] = "mdi:sprinkler"
     msg["state_topic"] = f"{topic}/{IRRIGATION}/{ctrl_id}"
     msg["command_topic"] = f"{topic}/cmd/{IRRIGATION}/{ctrl_id}/set"
@@ -354,6 +390,7 @@ def ha_irrigation_switch_message(
         device_type=IRRIGATION,
     )
     msg["device"] = _ha_irrigation_device(ctrl_id, ctrl_name, config_helper)
+    set_meta(msg, source=IRRIGATION, config_id=ctrl_id)
     msg["state_topic"] = f"{topic}/{IRRIGATION}/{ctrl_id}/{suffix}"
     msg["command_topic"] = f"{topic}/cmd/{IRRIGATION}/{ctrl_id}/{suffix}/set"
     msg["value_template"] = "{{ value_json.state }}"
@@ -381,6 +418,7 @@ def ha_irrigation_number_message(
         device_type=IRRIGATION,
     )
     msg["device"] = _ha_irrigation_device(ctrl_id, ctrl_name, config_helper)
+    set_meta(msg, source=IRRIGATION, config_id=ctrl_id)
     msg["state_topic"] = f"{topic}/{IRRIGATION}/{ctrl_id}/{suffix}"
     msg["command_topic"] = f"{topic}/cmd/{IRRIGATION}/{ctrl_id}/{suffix}/set"
     msg["value_template"] = "{{ value_json.value }}"
@@ -410,6 +448,7 @@ def ha_irrigation_button_message(
         payload_press=payload_press,
     )
     msg["device"] = _ha_irrigation_device(ctrl_id, ctrl_name, config_helper)
+    set_meta(msg, source=IRRIGATION, config_id=ctrl_id)
     msg["command_topic"] = f"{topic}/cmd/{IRRIGATION}/{ctrl_id}/set"
     msg["payload_press"] = payload_press
     return msg
@@ -445,6 +484,7 @@ def ha_irrigation_valve_message(
         device_type=IRRIGATION,
     )
     msg["device"] = _ha_irrigation_device(ctrl_id, ctrl_name, config_helper)
+    set_meta(msg, source=IRRIGATION, config_id=ctrl_id)
     msg["state_topic"] = f"{topic}/{IRRIGATION}/{ctrl_id}/{suffix}"
     msg["command_topic"] = f"{topic}/cmd/{IRRIGATION}/{ctrl_id}/{suffix}/set"
     msg["value_template"] = "{{ value_json.state }}"
@@ -477,6 +517,7 @@ def ha_irrigation_timestamp_sensor_message(
         name=name,
     )
     msg["device"] = _ha_irrigation_device(ctrl_id, ctrl_name, config_helper)
+    set_meta(msg, source=IRRIGATION, config_id=ctrl_id)
     msg["state_topic"] = f"{topic}/{IRRIGATION}/{ctrl_id}/{suffix}"
     msg["value_template"] = "{{ value_json.value }}"
     msg["device_class"] = "timestamp"
@@ -510,6 +551,7 @@ def ha_irrigation_select_message(
         name=f"{ctrl_name} Water Source",
     )
     msg["device"] = _ha_irrigation_device(ctrl_id, ctrl_name, config_helper)
+    set_meta(msg, source=IRRIGATION, config_id=ctrl_id)
     msg["state_topic"] = f"{topic}/{IRRIGATION}/{ctrl_id}/water_source"
     msg["command_topic"] = f"{topic}/cmd/{IRRIGATION}/{ctrl_id}/water_source/set"
     msg["value_template"] = "{{ value_json.value }}"
@@ -555,6 +597,7 @@ def ha_irrigation_event_message(
         name=f"{ctrl_name} Event",
     )
     msg["device"] = _ha_irrigation_device(ctrl_id, ctrl_name, config_helper)
+    set_meta(msg, source=IRRIGATION, config_id=ctrl_id)
     msg["state_topic"] = f"{topic}/{IRRIGATION}/{ctrl_id}/event"
     msg["event_types"] = [
         "interlock_fault",
@@ -604,6 +647,7 @@ def _ha_schedule_entity(
         id=entity_id,
         name=name,
         area=area,
+        config_id=schedule_id,
     )
     msg["state_topic"] = f"{config_helper.topic_prefix}/{SCHEDULE}/{schedule_id}"
     return msg
@@ -707,6 +751,7 @@ def ha_output_duration_number_message(
         config_helper=config_helper,
         device_type=OUTPUT,
         area=area,
+        config_id=id,
     )
 
     # CRITICAL: Replace the device block with the output's device block so
@@ -1023,10 +1068,16 @@ def modbus_availabilty_message(
     config_helper: ConfigHelper,
     model: str,
     device_type: str = SENSOR,
+    config_id: str | None = None,
+    area: str | None = None,
     **kwargs,
 ):
-    """Create Modbus availability topic for HA."""
-    return {
+    """Create Modbus availability topic for HA.
+
+    ``config_id`` and ``area`` only set the private metadata; ``id`` is the
+    Modbus device the entity belongs to.
+    """
+    msg = {
         "availability": [{"topic": f"{config_helper.topic_prefix}/modbus/{id}/{STATE}"}],
         "device": {
             "identifiers": [id],
@@ -1040,6 +1091,7 @@ def modbus_availabilty_message(
         "unique_id": f"{config_helper.topic_prefix.replace('/', '_')}{entity_id.replace('_', '').lower()}{name.lower()}",
         **kwargs,
     }
+    return set_meta(msg, source="modbus", config_id=config_id or entity_id, area=area, parent=id)
 
 
 def _modbus_device_info(
@@ -1105,7 +1157,7 @@ def modbus_polling_switch_message(
         device_id, device_name, model, manufacturer, config_helper, area
     )
 
-    return {
+    msg = {
         "_topic": discovery_topic,
         "availability": [{"topic": f"{topic_prefix}/{STATE}"}],
         "device": device_info,
@@ -1121,6 +1173,7 @@ def modbus_polling_switch_message(
         "entity_category": "config",
         "optimistic": False,
     }
+    return set_meta(msg, source="modbus", config_id=entity_id, area=area, parent=device_id)
 
 
 def modbus_sensor_availabilty_message(
@@ -1170,6 +1223,8 @@ def modbus_sensor_availabilty_message(
         manufacturer=manufacturer,
         model=model,
         area=area,
+        source="modbus",
+        parent=device_id,
         **kwargs_filtered,
     )
     
@@ -1203,7 +1258,7 @@ def _modbus_heat_pump_message(
     """
     topic_prefix = config_helper.topic_prefix
     entity_id = f"{device_id}_{object_id}"
-    return {
+    msg = {
         "_topic": (
             f"{config_helper.ha_discovery_prefix}/{ha_type}/"
             f"{config_helper.serial_number}/{entity_id}/config"
@@ -1219,6 +1274,7 @@ def _modbus_heat_pump_message(
         "temperature_unit": "C",
         "precision": 0.1,
     }
+    return set_meta(msg, source="modbus", config_id=entity_id, area=area, parent=device_id)
 
 
 def modbus_climate_availability_message(
@@ -1324,6 +1380,8 @@ def modbus_button_availabilty_message(
         model=model,
         area=area,
         payload_press=payload_press,
+        source="modbus",
+        parent=device_id,
     )
     msg["availability"] = [{"topic": f"{topic}/modbus/{device_id}/{STATE}"}]
     msg["command_topic"] = f"{topic}/cmd/modbus/{device_id}/set"
@@ -1382,6 +1440,8 @@ def modbus_select_availabilty_message(
         manufacturer=manufacturer,
         model=model,
         area=area,
+        source="modbus",
+        parent=device_id,
         **kwargs_filtered,
     )
     
@@ -1444,6 +1504,8 @@ def modbus_numeric_availabilty_message(
         manufacturer=manufacturer,
         model=model,
         area=area,
+        source="modbus",
+        parent=device_id,
         **kwargs_filtered,
     )
     
@@ -1534,7 +1596,8 @@ def ha_gate_cover_availability_message(
     topic = config_helper.topic_prefix
     kwargs = {"device_class": device_class, **kwargs}
     msg = ha_availabilty_message(
-        device_type=COVER, entity_type="cover", config_helper=config_helper, id=id, name=name, **kwargs
+        device_type=COVER, entity_type="cover", config_helper=config_helper, id=id, name=name, source="template",
+        **kwargs
     )
 
     return {
@@ -1580,6 +1643,7 @@ def ha_update_availability_message(
         config_helper=config_helper,
         id=id,
         name=name,
+        source="system",
         **{**default_kwargs, **kwargs}
     )
     
@@ -1618,6 +1682,7 @@ def ha_migration_alert_availability_message(
 
     msg = ha_availabilty_message(
         id="migration_alert",
+        source="system",
         name="Migration Alert",
         entity_type="binary_sensor",
         config_helper=config_helper,
@@ -1659,6 +1724,7 @@ def ha_security_alert_availability_message(
 
     msg = ha_availabilty_message(
         id="security_alert",
+        source="system",
         name="Security",
         entity_type="binary_sensor",
         config_helper=config_helper,
@@ -1698,6 +1764,7 @@ def ha_security_event_message(
 
     msg = ha_availabilty_message(
         id="security_event",
+        source="system",
         name="Security events",
         entity_type="event",
         config_helper=config_helper,
@@ -1751,6 +1818,7 @@ def ha_climate_availability_message(
         id=id,
         name=name,
         area=area,
+        source="template",
         **kwargs,
     )
 
@@ -1811,6 +1879,8 @@ def ha_alarm_code_lock_message(
         id=f"{id}_code_lock",
         name=f"{name} code lockout",
         area=area,
+        source="template",
+        config_id=id,
     )
     msg["state_topic"] = f"{topic}/alarm/{id}/code_lock"
     msg["payload_on"] = "ON"
@@ -1859,6 +1929,7 @@ def ha_alarm_panel_availability_message(
         id=id,
         name=name,
         area=area,
+        source="template",
         **kwargs,
     )
 

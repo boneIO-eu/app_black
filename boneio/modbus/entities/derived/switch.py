@@ -86,6 +86,8 @@ class ModbusDerivedSwitch(ModbusDerivedEntity):
             state_topic_base=str(self.base_address),
             model=self._parent[MODEL],
             device_type=SENSOR,  # because we send everything to boneio/sensor from modbus.
+            config_id=self._id,
+            area=self._parent.get("area"),
             **kwargs,
         )
         return msg

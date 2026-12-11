@@ -317,6 +317,8 @@ class RemoteInputRegistrar:
                 area=ri_cfg.get("area"),
                 mqtt_sequences=None if remote_source == "can" else ri_cfg.get("mqtt_sequences"),
                 enable_triple_click=ri_cfg.get("enable_triple_click", False),
+                remote_device=device_id,
+                remote_source=remote_source,
                 **extra,
             )
 

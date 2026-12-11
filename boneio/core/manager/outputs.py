@@ -54,6 +54,7 @@ from boneio.integration.homeassistant import (
     ha_output_duration_number_message,
     ha_switch_availabilty_message,
     ha_valve_availabilty_message,
+    set_meta,
 )
 from boneio.integration.interlock import SoftwareInterlockManager
 
@@ -81,6 +82,16 @@ _OUTPUT_HA_FUNC = {
     "switch": ha_switch_availabilty_message,
     "valve": ha_valve_availabilty_message,
 }
+
+
+def _remote_meta(payload: dict[str, Any], output_id: str, output: Any) -> None:
+    """Mark a remote output's entity as on the device it drives.
+
+    An output on a CAN module or slave is part of this installation
+    (``can``); one on any other device mirrors that device (``remote``).
+    """
+    source = "can" if getattr(output, "remote_source", None) == "can" else "remote"
+    set_meta(payload, source=source, config_id=output_id, parent=output.device_id)
 
 
 class OutputManager:
@@ -1117,6 +1128,8 @@ class OutputManager:
                     area=getattr(output, 'area', None),
                     **extra,
                 )
+                if remote:
+                    _remote_meta(payload, output_id, output)
                 self._publish_discovery(
                     id=output_id, ha_type=output.output_type, payload=payload, remote=remote,
                 )
@@ -1133,6 +1146,8 @@ class OutputManager:
                         output_discovery_payload=payload,
                         area=getattr(output, 'area', None),
                     )
+                    if remote:
+                        _remote_meta(number_payload, output_id, output)
                     self._publish_discovery(
                         id=f"{output_id}_duration", ha_type="number", payload=number_payload,
                         remote=remote,

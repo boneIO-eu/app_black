@@ -16,6 +16,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from boneio.components.input import (
+    CANInput,
     GpioEventButton,
     GpioInputBinarySensor,
     RemoteInputBase,
@@ -37,6 +38,7 @@ from boneio.exceptions import GPIOInputException
 from boneio.integration.homeassistant import (
     ha_binary_sensor_availabilty_message,
     ha_event_availabilty_message,
+    set_meta,
 )
 from boneio.models.events import InputEvent
 
@@ -1040,6 +1042,8 @@ class InputManager:
                         enable_triple_click=getattr(input_device, "_enable_triple_click", False),
                         extra_availability_topic=getattr(input_device, "availability_topic", None),
                         ha_device=getattr(input_device, "ha_device", None),
+                        remote_device=getattr(input_device, "_device_id", None),
+                        remote_source="can" if isinstance(input_device, CANInput) else None,
                     )
                 elif isinstance(input_device, GpioInputBinarySensor):
                     self._publish_input_ha_discovery(
@@ -1103,6 +1107,8 @@ class InputManager:
         enable_triple_click: bool = False,
         extra_availability_topic: str | None = None,
         ha_device: dict | None = None,
+        remote_device: str | None = None,
+        remote_source: str | None = None,
     ) -> None:
         """Build and publish HA autodiscovery payload for an input.
 
@@ -1123,6 +1129,10 @@ class InputManager:
             ha_device: The device the input is on instead of this
                 controller (a slave Black's input). An input given an area
                 stays in the area's sub-device.
+            remote_device: The remote device the input is on, if any.
+            remote_source: Its protocol. An input over CAN is part of this
+                installation (``can``); any other mirrors its device
+                (``remote``).
         """
         extra: dict = {}
         if extra_availability_topic:
@@ -1156,6 +1166,8 @@ class InputManager:
         if ha_device and not area:
             payload["device"] = ha_device
             payload["name"] = name  # child-device mode names the entity after its device
+        if remote_device:
+            set_meta(payload, source="can" if remote_source == "can" else "remote", parent=remote_device)
         self._manager.publish_ha_discovery(
             id=input_id,
             ha_type=ha_type,
