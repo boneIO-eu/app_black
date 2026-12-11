@@ -1,33 +1,43 @@
 #!/usr/bin/env python3
-"""Try a boneIO Black's native API: what it holds, what it says, and one command.
+"""Try a boneIO Black's native API: pair, what it holds, what it says, one command, a new key.
 
-The key, of the kind ``integration``, is read from the BONEIO_KEY environment
-variable, never from an argument, so it stays out of the shell's history::
+``pair`` makes a key of the kind ``integration`` with an administrator's login
+and saves the controller's authority; the password is asked for, never taken
+from an argument or the environment. Every other command reads the key from
+the BONEIO_KEY environment variable, so it stays out of the shell's history::
 
+    python scripts/native_api_client.py --url wss://<controller>:8443/api/native/ws pair --ca-out root.crt
     read -rs BONEIO_KEY && export BONEIO_KEY
     python scripts/native_api_client.py --url wss://<controller>:8443/api/native/ws --cafile root.crt snapshot
+    python scripts/native_api_client.py --url wss://<controller>:8443/api/native/ws --cafile root.crt rotate
     python scripts/native_api_client.py --url ws://127.0.0.1:8701/api/native/ws watch --entity <id>
     python scripts/native_api_client.py --url ws://127.0.0.1:8701/api/native/ws command <id> turn_on '{"brightness": 128}'
 
-``--cafile`` is the controller's authority, from ``GET /api/security/root-ca``.
+``--cafile`` is the controller's authority, as ``pair`` saved it.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import getpass
+import hashlib
 import json
 import os
 import ssl
 import sys
 from collections import Counter
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 
-#: How long ``command`` waits for the entity's state after the result, and
-#: ``snapshot`` for ``ready``.
+#: How long ``command`` waits for the entity's state after the result,
+#: ``snapshot`` for ``ready`` and ``rotate`` for its answer.
 WAIT_SECONDS = 5.0
+PAIRING = "/api/native/pairing"
 
 
 def _ssl(args: argparse.Namespace) -> ssl.SSLContext | bool:
@@ -120,7 +130,97 @@ async def command(ws: aiohttp.ClientWebSocketResponse, hello: dict[str, Any], ar
         print(f"state: none within {WAIT_SECONDS:g} s (unchanged?)")
 
 
+async def rotate(ws: aiohttp.ClientWebSocketResponse, hello: dict[str, Any], args: argparse.Namespace) -> None:
+    await ws.send_json({"type": "rotate_key", "id": 1})
+    while (message := await _next(ws, WAIT_SECONDS)) is not None:
+        if message["type"] == "result" and message["id"] == 1:
+            if not message["ok"]:
+                print(f"not renewed: {message['error']}")
+                return
+            key = message["key"]
+            print(f"new key {key['id']}, until {key['expires_at']}; the old one works until this one is "
+                  f"first used, so store it before you connect with it. Shown this once:")
+            print(key["secret"])
+            return
+    print(f"no answer within {WAIT_SECONDS:g} s")
+
+
+def comparison_code(pem: str) -> str:
+    """The code of a certificate authority: the first 80 bits of its SHA-256 fingerprint, in base32."""
+    code = base64.b32encode(hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).digest()[:10]).decode()
+    return "-".join(code[i:i + 4] for i in range(0, len(code), 4))
+
+
+async def pair(args: argparse.Namespace) -> int:
+    """Learn whom to trust, have a person compare the code, and only then send a password.
+
+    The pairing answer comes over a connection nothing vouches for, so on its
+    own it proves nothing: it is asked again over a connection checked against
+    the authority it named, and the code shown is computed here from that
+    authority, not taken from the controller's word.
+    """
+    url = urlsplit(args.url)
+    if url.scheme != "wss":
+        print("Pairing needs the controller's wss:// address.", file=sys.stderr)
+        return 2
+    base = f"https://{url.netloc}"
+    async with aiohttp.ClientSession() as session:
+        async with session.get(base + PAIRING, ssl=False) as answer:
+            if answer.status != 200:
+                print(f"pairing refused: HTTP {answer.status} {await answer.text()}", file=sys.stderr)
+                return 1
+            told = await answer.json()
+        if told["trust"] == "pinned":
+            context = ssl.create_default_context(cadata=told["ca"])
+            # Reached by its address or .local name, which the authority vouches for.
+            context.check_hostname = False
+            code = comparison_code(told["ca"])
+            if told["code"] != code:
+                print("The controller's code is not its certificate's; not pairing.", file=sys.stderr)
+                return 1
+        else:
+            context = ssl.create_default_context()
+            code = None
+        try:
+            async with session.get(base + PAIRING, ssl=context) as answer:
+                again = await answer.json() if answer.status == 200 else None
+        except aiohttp.ClientError as err:
+            print(f"The controller's certificate does not check against what it named: {err}", file=sys.stderr)
+            return 1
+        if again != told:
+            print("The controller answered differently once checked; not pairing.", file=sys.stderr)
+            return 1
+        if code:
+            print(f"Comparison code: {code}")
+            print("Check that the controller's panel shows the same code.")
+        else:
+            print("The controller's certificate checks against this computer's trusted authorities.")
+        if input("Type yes to go on: ").strip().lower() != "yes":
+            return 1
+        login = {"username": input("Administrator: "), "password": getpass.getpass("Password: ")}
+        async with session.post(base + "/api/login", json=login, ssl=context) as answer:
+            if answer.status != 200:
+                print(f"login refused: HTTP {answer.status}", file=sys.stderr)
+                return 1
+            token = (await answer.json())["token"]
+        del login
+        async with session.post(base + "/api/api-keys", ssl=context, headers={"Authorization": f"Bearer {token}"},
+                                json={"name": args.name, "scope": "integration", "days": 365}) as answer:
+            if answer.status != 200:
+                print(f"no key made: HTTP {answer.status} {await answer.text()}", file=sys.stderr)
+                return 1
+            made = await answer.json()
+    if told["ca"]:
+        Path(args.ca_out).write_text(told["ca"], encoding="utf-8")
+        print(f"authority saved to {args.ca_out}")
+    print(f"key {made['key']['id']}, until {made['key']['expires_at']}. Shown this once:")
+    print(made["secret"])
+    return 0
+
+
 async def run(args: argparse.Namespace) -> int:
+    if args.run is None:
+        return await pair(args)
     key = os.environ.get("BONEIO_KEY", "")
     if not key:
         print("Set BONEIO_KEY to a key of the kind 'integration'.", file=sys.stderr)
@@ -158,6 +258,11 @@ def main() -> None:
     commanding.add_argument("command")
     commanding.add_argument("args", nargs="?", help="its args as a JSON object")
     commanding.set_defaults(run=command)
+    commands.add_parser("rotate", help="renew the key, print the new one once").set_defaults(run=rotate)
+    pairing = commands.add_parser("pair", help="make a key with an administrator's login, after comparing the code")
+    pairing.add_argument("--ca-out", default="root.crt", help="where to save the controller's authority")
+    pairing.add_argument("--name", default="native API client", help="the key's name")
+    pairing.set_defaults(run=None)
     args = parser.parse_args()
     try:
         sys.exit(asyncio.run(run(args)))

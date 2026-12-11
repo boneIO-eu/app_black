@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
-from .conftest import DOC, load_doc_examples
+from .conftest import DOC, load_doc_examples, load_labelled_examples
 
 SERVER = {"hello", "snapshot", "state", "event", "entity_added", "entity_updated", "entity_removed",
           "device_updated", "areas", "ready", "result"}
-CLIENT = {"subscribe", "command"}
+CLIENT = {"subscribe", "command", "rotate_key"}
 
 
 def test_every_message_has_one_example_that_parses():
     examples = load_doc_examples()
     assert set(examples) == SERVER | CLIENT
+
+
+def test_every_labelled_example_parses():
+    assert load_labelled_examples()
 
 
 def test_every_platform_has_a_row_in_the_doc():

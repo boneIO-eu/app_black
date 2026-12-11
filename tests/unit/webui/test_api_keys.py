@@ -128,6 +128,111 @@ class TestStore:
         assert foreign in kept
         assert sorted(e["scope"] for e in kept) == ["controller", "integration", "read"]
 
+    def test_a_renewed_key_keeps_name_owner_and_kind_and_its_lifetime(self, keys):
+        for days in api_keys_module.LIFETIMES_DAYS:
+            old, _ = keys.create(f"HA {days}", "pawel", KeyScope.INTEGRATION, days)
+            new, secret = keys.rotate(old.id)
+            assert (new.name, new.owner, new.scope) == (old.name, old.owner, old.scope)
+            assert new.id != old.id and secret.startswith(KEY_PREFIX)
+            lifetime = api_keys_module.datetime.fromisoformat(new.expires_at) - api_keys_module.datetime.fromisoformat(
+                new.created_at)
+            assert lifetime == timedelta(days=days)
+
+    def test_a_lifetime_not_offered_is_renewed_as_the_nearest_one(self, keys):
+        old, _ = keys.create("HA", "pawel", KeyScope.INTEGRATION, 365)
+        old.created_at = (api_keys_module.datetime.fromisoformat(old.expires_at) - timedelta(days=100)).isoformat()
+        new, _ = keys.rotate(old.id)
+        assert new.expires_at == (api_keys_module.datetime.fromisoformat(new.created_at)
+                                  + timedelta(days=90)).isoformat(timespec="seconds")
+
+    def test_an_unknown_key_cannot_be_renewed(self, keys):
+        old, _ = keys.create("HA", "pawel", KeyScope.INTEGRATION, 365)
+        keys.revoke(old.id)
+        for key_id in (old.id, "nope"):
+            with pytest.raises(KeyError):
+                keys.rotate(key_id)
+
+    def _join(self):
+        for thread in [t for t in threading.enumerate() if t.name.startswith("api-key-")]:
+            thread.join()
+
+    def test_the_old_key_works_until_the_new_one_is_first_used(self, keys):
+        old, old_secret = keys.create("HA", "pawel", KeyScope.INTEGRATION, 365)
+        new, new_secret = keys.rotate(old.id)
+        for _ in range(3):
+            assert keys.authenticate(old_secret).id == old.id
+        assert keys.authenticate(new_secret).id == new.id
+        assert keys.authenticate(old_secret) is None
+        self._join()
+        assert [k["id"] for k in json.loads(keys._path.read_text(encoding="utf-8"))["keys"]] == [new.id]
+        assert keys.authenticate(new_secret).id == new.id
+
+    def test_renewing_twice_before_use_leaves_one_successor(self, keys):
+        old, old_secret = keys.create("HA", "pawel", KeyScope.INTEGRATION, 365)
+        first, first_secret = keys.rotate(old.id)
+        second, second_secret = keys.rotate(old.id)
+        assert keys.authenticate(first_secret) is None
+        assert {k.id for k in keys.list_keys()} == {old.id, second.id}
+        assert keys.authenticate(old_secret) is not None
+        assert keys.authenticate(second_secret) is not None
+        assert keys.authenticate(old_secret) is None
+
+    @pytest.mark.parametrize("half", ["old", "new"])
+    def test_revoking_either_half_of_a_renewal_revokes_both(self, keys, half):
+        other, other_secret = keys.create("Agent", "pawel", KeyScope.READ, 30)
+        old, old_secret = keys.create("HA", "pawel", KeyScope.INTEGRATION, 365)
+        new, new_secret = keys.rotate(old.id)
+        keys.revoke(old.id if half == "old" else new.id)
+        assert keys.authenticate(old_secret) is None
+        assert keys.authenticate(new_secret) is None
+        assert keys.authenticate(other_secret) is not None
+        assert [k.id for k in ApiKeyStore.beside(keys._users).list_keys()] == [other.id]
+        assert keys._pending == {}
+
+    def test_the_file_gets_no_new_field(self, keys):
+        old, _ = keys.create("HA", "pawel", KeyScope.INTEGRATION, 365)
+        keys.rotate(old.id)
+        fields = set(api_keys_module.ApiKey.__dataclass_fields__)
+        for entry in json.loads(keys._path.read_text(encoding="utf-8"))["keys"]:
+            assert set(entry) == fields
+
+    def test_a_restart_mid_renewal_leaves_both_valid(self, keys, users):
+        old, old_secret = keys.create("HA", "pawel", KeyScope.INTEGRATION, 365)
+        _, new_secret = keys.rotate(old.id)
+        again = ApiKeyStore.beside(users)
+        assert again.authenticate(new_secret) is not None
+        assert again.authenticate(old_secret) is not None
+
+    def test_a_pending_renewal_survives_a_reread_of_the_file(self, keys, users):
+        old, old_secret = keys.create("HA", "pawel", KeyScope.INTEGRATION, 365)
+        _, new_secret = keys.rotate(old.id)
+        ApiKeyStore.beside(users).create("CLI", "pawel", KeyScope.READ, 30)   # another writer
+        assert keys.authenticate(old_secret) is not None
+        assert keys.authenticate(new_secret) is not None
+        assert keys.authenticate(old_secret) is None
+        self._join()
+        assert ApiKeyStore.beside(users).authenticate(old_secret) is None
+
+    def test_renewing_while_keys_are_checked_on_another_thread(self, keys):
+        """The store's lock is re-entrant and nothing waits on it while writing elsewhere."""
+        old, old_secret = keys.create("HA", "pawel", KeyScope.INTEGRATION, 365)
+        done = threading.Event()
+
+        def check():
+            while not done.is_set():
+                keys.authenticate(old_secret)
+
+        checker = threading.Thread(target=check)
+        checker.start()
+        try:
+            for _ in range(20):
+                keys.rotate(old.id)
+        finally:
+            done.set()
+            checker.join(5)
+        assert not checker.is_alive()
+        assert len(keys.list_keys()) == 2
+
     def test_last_use_is_written_at_most_hourly(self, keys, monkeypatch):
         _, secret = keys.create("Claude", "pawel", KeyScope.READ, 30)
         saves = []

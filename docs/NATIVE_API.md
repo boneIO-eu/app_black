@@ -16,7 +16,9 @@ native_api:
 
 Every ```` ```json ```` block in this document is one complete message. The
 tests of the controller compare the messages it really sends with these
-examples, so the examples are part of the contract.
+examples, so the examples are part of the contract. A block labelled after
+`json` (```` ```json rotate_key-result ````) is a second example of a type,
+such as the answer to one particular message.
 
 ## Connection
 
@@ -306,10 +308,10 @@ The controller finished starting. Sent once, to every connected client, when
 
 ### `result`
 
-The answer to a `command`, with its `id`. `ok: true` means the command was
-accepted and passed on to the controller, not that the device did it: the
-effect arrives as a `state`. On failure `ok` is false and `error` holds one of
-the codes in Errors.
+The answer to a `command` or a `rotate_key`, with its `id`. For a command,
+`ok: true` means the command was accepted and passed on to the controller, not
+that the device did it: the effect arrives as a `state`. On failure `ok` is
+false and `error` holds one of the codes in Errors.
 
 ```json
 {
@@ -355,6 +357,42 @@ the next message is read when the `result` is out.
   "args": {"tilt": 70}
 }
 ```
+
+### `rotate_key`
+
+Renews the key the connection was opened with, never another: no key is named
+in the message. `id` is the client's own, as in `command`.
+
+```json
+{
+  "type": "rotate_key",
+  "id": 8
+}
+```
+
+The `result` carries the new key. Its secret is in this answer only; the
+controller keeps no copy it could show again.
+
+```json rotate_key-result
+{
+  "type": "result",
+  "id": 8,
+  "ok": true,
+  "key": {
+    "id": "5e0c19a7",
+    "secret": "boneio_pat_...",
+    "expires_at": "2027-12-11T10:00:00+00:00"
+  }
+}
+```
+
+The new key has the old one's name and kind and, normally, its lifetime. The
+connection stays open on the old key, which keeps working until the new key is
+first used; from then on the old key is refused and a connection still open on
+it closes with 4001 within 5 seconds. So a client stores the new key first and
+then connects again with it. Renewing again before the new key was used
+replaces it, so a client that lost the answer just asks again. The owner of the
+key is told of the renewal as of a key made in the panel.
 
 ## Objects
 
@@ -476,6 +514,7 @@ user to remove.
 | `unknown_entity` | no entity with that id |
 | `unsupported_command` | the entity does not obey that command |
 | `invalid_args` | `args` missing, of the wrong type, or out of range |
+| `rate_limited` | the key made too many requests; try again later (`rotate_key`) |
 | `internal` | the controller failed to pass it on; its log says why |
 
 Close codes:
@@ -483,7 +522,7 @@ Close codes:
 | Code | |
 |---|---|
 | 1001 | the controller is restarting or stopping |
-| 1003 | a binary frame, or a message that is not JSON, not an object, or of an unknown `type`; a `command` whose `id` is missing or neither an integer nor a string, or whose `entity` or `command` is not a string; a `subscribe` whose `entities` is not a list of strings |
+| 1003 | a binary frame, or a message that is not JSON, not an object, or of an unknown `type`; a `command` or `rotate_key` whose `id` is missing or neither an integer nor a string, or whose `entity` or `command` is not a string; a `subscribe` whose `entities` is not a list of strings |
 | 1009 | a message larger than 64 KiB |
 | 1011 | the controller failed on its side; its log says why |
 | 4001 | the key was revoked or expired, or its owner is no longer an administrator: the client needs a new key |

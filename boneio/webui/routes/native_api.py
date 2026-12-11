@@ -50,11 +50,14 @@ from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnect
 
+from boneio.core.auth.api_keys import ApiKeyError
 from boneio.core.native_api.bus import MIN_VERSION, VERSION, Client, NativeApiBus, serialize
 from boneio.core.native_api.commands import CommandError
 from boneio.core.security import certificate as certs
+from boneio.webui import security_events
 from boneio.webui.middleware import policy
-from boneio.webui.middleware.auth import check_api_key, current_key
+from boneio.webui.middleware.auth import check_api_key, current_key, get_key_store
+from boneio.webui.rate_limit import key_rate_limiter
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -325,6 +328,8 @@ async def _reader(websocket: WebSocket, bus: NativeApiBus, client: Client, secre
             _subscribe(bus, client, data)
         elif kind == "command":
             await _command(bus, client, secret, data)
+        elif kind == "rotate_key":
+            await _rotate_key(websocket, client, secret, data)
         else:
             raise _Close(1003)
 
@@ -362,3 +367,38 @@ async def _command(bus: NativeApiBus, client: Client, secret: str, data: dict[st
         result |= {"ok": False, "error": "internal"}
     client.push(serialize(result))
 
+
+async def _rotate_key(websocket: WebSocket, client: Client, secret: str, data: dict[str, Any]) -> None:
+    """Renew the key this connection was opened with, never another; its secret goes to this client once.
+
+    The connection stays on the old key, which works until the new one is
+    first used.
+    """
+    request_id = data.get("id")
+    if type(request_id) not in (int, str):
+        raise _Close(1003)
+    key = current_key(secret)
+    if key is None:
+        raise _Close(4001)
+    result: dict[str, Any] = {"type": "result", "id": request_id, "ok": True}
+    if not key_rate_limiter.hit(key.id):
+        client.push(serialize(result | {"ok": False, "error": "rate_limited"}))
+        return
+    try:
+        renewed, renewed_secret = await asyncio.to_thread(get_key_store().rotate, key.id)
+    except KeyError:
+        # Revoked since it was checked.
+        raise _Close(4001) from None
+    except ApiKeyError:
+        _LOGGER.exception("Could not renew API key %s over the native API", key.id)
+        client.push(serialize(result | {"ok": False, "error": "internal"}))
+        return
+    security_events.emit(
+        "api_key_created",
+        username=key.owner,
+        client=websocket.client.host if websocket.client else None,
+        where=f"'{key.name}', renewed over the native API",
+    )
+    client.push(serialize(result | {
+        "key": {"id": renewed.id, "secret": renewed_secret, "expires_at": renewed.expires_at},
+    }))

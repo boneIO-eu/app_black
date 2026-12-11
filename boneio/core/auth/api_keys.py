@@ -97,6 +97,10 @@ class ApiKeyStore:
         self._loaded = False
         self._lock = threading.RLock()
         self._persisted_use: dict[str, float] = {}
+        #: A renewed key's id -> the id of the key it replaces, until it is
+        #: first used. In memory only: an older loader makes every entry an
+        #: ApiKey(**entry), so a field more in the file would void every key.
+        self._pending: dict[str, str] = {}
 
     @classmethod
     def beside(cls, users: UserStore) -> ApiKeyStore:
@@ -188,8 +192,46 @@ class ApiKeyStore:
         _LOGGER.info("API key '%s' (%s, %s) made by %s", key.name, key.id, key.scope, key.owner)
         return key, secret
 
+    def rotate(self, key_id: str) -> tuple[ApiKey, str]:
+        """Make a successor to a key and return it with its secret, which is never stored.
+
+        The successor has the key's name, owner and kind, and the lifetime on
+        offer closest to the key's own. The key keeps working until the
+        successor is first used and is retired then; a successor not used yet
+        is replaced by the next renewal. After a restart in between, both work
+        until they expire.
+
+        Raises:
+            KeyError: If there is no such key.
+            ApiKeyError: If the key file cannot be written.
+        """
+        secret = KEY_PREFIX + secrets.token_urlsafe(32)
+        now = _now()
+        with self._lock:
+            self._ensure_loaded()
+            old = self._keys[key_id]
+            lifetime = datetime.fromisoformat(old.expires_at) - datetime.fromisoformat(old.created_at)
+            days = min(LIFETIMES_DAYS, key=lambda d: abs(timedelta(days=d) - lifetime))
+            for unused in [new_id for new_id, was in self._pending.items() if was == key_id]:
+                del self._pending[unused]
+                self._keys.pop(unused, None)
+            key = ApiKey(
+                id=secrets.token_hex(4),
+                name=old.name,
+                owner=old.owner,
+                scope=old.scope,
+                digest=_digest(secret),
+                created_at=now.isoformat(timespec="seconds"),
+                expires_at=(now + timedelta(days=days)).isoformat(timespec="seconds"),
+            )
+            self._keys[key.id] = key
+            self._pending[key.id] = key_id
+            self._save()
+        _LOGGER.info("API key '%s' (%s) renewed as %s", key.name, key_id, key.id)
+        return key, secret
+
     def revoke(self, key_id: str) -> ApiKey:
-        """Remove a key; it stops working at once.
+        """Remove a key; it stops working at once, and so does the other half of a renewal in progress.
 
         Raises:
             ApiKeyError: If there is no such key.
@@ -199,8 +241,15 @@ class ApiKeyStore:
             key = self._keys.pop(key_id, None)
             if key is None:
                 raise ApiKeyError("There is no such API key.")
+            partners = {self._pending.pop(key_id, None)}
+            partners |= {new_id for new_id, was in self._pending.items() if was == key_id}
+            partners.discard(None)
+            for partner in partners:
+                self._pending.pop(partner, None)
+                self._keys.pop(partner, None)
             self._save()
-        _LOGGER.info("API key '%s' (%s) revoked", key.name, key.id)
+        _LOGGER.info("API key '%s' (%s) revoked%s", key.name, key.id,
+                     f", and with it {', '.join(sorted(partners))}" if partners else "")
         return key
 
     def authenticate(self, secret: str) -> ApiKey | None:
@@ -219,6 +268,12 @@ class ApiKeyStore:
             if user is None or user.role is not Role.ADMIN:
                 return None
             self._note_use(key)
+            retired = self._pending.pop(key.id, None)
+            if retired is not None and self._keys.pop(retired, None) is not None:
+                _LOGGER.info("API key %s retired: %s, its renewal, is in use", retired, key.id)
+                # On the event loop: written by a thread, as last use is.
+                threading.Thread(target=self._save_quietly, args=(f"retire API key {retired}",),
+                                 name="api-key-retire", daemon=True).start()
             return key
 
     def note_source(self, key: ApiKey, ip: str, agent: str) -> str | None:
@@ -248,8 +303,11 @@ class ApiKeyStore:
         threading.Thread(target=self._save_use, args=(key.id,), name="api-key-last-used", daemon=True).start()
 
     def _save_use(self, key_id: str) -> None:
+        self._save_quietly(f"record when API key {key_id} was used")
+
+    def _save_quietly(self, what: str) -> None:
         with self._lock:
             try:
                 self._save()
             except ApiKeyError as err:
-                _LOGGER.warning("Could not record when API key %s was used: %s", key_id, err)
+                _LOGGER.warning("Could not %s: %s", what, err)

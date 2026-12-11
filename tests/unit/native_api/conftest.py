@@ -31,6 +31,7 @@ DOC = REPO / "docs" / "NATIVE_API.md"
 TEST_SERVER = REPO / "scripts" / "native_api_test_server.py"
 SECRET = "test-secret-for-native-api-tests-32-bytes"
 _JSON_BLOCK = re.compile(r"^```json\n(.*?)^```", re.MULTILINE | re.DOTALL)
+_LABELLED_BLOCK = re.compile(r"^```json ([\w-]+)\n(.*?)^```", re.MULTILINE | re.DOTALL)
 
 
 @functools.cache
@@ -93,6 +94,19 @@ def load_doc_examples() -> dict[str, dict[str, Any]]:
         kind = message["type"]
         assert kind not in examples, f"two examples of {kind!r}"
         examples[kind] = message
+    return examples
+
+
+def load_labelled_examples() -> dict[str, dict[str, Any]]:
+    """Every ```json block of the protocol document with a label after ``json``, keyed by that label.
+
+    These are second examples of a message type, such as the ``result`` of a
+    particular request; ``load_doc_examples`` leaves them out.
+    """
+    examples: dict[str, dict[str, Any]] = {}
+    for label, block in _LABELLED_BLOCK.findall(DOC.read_text(encoding="utf-8")):
+        assert label not in examples, f"two examples labelled {label!r}"
+        examples[label] = json.loads(block)
     return examples
 
 
@@ -162,6 +176,7 @@ def native_client(tmp_path, bus, monkeypatch, ca_pem):
     """
     from boneio.core.security import certificate as certs
     from boneio.webui import security_events
+    from boneio.webui.app import app as module_app
     from boneio.webui.app import init_app
     from boneio.webui.middleware.auth import set_allow_anonymous, set_auth_config, set_key_store, set_user_store
     from boneio.webui.routes import native_api as route
@@ -172,6 +187,9 @@ def native_client(tmp_path, bus, monkeypatch, ca_pem):
     users.load()
     users.add_user("pawel", "dobre-haslo", Role.ADMIN)
     users.add_user("druga", "dobre-haslo", Role.ADMIN)
+    # init_app adds its middleware to the module's application every time;
+    # left there, each use of this fixture nests the whole stack once more.
+    middleware = list(module_app.user_middleware)
     app = init_app(manager=MagicMock(), yaml_config_file=str(config),
                    config_helper=MagicMock(native_api_enabled=True), auth_config={}, jwt_secret=SECRET)
     keys = ApiKeyStore.beside(users)
@@ -192,6 +210,7 @@ def native_client(tmp_path, bus, monkeypatch, ca_pem):
             )
     finally:
         route.set_native_bus(None)
+        app.user_middleware[:] = middleware
         app.middleware_stack = None
         set_user_store(None)
         set_key_store(None)
