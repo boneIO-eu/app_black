@@ -6,7 +6,6 @@ Code based on cgarwood/python-openzwave-mqtt.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -26,6 +25,7 @@ from boneio.const import OFFLINE, PAHO, STATE
 from boneio.core.config import ConfigHelper
 from boneio.core.events.bus import GracefulExit
 from boneio.core.messaging import mqtt_tls
+from boneio.core.messaging.dispatch import encode_payload
 from boneio.core.messaging.queue import UniqueQueue
 from boneio.models.mqtt import MQTTMessageSend
 
@@ -267,36 +267,22 @@ class MQTTClient(MessageBus):
     ) -> None:
         """Send a message from the manager options.
 
-        With discovery off, nothing under the discovery prefix reaches the
-        broker: every discovery topic is dropped here, removals (empty
-        payloads) included. Every other topic goes through.
+        With discovery off, no discovery config topic
+        (``<prefix>/…/config``, the only topics published under the
+        discovery prefix) reaches the broker, removals (empty payloads)
+        included. Every other topic goes through.
 
         Args:
             topic: MQTT topic
-            payload: Message payload (will be JSON-encoded if dict, None becomes empty bytes)
+            payload: Message payload, encoded by :func:`encode_payload`
             retain: Whether to retain the message
             qos: Quality of Service level (0, 1, or 2)
         """
         if not self._config_helper.ha_discovery and self._is_discovery_topic(topic):
             return
-        # Handle payload encoding:
-        # - dict -> JSON string
-        # - None -> empty bytes (for HA Discovery removal)
-        # - int -> string
-        # - str/bytes -> pass through
-        encoded_payload: str | bytes
-        if isinstance(payload, dict):
-            encoded_payload = json.dumps(payload)
-        elif payload is None:
-            encoded_payload = b""  # Empty payload for HA Discovery removal
-        elif isinstance(payload, int):
-            encoded_payload = str(payload)
-        else:
-            encoded_payload = payload
-        
         message = MQTTMessageSend(
             topic=topic,
-            payload=encoded_payload,
+            payload=encode_payload(payload),
             retain=retain,
             qos=qos,
         )
