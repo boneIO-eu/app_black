@@ -45,8 +45,12 @@ VERSION = 1
 MIN_VERSION = 1
 #: Messages a client may have queued; one more and it is closed as too slow.
 MAX_QUEUE = 1000
+#: How long an entity stays gone before it is removed: a reload announces it again sooner.
+QUIET_SECONDS = 30.0
 #: Messages a new subscribe does not take away: they answer the client, not the stream.
-_NOT_STREAM = ('{"type":"result"',)
+_NOT_STREAM = ('{"type":"result"', '{"type":"ready"')
+#: Discovery payloads that remove an entity; Modbus sends the empty string.
+_EMPTY = (None, "", b"")
 
 
 def serialize(message: Mapping[str, Any]) -> str:
@@ -101,6 +105,8 @@ class NativeApiBus(MessageBus):
     Invariants:
     - a payload is kept for every topic under the controller's prefix that was
       published retained or that an entity reads; an event's never;
+    - an entity is removed only QUIET_SECONDS after the topic that announced
+      it last was emptied, and only if nothing announced it meanwhile;
     - ``_sent`` is what the clients were last told of each entity. It is kept
       current on every change while there is a client, and every snapshot
       rewrites it for the entities it holds;
@@ -124,6 +130,10 @@ class NativeApiBus(MessageBus):
         self._holders: dict[str, set[str]] = {}          # device id -> ids of the entities naming it
         self._devices: dict[str, dict[str, Any]] = {}    # every device but the controller
         self._sent: dict[str, tuple[Any, bool]] = {}     # entity id -> (state, available)
+        self._retained: set[str] = set()                 # kept topics that were published retained
+        self._discovery_topic: dict[str, str] = {}       # entity id -> the topic that announced it last
+        self._announced: dict[str, str] = {}             # that topic -> entity id
+        self._pending: dict[str, asyncio.TimerHandle] = {}   # entity id -> its removal
         self._areas_sent = dict(helper.areas)
         self._warned: set[str] = set()
         _LOGGER.info("Native API enabled")
@@ -143,7 +153,10 @@ class NativeApiBus(MessageBus):
         self._deliver = manager.message_bus.deliver
 
     async def announce_offline(self) -> None:
-        """The controller is stopping: every client is told to close."""
+        """The controller is stopping: no removal is left pending, and every client is told to close."""
+        for handle in self._pending.values():
+            handle.cancel()
+        self._pending.clear()
         for client in self.clients:
             client.closing = True
             client.wake.set()
@@ -173,6 +186,8 @@ class NativeApiBus(MessageBus):
             readers = self._index.get(topic)
             if (retain or readers) and not topic.startswith(self._cmd_prefix):
                 self._last[topic] = dict(payload) if isinstance(payload, dict) else payload
+                if retain:
+                    self._retained.add(topic)
                 if readers and self.clients:
                     self._refresh(readers)
             return
@@ -180,6 +195,15 @@ class NativeApiBus(MessageBus):
             self._discovery(topic, payload)
 
     # Clients.
+
+    def mark_ready(self) -> None:
+        """Start-up is over: every client hears it once, subscribed or not."""
+        if self.ready:
+            return
+        self.ready = True
+        text = serialize({"type": "ready"})
+        for client in self.clients:
+            client.push(text)
 
     def hello(self) -> dict[str, Any]:
         return {
@@ -289,7 +313,10 @@ class NativeApiBus(MessageBus):
 
     def _discovery(self, topic: str, payload: Any) -> None:
         parsed_topic = parse_discovery_topic(topic, self._discovery_prefix, self._serial)
-        if parsed_topic is None or payload in (None, "", b""):
+        if parsed_topic is None:
+            return
+        if payload in _EMPTY:
+            self._schedule_removal(topic)
             return
         if not isinstance(payload, Mapping):
             return
@@ -303,12 +330,21 @@ class NativeApiBus(MessageBus):
             else:
                 _LOGGER.debug("Native API skips %s (%s): %s", topic, err.reason, err)
             return
-        self._upsert(entity)
+        self._upsert(entity, topic)
         if self._helper.areas != self._areas_sent:
             self._areas_sent = dict(self._helper.areas)
             self._broadcast({"type": "areas", "areas": self._areas()})
 
-    def _upsert(self, entity: Entity) -> None:
+    def _upsert(self, entity: Entity, topic: str) -> None:
+        if (removal := self._pending.pop(entity.id, None)) is not None:
+            removal.cancel()
+        previous_topic = self._discovery_topic.get(entity.id)
+        if previous_topic != topic:
+            # An entity moving to another topic (an input changing kind) is not
+            # removed when its old topic is emptied.
+            self._forget_topic(previous_topic, entity.id)
+            self._discovery_topic[entity.id] = topic
+            self._announced[topic] = entity.id
         old = self._entities.get(entity.id)
         if old == entity:
             return
@@ -325,6 +361,34 @@ class NativeApiBus(MessageBus):
             self._broadcast({"type": "entity_updated", "entity": entity.public}, entity.id)
         if self.clients:
             self._push_state(entity, {})
+
+    def _schedule_removal(self, topic: str) -> None:
+        entity_id = self._announced.get(topic)
+        if entity_id is not None and entity_id not in self._pending:
+            self._pending[entity_id] = asyncio.get_running_loop().call_later(
+                QUIET_SECONDS, self._remove, entity_id
+            )
+
+    def _forget_topic(self, topic: str | None, entity_id: str) -> None:
+        """The topic no longer announces the entity, unless it has announced another since."""
+        if self._announced.get(topic) == entity_id:
+            del self._announced[topic]
+
+    def _remove(self, entity_id: str) -> None:
+        """Forget an entity that stayed gone, and what only it kept; a device left without entities goes silently."""
+        del self._pending[entity_id]
+        entity = self._entities.pop(entity_id)
+        self._forget_topic(self._discovery_topic.pop(entity_id), entity_id)
+        self._sent.pop(entity_id, None)
+        self._unlink(entity)
+        for topic in _topics(entity) | _event_topics(entity):
+            if topic not in self._index and topic not in self._retained:
+                self._last.pop(topic, None)
+        for client in self.clients:
+            client.states.pop(entity_id, None)
+        self._broadcast({"type": "entity_removed", "entity": entity_id}, entity_id)
+        for device in self._rebuild(_device_ids(entity)):
+            self._broadcast({"type": "device_updated", "device": device})
 
     def _link(self, entity: Entity) -> None:
         for topic in _topics(entity):

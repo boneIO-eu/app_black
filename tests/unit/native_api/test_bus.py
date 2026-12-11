@@ -41,13 +41,15 @@ def test_a_state_published_before_its_discovery_is_in_the_snapshot(bus):
 def test_with_no_client_a_state_costs_a_lookup_and_no_parsing(bus, monkeypatch):
     bus.announce("switch_output")
     bus.announce("modbus_sensor")
+    bus.announce("event_input")
 
     def boom(*args, **kwargs):
-        raise AssertionError("parsed with no client")
+        raise AssertionError("parsed or serialised with no client")
 
     monkeypatch.setattr(json, "loads", boom)
     monkeypatch.setattr(bus_module, "decode_state", boom)
     monkeypatch.setattr(bus_module, "available", boom)
+    monkeypatch.setattr(bus_module, "serialize", boom)
     bus.native.send_message(OUT1, '{"state": "ON"}', retain=True)
     bus.native.send_message(SDM, '{"voltage_phase1": 230.1}')
     bus.native.send_message("boneio/blk_test01/input/in1", '{"event_type": "single"}')
