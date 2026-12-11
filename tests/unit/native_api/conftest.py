@@ -6,10 +6,12 @@ from __future__ import annotations
 import functools
 import importlib.util
 import json
+import logging
 import re
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -66,3 +68,55 @@ def load_doc_examples() -> dict[str, dict[str, Any]]:
 @pytest.fixture
 def doc_examples() -> dict[str, dict[str, Any]]:
     return load_doc_examples()
+
+
+def received(client: Any) -> list[dict[str, Any]]:
+    """Everything a client has waiting, as the socket would send it, parsed."""
+    return [json.loads(text) for text in client.drain()]
+
+
+@pytest.fixture
+def bus(helper: ConfigHelper, caplog: pytest.LogCaptureFixture):
+    """A ``NativeApiBus`` in a composite beside the local bus, as a controller without MQTT has it.
+
+    ``announce(name)`` publishes a catalogue entry as ``Manager.publish_ha_discovery``
+    does; ``connect(entities)`` adds a subscribed client. The composite swallows
+    and logs a bus's exception, so any error it logged fails the test.
+    """
+    from boneio.core.messaging.composite import CompositeMessageBus
+    from boneio.core.messaging.local import LocalMessageBus
+    from boneio.core.native_api.bus import Client, NativeApiBus
+
+    native = NativeApiBus(helper)
+    local = LocalMessageBus()
+    composite = CompositeMessageBus()
+    composite.add_bus(local)
+    composite.add_bus(native)
+    manager = SimpleNamespace(message_bus=composite, receive_message=AsyncMock(), config_helper=helper)
+    composite.set_manager(manager)
+    profile = load_test_server().profile(helper)
+
+    def discovery_topic(name: str) -> str:
+        platform, object_id, _ = profile[name]
+        return f"{helper.ha_discovery_prefix}/{platform}/{helper.serial_number}/{object_id}/config"
+
+    def announce(name: str, payload: dict[str, Any] | None = None) -> None:
+        composite.send_message(discovery_topic(name), profile[name][2] if payload is None else payload, retain=True)
+
+    def entity_id(name: str) -> str:
+        return profile[name][2]["unique_id"]
+
+    def connect(entities: list[str] | None = None) -> Client:
+        client = Client()
+        native.clients.add(client)
+        native.subscribe(client, entities)
+        return client
+
+    yield SimpleNamespace(
+        native=native, local=local, composite=composite, manager=manager, profile=profile,
+        publish=composite.send_message, announce=announce, discovery_topic=discovery_topic,
+        entity_id=entity_id, connect=connect,
+    )
+    errors = [r.getMessage() for r in caplog.get_records("call")
+              if r.name == "boneio.core.messaging.composite" and r.levelno >= logging.ERROR]
+    assert not errors, errors

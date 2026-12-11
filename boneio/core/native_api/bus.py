@@ -1,0 +1,403 @@
+"""The native API's view of the controller, kept as a bus of the composite.
+
+Everything the controller publishes passes through ``send_message``. This bus
+keeps the last payload of the controller's topics as a broker keeps retained
+ones, describes every entity from its discovery payload, and turns what
+changes into protocol messages for its clients. It publishes nothing and
+delivers nothing: a client's command goes to the composite's ``deliver``, as
+if the broker had sent it.
+
+``send_message`` runs for every message the controller publishes, so a topic
+no entity reads costs a dict lookup, and with no client nothing is decoded or
+serialised.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections import deque
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from typing import TYPE_CHECKING, Any
+
+from boneio.core.messaging.basic import MessageBus
+from boneio.core.native_api.commands import encode
+from boneio.core.native_api.entities import (
+    Entity,
+    Skipped,
+    available,
+    controller_device,
+    decode_state,
+    describe,
+    parse_discovery_topic,
+)
+from boneio.version import __version__
+
+if TYPE_CHECKING:
+    from boneio.core.config.config_helper import ConfigHelper
+    from boneio.core.manager import Manager
+
+_LOGGER = logging.getLogger(__name__)
+
+#: The protocol version this server speaks, and the oldest it still serves.
+VERSION = 1
+MIN_VERSION = 1
+#: Messages a client may have queued; one more and it is closed as too slow.
+MAX_QUEUE = 1000
+#: Messages a new subscribe does not take away: they answer the client, not the stream.
+_NOT_STREAM = ('{"type":"result"',)
+
+
+def serialize(message: Mapping[str, Any]) -> str:
+    """A protocol message as the text of one frame."""
+    return json.dumps(message, separators=(",", ":"))
+
+
+class Client:
+    """One socket's outbox; the socket's sender task drains it.
+
+    Stream messages reach a client only once it has subscribed. States
+    coalesce per entity, everything else is queued in order and never
+    dropped: a queue that would pass MAX_QUEUE marks the client overflowed
+    instead, and the socket closes.
+    """
+
+    def __init__(self) -> None:
+        self.filter: frozenset[str] | None = None   # entity ids, None = all
+        self.subscribed = False
+        self.queue: deque[str] = deque()
+        self.states: dict[str, str] = {}             # entity id -> latest serialized "state"
+        self.wake = asyncio.Event()
+        self.overflowed = False                      # the socket closes 4008
+        self.closing = False                         # the controller is stopping: the socket closes 1001
+
+    def wants(self, entity_id: str) -> bool:
+        return self.subscribed and (self.filter is None or entity_id in self.filter)
+
+    def push(self, text: str) -> None:
+        if len(self.queue) >= MAX_QUEUE:
+            self.overflowed = True
+        else:
+            self.queue.append(text)
+        self.wake.set()
+
+    def push_state(self, entity_id: str, text: str) -> None:
+        self.states[entity_id] = text
+        self.wake.set()
+
+    def drain(self) -> list[str]:
+        """Everything waiting, queue first, then states; both are left empty."""
+        out = [*self.queue, *self.states.values()]
+        self.queue.clear()
+        self.states.clear()
+        self.wake.clear()
+        return out
+
+
+class NativeApiBus(MessageBus):
+    """The controller's entities, devices, areas and states, for the native API's clients.
+
+    Invariants:
+    - a payload is kept for every topic under the controller's prefix that was
+      published retained or that an entity reads; an event's never;
+    - ``_sent`` is what the clients were last told of each entity. It is kept
+      current on every change while there is a client, and every snapshot
+      rewrites it for the entities it holds;
+    - a device is known while some entity names it, as its device or its via-device.
+    """
+
+    def __init__(self, helper: ConfigHelper) -> None:
+        self._helper = helper
+        self._prefix = f"{helper.topic_prefix}/"
+        self._cmd_prefix = helper.cmd_topic_prefix
+        self._discovery_prefix = helper.ha_discovery_prefix
+        self._discovery_head = f"{helper.ha_discovery_prefix}/"
+        self._serial = helper.serial_number
+        self.ready = False
+        self.clients: set[Client] = set()
+        self._deliver: Callable[[str, str], Awaitable[None]] | None = None
+        self._last: dict[str, Any] = {}                  # topic -> last payload
+        self._entities: dict[str, Entity] = {}
+        self._index: dict[str, list[str]] = {}           # topic -> ids of the entities reading it
+        self._events: dict[str, list[str]] = {}          # topic -> ids of the event entities firing on it
+        self._holders: dict[str, set[str]] = {}          # device id -> ids of the entities naming it
+        self._devices: dict[str, dict[str, Any]] = {}    # every device but the controller
+        self._sent: dict[str, tuple[Any, bool]] = {}     # entity id -> (state, available)
+        self._areas_sent = dict(helper.areas)
+        self._warned: set[str] = set()
+        _LOGGER.info("Native API enabled")
+
+    # MessageBus: a bus that records, never a broker.
+
+    @property
+    def state(self) -> bool:
+        """Never connected: the composite's state speaks of brokers, and this is none."""
+        return False
+
+    async def start_client(self) -> None:
+        """Nothing to connect to."""
+
+    def set_manager(self, manager: Manager) -> None:
+        """Commands go to the manager's bus, the composite, which hands them to every listener."""
+        self._deliver = manager.message_bus.deliver
+
+    async def announce_offline(self) -> None:
+        """The controller is stopping: every client is told to close."""
+        for client in self.clients:
+            client.closing = True
+            client.wake.set()
+
+    async def subscribe_and_listen(
+        self, topic: str, callback: Callable[..., Awaitable[None]], *, retain_aware: bool = False
+    ) -> None:
+        """Nothing is delivered by this bus."""
+
+    async def unsubscribe_and_stop_listen(self, topic: str) -> None:
+        """Nothing is delivered by this bus."""
+
+    def send_message(
+        self,
+        topic: str,
+        payload: Any,
+        retain: bool = False,
+        qos: int = 0,
+    ) -> None:
+        """Record a message the controller published; nothing is published."""
+        if topic.startswith(self._prefix):
+            events = self._events.get(topic)
+            if events is not None:
+                if self.clients:
+                    self._fire(events, payload)
+                return
+            readers = self._index.get(topic)
+            if (retain or readers) and not topic.startswith(self._cmd_prefix):
+                self._last[topic] = dict(payload) if isinstance(payload, dict) else payload
+                if readers and self.clients:
+                    self._refresh(readers)
+            return
+        if topic.startswith(self._discovery_head):
+            self._discovery(topic, payload)
+
+    # Clients.
+
+    def hello(self) -> dict[str, Any]:
+        return {
+            "type": "hello",
+            "version": VERSION,
+            "min_version": MIN_VERSION,
+            "serial": self._serial,
+            "name": self._helper.name,
+            "model": "boneIO Black",
+            "device_type": self._helper.device_type,
+            "app_version": __version__,
+            "ready": self.ready,
+        }
+
+    def subscribe(self, client: Client, entities: Iterable[str] | None) -> None:
+        """Start the client's stream afresh: its snapshot first, then what changes.
+
+        What was queued for the old stream goes; answers to the client's own
+        messages stay, after the snapshot.
+        """
+        client.filter = None if entities is None else frozenset(entities)
+        client.subscribed = True
+        kept = [text for text in client.queue if text.startswith(_NOT_STREAM)]
+        client.queue.clear()
+        client.states.clear()
+        client.push(serialize(self._snapshot(client.filter)))
+        for text in kept:
+            client.push(text)
+
+    async def command(self, entity_id: str, command: str, args: Mapping[str, Any]) -> None:
+        """Hand a client's command to the controller. Raises KeyError and CommandError."""
+        topic, payload = encode(self._entities[entity_id], command, args)
+        await self._deliver(topic, payload)
+
+    def _snapshot(self, wanted: frozenset[str] | None) -> dict[str, Any]:
+        entities = [e for e in self._entities.values() if wanted is None or e.id in wanted]
+        parsed: dict[str, Any] = {}
+        described = []
+        devices = set()
+        for entity in entities:
+            state = decode_state(entity, self._last, parsed)
+            avail = available(entity, self._last)
+            self._sent[entity.id] = (state, avail)
+            described.append(entity.public | {"state": state, "available": avail})
+            devices.add(entity.device["id"])
+            if entity.via:
+                devices.add(entity.via["id"])
+        return {
+            "type": "snapshot",
+            "areas": self._areas(),
+            "devices": [controller_device(self._helper)]
+            + [d for d in self._devices.values() if wanted is None or d["id"] in devices],
+            "entities": described,
+        }
+
+    def _areas(self) -> list[dict[str, str]]:
+        return [{"id": area_id, "name": name} for area_id, name in self._helper.areas.items()]
+
+    def _broadcast(self, message: Mapping[str, Any], entity_id: str | None = None) -> None:
+        """Queue one message for every subscribed client that wants it, serialised once."""
+        text = None
+        for client in self.clients:
+            if client.wants(entity_id) if entity_id else client.subscribed:
+                text = text or serialize(message)
+                client.push(text)
+
+    def _push_state(self, entity: Entity, parsed: dict[str, Any]) -> None:
+        """Tell the clients the entity's state, if it is not what they were last told."""
+        current = (decode_state(entity, self._last, parsed), available(entity, self._last))
+        if self._sent.get(entity.id) == current:
+            return
+        self._sent[entity.id] = current
+        text = None
+        for client in self.clients:
+            if client.wants(entity.id):
+                text = text or serialize(
+                    {"type": "state", "entity": entity.id, "state": current[0], "available": current[1]}
+                )
+                client.push_state(entity.id, text)
+
+    def _refresh(self, readers: list[str]) -> None:
+        parsed: dict[str, Any] = {}
+        for entity_id in readers:
+            self._push_state(self._entities[entity_id], parsed)
+
+    def _fire(self, entity_ids: list[str], payload: Any) -> None:
+        """An event entity's event, from what was published on its topic."""
+        if isinstance(payload, (bytes, bytearray)):
+            payload = payload.decode("utf-8", "replace")
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except ValueError:
+                return
+        if not isinstance(payload, Mapping) or not isinstance(payload.get("event_type"), str):
+            return
+        event_type = payload["event_type"]
+        attributes = {key: value for key, value in payload.items() if key != "event_type"}
+        for entity_id in entity_ids:
+            if event_type in self._entities[entity_id].public["event_types"]:
+                self._broadcast(
+                    {"type": "event", "entity": entity_id, "event_type": event_type, "attributes": attributes},
+                    entity_id,
+                )
+
+    # The registry.
+
+    def _discovery(self, topic: str, payload: Any) -> None:
+        parsed_topic = parse_discovery_topic(topic, self._discovery_prefix, self._serial)
+        if parsed_topic is None or payload in (None, "", b""):
+            return
+        if not isinstance(payload, Mapping):
+            return
+        try:
+            entity = describe(parsed_topic[0], payload, self._helper)
+        except Skipped as err:
+            unique_id = str(payload.get("unique_id"))
+            if err.reason == "template" and unique_id not in self._warned:
+                self._warned.add(unique_id)
+                _LOGGER.warning("Native API skips %s", err)
+            else:
+                _LOGGER.debug("Native API skips %s (%s): %s", topic, err.reason, err)
+            return
+        self._upsert(entity)
+        if self._helper.areas != self._areas_sent:
+            self._areas_sent = dict(self._helper.areas)
+            self._broadcast({"type": "areas", "areas": self._areas()})
+
+    def _upsert(self, entity: Entity) -> None:
+        old = self._entities.get(entity.id)
+        if old == entity:
+            return
+        if old is not None:
+            self._unlink(old)
+        self._entities[entity.id] = entity
+        self._link(entity)
+        for device in self._rebuild(_device_ids(old) | _device_ids(entity)):
+            self._broadcast({"type": "device_updated", "device": device})
+        if old is None:
+            self._sent.pop(entity.id, None)
+            self._broadcast({"type": "entity_added", "entity": entity.public}, entity.id)
+        elif _described(old) != _described(entity):
+            self._broadcast({"type": "entity_updated", "entity": entity.public}, entity.id)
+        if self.clients:
+            self._push_state(entity, {})
+
+    def _link(self, entity: Entity) -> None:
+        for topic in _topics(entity):
+            self._index.setdefault(topic, []).append(entity.id)
+        if entity.platform == "event" and (topic := entity.config.get("state_topic")):
+            self._events.setdefault(topic, []).append(entity.id)
+            if topic not in self._index:
+                self._last.pop(topic, None)
+        for device_id in _device_ids(entity):
+            self._holders.setdefault(device_id, set()).add(entity.id)
+
+    def _unlink(self, entity: Entity) -> None:
+        for index, topics in ((self._index, _topics(entity)), (self._events, _event_topics(entity))):
+            for topic in topics:
+                ids = index[topic]
+                ids.remove(entity.id)
+                if not ids:
+                    del index[topic]
+        for device_id in _device_ids(entity):
+            holders = self._holders[device_id]
+            holders.discard(entity.id)
+            if not holders:
+                del self._holders[device_id]
+
+    def _rebuild(self, device_ids: set[str]) -> list[dict[str, Any]]:
+        """Make each device again from the entities naming it; the changed ones, parents first.
+
+        Their device dicts are partial, so they are merged; a child is named
+        after its entity with the shortest id, the main one.
+        """
+        changed = []
+        for device_id in sorted(device_ids, key=lambda i: (self._kind(i) != "via", i)):
+            holders = sorted(self._holders.get(device_id, ()), key=lambda i: (len(i), i))
+            if not holders:
+                self._devices.pop(device_id, None)
+                continue
+            device: dict[str, Any] = {}
+            for entity_id in reversed(holders):
+                entity = self._entities[entity_id]
+                device |= entity.device if entity.device["id"] == device_id else entity.via
+            if device["kind"] == "child":
+                device["name"] = self._entities[holders[0]].device["name"]
+            if self._devices.get(device_id) != device:
+                self._devices[device_id] = device
+                changed.append(device)
+        return changed
+
+    def _kind(self, device_id: str) -> str | None:
+        for entity_id in self._holders.get(device_id, ()):
+            entity = self._entities[entity_id]
+            return (entity.device if entity.device["id"] == device_id else entity.via)["kind"]
+        return None
+
+
+def _device_ids(entity: Entity | None) -> set[str]:
+    """The devices an entity names, but the controller, which is always there."""
+    if entity is None:
+        return set()
+    ids = set() if entity.device["kind"] == "controller" else {entity.device["id"]}
+    if entity.via:
+        ids.add(entity.via["id"])
+    return ids
+
+
+def _topics(entity: Entity) -> set[str]:
+    return {field.topic for field in entity.fields} | set(entity.availability)
+
+
+def _event_topics(entity: Entity) -> set[str]:
+    topic = entity.config.get("state_topic")
+    return {topic} if entity.platform == "event" and topic else set()
+
+
+def _described(entity: Entity) -> tuple[Any, ...]:
+    """What a client is told of an entity, its state's shape included."""
+    return entity.public, entity.device, entity.via, entity.fields, entity.availability
