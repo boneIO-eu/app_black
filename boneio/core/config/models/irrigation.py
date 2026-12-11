@@ -21,7 +21,9 @@ class Zone(Model):
     id: str | None = Field(None, description=_ID)
     name: str | None = Field(None, description="Display name for the zone.")
     valve_id: str = Field(description="Output ID of the valve relay to control.")
-    run_duration: StrPeriod = Field(description="How long to run this zone. Example 5min or 300s.")
+    run_duration: StrPeriod = Field(
+        description="How long to run this zone, at least 1min. Example 5min or 300s."
+    )
     enabled: bool = Field(True, description="Whether this zone is active.")
     run_every_n: Annotated[int, Field(ge=1)] = Field(
         1, description="Run zone every Nth scheduled cycle. 1 = every time."

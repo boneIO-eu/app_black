@@ -114,8 +114,16 @@ class IrrigationManager:
             _LOGGER.error("Irrigation zone '%s': valve '%s' not found", zone_id, valve_id)
             return None
 
+        # Home Assistant, the panel and the MCP tools set durations in whole
+        # minutes, so a minute is the shortest run a zone is given.
         run_duration = int(parse_time_to_seconds(zone_cfg.get("run_duration"), 60))
-        run_duration = max(60, run_duration)
+        if run_duration < 60:
+            _LOGGER.warning(
+                "Irrigation zone '%s': run_duration %ds is below the 1 min minimum, running it for 60s",
+                zone_id,
+                run_duration,
+            )
+            run_duration = 60
 
         run_every_n = int(zone_cfg.get("run_every_n", 1))
         run_every_n = max(1, run_every_n)

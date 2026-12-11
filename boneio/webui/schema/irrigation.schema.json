@@ -303,7 +303,7 @@
                   "title": "Valve id"
                 },
                 "run_duration": {
-                  "description": "How long to run this zone. Example 5min or 300s.",
+                  "description": "How long to run this zone, at least 1min. Example 5min or 300s.",
                   "type": [
                     "number",
                     "string"

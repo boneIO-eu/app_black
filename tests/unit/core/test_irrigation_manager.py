@@ -12,6 +12,7 @@ The key invariants tested:
 
 from __future__ import annotations
 
+import logging
 import sys
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -212,3 +213,30 @@ class TestReconnectPublishesStates:
 
         await mgr.reconnect()
         ctrl.publish_all_states.assert_awaited_once()
+
+
+class TestZoneMinimumDuration:
+    """A zone runs for at least a minute, and a shorter configured time is reported.
+
+    Home Assistant, the panel and the MCP tools all set zone durations in whole
+    minutes, so the minute is a floor rather than a slip.
+    """
+
+    @staticmethod
+    def _build(run_duration: str):
+        mgr = _make_manager_with_controllers({})
+        return mgr._build_zone({"id": "z1", "valve_id": "OUT_27", "run_duration": run_duration})
+
+    def test_under_a_minute_runs_a_minute_and_the_log_says_so(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="boneio.core.manager.irrigation"):
+            zone = self._build("30s")
+
+        assert zone.run_duration == 60
+        assert "Irrigation zone 'z1': run_duration 30s is below the 1 min minimum, running it for 60s" in caplog.text
+
+    def test_a_minute_or_more_is_kept_as_configured_without_a_warning(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="boneio.core.manager.irrigation"):
+            zone = self._build("90s")
+
+        assert zone.run_duration == 90
+        assert caplog.text == ""

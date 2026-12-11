@@ -235,6 +235,7 @@ function IrrigationZoneRow({ zone, index, totalZones, onChange, onRemove, onMove
                 onChange={(v) => updateField('run_duration', v)}
                 label={t('irrigation.run_duration')}
                 required
+                minimum={60000}
                 allowedUnits={['s', 'min', 'h']}
                 unitlessNumberUnit="s"
               />
