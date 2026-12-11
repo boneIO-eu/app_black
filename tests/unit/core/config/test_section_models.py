@@ -454,6 +454,10 @@ def test_duplicate_output_group_ids_are_refused():
     assert validate_section("output_group", groups, BONEIO) == ["output_group: Output IDs are not unique."]
 
 
+def test_an_output_group_keeps_its_area():
+    assert models.load("output_group", [{"id": "g", "outputs": ["a"], "area": "salon"}])[0]["area"] == "salon"
+
+
 def test_a_certificate_without_its_key_is_refused():
     assert validate_section("mqtt", {"host": "b", "tls": {"enabled": True, "certfile": "/cert"}}, BONEIO)
 

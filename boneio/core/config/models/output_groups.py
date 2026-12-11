@@ -21,6 +21,7 @@ class OutputGroup(Model):
     id: Str = Field(description="Group ID")
     name: Str = Field(None, description="Display Name")
     outputs: list = Field(description="Output IDs")
+    area: str | None = Field(None, description="Area/Room")
     all_on_behaviour: bool = Field(
         False,
         description="Behaviour if set true toggle when all outputs are on, otherwise if any is on then group is on.",

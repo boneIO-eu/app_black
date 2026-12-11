@@ -27,6 +27,11 @@
             ],
             "title": "Outputs"
           },
+          "area": {
+            "type": "string",
+            "description": "Area/Room",
+            "title": "Area"
+          },
           "all_on_behaviour": {
             "oneOf": [
               {
