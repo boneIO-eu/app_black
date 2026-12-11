@@ -190,7 +190,7 @@ def profile(helper: ConfigHelper) -> dict[str, tuple[str, str, dict[str, Any]]]:
         id="out1", name="Out 1 Duration", min_val=1, max_val=3600, unit="s", config_helper=helper,
         output_discovery_payload=switch, area=None,
     ))
-    # A dimmable light on a CAN module, and a relay on an ESPHome device: remote outputs.
+    # A dimmable light on a remote CAN device, and a relay on an ESPHome device: remote outputs.
     led_remote = ha_led_availabilty_message(
         id="lamp", name="Lamp", config_helper=helper, area=None, brightness_scale=255,
     )
@@ -216,7 +216,7 @@ def profile(helper: ConfigHelper) -> dict[str, tuple[str, str, dict[str, Any]]]:
     add("virtual_switch", "switch", "away", virtual)
 
     # Inputs, as InputManager announces them: on this controller, with an
-    # area, on a CAN input module and on a slave Black.
+    # area, on a CAN input module and on a slave boneIO Black.
     announcer = _Announcer(helper)
     inputs = SimpleNamespace(_manager=announcer)
     for name, kwargs in (
@@ -238,7 +238,7 @@ def profile(helper: ConfigHelper) -> dict[str, tuple[str, str, dict[str, Any]]]:
         ha_type, object_id, payload = announcer.last()
         add(name, ha_type, object_id, payload)
 
-    # Covers, as CoverManager announces them, and a slave Black's outputs and cover.
+    # Covers, as CoverManager announces them, and a slave boneIO Black's outputs and cover.
     add("cover", "cover", "c1", ha_cover_availabilty_message(
         id="c1", name="Garage blind", config_helper=helper, device_class="shutter", area=None,
     ))

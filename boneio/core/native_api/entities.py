@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from boneio.const import ONLINE
 from boneio.core.messaging.dispatch import PRIVATE_META_KEY
+from boneio.core.native_api.commands import commands_for
 from boneio.version import __version__
 
 if TYPE_CHECKING:
@@ -142,8 +143,8 @@ def parse_discovery_topic(topic: str, discovery_prefix: str, serial: str) -> tup
 
 
 def controller_device(helper: ConfigHelper) -> dict[str, Any]:
-    """The controller's own Device object; ``serial`` is the hardware's, as Home Assistant gets it."""
-    return {
+    """The controller's own Device object; ``serial`` is the hardware's, only when it is known."""
+    device: dict[str, Any] = {
         "id": helper.serial_number,
         "name": helper.name,
         "kind": "controller",
@@ -151,8 +152,11 @@ def controller_device(helper: ConfigHelper) -> dict[str, Any]:
         "area": None,
         "model": "boneIO Black",
         "sw_version": __version__,
-        "serial": helper.real_serial,
     }
+    # ConfigHelper.real_serial stands in "blk_unknown" when the MAC could not be read.
+    if helper.real_serial != "blk_unknown":
+        device["serial"] = helper.real_serial
+    return device
 
 
 def describe(platform: str, payload: Mapping[str, Any], helper: ConfigHelper) -> Entity:
@@ -183,7 +187,7 @@ def describe(platform: str, payload: Mapping[str, Any], helper: ConfigHelper) ->
         "source": source,
         "dynamic": source in DYNAMIC_SOURCES,
         "area": meta.get("area"),
-        "commands": [],
+        "commands": commands_for(platform, config),
     }
     public |= {field: config[key] for field, key in _COMMON if config.get(key) is not None}
     public |= _platform_fields(platform, config)

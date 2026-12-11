@@ -223,7 +223,7 @@ def test_an_input_on_a_can_input_module_lies_on_the_module(catalogue, helper):
     assert e.availability == ("boneio/blk_test01/can/0000c1a0/state",)
 
 
-def test_a_dimmable_light_on_a_can_module_lies_under_the_module(catalogue, helper):
+def test_a_dimmable_light_on_a_remote_can_device_lies_under_it(catalogue, helper):
     e = describe(*catalogue["led_remote"], helper)
     assert e.device["id"] == "blk_test01_can_mod1_lamp" and e.via["id"] == "blk_test01_can_mod1"
 
@@ -273,10 +273,10 @@ def test_in_child_device_mode_a_nameless_entity_takes_its_device_s_name():
 def test_the_controller_device_says_what_it_knows(helper):
     assert controller_device(helper) == {
         "id": "blk_test01", "name": "black", "kind": "controller", "parent": None, "area": None,
-        "model": "boneIO Black", "sw_version": __version__, "serial": helper.real_serial,
+        "model": "boneIO Black", "sw_version": __version__,
     }
     known = make_helper(network_info={"mac": "8c:1f:64:a2:b3:c4"})
-    assert controller_device(known)["serial"] == known.real_serial != helper.real_serial
+    assert controller_device(known)["serial"] == known.real_serial == "blka2b3c4"
 
 
 def test_describe_keeps_its_own_copy(catalogue, helper):
@@ -301,12 +301,12 @@ def test_the_doc_snapshot_is_what_describe_makes(catalogue, helper, doc_examples
     documented = {e["id"]: e for e in snapshot["entities"]}
     for name in ("cover_tilt", "can_output_led"):
         e = describe(*catalogue[name], helper)
-        expected = {k: v for k, v in documented[e.id].items() if k not in ("state", "available", "commands")}
-        assert {k: v for k, v in e.public.items() if k != "commands"} == expected
+        expected = {k: v for k, v in documented[e.id].items() if k not in ("state", "available")}
+        assert e.public == expected
         assert e.device == devices[e.device["id"]]
         if e.via:
             assert e.via == devices[e.via["id"]]
-    assert set(controller_device(helper)) == set(devices["blk_test01"])
+    assert set(controller_device(helper)) == set(devices["blk_test01"]) - {"serial"}
 
 
 async def test_every_entity_of_a_real_lg_coordinator_is_described(helper, monkeypatch):

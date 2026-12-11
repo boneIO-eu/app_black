@@ -112,7 +112,7 @@ those belong to.
       "area": null,
       "model": "boneIO Black",
       "sw_version": "1.7.0",
-      "serial": "blk_8c1f64a2b3c4"
+      "serial": "blka2b3c4"
     },
     {
       "id": "blk_test01_cover_c2",
@@ -421,8 +421,10 @@ fields are null while unknown. An entity whose discovery carries a
 `json_attributes_topic` (a CPU sensor, an irrigation valve, a gate) has one
 more field in `state`: `attributes`, the whole JSON object, or null.
 
-`args` of a number must lie in `[min, max]`; a mode, an option or a value
-outside what the entity lists is refused with `invalid_args`.
+`args` of a number must be finite and lie in `[min, max]`, where a bound the
+entity does not have does not bound it; a position or a tilt must be a whole
+number. A mode, an option or a value outside what the entity lists is refused
+with `invalid_args`.
 
 | Platform | Entity fields | `state` | Commands (`args`) |
 |---|---|---|---|
@@ -433,7 +435,7 @@ outside what the entity lists is refused with `invalid_args`.
 | `binary_sensor` | | `{on: bool\|null}` | none |
 | `event` | `event_types: [string]` | `null`; events come as `event` messages | none |
 | `sensor` | | `{value: number\|string\|null}` | none |
-| `number` | `min`, `max`, `step`, `mode` | `{value: number\|null}` | `set_value {value: number}` |
+| `number` | `min`, `max`, `step`, `mode` (each when it has one) | `{value: number\|null}` | `set_value {value: number}` |
 | `select` | `options: [string]` | `{value: string\|null}` | `select_option {option: string}` |
 | `button` | | `null` | `press` |
 | `update` | | `{installed_version, latest_version, in_progress, update_percentage, title, release_url, release_summary}` | `install` |
