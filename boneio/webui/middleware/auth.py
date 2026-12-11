@@ -529,6 +529,15 @@ def check_api_key(
     return key
 
 
+def current_key(secret: str) -> ApiKey | None:
+    """The key this secret belongs to while it is still good, for a connection it already opened.
+
+    Neither counted against the key's rate nor noted as a use: the
+    connection was, when it opened.
+    """
+    return _key_store.authenticate(secret) if _key_store else None
+
+
 async def _dispatch_api_key(request: Request, call_next, secret: str):
     """Let a request made with an API key through, within the key's scope.
 

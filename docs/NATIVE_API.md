@@ -61,8 +61,8 @@ examples, so the examples are part of the contract.
 
 `hello.version` is the version the server speaks, `hello.min_version` the
 oldest it still serves. The client says which version it speaks in
-`subscribe.version`. A version outside `[min_version, version]` closes the
-socket with 4010.
+`subscribe.version`. A version outside `[min_version, version]`, or none,
+closes the socket with 4010.
 
 Adding a field or a message does not change the version. Removing one, or
 changing what one means, raises it. The server serves the current version and
@@ -482,11 +482,12 @@ Close codes:
 | Code | |
 |---|---|
 | 1001 | the controller is restarting or stopping |
-| 1003 | a message that is not JSON, not an object, of an unknown `type`, a binary frame, or a `command` without `id` |
+| 1003 | a binary frame, or a message that is not JSON, not an object, or of an unknown `type`; a `command` whose `id` is missing or neither an integer nor a string, or whose `entity` or `command` is not a string; a `subscribe` whose `entities` is not a list of strings |
 | 1009 | a message larger than 64 KiB |
+| 1011 | the controller failed on its side; its log says why |
 | 4001 | the key was revoked or expired, or its owner is no longer an administrator: the client needs a new key |
 | 4008 | the client is too slow: its queue went past the limit, or a send took longer than 5 seconds |
-| 4010 | `subscribe.version` is a version the server does not serve |
+| 4010 | `subscribe.version` is missing or not an integer the server serves |
 
 ## Limits
 
