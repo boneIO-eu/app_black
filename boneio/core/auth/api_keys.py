@@ -46,6 +46,8 @@ class KeyScope(StrEnum):
     READ = "read"
     PROPOSE = "propose"
     WRITE = "write"
+    #: The controller's own API (/api/native/ws), and no HTTP route.
+    INTEGRATION = "integration"
 
 
 class ApiKeyError(Exception):
@@ -89,6 +91,8 @@ class ApiKeyStore:
         self._path = Path(path)
         self._users = users
         self._keys: dict[str, ApiKey] = {}
+        #: Entries of a kind this version does not know, as read.
+        self._foreign: list[dict] = []
         self._stamp: tuple[int, int] | None = None
         self._loaded = False
         self._lock = threading.RLock()
@@ -109,25 +113,35 @@ class ApiKeyStore:
         return (info.st_mtime_ns, info.st_size)
 
     def _ensure_loaded(self) -> None:
+        """Read the key file again if it changed.
+
+        A kind this version does not know is neither usable nor lost: a
+        downgrade must not void or delete the keys a newer version made.
+        """
         stamp = self._file_stamp()
         if self._loaded and stamp == self._stamp:
             return
         keys: dict[str, ApiKey] = {}
+        foreign: list[dict] = []
         if stamp is not None:
             try:
                 raw = json.loads(self._path.read_text(encoding="utf-8"))
                 for entry in raw.get("keys", []):
-                    entry["scope"] = KeyScope(entry["scope"])
-                    keys[entry["id"]] = ApiKey(**entry)
+                    if entry["scope"] not in KeyScope:
+                        _LOGGER.warning("API key %s is of a kind this version does not know (%s); skipped",
+                                        entry.get("id"), entry["scope"])
+                        foreign.append(entry)
+                        continue
+                    keys[entry["id"]] = ApiKey(**{**entry, "scope": KeyScope(entry["scope"])})
             except (OSError, ValueError, TypeError, KeyError) as err:
                 # A key file that cannot be read grants nothing; keys must be
                 # made again, but no request is let through on a guess.
                 _LOGGER.error("Cannot read %s, no API key is accepted: %s", self._path, err)
-                keys = {}
-        self._keys, self._stamp, self._loaded = keys, stamp, True
+                keys, foreign = {}, []
+        self._keys, self._foreign, self._stamp, self._loaded = keys, foreign, stamp, True
 
     def _save(self) -> None:
-        payload = {"version": 1, "keys": [asdict(k) for k in self._keys.values()]}
+        payload = {"version": 1, "keys": [asdict(k) for k in self._keys.values()] + self._foreign}
         try:
             write_atomically(self._path, json.dumps(payload, indent=2), mode=0o600)
         except OSError as err:

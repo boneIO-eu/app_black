@@ -7,6 +7,8 @@ agent should not pass on to its model's vendor.
 
 from __future__ import annotations
 
+import json
+import logging
 import os
 import re
 import stat
@@ -100,6 +102,32 @@ class TestStore:
         with pytest.raises(ApiKeyError):
             keys.create(name, owner, KeyScope.READ, days)
 
+    def test_a_key_of_every_kind_reads_back_as_written(self, keys, users):
+        made = {scope: keys.create(f"key-{scope}", "pawel", scope, 365) for scope in KeyScope}
+        again = ApiKeyStore.beside(users)
+        for scope, (key, secret) in made.items():
+            found = again.authenticate(secret)
+            assert (found.id, found.scope) == (key.id, scope)
+
+    def test_an_unknown_kind_on_file_is_skipped_and_kept(self, keys, users, caplog):
+        """A newer version's kind must not void this version's keys, nor be lost by them."""
+        _, secret = keys.create("Agent", "pawel", KeyScope.READ, 30)
+        raw = json.loads(keys._path.read_text(encoding="utf-8"))
+        foreign = {**raw["keys"][0], "id": "f0f0f0f0", "name": "Peer", "scope": "controller"}
+        raw["keys"].append(foreign)
+        keys._path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+
+        again = ApiKeyStore.beside(users)
+        with caplog.at_level(logging.WARNING, logger=api_keys_module.__name__):
+            assert [k.scope for k in again.list_keys()] == [KeyScope.READ]
+        assert sum("f0f0f0f0" in r.getMessage() for r in caplog.records) == 1
+        assert again.authenticate(secret) is not None
+
+        again.create("Home Assistant", "pawel", KeyScope.INTEGRATION, 365)
+        kept = json.loads(keys._path.read_text(encoding="utf-8"))["keys"]
+        assert foreign in kept
+        assert sorted(e["scope"] for e in kept) == ["controller", "integration", "read"]
+
     def test_last_use_is_written_at_most_hourly(self, keys, monkeypatch):
         _, secret = keys.create("Claude", "pawel", KeyScope.READ, 30)
         saves = []
@@ -137,10 +165,19 @@ class TestStore:
         (KeyScope.WRITE, "POST", "/api/api-keys", False),
         (KeyScope.WRITE, "PUT", "/api/config/quick-action", False),
         (KeyScope.WRITE, "POST", "/api/outputs/out_01/toggle", False),
+        # An integration key is for the controller's own API and nothing else.
+        (KeyScope.INTEGRATION, "GET", "/api/config", False),
+        (KeyScope.INTEGRATION, "POST", "/api/mcp", False),
+        (KeyScope.INTEGRATION, "GET", "/api/learn/outputs", False),
+        (KeyScope.INTEGRATION, "POST", "/api/outputs/out_01/toggle", False),
     ],
 )
 def test_a_scope_reaches_its_routes_and_no_others(scope, method, path, allowed):
     assert policy.key_allows(scope, method, path) is allowed
+
+
+def test_only_an_integration_key_opens_the_socket():
+    assert [s for s in KeyScope if policy.key_opens_native_api(s)] == [KeyScope.INTEGRATION]
 
 
 @pytest.fixture
@@ -166,6 +203,12 @@ def test_every_key_route_exists_and_none_asks_for_a_password(app_routes):
             assert served, f"{scope}: {method} {pattern.pattern} matches no route"
             for path in served:
                 assert not policy.requires_recent_auth(method, path), (method, path)
+
+
+def test_an_integration_key_reaches_no_http_route(app_routes):
+    for method, path in app_routes:
+        assert not policy.key_allows(KeyScope.INTEGRATION, method, path), (method, path)
+    assert not set(policy._KEY_ROUTES[KeyScope.INTEGRATION]) & set(policy._KEY_READ)  # no /api/mcp
 
 
 # -------------------------------------------------------------- middleware
@@ -256,6 +299,12 @@ def test_a_key_is_refused_outside_its_scope(client, keys):
     _, secret = keys.create("Claude", "pawel", KeyScope.READ, 30)
     assert client.put("/api/config/event", headers=_bearer(secret), json=[]).status_code == 403
     assert client.get("/api/accounts", headers=_bearer(secret)).status_code == 403
+
+
+def test_an_integration_key_is_refused_over_http(client, keys):
+    _, secret = keys.create("Home Assistant", "pawel", KeyScope.INTEGRATION, 365)
+    refused = client.get("/api/config", headers=_bearer(secret))
+    assert refused.status_code == 403 and refused.json()["scope"] == "integration"
 
 
 def test_a_write_key_saves_but_not_a_section_holding_a_secret(client, keys):
@@ -354,6 +403,13 @@ def test_an_admin_makes_lists_and_revokes_a_key(panel, keys):
 
     assert panel.delete(f"/api/api-keys/{key['id']}", headers=panel.admin).status_code == 200
     assert keys.authenticate(secret) is None
+
+
+def test_an_admin_makes_an_integration_key_for_a_year(panel, keys):
+    r = panel.post("/api/api-keys", headers=panel.admin,
+                   json={"name": "Home Assistant", "scope": "integration", "days": 365})
+    assert r.status_code == 200 and r.json()["key"]["scope"] == "integration"
+    assert keys.authenticate(r.json()["secret"]).scope is KeyScope.INTEGRATION
 
 
 def test_a_viewer_cannot_see_or_make_keys(panel):

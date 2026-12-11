@@ -7,6 +7,7 @@ import hashlib
 import logging
 import os
 import secrets
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
@@ -16,7 +17,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from boneio.core.auth.api_keys import KEY_PREFIX, ApiKeyStore
+from boneio.core.auth.api_keys import KEY_PREFIX, ApiKey, ApiKeyStore, KeyScope
 from boneio.core.auth.models import Role
 from boneio.webui import security_events
 from boneio.webui.middleware import policy
@@ -479,13 +480,16 @@ class AuthMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-async def _dispatch_api_key(request: Request, call_next, secret: str):
-    """Let a request made with an API key through, within the key's scope.
+def check_api_key(
+    secret: str, allows: Callable[[KeyScope], bool], client: str, agent: str, what: str
+) -> ApiKey | JSONResponse:
+    """The key this secret belongs to if it may do ``what``, or the response refusing it.
 
-    A key never answers a password confirmation: none of its scopes reaches a
-    route that asks for one (test_api_keys holds that).
+    In this order: the key is current (401), its scope ``allows`` it (403),
+    it is within its rate (429); then where it is used from is noted, and a
+    new source reported to its owner. ``what`` names the request in the log
+    of a refusal.
     """
-    path = request.url.path
     # On the event loop, as the account check of a session token is: a hash
     # and a stat. Not in the default executor, whose few threads on a
     # single-core BeagleBone can all be waiting on sudo helpers for tens of
@@ -496,9 +500,8 @@ async def _dispatch_api_key(request: Request, call_next, secret: str):
             status_code=401,
             content={"detail": "Invalid, expired or revoked API key.", "code": "api_key_invalid"},
         )
-    caller = f"key:{key.name} ({key.owner})"
-    if not policy.key_allows(key.scope, request.method, path):
-        _LOGGER.warning("Refused %s %s for API %s, scope %s", request.method, path, caller, key.scope)
+    if not allows(key.scope):
+        _LOGGER.warning("Refused %s for API key:%s (%s), scope %s", what, key.name, key.owner, key.scope)
         return JSONResponse(
             status_code=403,
             content={
@@ -515,8 +518,7 @@ async def _dispatch_api_key(request: Request, call_next, secret: str):
             content={"detail": "Too many requests with this API key; slow down.", "code": "rate_limited"},
             headers={"Retry-After": str(key_rate_limiter.retry_after(key.id))},
         )
-    client = request.client.host if request.client else ""
-    previous = _key_store.note_source(key, client, request.headers.get("user-agent", ""))
+    previous = _key_store.note_source(key, client, agent)
     if previous:
         security_events.emit(
             "api_key_new_source",
@@ -524,7 +526,26 @@ async def _dispatch_api_key(request: Request, call_next, secret: str):
             client=client,
             where=f"'{key.name}' from {client}, until now {previous}",
         )
-    request.state.user = caller
+    return key
+
+
+async def _dispatch_api_key(request: Request, call_next, secret: str):
+    """Let a request made with an API key through, within the key's scope.
+
+    A key never answers a password confirmation: none of its scopes reaches a
+    route that asks for one (test_api_keys holds that).
+    """
+    path = request.url.path
+    key = check_api_key(
+        secret,
+        allows=lambda scope: policy.key_allows(scope, request.method, path),
+        client=request.client.host if request.client else "",
+        agent=request.headers.get("user-agent", ""),
+        what=f"{request.method} {path}",
+    )
+    if isinstance(key, JSONResponse):
+        return key
+    request.state.user = f"key:{key.name} ({key.owner})"
     request.state.role = Role.VIEWER
     request.state.api_key = key
     request.state.session_id = f"key:{key.id}"

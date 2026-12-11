@@ -283,7 +283,8 @@ def requires_recent_auth(method: str, path: str) -> bool:
 #
 # A key acts within its scope only, and the scopes are an allowlist like the
 # viewer's writes: anything not named here is refused, whatever the key's
-# owner may do. Each scope includes the one before it.
+# owner may do. Each of read, propose and write includes the one before it;
+# an integration key reaches no HTTP route at all, only the native API socket.
 _KEY_READ: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (method, re.compile(pattern))
     for method, pattern in (
@@ -330,6 +331,7 @@ _KEY_ROUTES = {
     KeyScope.READ: _KEY_READ,
     KeyScope.PROPOSE: _KEY_PROPOSE,
     KeyScope.WRITE: _KEY_WRITE,
+    KeyScope.INTEGRATION: (),
 }
 
 
@@ -359,3 +361,8 @@ def key_allows(scope: KeyScope, method: str, path: str) -> bool:
             section = match.groupdict().get("section")
             return not (method == "PUT" and section and not key_may_write(section))
     return False
+
+
+def key_opens_native_api(scope: KeyScope) -> bool:
+    """Whether an API key of this scope may open the native API socket."""
+    return scope is KeyScope.INTEGRATION

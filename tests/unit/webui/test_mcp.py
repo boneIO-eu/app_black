@@ -255,6 +255,12 @@ def test_a_key_is_offered_the_tools_of_its_scope(device, scope, tools):
     assert {t["name"] for t in listed} == tools
 
 
+def test_an_integration_key_is_refused_before_any_tool(device):
+    """It is for the controller's own API; MCP holds the configuration."""
+    reply = _rpc(device, _key(device, KeyScope.INTEGRATION), "tools/list")
+    assert reply.status_code == 403 and reply.json()["code"] == "forbidden"
+
+
 def test_a_tool_outside_the_scope_is_unknown(device):
     assert _call(device, _key(device, KeyScope.READ), "boneio_validate",
                  section="output", data=OUTPUTS)["error"]["code"] == -32602

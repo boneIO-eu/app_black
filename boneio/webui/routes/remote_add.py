@@ -300,7 +300,8 @@ async def add_discovered_device(body: NewDevice, request: Request):
 
     key = getattr(request.state, "api_key", None)
     rationale = body.rationale or f"Add the discovered {body.kind} device '{entry['name']}'."
-    if key is not None and key.scope is KeyScope.PROPOSE:
+    # Only a write key saves; any other key that gets here files a proposal.
+    if key is not None and key.scope is not KeyScope.WRITE:
         made = [await proposal_routes.file_proposal(section, data, rationale, request)
                 for section, data in changes.items()]
         return {"added": entry, "proposal": made[0] if len(made) == 1 else made}

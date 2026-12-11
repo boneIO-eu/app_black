@@ -231,7 +231,7 @@ async def test_a_device_out_of_reach_is_reported_not_crashed_on(api):
     assert reply.json() == {"ok": False}
 
 
-@pytest.mark.parametrize("scope", [KeyScope.READ, KeyScope.PROPOSE, KeyScope.WRITE])
+@pytest.mark.parametrize("scope", list(KeyScope))
 def test_an_api_key_does_not_switch_a_zigbee_device(api, scope):
     secret = api.keys.create(f"agent-{scope}", "pawel", scope, 30)[1]
     reply = _set(api, PLUG, {"state": "ON"}, {"Authorization": f"Bearer {secret}"})
