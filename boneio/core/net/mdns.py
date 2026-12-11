@@ -37,7 +37,7 @@ def publish_command(config_helper: ConfigHelper) -> list[str] | None:
     if not config_helper.is_web_active:
         return None
     serial = config_helper.real_serial
-    return [
+    command = [
         "avahi-publish",
         "--service",
         # The serial, not the configured name: names repeat on a LAN full of
@@ -53,7 +53,13 @@ def publish_command(config_helper: ConfigHelper) -> list[str] | None:
         f"device_type={config_helper.device_type}",
         f"board={config_helper.version}",
         f"proto={config_helper.http_proto}",
+        # The serial the controller's topics and entities are named after.
+        f"effective_serial={config_helper.serial_number}",
     ]
+    # Absent means the controller takes no pairing over its own API.
+    if config_helper.native_api_enabled:
+        command.append("api=1")
+    return command
 
 
 async def _stop(proc: asyncio.subprocess.Process) -> None:

@@ -33,13 +33,24 @@ def test_announces_the_panel_under_the_serial():
         "device_type=boneIO Black",
         "board=1.1",
         "proto=http",
+        "effective_serial=blk8c7df0",
     ]
 
 
 def test_behind_the_proxy_announces_the_proxy_port():
     command = mdns.publish_command(_helper(expose="proxy"))
     assert command[4] == "8443"
-    assert command[-1] == "proto=https"
+    assert "proto=https" in command
+
+
+def test_txt_names_the_effective_serial_and_the_api():
+    command = mdns.publish_command(_helper(expose="proxy", serial_override="blk123abc", native_api_enabled=True))
+    assert command[5] == "serial=blk8c7df0"
+    assert command[-3:] == ["proto=https", "effective_serial=blk123abc", "api=1"]
+
+
+def test_no_api_field_unless_the_native_api_is_on():
+    assert not [f for f in mdns.publish_command(_helper(expose="proxy")) if f.startswith("api=")]
 
 
 def test_nothing_to_announce_without_a_panel():
