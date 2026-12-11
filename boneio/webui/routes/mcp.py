@@ -44,7 +44,7 @@ from boneio.webui.routes import proposals as proposal_routes
 router = APIRouter(prefix="/api", tags=["mcp"])
 
 MODERN_VERSIONS = ("2026-07-28",)
-LEGACY_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
+LEGACY_VERSIONS = ("2025-11-25", "2025-06-18")
 _META_VERSION = "io.modelcontextprotocol/protocolVersion"
 _SCHEMA_DIR = Path(__file__).resolve().parent.parent / "schema"
 

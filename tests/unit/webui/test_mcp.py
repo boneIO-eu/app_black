@@ -119,6 +119,17 @@ def test_an_older_client_is_answered_in_the_version_it_asked_for(device):
     assert _rpc(device, token, "notifications/initialized", msg_id=None).status_code == 202
 
 
+def test_a_version_that_needs_batches_is_not_offered(device):
+    # 2025-03-26 requires JSON-RPC batches, which this endpoint refuses.
+    token = _key(device, KeyScope.READ)
+    reply = _rpc(device, token, "initialize", {"protocolVersion": "2025-03-26", "capabilities": {}})
+    assert reply.json()["result"]["protocolVersion"] == "2025-11-25"
+    assert "2025-03-26" not in mcp_routes.LEGACY_VERSIONS
+    batch = device.post("/api/mcp", json=[{"jsonrpc": "2.0", "id": 1, "method": "ping"}],
+                        headers={"Authorization": f"Bearer {token}"})
+    assert batch.status_code == 400
+
+
 def _modern_headers(method, name=None, version=MODERN):
     headers = {"MCP-Protocol-Version": version, "Mcp-Method": method}
     if name:
