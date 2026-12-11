@@ -23,6 +23,7 @@ from boneio.const import (
     CAN,
     COVER,
     ENABLED,
+    GROUP,
     LIGHT_FIELDS,
     MQTT,
     NONE,
@@ -603,7 +604,7 @@ class Manager:
             try:
                 state = ON if group.is_active else OFF
                 self._message_bus.send_message(
-                    topic=f"{topic_prefix}/{OUTPUT}/{group.id}",
+                    topic=f"{topic_prefix}/{GROUP}/{group.id}",
                     payload={STATE: state},
                     retain=True,
                 )

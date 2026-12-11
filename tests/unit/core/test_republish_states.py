@@ -209,8 +209,8 @@ class TestRepublishAllEntityStates:
             retain=True,
         )
 
-    def test_group_state_published(self, event_loop):
-        """Test that output group states are published."""
+    def test_group_state_is_resent_on_the_group_topic(self, event_loop):
+        """A group's state goes to <prefix>/group/<id>, the topic its discovery names."""
         from boneio.core.manager.manager import Manager
 
         manager = _make_mock_manager()
@@ -221,11 +221,10 @@ class TestRepublishAllEntityStates:
 
         event_loop.run_until_complete(Manager.republish_all_entity_states(manager))
 
-        manager._message_bus.send_message.assert_any_call(
-            topic="boneio/output/group_1",
-            payload={"state": "ON"},
-            retain=True,
-        )
+        manager._message_bus.send_message.assert_any_call(topic="boneio/group/group_1", payload={"state": "ON"}, retain=True)
+        assert "boneio/output/group_1" not in [
+            c.kwargs["topic"] for c in manager._message_bus.send_message.call_args_list
+        ]
 
 
 class TestRepublishBinarySensorStates:
