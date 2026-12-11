@@ -279,6 +279,19 @@ def test_every_tool_has_a_title_and_says_what_it_does_to_the_controller():
     assert not hints["boneio_identify_output"]["readOnlyHint"]
 
 
+def test_the_working_rules_travel_with_the_tools():
+    # Some clients drop the server instructions; the tool descriptions reach the model.
+    rule = mcp_routes.PEOPLE_TEXT
+    assert set(mcp_routes.RETURNS_PEOPLE_TEXT) <= {t.name for t in mcp_routes.TOOLS}
+    for tool in mcp_routes.TOOLS:
+        description = tool.definition()["description"]
+        assert description.endswith(" " + rule) == (tool.name in mcp_routes.RETURNS_PEOPLE_TEXT), tool.name
+        assert description.count(rule) <= 1
+    for name in ("boneio_save", "boneio_propose"):
+        description = mcp_routes._BY_NAME[name].definition()["description"]
+        assert "boneio_validate" in description and "replaces" in description
+
+
 def test_validate_reports_errors_without_writing(device):
     reply = _call(device, _key(device, KeyScope.PROPOSE), "boneio_validate",
                   section="output", data=[{**OUTPUTS[0], "output_type": "banana"}])
