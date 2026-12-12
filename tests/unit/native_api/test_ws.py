@@ -465,3 +465,41 @@ def test_nobody_else_lists_clients(native_client):
 def test_without_a_bus_no_clients_are_served(native_client):
     route.set_native_bus(None)
     assert native_client.tc.get(route.CLIENTS_PATH, headers=native_client.panel.admin).status_code == 404
+
+
+ENTITIES = "/api/entities"
+
+
+def test_the_entities_route_answers_what_a_client_s_snapshot_holds(native_client):
+    nc = native_client
+    nc.bus.announce("switch_output")
+    nc.bus.announce("cover_tilt")
+    with _open(nc) as ws:
+        ws.receive_json()
+        told = _subscribe(ws)
+    switch = nc.bus.entity_id("switch_output")
+    assert nc.tc.get(ENTITIES, headers=nc.panel.viewer).json() == told
+    one = nc.tc.get(ENTITIES, params={"ids": f"{switch},nope"}, headers=nc.panel.admin).json()
+    assert [e["id"] for e in one["entities"]] == [switch]
+
+
+def test_the_entities_route_is_for_the_panel_and_keys_that_read(native_client):
+    nc = native_client
+    assert nc.tc.get(ENTITIES).status_code == 401
+    for headers in (nc.panel.admin, nc.panel.viewer):
+        assert nc.tc.get(ENTITIES, headers=headers).status_code == 200
+    for scope, secret in nc.secrets.items():
+        expected = 403 if scope is KeyScope.INTEGRATION else 200
+        assert nc.tc.get(ENTITIES, headers=_bearer(secret)).status_code == expected, scope
+
+
+@pytest.mark.parametrize("why", ["off", "no bus"])
+def test_without_the_api_the_entities_route_says_where_to_turn_it_on(native_client, why):
+    nc = native_client
+    if why == "off":
+        nc.app.state.config_helper.native_api_enabled = False
+    else:
+        route.set_native_bus(None)
+    reply = nc.tc.get(ENTITIES, headers=nc.panel.admin)
+    assert reply.status_code == 409
+    assert reply.json()["code"] == "native_api_off" and "Settings → Home Assistant" in reply.json()["detail"]

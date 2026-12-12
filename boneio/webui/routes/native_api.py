@@ -100,6 +100,11 @@ def set_native_bus(bus: NativeApiBus | None) -> None:
     forget_pairing()
 
 
+def native_bus() -> NativeApiBus | None:
+    """The bus the routes serve, or None when they are not there."""
+    return _bus
+
+
 def forget_pairing() -> None:
     """Drop the kept pairing answer: the certificate served or the cloud registration changed."""
     global _pairing, _pairing_read, _pairing_generation

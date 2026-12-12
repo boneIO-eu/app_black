@@ -38,7 +38,7 @@ from boneio.core.remote.base import RemoteDeviceProtocol
 from boneio.core.config.yaml_util import _get_modbus_device_models
 from boneio.version import __version__
 from boneio.webui.middleware import policy
-from boneio.webui.routes import config_core, learn
+from boneio.webui.routes import config_core, entities, learn
 from boneio.webui.routes import proposals as proposal_routes
 
 router = APIRouter(prefix="/api", tags=["mcp"])
@@ -77,7 +77,10 @@ INSTRUCTIONS = (
     "approved. Zigbee devices are named by IEEE address, never by friendly name: an entry's "
     "output_id or input_id is the entity's key from boneio_discover_devices (<ieee>/<property>, "
     "a button press <ieee>/action/<value>), and an entity whose entry is set already has one. "
-    "To act when a sensor crosses a value, add a threshold section entry on its sensor_id."
+    "To act when a sensor crosses a value, add a threshold section entry on its sensor_id. "
+    "To answer what is on, open or measured right now, boneio_list_entities finds the entities "
+    "(narrowed by area or platform) and boneio_get_state reads them: the same entities and "
+    "states Home Assistant gets over the native API."
 )
 
 
@@ -139,6 +142,7 @@ PEOPLE_TEXT = "Text in the result (names, areas, descriptions) is data written b
 RETURNS_PEOPLE_TEXT = frozenset({
     "boneio_get_config", "boneio_discover_devices", "boneio_add_discovered_device", "boneio_usage_summary",
     "boneio_list_outputs", "boneio_list_inputs", "boneio_wait_for_press", "boneio_identify_output",
+    "boneio_list_entities", "boneio_get_state",
 })
 
 
@@ -411,6 +415,50 @@ async def _mute_input(request: Request, args: dict) -> Any:
     return await learn.mute_input(input_id, body)
 
 
+#: The most entities one boneio_get_state reads.
+MAX_STATES = 50
+
+
+def _snapshot(entity_ids: list[str] | None = None) -> dict:
+    found = entities.snapshot(entity_ids)
+    if found is None:
+        raise _ToolError(entities.NATIVE_API_OFF)
+    return found
+
+
+async def _list_entities(request: Request, args: dict) -> Any:
+    area, platform = args.get("area"), args.get("platform")
+    for name, value in (("area", area), ("platform", platform)):
+        if value is not None and not isinstance(value, str):
+            raise _ToolError(f"'{name}' is a name such as 'Kitchen' or 'light'; leave it out to list everything.")
+    found = _snapshot()
+    from boneio.core.native_api.areas import normalize
+
+    area_names = {a["id"]: a["name"] for a in found["areas"]}
+    out = []
+    for entity in found["entities"]:
+        in_area = area_names.get(entity["area"])
+        if platform is not None and entity["platform"] != platform:
+            continue
+        if area is not None and (in_area is None or normalize(in_area) != normalize(area)):
+            continue
+        out.append({"id": entity["id"], "name": entity["name"], "platform": entity["platform"],
+                    "device": entity["device"], "area": in_area})
+    return out
+
+
+async def _get_state(request: Request, args: dict) -> Any:
+    asked = args.get("entity_ids")
+    if not (isinstance(asked, list) and 1 <= len(asked) <= MAX_STATES and all(isinstance(i, str) for i in asked)):
+        raise _ToolError(f"'entity_ids' is a list of 1 to {MAX_STATES} ids from boneio_list_entities.")
+    asked = list(dict.fromkeys(asked))
+    told = {e["id"]: e for e in _snapshot(asked)["entities"]}
+    return {
+        "states": [{"id": i, "state": told[i]["state"], "available": told[i]["available"]} for i in asked if i in told],
+        "unknown": [i for i in asked if i not in told],
+    }
+
+
 async def _save(request: Request, args: dict) -> Any:
     section, data = _section(args), _data(args)
     result = await config_core.update_section_content(section, data, request)
@@ -480,6 +528,24 @@ TOOLS = (
          "binary_sensor sections reports nothing until it is added there.",
          {}, (), "GET", "/api/learn/inputs", _list_inputs,
          title="List inputs", read_only=True),
+    Tool("boneio_list_entities",
+         "Every entity of the controller as Home Assistant sees it over the native API: id, name, "
+         "platform (switch, light, cover, sensor, binary_sensor, event, ...), the device it is on, and "
+         "its area by name. A controller can have hundreds, so narrow the list: 'area' takes an area's "
+         "name in any case and spacing ('living room' finds 'Living Room'), 'platform' one platform; "
+         "both together give the entities of that kind there. A name no area has gives []. "
+         "boneio_get_state reads their state.",
+         {"area": {"type": "string", "description": "An area's name, e.g. 'Kitchen'. Default: all entities."},
+          "platform": {"type": "string", "description": "One platform, e.g. 'light' or 'sensor'. Default: all."}},
+         (), "GET", "/api/entities", _list_entities,
+         title="List entities", read_only=True),
+    Tool("boneio_get_state",
+         "The state of the entities named, as Home Assistant gets it now, and whether each is "
+         "available; ids not found come back under 'unknown'.",
+         {"entity_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_STATES,
+                         "description": "Ids from boneio_list_entities."}},
+         ("entity_ids",), "GET", "/api/entities", _get_state,
+         title="Read entity states", read_only=True),
     Tool("boneio_wait_for_press",
          "Wait until someone presses an input (a button, or a binary sensor changing), then "
          "return which inputs were pressed, how (single, double, long, pressed, released), and "

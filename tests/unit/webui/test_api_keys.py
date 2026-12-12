@@ -251,6 +251,7 @@ class TestStore:
     ("scope", "method", "path", "allowed"),
     [
         (KeyScope.READ, "GET", "/api/config", True),
+        (KeyScope.READ, "GET", "/api/entities", True),
         (KeyScope.READ, "POST", "/api/config/event/validate", False),
         (KeyScope.READ, "PUT", "/api/config/event", False),
         (KeyScope.PROPOSE, "POST", "/api/config/event/validate", True),
@@ -263,6 +264,7 @@ class TestStore:
         (KeyScope.WRITE, "PUT", "/api/config/remote_devices", False),
         (KeyScope.WRITE, "PUT", "/api/config/template", False),
         (KeyScope.WRITE, "PUT", "/api/config/boneio", False),
+        (KeyScope.WRITE, "PUT", "/api/config/native_api", False),
         (KeyScope.WRITE, "POST", "/api/config/web/validate", True),
         # Nothing outside the scopes, whatever the owner may do.
         (KeyScope.WRITE, "GET", "/api/accounts", False),
@@ -274,6 +276,7 @@ class TestStore:
         (KeyScope.INTEGRATION, "GET", "/api/config", False),
         (KeyScope.INTEGRATION, "POST", "/api/mcp", False),
         (KeyScope.INTEGRATION, "GET", "/api/learn/outputs", False),
+        (KeyScope.INTEGRATION, "GET", "/api/entities", False),
         (KeyScope.INTEGRATION, "POST", "/api/outputs/out_01/toggle", False),
     ],
 )

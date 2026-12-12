@@ -7,6 +7,7 @@ from boneio.webui.routes.can import router as can_router
 from boneio.webui.routes.config import router as config_router
 from boneio.webui.routes.covers import router as covers_router
 from boneio.webui.routes.dashboard import router as dashboard_router
+from boneio.webui.routes.entities import router as entities_router
 from boneio.webui.routes.irrigation import router as irrigation_router
 from boneio.webui.routes.learn import router as learn_router
 from boneio.webui.routes.mcp import router as mcp_router
@@ -48,6 +49,7 @@ __all__ = [
     "config_router",
     "covers_router",
     "dashboard_router",
+    "entities_router",
     "dev_fake_device_router",
     "irrigation_router",
     "migrations_router",

@@ -459,6 +459,40 @@ def test_a_new_subscribe_starts_from_a_snapshot_but_keeps_results(bus):
     assert _types(received(client)) == ["snapshot", "result"]
 
 
+def test_the_snapshot_and_subscribe_agree(bus):
+    for name in ("switch_output", "light_output", "modbus_sensor", "cover_tilt"):
+        bus.announce(name)
+    bus.publish(OUT1, {"state": "ON"}, retain=True)
+    bus.publish(SDM, {"voltage_phase1": 230.1})
+
+    (whole,) = received(bus.connect())
+    assert bus.native.snapshot() == whole
+    wanted = [bus.entity_id("switch_output"), bus.entity_id("modbus_sensor")]
+    (part,) = received(bus.connect(wanted))
+    assert bus.native.snapshot(wanted) == part
+    assert [e["id"] for e in part["entities"]] == wanted
+
+
+@pytest.mark.parametrize("connected", [False, True])
+def test_a_snapshot_taken_for_someone_else_changes_nothing_clients_are_told(bus, connected):
+    bus.announce("switch_output")
+    client = bus.connect()
+    received(client)
+    if not connected:
+        bus.native.clients.discard(client)
+    bus.publish(OUT1, {"state": "ON"})            # told to the client only if it is still there
+    received(client)
+    told = dict(bus.native._sent)
+
+    bus.native.snapshot()
+    assert bus.native._sent == told
+    bus.native.clients.add(client)
+    bus.publish(OUT1, {"state": "ON"})
+    assert received(client) == ([] if connected else [
+        {"type": "state", "entity": bus.entity_id("switch_output"), "state": {"on": True}, "available": True},
+    ])
+
+
 def test_a_client_that_has_not_subscribed_hears_nothing_of_the_stream(bus):
     bus.announce("switch_output")
     client = Client()

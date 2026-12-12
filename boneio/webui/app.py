@@ -76,6 +76,7 @@ from boneio.webui.routes import (
     config_router,
     covers_router,
     dashboard_router,
+    entities_router,
     dev_fake_device_router,
     irrigation_router,
     migrations_router,
@@ -200,6 +201,7 @@ app.include_router(mcp_router)
 app.include_router(learn_router)
 app.include_router(remote_add_router)
 app.include_router(usage_router)
+app.include_router(entities_router)
 app.include_router(outputs_router)
 app.include_router(covers_router)
 app.include_router(dashboard_router)

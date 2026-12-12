@@ -36,6 +36,12 @@ def test_nothing_native_is_imported_when_disabled(tmp_path: Path):
         app = init_app(manager=MagicMock(), yaml_config_file={str(tmp_path / "config.yaml")!r},
                        config_helper=MagicMock(native_api_enabled=False), auth_config={{}},
                        jwt_secret="x" * 32)
+        # The entities route is there either way, and off it answers without the API.
+        import asyncio
+        from boneio.webui.routes import entities
+
+        assert "/api/entities" in all_paths(app)
+        assert asyncio.run(entities.list_entities()).status_code == 409
         loaded = sorted(name for name in sys.modules if "native_api" in name)
         assert not loaded, loaded
         assert not {{"/api/native/ws", "/api/native/pairing"}} & all_paths(app)

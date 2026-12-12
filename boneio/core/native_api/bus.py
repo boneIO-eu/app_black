@@ -112,8 +112,9 @@ class NativeApiBus(MessageBus):
     - an entity is removed only QUIET_SECONDS after the topic that announced
       it last was emptied, and only if nothing announced it meanwhile;
     - ``_sent`` is what the clients were last told of each entity. It is kept
-      current on every change while there is a client, and every snapshot
-      rewrites it for the entities it holds;
+      current on every change while there is a client, and every subscribe
+      rewrites it for the entities its snapshot holds; a snapshot taken for
+      anyone else leaves it alone;
     - a device is known while some entity names it, as its device or its via-device.
     """
 
@@ -238,7 +239,10 @@ class NativeApiBus(MessageBus):
         kept = [text for text in client.queue if text.startswith(_NOT_STREAM)]
         client.queue.clear()
         client.states.clear()
-        client.push(serialize(self._snapshot(client.filter)))
+        snapshot = self.snapshot(client.filter)
+        for entity in snapshot["entities"]:
+            self._sent[entity["id"]] = (entity["state"], entity["available"])
+        client.push(serialize(snapshot))
         for text in kept:
             client.push(text)
 
@@ -247,15 +251,20 @@ class NativeApiBus(MessageBus):
         topic, payload = encode(self._entities[entity_id], command, args)
         await self._deliver(topic, payload)
 
-    def _snapshot(self, wanted: frozenset[str] | None) -> dict[str, Any]:
-        entities = [e for e in self._entities.values() if wanted is None or e.id in wanted]
+    def snapshot(self, entities: Iterable[str] | None = None) -> dict[str, Any]:
+        """Everything known now, or only ``entities`` and their devices, as a subscribing client gets it.
+
+        It tells no client anything: what a subscribe told is recorded by ``subscribe``.
+        """
+        wanted = None if entities is None else frozenset(entities)
         parsed: dict[str, Any] = {}
         described = []
         devices = set()
-        for entity in entities:
+        for entity in self._entities.values():
+            if wanted is not None and entity.id not in wanted:
+                continue
             state = decode_state(entity, self._last, parsed)
             avail = available(entity, self._last)
-            self._sent[entity.id] = (state, avail)
             described.append(entity.public | {"state": state, "available": avail})
             devices.add(entity.device["id"])
             if entity.via:

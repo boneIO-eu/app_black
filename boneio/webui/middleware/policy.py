@@ -303,6 +303,8 @@ _KEY_READ: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("GET", r"^/api/remote-devices/scan-wled$"),
         # Which outputs and inputs there are and their state right now.
         ("GET", r"^/api/learn/(outputs|inputs)$"),
+        # Every entity and its state, as the native API tells its clients.
+        ("GET", r"^/api/entities$"),
         # The MCP endpoint checks each tool against these tables itself.
         # GET and DELETE only answer 405, which a client must see as such.
         ("POST", r"^/api/mcp$"),

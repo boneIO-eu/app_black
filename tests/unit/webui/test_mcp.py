@@ -35,6 +35,10 @@ from boneio.webui.middleware.auth import (
 from boneio.webui.routes import config_backups, config_core
 from boneio.webui.routes import mcp as mcp_routes
 from boneio.webui.routes import proposals as proposal_routes
+from tests.unit.native_api import conftest as native_api_fixtures
+
+# The native API's bus with the test server's entities, for the entity tools.
+bus, helper = native_api_fixtures.bus, native_api_fixtures.helper
 
 SECRET = "test-secret-for-mcp-endpoint-tests-32-bytes"
 BONEIO = {"config_version": 7, "name": "test", "version": 1.1, "device_type": "24x16A"}
@@ -241,12 +245,13 @@ def test_nothing_reaches_the_tools_without_a_key(device):
     ("scope", "tools"),
     [
         (KeyScope.READ, {"boneio_list_sections", "boneio_get_config", "boneio_describe_schema",
-                         "boneio_discover_devices", "boneio_list_outputs", "boneio_list_inputs"}),
+                         "boneio_discover_devices", "boneio_list_outputs", "boneio_list_inputs",
+                         "boneio_list_entities", "boneio_get_state"}),
         (KeyScope.PROPOSE, {"boneio_list_sections", "boneio_get_config", "boneio_describe_schema",
                             "boneio_discover_devices", "boneio_validate", "boneio_propose",
                             "boneio_proposal_status", "boneio_add_discovered_device",
                             "boneio_usage_summary", "boneio_list_outputs", "boneio_list_inputs",
-                            "boneio_wait_for_press"}),
+                            "boneio_wait_for_press", "boneio_list_entities", "boneio_get_state"}),
         (KeyScope.WRITE, {t.name for t in mcp_routes.TOOLS}),
     ],
 )
@@ -268,7 +273,8 @@ def test_a_tool_outside_the_scope_is_unknown(device):
                  section="output", data=OUTPUTS)["error"]["code"] == -32602
 
 
-@pytest.mark.parametrize("section", ["mqtt", "modbus", "remote_devices"])
+# native_api: a key may not turn on the API that serves its own entity tools.
+@pytest.mark.parametrize("section", ["mqtt", "modbus", "remote_devices", "native_api"])
 def test_a_write_key_cannot_save_a_section_a_person_changes(device, section):
     reply = _call(device, _key(device, KeyScope.WRITE), "boneio_save", section=section, data={})
     assert reply["result"]["isError"] is True
@@ -593,3 +599,73 @@ async def test_a_new_press_wait_replaces_the_one_a_dropped_agent_left(monkeypatc
     with pytest.raises(mcp_routes._ToolError, match="replaced"):
         await old
     assert mcp_routes._waiting == {}
+
+
+# ------------------------------------------- entities, as the native API sees them
+
+
+@pytest.fixture
+def native(device, bus):
+    """The native API on, its bus holding a switch, a Modbus sensor, and a light, a window sensor and a cover in Salon."""
+    from boneio.webui.routes import native_api
+
+    device.state.config_helper.native_api_enabled = True
+    native_api.set_native_bus(bus.native)
+    for name in ("switch_output", "light_output", "binary_input_area", "modbus_sensor", "cover_tilt"):
+        bus.announce(name)
+    bus.publish("boneio/blk_test01/output/out1", {"state": "ON"}, retain=True)
+    yield bus
+    native_api.set_native_bus(None)
+
+
+def _listed(device, token, **filters):
+    reply = _call(device, token, "boneio_list_entities", **filters)
+    assert reply["result"]["isError"] is False, _text(reply)
+    return json.loads(_text(reply))
+
+
+def test_entities_are_listed_as_the_native_api_sees_them(device, native):
+    listed = _listed(device, _key(device, KeyScope.READ))
+    assert [e["id"] for e in listed] == [e["id"] for e in native.native.snapshot()["entities"]]
+    assert all(set(e) == {"id", "name", "platform", "device", "area"} for e in listed)
+    light = next(e for e in listed if e["id"] == native.entity_id("light_output"))
+    assert (light["name"], light["platform"], light["area"]) == ("Hall light", "light", "Salon")
+    assert next(e for e in listed if e["id"] == native.entity_id("switch_output"))["area"] is None
+
+
+def test_the_list_narrows_by_area_and_by_platform(device, native):
+    token = _key(device, KeyScope.READ)
+
+    def ids(**filters):
+        return {e["id"] for e in _listed(device, token, **filters)}
+
+    light, window, cover = (native.entity_id(n) for n in ("light_output", "binary_input_area", "cover_tilt"))
+    assert ids(area="Salon") == ids(area="  sa LON") == {light, window, cover}
+    assert ids(area="salon", platform="light") == {light}
+    assert ids(platform="switch") == {native.entity_id("switch_output")}
+    assert ids(area="Kitchen") == set()
+    wrong = _call(device, token, "boneio_list_entities", area=3)
+    assert wrong["result"]["isError"] is True and "'area'" in _text(wrong)
+
+
+def test_get_state_returns_the_asked_entities_and_names_unknown_ones(device, native):
+    token = _key(device, KeyScope.READ)
+    switch, cover = native.entity_id("switch_output"), native.entity_id("cover_tilt")
+    reply = _call(device, token, "boneio_get_state", entity_ids=[cover, "nope", switch, "nope"])
+    got = json.loads(_text(reply))
+    told = {e["id"]: e for e in native.native.snapshot()["entities"]}
+    assert got == {
+        "states": [{"id": i, "state": told[i]["state"], "available": told[i]["available"]} for i in (cover, switch)],
+        "unknown": ["nope"],
+    }
+    assert got["states"][1]["state"] == {"on": True}
+    for wrong in ([], ["x"] * 51, [3], "x"):
+        refused = _call(device, token, "boneio_get_state", entity_ids=wrong)
+        assert refused["result"]["isError"] is True and "entity_ids" in _text(refused), wrong
+
+
+def test_with_the_api_off_the_tools_say_how_to_turn_it_on(device):
+    token = _key(device, KeyScope.READ)
+    for tool, args in (("boneio_list_entities", {}), ("boneio_get_state", {"entity_ids": ["x"]})):
+        reply = _call(device, token, tool, **args)
+        assert reply["result"]["isError"] is True and "Settings → Home Assistant" in _text(reply), tool
