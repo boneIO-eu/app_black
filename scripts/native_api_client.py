@@ -60,7 +60,9 @@ async def _next(ws: aiohttp.ClientWebSocketResponse, timeout: float | None = Non
         return None
     if frame.type == aiohttp.WSMsgType.TEXT:
         return json.loads(frame.data)
-    print(f"closed: {ws.close_code}")
+    # The code the controller sent: aiohttp's own close_code turns 1006 when
+    # the connection is gone before its answering close frame is written.
+    print(f"closed: {frame.data if frame.type == aiohttp.WSMsgType.CLOSE else ws.close_code}")
     return None
 
 

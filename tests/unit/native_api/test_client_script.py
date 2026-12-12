@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
+import aiohttp
 import pytest
 from aiohttp import web
 from cryptography import x509
@@ -226,3 +227,15 @@ async def test_the_area_commands_send_one_request_and_say_how_it_went(argv, sent
 def test_area_takes_a_name_or_clear_and_not_both(argv, capsys):
     with pytest.raises(SystemExit):
         _script().build_parser().parse_args(["--url", "ws://127.0.0.1:1/api/native/ws", *argv])
+
+
+async def test_the_close_code_printed_is_the_one_the_controller_sent(capsys):
+    """aiohttp's own close_code is 1006 when the connection goes before its answering close frame."""
+    class Socket:
+        close_code = 1006
+
+        async def receive(self, timeout=None):
+            return aiohttp.WSMessage(aiohttp.WSMsgType.CLOSE, 4001, "")
+
+    assert await load_client_script()._next(Socket()) is None
+    assert capsys.readouterr().out == "closed: 4001\n"
