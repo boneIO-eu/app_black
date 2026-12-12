@@ -538,8 +538,11 @@ The controller finished starting. Sent once, to every connected client, when
 
 The answer to a `command`, `rotate_key`, `set_area` or `rename_area`, with its `id`. For a command,
 `ok: true` means the command was accepted and passed on to the controller, not
-that the device did it: the effect arrives as a `state`. On failure `ok` is
-false and `error` holds one of the codes in Errors.
+that it had an effect: the effect arrives as a `state`. A command the
+controller then turns down still answers `ok: true` and changes nothing, such
+as an alarm command with a wrong code: the alarm panel's state does not move.
+So a client reads the outcome from the state, never from `ok`. On failure `ok`
+is false and `error` holds one of the codes in Errors.
 
 ```json
 {
@@ -574,7 +577,8 @@ Tells an entity to do one of its `commands`. `id` is the client's own, an
 integer or a string, and comes back in the `result`. `args` depends on the
 command (see Platforms) and may be left out when it takes none. Commands work
 before `subscribe` too. A connection has one command in progress at a time:
-the next message is read when the `result` is out.
+the next message is read when the `result` is out. The `result` says the
+command was passed on, not that it had an effect (see `result`).
 
 ```json
 {
@@ -775,7 +779,7 @@ with `invalid_args`.
 | `update` | | `{installed_version, latest_version, in_progress, update_percentage, title, release_url, release_summary}` | `install` |
 | `climate` | `modes: [string]`, `min_temp`, `max_temp`, `temp_step` (when it has one) | `{mode, target_temperature, current_temperature, action}` | `set_mode {mode: string}`, `set_temperature {temperature: number}` |
 | `water_heater` | `modes: [string]`, `min_temp`, `max_temp`, `temp_step` (when it has one) | `{mode, target_temperature, current_temperature}` | `set_mode {mode: string}`, `set_temperature {temperature: number}` |
-| `alarm_control_panel` | `supported_features: [string]`, `code_required: bool`, `code_arm_required: bool`, `code_disarm_required: bool` | `{state: string\|null}` | `arm_home`, `arm_away`, `arm_night`, `trigger` (as `supported_features` says), `disarm`; each `{code?: string}`. The panel's code itself is never sent |
+| `alarm_control_panel` | `supported_features: [string]`, `code_required: bool`, `code_arm_required: bool`, `code_disarm_required: bool` | `{state: string\|null}` | `arm_home`, `arm_away`, `arm_night`, `trigger` (as `supported_features` says), `disarm`; each `{code?: string}`. The panel's code itself is never sent; a wrong code changes nothing, the `result` is still `ok: true` and the state does not move |
 
 ## Availability
 
