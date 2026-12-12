@@ -18,15 +18,17 @@ Every ```` ```json ```` block in this document is one complete message. The
 tests of the controller compare the messages it really sends with these
 examples, so the examples are part of the contract. A block labelled after
 `json` (```` ```json rotate_key-result ````) is a second example of a type,
-such as the answer to one particular message.
+such as the answer to one particular message, or under Pairing an HTTP body
+or the code's test vector; the tests check those too.
 
 ## Connection
 
 - **Address:** `wss://<controller>:8443/api/native/ws`, the panel's HTTPS port.
-  The certificate is the panel's: with the controller's own authority, a client
-  trusts the authority from `GET /api/security/root-ca`.
-- **Credential:** an API key of the kind `integration`, made by an administrator
-  under Access → API keys, in the upgrade request's header:
+  The certificate is the panel's; how a client comes to trust it is under
+  Pairing.
+- **Credential:** an API key of the kind `integration`, made when the client
+  pairs or by an administrator in the panel (Settings → Access → User
+  accounts), in the upgrade request's header:
 
   ```text
   Authorization: Bearer boneio_pat_...
@@ -59,6 +61,208 @@ such as the answer to one particular message.
   traffic, and before each command. A key revoked or expired, or whose owner is
   no longer an administrator, closes the socket with 4001 within 5 seconds,
   even while states keep flowing.
+
+## Pairing
+
+Pairing is how a client comes to trust the controller and gets its key. It
+needs no credential to start, and it is built so that the person's password,
+or a key they paste, goes only to the controller the person checked.
+
+### Finding the controller
+
+A controller announces itself on the local network over mDNS as
+`_boneio._tcp`, under its serial. The announced port is the panel's, and the
+TXT record says:
+
+| Key | |
+|---|---|
+| `serial` | the hardware serial |
+| `name` | the name the owner gave the controller |
+| `device_type` | the controller's model variant |
+| `board` | the hardware version |
+| `proto` | `https` when the panel is served over HTTPS, else `http` |
+| `effective_serial` | the serial its topics, entities and devices are named after |
+| `api` | `1` when the native API is on; absent when it is off |
+
+A client connects to the announced port when `proto` is `https`. When it is
+`http`, that port is the panel's plain one, which refuses the native API with
+`https_required`, so the client asks the person for the controller's HTTPS
+address. A person may also type the address: the controller's IP address or
+its `.local` name. The native API is served over HTTPS only, on the panel's
+HTTPS port (8443 unless the owner changed it).
+
+### The steps
+
+A client goes through these steps in this order and skips none. The password,
+or a pasted key, is sent only in step 4.
+
+**1. Ask how to trust the controller,** without checking its certificate and
+with no credential:
+
+```text
+GET https://192.168.1.50:8443/api/native/pairing
+```
+
+```json pairing
+{
+  "trust": "pinned",
+  "ca": "-----BEGIN CERTIFICATE-----\nMIIBXTCCAQOgAwIBAgIUErkW/OSCJnkG9wUlUvihUGQ9G0YwCgYIKoZIzj0EAwIw\nJDEiMCAGA1UEAwwZYm9uZUlPIEJsYWNrIGV4YW1wbGUgcm9vdDAeFw0yNjEyMTIw\nNzAwNDlaFw0yNjEyMTMwNzAwNDlaMCQxIjAgBgNVBAMMGWJvbmVJTyBCbGFjayBl\neGFtcGxlIHJvb3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQa1xwXa8O07jb4\neClsAP/Zz+UiDMJckmit9vOYfjT2VJNyxREkpYeMgbuLhF2HPHmwcWGCM/16WQDj\nVH+mOM3eoxMwETAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIFw2\nLtAhaLbuvOTpRiSrMTuREV7TC1APPyIDcMWFXOoqAiEAv9h4JnfOe+GdDuqV2qI0\n4XXuh3GYZ1Kuqlqs7Mn8u50=\n-----END CERTIFICATE-----\n",
+  "code": "XP5Z-VM5K-5YOU-6UA6"
+}
+```
+
+This answer proves nothing on its own. Whoever sits between the client and the
+controller can pass the controller's real authority on and stay in the middle,
+so it only says what to check next.
+
+**2. Connect again, checked.** Build a TLS context from the answer (see Trust
+below), open a new connection with it, and ask for the pairing details again.
+Go on only if this connection is verified and the answer is the same as the
+first.
+
+**3. Show the code.** With `pinned` trust, compute the code from `ca` (see The
+code below), check that it is the `code` the controller sent, and show it to
+the person, who compares it with the code under Settings → Home Assistant in
+the controller's panel. With `hostname` trust there is no code: the ordinary
+certificate check is the proof.
+
+**4. Only after the person confirms that the codes are the same,** and over
+the verified connection, get the key in one of two ways.
+
+*With an administrator's password:* sign in, then make an `integration` key
+with the token.
+
+```text
+POST https://192.168.1.50:8443/api/login
+```
+
+```json login
+{
+  "username": "admin",
+  "password": "..."
+}
+```
+
+```json login-result
+{
+  "token": "eyJhbGciOi...",
+  "role": "admin",
+  "username": "admin"
+}
+```
+
+```text
+POST https://192.168.1.50:8443/api/api-keys
+Authorization: Bearer eyJhbGciOi...
+```
+
+```json api-keys
+{
+  "name": "Home Assistant",
+  "scope": "integration",
+  "days": 365
+}
+```
+
+```json api-keys-result
+{
+  "key": {
+    "id": "5e0c19a7",
+    "name": "Home Assistant",
+    "owner": "admin",
+    "scope": "integration",
+    "created_at": "2026-12-11T10:00:00+00:00",
+    "expires_at": "2027-12-11T10:00:00+00:00",
+    "last_used": "",
+    "last_ip": "",
+    "last_agent": ""
+  },
+  "secret": "boneio_pat_..."
+}
+```
+
+The account has to be an administrator's. Making a key wants a password typed
+in the last 10 minutes, which a token just issued is; an older token gets 403
+`reauth_required`. The secret is in this answer only. The client then forgets
+the password and the token: there is no route to sign out, and the token
+expires by itself after 30 days.
+
+*With a key the person pastes:* the person makes an `integration` key in the
+panel (Settings → Access → User accounts) and pastes its secret. The client
+checks it by opening the socket.
+
+**5. Keep the authority and the key,** and connect to
+`wss://<controller>:8443/api/native/ws` with the same TLS context and the key
+in the `Authorization` header.
+
+### Trust
+
+`trust` says how a client checks the controller's certificate from then on:
+
+- **`pinned`:** the controller vouches for itself with its own certificate
+  authority, given in `ca` as PEM. The client trusts that authority and no
+  other (`cadata` in Python's `ssl`), does not check the host name, and
+  connects by the IP address or `.local` name it paired with. Not by the cloud
+  name (`*.black.boneio.app`) of a controller registered in the cloud: that
+  name is served with another certificate.
+- **`hostname`:** the controller serves a certificate the owner installed, and
+  is not registered in the cloud. The client checks it as any other, against
+  the system's authorities and by name; `ca` and `code` are null.
+
+### The code
+
+The code is the first 10 bytes (80 bits) of the SHA-256 fingerprint of the
+authority's certificate, its DER encoding, in base32 (RFC 4648, upper case,
+no padding), in four groups of four joined by `-`. Fewer bits would let an
+attacker search for an authority of their own with the same code. For the
+authority in the `pairing` example above:
+
+```json comparison-code
+{
+  "sha256": "bbfb9ab3aaee1d4f501e2b7cbc23f5375fc0731a648dafbfabd9aa98513ceb98",
+  "code": "XP5Z-VM5K-5YOU-6UA6"
+}
+```
+
+### When the authority changes
+
+The controller makes a new authority when its host name changes or its system
+is installed afresh, and the trust becomes `hostname` when the owner installs
+a certificate (on a controller not registered in the cloud). A paired client then no longer connects: the certificate does
+not check against what it kept. It shows the person the old code and the new
+one and sends nothing, neither password nor key, until the person pairs it
+again.
+
+### Errors
+
+`GET /api/native/pairing` answers an error with the body `{"detail": "...", "code": "..."}`:
+
+| Status | `code` | When |
+|---|---|---|
+| 403 | `https_required` | the request did not come over HTTPS, as for the socket (see Connection) |
+| 404 | | the native API is off; it comes on at the restart after the owner turns it on (body `{"detail": "Not Found"}`) |
+| 503 | `ca_not_ready` | the controller has no authority yet, as just after its first start; ask again in a minute |
+
+`POST /api/login` answers 401 for a wrong user name or password, and 429 with
+`Retry-After` after too many attempts. `POST /api/api-keys` answers 403
+`reauth_required` for a token not issued just now, and 422 for a name or
+lifetime it does not take.
+
+## Keeping the key
+
+An `integration` key made in pairing lasts a year: its `expires_at` says
+until when. A client renews it over the socket with `rotate_key`, with no
+password, well before then, for example once fewer than 30 days are left. The
+new key lasts as long as the old one did. The old key keeps working until the
+new one is first used, so a client stores the new key first and then connects
+again with it; a client that lost the answer renews again. `rotate_key` below
+has the messages.
+
+A key stops working when it is revoked (in the panel, under Settings → Home
+Assistant or among the API keys), when it expires, or when the account that
+made it is deleted or is no longer an administrator. An open socket on it
+closes with 4001 within 5 seconds, and every HTTP request with it is refused
+with 401 at once. The client then pairs again.
 
 ## Versioning
 
@@ -429,6 +633,18 @@ move without the output switching or anything restarting. They come again as
 made comes in an `areas`. Asking for the area the device is in already saves
 nothing and answers `ok: true`.
 
+`null` takes the device out of its area. An input out of its area is on the
+controller, so its own device is gone. There is no message for that in this
+version: its entities come as `entity_updated` naming the controller's device,
+and the old device is missing from the next `snapshot`. So through this API an
+input can lose its device of its own, but never gain one.
+
+Saving works as a save from the panel does. The controller backs up its
+configuration first, unless it did so in the last 15 minutes. It then rewrites
+only the section holding the device's entry (and `areas` for a new area), in
+the file that section is kept in, an `!include`d one included. Comments inside
+that section are not kept; the rest of the file stays as it was.
+
 ### `rename_area`
 
 Gives an area another name. `area_name` is its name now, compared as in
@@ -447,7 +663,7 @@ list in an `areas`.
 
 A new name that another area has already is `area_name_taken`; only the case
 of the name may change. Renaming an area to the name it has saves nothing and
-answers `ok: true`.
+answers `ok: true`. The new name is saved as `set_area` saves, in `areas`.
 
 ## Objects
 

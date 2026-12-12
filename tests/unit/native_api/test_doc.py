@@ -2,6 +2,16 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
+from dataclasses import fields
+
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+
+from boneio.core.auth.api_keys import ApiKey
+from boneio.core.security.certificate import comparison_code
+
 from .conftest import DOC, load_doc_examples, load_labelled_examples
 
 SERVER = {"hello", "snapshot", "state", "event", "entity_added", "entity_updated", "entity_removed",
@@ -15,7 +25,31 @@ def test_every_message_has_one_example_that_parses():
 
 
 def test_every_labelled_example_parses():
-    assert load_labelled_examples()
+    labelled = load_labelled_examples()
+    assert {"pairing", "login", "login-result", "api-keys", "api-keys-result", "comparison-code",
+            "rotate_key-result"} <= set(labelled)
+    assert set(labelled["pairing"]) == {"trust", "ca", "code"}
+    assert labelled["api-keys"]["scope"] == "integration"
+    assert set(labelled["api-keys-result"]["key"]) == {f.name for f in fields(ApiKey)} - {"digest"}
+
+
+def test_the_code_example_matches_its_fingerprint():
+    """The code's algorithm as the text gives it, its test vector, and the controller's own code agree."""
+    labelled = load_labelled_examples()
+    vector, pairing = labelled["comparison-code"], labelled["pairing"]
+    fingerprint = bytes.fromhex(vector["sha256"])
+    code = base64.b32encode(fingerprint[:10]).decode()
+    assert vector["code"] == "-".join(code[i:i + 4] for i in range(0, len(code), 4))
+
+    pem = pairing["ca"].encode()
+    der = x509.load_pem_x509_certificate(pem).public_bytes(serialization.Encoding.DER)
+    assert hashlib.sha256(der).digest() == fingerprint
+    assert comparison_code(pem) == pairing["code"] == vector["code"]
+
+
+def test_the_document_names_one_way_to_trust_the_controller():
+    """Clients are told to pair, not to fetch the authority from the administrator-only route."""
+    assert "/api/security/root-ca" not in DOC.read_text(encoding="utf-8")
 
 
 def test_every_platform_has_a_row_in_the_doc():
