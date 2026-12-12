@@ -1,0 +1,297 @@
+// @vitest-environment jsdom
+/**
+ * Settings → Home Assistant: the native API, pairing, the paired clients, and
+ * MQTT discovery — and the order in which turning discovery off does things.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import en from '@/locales/en/common.json';
+import pl from '@/locales/pl/common.json';
+import { ALL_SECTIONS } from './UISettings/constants/sectionDefinitions';
+import { STANDALONE_SECTIONS } from './UISettings/constants/standaloneSections';
+import HomeAssistantView from './HomeAssistantView';
+
+const get = vi.fn();
+const post = vi.fn();
+const put = vi.fn();
+const del = vi.fn();
+
+vi.mock('@/api/axios', () => ({
+  default: {
+    get: (...args: unknown[]) => get(...args),
+    post: (...args: unknown[]) => post(...args),
+    put: (...args: unknown[]) => put(...args),
+    delete: (...args: unknown[]) => del(...args),
+  },
+}));
+
+vi.mock('@/hooks/useTranslation', () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+
+// As GET /api/config gives it: the password masked, the rest as stored.
+const MASK = '__boneio_masked_secret__';
+const MQTT = {
+  host: 'broker.lan',
+  port: 1883,
+  username: 'boneio',
+  password: MASK,
+  ha_discovery: { enabled: true, topic_prefix: 'ha' },
+};
+const CODE = 'ABCD-EFGH-IJKL-MNOP';
+
+interface Served {
+  config?: Record<string, unknown>;
+  pairing?: { status: number; data: Record<string, unknown> };
+  keys?: Record<string, unknown>[];
+  clients?: Record<string, unknown>[];
+}
+
+function reject(status: number, data: Record<string, unknown>) {
+  return Promise.reject({ response: { status, data } });
+}
+
+function serve({
+  config = { native_api: { enabled: true }, mqtt: MQTT },
+  pairing = { status: 200, data: { trust: 'pinned', ca: '-----BEGIN CERTIFICATE-----', code: CODE } },
+  keys = [],
+  clients = [],
+}: Served = {}) {
+  get.mockImplementation((url: string) => {
+    switch (url) {
+      case '/api/config':
+        return Promise.resolve({ data: { config } });
+      case '/api/native/pairing':
+        return pairing.status === 200 ? Promise.resolve({ data: pairing.data }) : reject(pairing.status, pairing.data);
+      case '/api/security/certificate':
+        return Promise.resolve({ data: { reached_by: ['boneio', 'boneio.local', '192.168.1.50'] } });
+      case '/api/api-keys':
+        return Promise.resolve({ data: { keys } });
+      case '/api/native/clients':
+        return Promise.resolve({ data: { clients } });
+      default:
+        return Promise.reject(new Error(url));
+    }
+  });
+}
+
+function show() {
+  return render(
+    <MemoryRouter>
+      <HomeAssistantView />
+    </MemoryRouter>,
+  );
+}
+
+const discoverySwitch = async () =>
+  (await screen.findByText('home_assistant.discovery_toggle')).closest('label')!.querySelector('input') as HTMLInputElement;
+
+beforeEach(() => {
+  get.mockReset();
+  post.mockReset();
+  put.mockReset();
+  del.mockReset();
+  post.mockResolvedValue({ data: { status: 'success' } });
+  put.mockResolvedValue({ data: { status: 'success', restart_required: true } });
+  del.mockResolvedValue({ data: {} });
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('HomeAssistantView', () => {
+  it('is a Connections entry named in both languages', () => {
+    expect(ALL_SECTIONS.find((s) => s.name === 'home_assistant')).toMatchObject({ group: 'connections' });
+    expect(STANDALONE_SECTIONS.home_assistant).toBeTruthy();
+    for (const locale of [en, pl]) {
+      expect(locale.sections.home_assistant).toBe('Home Assistant');
+      expect(locale.sections.descriptions.home_assistant).toBeTruthy();
+    }
+  });
+
+  it('turns discovery off by removing it, saving, then restarting — in that order', async () => {
+    serve();
+    show();
+    await userEvent.click(await discoverySwitch());
+
+    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(window.confirm).toHaveBeenCalledWith('home_assistant.discovery_off_confirm');
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/api/restart'));
+    const order = [...post.mock.invocationCallOrder, ...put.mock.invocationCallOrder].sort((a, b) => a - b);
+    expect(post.mock.calls.map((c) => c[0])).toEqual(['/api/config/remove_ha_discovery', '/api/restart']);
+    expect(put.mock.calls.map((c) => c[0])).toEqual(['/api/config/mqtt']);
+    expect(order).toEqual([
+      post.mock.invocationCallOrder[0],
+      put.mock.invocationCallOrder[0],
+      post.mock.invocationCallOrder[1],
+    ]);
+    expect(await screen.findByText('home_assistant.restarting')).toBeTruthy();
+  });
+
+  it('asks nothing more and does nothing when the question is declined', async () => {
+    serve();
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    show();
+    await userEvent.click(await discoverySwitch());
+    expect(post).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('stops when removing fails and saves nothing', async () => {
+    serve();
+    post.mockImplementation((url: string) =>
+      url === '/api/config/remove_ha_discovery'
+        ? reject(500, { detail: 'broker gone' })
+        : Promise.resolve({ data: {} }),
+    );
+    show();
+    await userEvent.click(await discoverySwitch());
+
+    expect(await screen.findByText('home_assistant.failed_remove')).toBeTruthy();
+    expect(put).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops when saving fails and does not restart', async () => {
+    serve();
+    put.mockImplementation(() => reject(422, { detail: 'Invalid mqtt configuration' }));
+    show();
+    await userEvent.click(await discoverySwitch());
+
+    expect(await screen.findByText('home_assistant.failed_save_after_remove')).toBeTruthy();
+    expect(post.mock.calls.map((c) => c[0])).toEqual(['/api/config/remove_ha_discovery']);
+  });
+
+  it('says so when the app could not restart', async () => {
+    serve();
+    post.mockImplementation((url: string) =>
+      Promise.resolve({ data: { status: url === '/api/restart' ? 'not available' : 'success' } }),
+    );
+    show();
+    await userEvent.click(await discoverySwitch());
+
+    expect(await screen.findByText('home_assistant.failed_restart')).toBeTruthy();
+    expect(screen.queryByText('home_assistant.restarting')).toBeNull();
+  });
+
+  it('keeps the rest of the mqtt section when saving', async () => {
+    serve();
+    show();
+    await userEvent.click(await discoverySwitch());
+    await waitFor(() => expect(put).toHaveBeenCalled());
+
+    // The masked password goes back as it came: the controller puts the stored
+    // one (or its !secret reference) back, as for any save from the panel.
+    expect(put).toHaveBeenCalledWith(
+      '/api/config/mqtt',
+      { ...MQTT, ha_discovery: { enabled: false, topic_prefix: 'ha' } },
+      expect.anything(),
+    );
+  });
+
+  it('turns discovery on by saving and restarting, without removing anything', async () => {
+    serve({ config: { mqtt: { ...MQTT, ha_discovery: { enabled: false } } } });
+    show();
+    await userEvent.click(await discoverySwitch());
+
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/api/restart'));
+    expect(post.mock.calls.map((c) => c[0])).toEqual(['/api/restart']);
+    expect(put).toHaveBeenCalledWith('/api/config/mqtt', { ...MQTT, ha_discovery: { enabled: true } }, expect.anything());
+  });
+
+  it('warns about duplicates when both are on', async () => {
+    serve();
+    show();
+    expect(await screen.findByText('home_assistant.duplicates')).toBeTruthy();
+    cleanup();
+    serve({ config: { native_api: { enabled: true }, mqtt: { ...MQTT, ha_discovery: { enabled: false } } } });
+    show();
+    await screen.findByText('home_assistant.discovery_toggle');
+    expect(screen.queryByText('home_assistant.duplicates')).toBeNull();
+  });
+
+  it('has no discovery switch without an mqtt section', async () => {
+    serve({ config: { native_api: { enabled: true } } });
+    show();
+    await screen.findByText('home_assistant.native_toggle');
+    expect(screen.queryByText('home_assistant.discovery_toggle')).toBeNull();
+  });
+
+  it('saves the native API switch and asks for a restart', async () => {
+    serve({ config: { mqtt: MQTT } });
+    const onRestartRequired = vi.fn();
+    render(
+      <MemoryRouter>
+        <HomeAssistantView onRestartRequired={onRestartRequired} />
+      </MemoryRouter>,
+    );
+    const toggle = (await screen.findByText('home_assistant.native_toggle')).closest('label')!.querySelector('input')!;
+    await userEvent.click(toggle);
+
+    await waitFor(() => expect(onRestartRequired).toHaveBeenCalled());
+    expect(put).toHaveBeenCalledWith('/api/config/native_api', { enabled: true }, expect.anything());
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('lists integration keys with their live connection and revokes one', async () => {
+    serve({
+      keys: [
+        { id: 'k1', name: 'Home Assistant', scope: 'integration', last_used: '2026-12-10T10:00:00+00:00' },
+        { id: 'k2', name: 'Old HA', scope: 'integration', last_used: '' },
+        { id: 'k3', name: 'agent', scope: 'read', last_used: '' },
+      ],
+      clients: [{ key_id: 'k1', address: '192.168.1.20', since: '2026-12-11T10:00:00+00:00' }],
+    });
+    show();
+
+    expect(await screen.findByText('Home Assistant')).toBeTruthy();
+    expect(screen.getByText('Old HA')).toBeTruthy();
+    expect(screen.queryByText('agent')).toBeNull();
+    expect(screen.getByText('home_assistant.connected')).toBeTruthy();
+    expect(screen.getByText(/home_assistant\.not_connected · api_keys\.never_used/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'home_assistant.make_key' }).getAttribute('href')).toBe('/settings/accounts');
+
+    const old = within(screen.getByText('Old HA').closest('li') as HTMLElement);
+    await userEvent.click(old.getByRole('button', { name: 'api_keys.revoke' }));
+    expect(del).not.toHaveBeenCalled();
+    expect(old.getByText('home_assistant.revoke_confirm')).toBeTruthy();
+    await userEvent.click(old.getByRole('button', { name: 'api_keys.revoke' }));
+    await waitFor(() => expect(del).toHaveBeenCalledWith('/api/api-keys/k2'));
+    expect(document.body.textContent).not.toContain('boneio_pat_');
+  });
+
+  it('shows the comparison code, or says the API is off, needs HTTPS or waits for the certificate', async () => {
+    serve();
+    show();
+    // As the controller sends it: grouped, never rebuilt here.
+    expect((await screen.findByText(CODE)).textContent).toBe(CODE);
+    expect(screen.getByText('home_assistant.code_help')).toBeTruthy();
+    expect(screen.getByText('192.168.1.50')).toBeTruthy();
+    expect(screen.getByText('boneio.local')).toBeTruthy();
+    expect(screen.queryByText('boneio')).toBeNull();
+    expect(screen.getByText('home_assistant.no_cloud_name')).toBeTruthy();
+
+    for (const [status, data, says] of [
+      [404, { detail: 'Not Found' }, 'home_assistant.pairing_off'],
+      [403, { code: 'https_required', detail: 'HTTPS only' }, 'home_assistant.pairing_https'],
+      [503, { code: 'ca_not_ready', detail: 'later' }, 'home_assistant.pairing_not_ready'],
+    ] as const) {
+      cleanup();
+      serve({ pairing: { status, data } });
+      show();
+      expect(await screen.findByText(says)).toBeTruthy();
+      expect(screen.queryByText(CODE)).toBeNull();
+    }
+  });
+
+  it('says there is no code to compare when the controller serves its own certificate', async () => {
+    serve({ pairing: { status: 200, data: { trust: 'hostname', ca: null, code: null } } });
+    show();
+    expect(await screen.findByText('home_assistant.trust_hostname')).toBeTruthy();
+    expect(screen.queryByText('home_assistant.code_help')).toBeNull();
+  });
+});

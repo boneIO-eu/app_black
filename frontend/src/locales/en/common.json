@@ -814,7 +814,8 @@
       "virtual_switch": "An on/off flag with no relay behind it. Use it to qualify other actions, so that a button works only while a mode such as evening mode is on.",
       "proposals": "Configuration changes an AI assistant proposed with an API key, waiting for your approval.",
       "usage_history": "Hourly counts of how outputs, covers and buttons are used, kept on the controller, for an AI assistant to suggest automations from. Off unless you turn it on; turning it off deletes what was collected. What an AI reads goes to its vendor: the history shows when somebody is at home.",
-      "threshold": "A threshold turns any numeric sensor (a temperature, a power reading, a Modbus or Zigbee value) into a binary input: actions run when the value crosses a bound, and again when it comes back. It also works as a condition in other actions."
+      "threshold": "A threshold turns any numeric sensor (a temperature, a power reading, a Modbus or Zigbee value) into a binary input: actions run when the value crosses a bound, and again when it comes back. It also works as a condition in other actions.",
+      "home_assistant": "Connect Home Assistant over the native API or MQTT discovery, and see the paired clients."
     },
     "logger": "Logger",
     "boneio": "boneIO",
@@ -846,7 +847,8 @@
     "virtual_switch": "Virtual switches",
     "proposals": "AI proposals",
     "usage_history": "Usage history for AI",
-    "threshold": "Thresholds"
+    "threshold": "Thresholds",
+    "home_assistant": "Home Assistant"
   },
   "mcp": {
     "info_title": "MCP23017 Configuration",
@@ -2978,6 +2980,43 @@
     "mcp_ca_system": "Self-signed certificate? Download this device's authority under Access → Security and add it to your system's trusted certificates.",
     "mcp_web_apps": "ChatGPT, claude.ai and the Gemini app connect from their vendor's cloud and need a public address and OAuth, which this controller does not offer. Use Codex, Claude Code or Gemini CLI (or Antigravity) instead.",
     "last_from": "from {{ip}}"
+  },
+  "home_assistant": {
+    "native_title": "Native API",
+    "native_description": "Home Assistant connects straight to the controller, encrypted, with no MQTT broker in between. Takes effect after a restart.",
+    "native_toggle": "Accept connections from Home Assistant",
+    "native_toggle_help": "Only over HTTPS, and only with an integration key, which Home Assistant gets when you pair it.",
+    "native_saved": "Saved. Restart the app to apply it.",
+    "pairing_title": "Pairing",
+    "pairing_description": "What Home Assistant asks you to check when you add this controller.",
+    "trust_pinned": "This controller vouches for itself with its own certificate authority. Home Assistant receives it when you pair, and the code below shows it is the right one.",
+    "trust_hostname": "This controller serves a certificate of your own, so Home Assistant checks it by name, the way a browser does. There is no code to compare.",
+    "code_label": "Comparison code",
+    "code_help": "Check that Home Assistant shows the same code before you enter your password.",
+    "addresses": "Add the controller in Home Assistant by one of these addresses:",
+    "no_cloud_name": "Use an address on your own network, not the cloud address ending in black.boneio.app: Home Assistant cannot check that one with this code.",
+    "pairing_off": "The native API is off, or it is waiting for a restart.",
+    "pairing_https": "The comparison code is shown only over HTTPS. Open the panel at an https:// address to see it.",
+    "pairing_not_ready": "The controller's certificate is not ready yet. Try again in a minute.",
+    "clients_title": "Paired clients",
+    "clients_description": "Each Home Assistant paired with this controller holds a key of its own. Revoke the key and that client is disconnected within seconds.",
+    "no_clients": "No client has paired yet.",
+    "connected": "connected from {{address}} since {{since}}",
+    "not_connected": "not connected",
+    "revoke_confirm": "Revoke? This client will be disconnected.",
+    "make_key_hint": "Pairing makes the key by itself. For a client that asks you to paste one,",
+    "make_key": "make an integration key under User accounts",
+    "discovery_title": "MQTT discovery",
+    "discovery_description": "How Home Assistant finds this controller's devices through an MQTT broker.",
+    "discovery_toggle": "Announce devices to Home Assistant over MQTT",
+    "discovery_off_confirm": "Turning discovery off removes these devices from Home Assistant and restarts the app.",
+    "discovery_on_confirm": "Turning discovery on restarts the app, and Home Assistant finds these devices again over MQTT.",
+    "duplicates": "Both MQTT discovery and the native API are on: Home Assistant will show every entity twice.",
+    "restarting": "Saved. The app is restarting.",
+    "failed_remove": "Could not remove the devices from Home Assistant: {{error}}. Nothing was saved.",
+    "failed_save": "Could not save the setting: {{error}}. The app was not restarted.",
+    "failed_save_after_remove": "The devices were removed from Home Assistant, but the setting could not be saved: {{error}}. The app was not restarted, and the devices come back the next time it announces them.",
+    "failed_restart": "The setting is saved, but the app did not restart: {{error}}. Restart it to finish."
   },
   "security": {
     "title": "Security",

@@ -757,7 +757,8 @@
       "virtual_switch": "Przełącznik wł/wył, za którym nie stoi żaden przekaźnik. Służy do warunkowania innych akcji, żeby przycisk działał tylko gdy tryb w rodzaju wieczornego jest włączony.",
       "proposals": "Zmiany konfiguracji zaproponowane przez asystenta AI kluczem API, czekające na Twoje zatwierdzenie.",
       "usage_history": "Godzinowe zestawienia, jak używane są wyjścia, rolety i przyciski — trzymane na sterowniku, żeby asystent AI mógł na ich podstawie proponować automatyzacje. Wyłączone, dopóki tego nie włączysz; wyłączenie kasuje zebrane dane. To, co czyta AI, trafia do jego dostawcy: historia pokazuje, kiedy ktoś jest w domu.",
-      "threshold": "Próg zamienia dowolny czujnik liczbowy — temperaturę, moc, pomiar z Modbus czy Zigbee — w wejście binarne: akcje ruszają, gdy wartość przekroczy granicę, i drugi raz, gdy wróci. Działa też jako warunek w innych akcjach."
+      "threshold": "Próg zamienia dowolny czujnik liczbowy — temperaturę, moc, pomiar z Modbus czy Zigbee — w wejście binarne: akcje ruszają, gdy wartość przekroczy granicę, i drugi raz, gdy wróci. Działa też jako warunek w innych akcjach.",
+      "home_assistant": "Połączenie z Home Assistant przez natywne API albo discovery MQTT i lista sparowanych klientów."
     },
     "logger": "Logger",
     "boneio": "boneIO",
@@ -789,7 +790,8 @@
     "virtual_switch": "Przełączniki wirtualne",
     "proposals": "Propozycje AI",
     "usage_history": "Historia użycia dla AI",
-    "threshold": "Progi"
+    "threshold": "Progi",
+    "home_assistant": "Home Assistant"
   },
   "mcp": {
     "info_title": "Konfiguracja MCP23017",
@@ -2977,6 +2979,43 @@
     "mcp_ca_system": "Certyfikat self-signed? Pobierz urząd certyfikacji tego sterownika w Dostęp → Bezpieczeństwo i dodaj go do zaufanych certyfikatów systemu.",
     "mcp_web_apps": "ChatGPT, claude.ai i aplikacja Gemini łączą się z chmury producenta i wymagają publicznego adresu oraz OAuth, których ten sterownik nie oferuje. Zamiast nich użyj Codex, Claude Code albo Gemini CLI (lub Antigravity).",
     "last_from": "z {{ip}}"
+  },
+  "home_assistant": {
+    "native_title": "Natywne API",
+    "native_description": "Home Assistant łączy się ze sterownikiem bezpośrednio i szyfrowanym kanałem, bez brokera MQTT. Działa po restarcie.",
+    "native_toggle": "Przyjmuj połączenia od Home Assistant",
+    "native_toggle_help": "Tylko po HTTPS i tylko z kluczem integracji, który Home Assistant dostaje przy parowaniu.",
+    "native_saved": "Zapisano. Zrestartuj aplikację, żeby zmiana zadziałała.",
+    "pairing_title": "Parowanie",
+    "pairing_description": "Co Home Assistant każe sprawdzić przy dodawaniu tego sterownika.",
+    "trust_pinned": "Sterownik poświadcza się własnym urzędem certyfikacji. Home Assistant dostaje go przy parowaniu, a kod poniżej pokazuje, że to właściwy.",
+    "trust_hostname": "Sterownik używa Twojego własnego certyfikatu, więc Home Assistant sprawdza go po nazwie, tak jak przeglądarka. Nie ma kodu do porównania.",
+    "code_label": "Kod porównawczy",
+    "code_help": "Sprawdź, czy Home Assistant pokazuje ten sam kod, zanim wpiszesz hasło.",
+    "addresses": "Dodaj sterownik w Home Assistant pod jednym z tych adresów:",
+    "no_cloud_name": "Użyj adresu w swojej sieci, a nie adresu w chmurze kończącego się na black.boneio.app: tego Home Assistant nie sprawdzi tym kodem.",
+    "pairing_off": "Natywne API jest wyłączone albo czeka na restart.",
+    "pairing_https": "Kod porównawczy widać tylko po HTTPS. Otwórz panel pod adresem https://, żeby go zobaczyć.",
+    "pairing_not_ready": "Certyfikat sterownika nie jest jeszcze gotowy. Spróbuj za minutę.",
+    "clients_title": "Sparowani klienci",
+    "clients_description": "Każdy Home Assistant sparowany ze sterownikiem ma własny klucz. Po odwołaniu klucza ten klient zostaje rozłączony w ciągu kilku sekund.",
+    "no_clients": "Żaden klient nie jest jeszcze sparowany.",
+    "connected": "połączony z {{address}} od {{since}}",
+    "not_connected": "niepołączony",
+    "revoke_confirm": "Odwołać? Ten klient zostanie rozłączony.",
+    "make_key_hint": "Parowanie samo tworzy klucz. Dla klienta, który prosi o wklejenie klucza,",
+    "make_key": "utwórz klucz integracji w Kontach użytkowników",
+    "discovery_title": "Discovery MQTT",
+    "discovery_description": "Tak Home Assistant znajduje urządzenia tego sterownika przez broker MQTT.",
+    "discovery_toggle": "Ogłaszaj urządzenia w Home Assistant przez MQTT",
+    "discovery_off_confirm": "Wyłączenie discovery usuwa te urządzenia z Home Assistant i restartuje aplikację.",
+    "discovery_on_confirm": "Włączenie discovery restartuje aplikację, a Home Assistant znów znajdzie te urządzenia przez MQTT.",
+    "duplicates": "Włączone są i discovery MQTT, i natywne API: Home Assistant pokaże każdą encję dwa razy.",
+    "restarting": "Zapisano. Aplikacja się restartuje.",
+    "failed_remove": "Nie udało się usunąć urządzeń z Home Assistant: {{error}}. Nic nie zostało zapisane.",
+    "failed_save": "Nie udało się zapisać ustawienia: {{error}}. Aplikacja nie została zrestartowana.",
+    "failed_save_after_remove": "Urządzenia zniknęły z Home Assistant, ale ustawienia nie udało się zapisać: {{error}}. Aplikacja nie została zrestartowana, a urządzenia wrócą przy najbliższym ogłoszeniu.",
+    "failed_restart": "Ustawienie jest zapisane, ale aplikacja się nie zrestartowała: {{error}}. Zrestartuj ją, żeby dokończyć."
   },
   "security": {
     "title": "Bezpieczeństwo",

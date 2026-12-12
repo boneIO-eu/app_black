@@ -17,7 +17,7 @@ vi.mock('@/api/axios', () => ({
   },
 }));
 
-import { updateWebSection } from '../webSection';
+import { updateSection, updateWebSection } from '../webSection';
 
 const STORED = {
   port: 8090,
@@ -72,5 +72,13 @@ describe('updateWebSection', () => {
     await expect(
       updateWebSection((web) => ({ ...web, cloud: { enabled: true } })),
     ).resolves.toEqual({ status: 'success', cloud: 'started' });
+  });
+});
+
+describe('updateSection', () => {
+  it('changes any section the same way, keeping what it does not touch', async () => {
+    await updateSection('mqtt', (mqtt) => ({ ...mqtt, port: 8883 }), { timeout: 30000 });
+
+    expect(put).toHaveBeenCalledWith('/api/config/mqtt', { host: 'x', port: 8883 }, { timeout: 30000 });
   });
 });

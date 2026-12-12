@@ -50,6 +50,7 @@ export const STANDALONE_SECTIONS: Record<string, StandaloneSection> = {
   ha_dashboard: {
     component: lazySection(() => import('../../HaDashboardWizard') as Promise<{ default: ComponentType<StandaloneSectionProps> }>),
   },
+  home_assistant: { component: lazySection(() => import('../../HomeAssistantView')) },
   yaml_editor: {
     component: lazySection(() => import('../../ConfigEditor') as Promise<{ default: ComponentType<StandaloneSectionProps> }>),
   },

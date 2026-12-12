@@ -101,6 +101,9 @@ export const RELOAD_SECTIONS: SectionDefinition[] = [
   // Generates a Home Assistant dashboard from the configured entities. It was
   // a tab on the Tools page; it is about an integration, not about hardware.
   { name: 'ha_dashboard', icon: '📤', translationKey: 'sections.ha_dashboard', group: 'connections' },
+  // The native API, pairing with it, and MQTT discovery: how Home Assistant
+  // reaches this controller, on one page rather than in three sections.
+  { name: 'home_assistant', icon: '🏠', translationKey: 'sections.home_assistant', group: 'connections' },
   { name: 'yaml_editor', icon: '📄', translationKey: 'sections.yaml_editor', group: 'advanced' },
 ];
 

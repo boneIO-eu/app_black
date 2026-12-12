@@ -1,0 +1,358 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { FaBroadcastTower, FaHome, FaKey, FaLink } from 'react-icons/fa';
+import axios from '@/api/axios';
+import { apiErrorMessage } from '@/api/errorMessage';
+import { updateSection, type Section } from '@/api/webSection';
+import { useTranslation } from '@/hooks/useTranslation';
+import { LoadingState } from '@/components/ui/LoadingState';
+import { NoticeCallout, SettingsCard, SettingsPage, ToggleRow } from './UISettings/ui';
+import type { StandaloneSectionProps } from './UISettings/constants/standaloneSections';
+
+/** What GET /api/native/pairing told, in the words the page uses. */
+type Pairing =
+  | { state: 'ready'; trust: 'pinned' | 'hostname'; code: string | null }
+  | { state: 'off' | 'https' | 'not_ready' }
+  | { state: 'error'; message: string };
+
+interface IntegrationKey {
+  id: string;
+  name: string;
+  scope: string;
+  last_used: string;
+}
+
+interface Connection {
+  key_id: string;
+  address: string;
+  since: string;
+}
+
+type Step = 'remove' | 'save' | 'restart';
+
+/** Saves and the discovery removal take seconds on the controller. */
+const SLOW = { timeout: 30000 };
+
+function asSection(value: unknown): Section {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Section) : {};
+}
+
+function status(err: unknown): number | undefined {
+  return (err as { response?: { status?: number } })?.response?.status;
+}
+
+function readPairing(result: PromiseSettledResult<{ data: Record<string, unknown> }>): Pairing {
+  if (result.status === 'fulfilled') {
+    const { trust, code } = result.value.data;
+    return { state: 'ready', trust: trust === 'hostname' ? 'hostname' : 'pinned', code: typeof code === 'string' ? code : null };
+  }
+  switch (status(result.reason)) {
+    case 404:
+      return { state: 'off' };
+    case 403:
+      return { state: 'https' };
+    case 503:
+      return { state: 'not_ready' };
+    default:
+      return { state: 'error', message: apiErrorMessage(result.reason) };
+  }
+}
+
+/** An address on the controller's own network: an IP address or an mDNS name. */
+function isLocalAddress(name: string): boolean {
+  return name.endsWith('.local') || /^\d{1,3}(\.\d{1,3}){3}$/.test(name) || name.includes(':');
+}
+
+/**
+ * Settings → Home Assistant: the two ways Home Assistant reaches this
+ * controller, the native API and MQTT discovery, and the clients paired with
+ * the native API.
+ *
+ * The comparison code is shown exactly as the controller sends it: a person
+ * compares it character by character with what Home Assistant shows, so the
+ * page never builds or reformats it. The page never sees a key's secret
+ * either; pairing makes keys, this page only lists and revokes them.
+ *
+ * Turning MQTT discovery off takes three requests and stops at the first that
+ * fails, sending nothing after it: the retained discovery is removed while
+ * the running app still has discovery on (it refuses once it is off), then
+ * the setting is saved, then the app restarts, because until then it would
+ * announce everything again.
+ */
+export default function HomeAssistantView({ onRestartRequired }: StandaloneSectionProps) {
+  const { t } = useTranslation();
+  const [config, setConfig] = useState<Section | null>(null);
+  const [pairing, setPairing] = useState<Pairing | null>(null);
+  const [addresses, setAddresses] = useState<string[]>([]);
+  const [keys, setKeys] = useState<IntegrationKey[]>([]);
+  const [connections, setConnections] = useState<Connection[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState<'native' | 'discovery' | null>(null);
+  const [revoking, setRevoking] = useState<string | null>(null);
+
+  const loadClients = useCallback(async () => {
+    const [listed, live] = await Promise.allSettled([
+      axios.get('/api/api-keys'),
+      axios.get('/api/native/clients'),
+    ]);
+    if (listed.status === 'fulfilled') {
+      const all: IntegrationKey[] = listed.value.data?.keys ?? [];
+      setKeys(all.filter((key) => key.scope === 'integration'));
+    } else {
+      setError(apiErrorMessage(listed.reason));
+    }
+    // 404 while the native API is off: nobody can be connected.
+    setConnections(live.status === 'fulfilled' ? (live.value.data?.clients ?? []) : []);
+  }, []);
+
+  const load = useCallback(async () => {
+    const [stored, paired, certificate] = await Promise.allSettled([
+      axios.get('/api/config'),
+      axios.get('/api/native/pairing'),
+      axios.get('/api/security/certificate'),
+      loadClients(),
+    ]);
+    if (stored.status === 'fulfilled') {
+      setConfig(asSection(stored.value.data?.config));
+    } else {
+      setError(apiErrorMessage(stored.reason));
+    }
+    setPairing(readPairing(paired));
+    if (certificate.status === 'fulfilled') {
+      const reached: unknown = certificate.value.data?.reached_by;
+      setAddresses(Array.isArray(reached) ? reached.filter((a): a is string => typeof a === 'string' && isLocalAddress(a)) : []);
+    }
+  }, [loadClients]);
+
+  useEffect(() => {
+    // load sets state only after its requests answer.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load();
+  }, [load]);
+
+  const nativeOn = asSection(config?.native_api).enabled === true;
+  const mqtt = config && 'mqtt' in config ? asSection(config.mqtt) : null;
+  const discoveryOn = mqtt !== null && asSection(mqtt.ha_discovery).enabled !== false;
+
+  const setNativeApi = async (enabled: boolean) => {
+    setBusy('native');
+    setError(null);
+    setNotice(null);
+    try {
+      await updateSection('native_api', (section) => ({ ...section, enabled }), SLOW);
+      setConfig((current) => ({ ...current, native_api: { ...asSection(current?.native_api), enabled } }));
+      setNotice(t('home_assistant.native_saved'));
+      onRestartRequired?.();
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const setDiscovery = async (enabled: boolean) => {
+    if (!window.confirm(t(enabled ? 'home_assistant.discovery_on_confirm' : 'home_assistant.discovery_off_confirm'))) {
+      return;
+    }
+    setBusy('discovery');
+    setError(null);
+    setNotice(null);
+    let step: Step = enabled ? 'save' : 'remove';
+    try {
+      if (!enabled) await axios.post('/api/config/remove_ha_discovery', null, SLOW);
+      step = 'save';
+      await updateSection(
+        'mqtt',
+        (section) => ({ ...section, ha_discovery: { ...asSection(section.ha_discovery), enabled } }),
+        SLOW,
+      );
+      setConfig((current) => {
+        const stored = asSection(current?.mqtt);
+        return { ...current, mqtt: { ...stored, ha_discovery: { ...asSection(stored.ha_discovery), enabled } } };
+      });
+      step = 'restart';
+      const { data } = await axios.post('/api/restart');
+      // Not run as a service (a development run), the app cannot restart itself.
+      if (data?.status !== 'success') throw new Error(String(data?.status));
+      setNotice(t('home_assistant.restarting'));
+    } catch (err) {
+      const failed = step === 'save' && !enabled ? 'save_after_remove' : step;
+      setError(t(`home_assistant.failed_${failed}`, { error: apiErrorMessage(err) }));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const revoke = async (key: IntegrationKey) => {
+    setError(null);
+    setNotice(null);
+    try {
+      await axios.delete(`/api/api-keys/${encodeURIComponent(key.id)}`);
+      setNotice(t('api_keys.revoked', { name: key.name }));
+      await loadClients();
+    } catch (err) {
+      setError(`${t('api_keys.revoke_failed')} ${apiErrorMessage(err)}`);
+    } finally {
+      setRevoking(null);
+    }
+  };
+
+  if (config === null && error === null) {
+    return (
+      <SettingsPage>
+        <LoadingState className="py-10" />
+      </SettingsPage>
+    );
+  }
+
+  return (
+    <SettingsPage>
+      {error && <NoticeCallout variant="error" message={error} />}
+      {notice && <NoticeCallout variant="success" message={notice} />}
+      {nativeOn && discoveryOn && <NoticeCallout variant="warning" message={t('home_assistant.duplicates')} />}
+
+      <SettingsCard icon={<FaHome />} title={t('home_assistant.native_title')} description={t('home_assistant.native_description')}>
+        <ToggleRow
+          checked={nativeOn}
+          onChange={(on) => void setNativeApi(on)}
+          label={t('home_assistant.native_toggle')}
+          description={t('home_assistant.native_toggle_help')}
+          busy={busy === 'native'}
+          disabled={busy !== null || config === null}
+        />
+      </SettingsCard>
+
+      <SettingsCard icon={<FaLink />} title={t('home_assistant.pairing_title')} description={t('home_assistant.pairing_description')}>
+        <PairingDetails pairing={pairing} addresses={addresses} />
+      </SettingsCard>
+
+      <SettingsCard icon={<FaKey />} title={t('home_assistant.clients_title')} description={t('home_assistant.clients_description')}>
+        <div className="space-y-3">
+          {keys.length === 0 ? (
+            <p className="text-sm text-base-content/60">{t('home_assistant.no_clients')}</p>
+          ) : (
+            <ul className="stg-inset divide-y divide-base-content/10">
+              {keys.map((key) => {
+                const live = connections.find((c) => c.key_id === key.id);
+                return (
+                  <li key={key.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5">
+                    <div className="min-w-0 flex-1">
+                      <span className="block font-medium truncate">{key.name}</span>
+                      <span className="block text-xs text-base-content/60">
+                        {live ? (
+                          <span className="text-success">
+                            {t('home_assistant.connected', {
+                              address: live.address,
+                              since: new Date(live.since).toLocaleString(),
+                            })}
+                          </span>
+                        ) : (
+                          <>
+                            {t('home_assistant.not_connected')}
+                            {' · '}
+                            {key.last_used
+                              ? t('api_keys.last_used', { date: new Date(key.last_used).toLocaleDateString() })
+                              : t('api_keys.never_used')}
+                          </>
+                        )}
+                      </span>
+                    </div>
+                    {revoking === key.id ? (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="text-xs">{t('home_assistant.revoke_confirm')}</span>
+                        <button type="button" className="btn btn-error btn-xs" onClick={() => void revoke(key)}>
+                          {t('api_keys.revoke')}
+                        </button>
+                        <button type="button" className="btn btn-ghost btn-xs" onClick={() => setRevoking(null)}>
+                          {t('common.cancel')}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs text-error"
+                        onClick={() => setRevoking(key.id)}
+                      >
+                        {t('api_keys.revoke')}
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <p className="text-xs text-base-content/60">
+            {t('home_assistant.make_key_hint')}{' '}
+            <Link to="/settings/accounts" className="link link-primary">
+              {t('home_assistant.make_key')}
+            </Link>
+          </p>
+        </div>
+      </SettingsCard>
+
+      {mqtt !== null && (
+        <SettingsCard
+          icon={<FaBroadcastTower />}
+          title={t('home_assistant.discovery_title')}
+          description={t('home_assistant.discovery_description')}
+        >
+          <ToggleRow
+            checked={discoveryOn}
+            onChange={(on) => void setDiscovery(on)}
+            label={t('home_assistant.discovery_toggle')}
+            description={t(discoveryOn ? 'home_assistant.discovery_off_confirm' : 'home_assistant.discovery_on_confirm')}
+            busy={busy === 'discovery'}
+            disabled={busy !== null}
+          />
+        </SettingsCard>
+      )}
+    </SettingsPage>
+  );
+}
+
+function PairingDetails({ pairing, addresses }: { pairing: Pairing | null; addresses: string[] }) {
+  const { t } = useTranslation();
+  if (pairing === null) return <LoadingState className="py-6" />;
+  switch (pairing.state) {
+    case 'off':
+      return <NoticeCallout variant="neutral" message={t('home_assistant.pairing_off')} />;
+    case 'https':
+      return <NoticeCallout variant="warning" message={t('home_assistant.pairing_https')} />;
+    case 'not_ready':
+      return <NoticeCallout variant="info" message={t('home_assistant.pairing_not_ready')} />;
+    case 'error':
+      return <NoticeCallout variant="error" message={pairing.message} />;
+  }
+  if (pairing.trust === 'hostname') {
+    return <p className="text-sm">{t('home_assistant.trust_hostname')}</p>;
+  }
+  return (
+    <div className="space-y-4">
+      <p className="text-sm">{t('home_assistant.trust_pinned')}</p>
+      {pairing.code && (
+        // Never wrapped: a group cut in two is misread. A narrow screen scrolls it.
+        <div className="stg-inset p-4 text-center space-y-1 overflow-x-auto">
+          <div className="text-xs font-medium text-base-content/60">{t('home_assistant.code_label')}</div>
+          <p className="font-mono text-xl sm:text-3xl font-semibold tracking-wider whitespace-nowrap select-all text-base-content">
+            {pairing.code}
+          </p>
+        </div>
+      )}
+      <NoticeCallout variant="info" message={t('home_assistant.code_help')} />
+      {addresses.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="text-[13px] font-medium">{t('home_assistant.addresses')}</div>
+          <ul className="flex flex-wrap gap-2">
+            {addresses.map((address) => (
+              <li key={address}>
+                <code className="rounded bg-base-content/5 px-2 py-1 text-xs">{address}</code>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <p className="text-xs text-base-content/60">{t('home_assistant.no_cloud_name')}</p>
+    </div>
+  );
+}
