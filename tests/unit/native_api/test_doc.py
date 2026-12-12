@@ -6,7 +6,7 @@ from .conftest import DOC, load_doc_examples, load_labelled_examples
 
 SERVER = {"hello", "snapshot", "state", "event", "entity_added", "entity_updated", "entity_removed",
           "device_updated", "areas", "ready", "result"}
-CLIENT = {"subscribe", "command", "rotate_key"}
+CLIENT = {"subscribe", "command", "rotate_key", "set_area", "rename_area"}
 
 
 def test_every_message_has_one_example_that_parses():

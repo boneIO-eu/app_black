@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Try a boneIO Black's native API: pair, what it holds, what it says, one command, a new key.
+"""Try a boneIO Black's native API: pair, what it holds, what it says, one command, a new key, areas.
 
 ``pair`` makes a key of the kind ``integration`` with an administrator's login
 and saves the controller's authority; the password is asked for, never taken
@@ -12,6 +12,9 @@ the BONEIO_KEY environment variable, so it stays out of the shell's history::
     python scripts/native_api_client.py --url wss://<controller>:8443/api/native/ws --cafile root.crt rotate
     python scripts/native_api_client.py --url ws://127.0.0.1:8701/api/native/ws watch --entity <id>
     python scripts/native_api_client.py --url ws://127.0.0.1:8701/api/native/ws command <id> turn_on '{"brightness": 128}'
+    python scripts/native_api_client.py --url ws://127.0.0.1:8701/api/native/ws area <device id> "Living room"
+    python scripts/native_api_client.py --url ws://127.0.0.1:8701/api/native/ws area <device id> --clear
+    python scripts/native_api_client.py --url ws://127.0.0.1:8701/api/native/ws rename-area Salon "Living room"
 
 ``--cafile`` is the controller's authority, as ``pair`` saved it.
 """
@@ -145,6 +148,24 @@ async def rotate(ws: aiohttp.ClientWebSocketResponse, hello: dict[str, Any], arg
     print(f"no answer within {WAIT_SECONDS:g} s")
 
 
+async def area(ws: aiohttp.ClientWebSocketResponse, hello: dict[str, Any], args: argparse.Namespace) -> None:
+    await _ask(ws, {"type": "set_area", "id": 1, "device": args.device, "area_name": None if args.clear else args.name})
+
+
+async def rename_area(ws: aiohttp.ClientWebSocketResponse, hello: dict[str, Any], args: argparse.Namespace) -> None:
+    await _ask(ws, {"type": "rename_area", "id": 1, "area_name": args.old, "new_name": args.new})
+
+
+async def _ask(ws: aiohttp.ClientWebSocketResponse, message: dict[str, Any]) -> None:
+    """Send one request and print whether it was done."""
+    await ws.send_json(message)
+    while (reply := await _next(ws, WAIT_SECONDS)) is not None:
+        if reply["type"] == "result" and reply["id"] == message["id"]:
+            print("done" if reply["ok"] else f"not done: {reply['error']}")
+            return
+    print(f"no answer within {WAIT_SECONDS:g} s")
+
+
 def comparison_code(pem: str) -> str:
     """The code of a certificate authority: the first 80 bits of its SHA-256 fingerprint, in base32."""
     code = base64.b32encode(hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).digest()[:10]).decode()
@@ -242,7 +263,7 @@ async def run(args: argparse.Namespace) -> int:
     return 0
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--url", required=True, help="ws[s]://<controller>[:port]/api/native/ws")
     trust = parser.add_mutually_exclusive_group()
@@ -259,11 +280,25 @@ def main() -> None:
     commanding.add_argument("args", nargs="?", help="its args as a JSON object")
     commanding.set_defaults(run=command)
     commands.add_parser("rotate", help="renew the key, print the new one once").set_defaults(run=rotate)
+    moving = commands.add_parser("area", help="put a device in an area, made if no area has that name")
+    moving.add_argument("device", help="the device's id")
+    where = moving.add_mutually_exclusive_group(required=True)
+    where.add_argument("name", nargs="?", help="the area's name")
+    where.add_argument("--clear", action="store_true", help="put it in no area")
+    moving.set_defaults(run=area)
+    renaming = commands.add_parser("rename-area", help="give an area another name")
+    renaming.add_argument("old", help="its name now")
+    renaming.add_argument("new", help="its new name")
+    renaming.set_defaults(run=rename_area)
     pairing = commands.add_parser("pair", help="make a key with an administrator's login, after comparing the code")
     pairing.add_argument("--ca-out", default="root.crt", help="where to save the controller's authority")
     pairing.add_argument("--name", default="native API client", help="the key's name")
     pairing.set_defaults(run=None)
-    args = parser.parse_args()
+    return parser
+
+
+def main() -> None:
+    args = build_parser().parse_args()
     try:
         sys.exit(asyncio.run(run(args)))
     except KeyboardInterrupt:

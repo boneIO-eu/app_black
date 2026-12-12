@@ -43,6 +43,7 @@ import json
 import logging
 import time
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 from cryptography import x509
@@ -52,7 +53,10 @@ from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnect
 
-from boneio.core.auth.api_keys import ApiKeyError
+from boneio.core.auth.api_keys import ApiKey, ApiKeyError
+from boneio.core.config.models.misc import Area
+from boneio.core.config.yaml_util import edit_config_section
+from boneio.core.native_api.areas import clean_name, entry_id, find_area, new_area_id, target_of
 from boneio.core.native_api.bus import MIN_VERSION, VERSION, Client, NativeApiBus, serialize
 from boneio.core.native_api.commands import CommandError
 from boneio.core.security import certificate as certs
@@ -356,6 +360,10 @@ async def _reader(websocket: WebSocket, bus: NativeApiBus, client: Client, secre
             await _command(bus, client, secret, data)
         elif kind == "rotate_key":
             await _rotate_key(client, secret, data)
+        elif kind == "set_area":
+            await _set_area(websocket, bus, client, secret, data)
+        elif kind == "rename_area":
+            await _rename_area(websocket, client, secret, data)
         else:
             raise _Close(1003)
 
@@ -428,3 +436,216 @@ async def _rotate_key(client: Client, secret: str, data: dict[str, Any]) -> None
     client.push(serialize(result | {
         "key": {"id": renewed.id, "secret": renewed_secret, "expires_at": renewed.expires_at},
     }))
+
+
+class _Refused(Exception):
+    """A request the configuration file turns down, with the error the client gets; nothing was written."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def _area_request(client: Client, secret: str, data: dict[str, Any]) -> tuple[int | str, ApiKey | None]:
+    """The request's id and its key, or None for a key over its rate (answered here).
+
+    Raises:
+        _Close: 1003 for an id that is not an integer or a string, 4001 for a key no longer valid.
+    """
+    request_id = data.get("id")
+    if type(request_id) not in (int, str):
+        raise _Close(1003)
+    key = current_key(secret)
+    if key is None:
+        raise _Close(4001)
+    if not key_rate_limiter.hit(key.id):
+        _answer(client, request_id, "rate_limited")
+        return request_id, None
+    return request_id, key
+
+
+def _answer(client: Client, request_id: int | str, error: str | None) -> None:
+    result: dict[str, Any] = {"type": "result", "id": request_id, "ok": error is None}
+    client.push(serialize(result if error is None else result | {"error": error}))
+
+
+async def _set_area(websocket: WebSocket, bus: NativeApiBus, client: Client, secret: str, data: dict[str, Any]) -> None:
+    """Put one device of this controller in the area a client names, or in none."""
+    device = data.get("device")
+    if not isinstance(device, str):
+        raise _Close(1003)
+    request_id, key = _area_request(client, secret, data)
+    if key is None:
+        return
+    raw = data.get("area_name", "")
+    name = None if raw is None else clean_name(raw)
+    target = target_of(bus.entities, device)
+    if raw is not None and name is None:
+        error: str | None = "invalid_args"
+    elif target is None:
+        error = "unknown_device"
+    elif target == "unsupported":
+        error = "area_not_supported"
+    else:
+        # Shielded: a client that leaves must not stop a move half done.
+        error = await asyncio.shield(_move(websocket.app.state, key, device, target, name))
+    _answer(client, request_id, error)
+
+
+async def _move(state: Any, key: ApiKey, device: str, target: tuple[str, str, str], name: str | None) -> str | None:
+    """Save ``device``'s area in its configuration entry and move it live; the error code, or None.
+
+    An area of that name not in the configuration yet is added to ``areas``
+    first. Nothing is saved or announced when the device is in the area
+    already, and nothing live changes when the save fails.
+    """
+    from boneio.webui.routes import config_backups, config_core
+
+    source, section, item_id = target
+    manager = state.manager
+    helper = manager.config_helper
+    areas = [{"id": area_id, "name": area_name} for area_id, area_name in helper.areas.items()]
+    found = None if name is None else find_area(areas, name)
+    added = None if name is None or found is not None else {"id": new_area_id(areas, name), "name": name}
+    area = found["id"] if found else added["id"] if added else None
+    saving = False
+
+    async def persist() -> None:
+        nonlocal saving
+        saving = True
+        if not await config_backups.restore_point(f"before API key '{key.name}' moves {device} to another area"):
+            raise RuntimeError("could not back up the configuration first")
+        if added is not None:
+            written, written_areas, _ = await asyncio.to_thread(
+                edit_config_section, state.yaml_config_file, partial(_add_area, added, section, item_id))
+            config_core.invalidate_config_cache(written, written_areas)
+            helper.set_areas(written_areas)
+        written, entries, _ = await asyncio.to_thread(
+            edit_config_section, state.yaml_config_file, partial(_set_entry_area, section, item_id, area))
+        config_core.invalidate_config_cache(written, entries)
+
+    try:
+        moved = await manager.change_area(source, item_id, area, persist)
+    except LookupError:
+        if saving:
+            _LOGGER.exception("Could not put %s in area %s", device, area)
+            return "internal"
+        return "area_not_supported"
+    except Exception:
+        _LOGGER.exception("Could not put %s in area %s", device, area)
+        return "internal"
+    if moved:
+        _LOGGER.info("API key '%s' put %s in area %s", key.name, device, area)
+        await config_core.tell_panels([section, "areas"] if added else [section])
+    return None
+
+
+def _add_area(area: dict[str, str], section: str, item_id: str, config: dict[str, Any]) -> tuple[str, None]:
+    """Append ``area`` to the file's ``areas``, as long as no area there has its name or id.
+
+    Only for an item the file holds once: an area added for an entry that
+    cannot be changed would stay behind empty.
+    """
+    _the_entry(config, section, item_id)
+    areas = config.setdefault("areas", [])
+    if not isinstance(areas, list):
+        raise ValueError("areas is not a list")
+    if find_area(areas, area["name"]) is not None or any(a.get("id") == area["id"] for a in areas):
+        raise ValueError(f"area '{area['name']}' was added meanwhile")
+    Area(**area)
+    areas.append(dict(area))
+    return "areas", None
+
+
+def _set_entry_area(section: str, item_id: str, area: str | None, config: dict[str, Any]) -> tuple[str, None]:
+    """Set or clear ``area`` on the one entry of ``section`` that is ``item_id``."""
+    entry = _the_entry(config, section, item_id)
+    if area is None:
+        entry.pop("area", None)
+    else:
+        entry["area"] = area
+    return section, None
+
+
+def _the_entry(config: dict[str, Any], section: str, item_id: str) -> dict[str, Any]:
+    """The one entry of ``section`` that is ``item_id``; ValueError when there is none or more than one."""
+    entries = config.get(section)
+    matching = [e for e in entries if entry_id(section, e) == item_id] if isinstance(entries, list) else []
+    if len(matching) != 1:
+        raise ValueError(f"{len(matching)} entries of {section} are '{item_id}'")
+    return matching[0]
+
+
+async def _rename_area(websocket: WebSocket, client: Client, secret: str, data: dict[str, Any]) -> None:
+    """Give an area another name; its id, and so every device in it, stays."""
+    request_id, key = _area_request(client, secret, data)
+    if key is None:
+        return
+    old, new = clean_name(data.get("area_name")), clean_name(data.get("new_name"))
+    if old is None or new is None:
+        error: str | None = "invalid_args"
+    else:
+        # Shielded: a client that leaves must not stop a rename half done.
+        error = await asyncio.shield(_rename(websocket.app.state, key, old, new))
+    _answer(client, request_id, error)
+
+
+async def _rename(state: Any, key: ApiKey, old: str, new: str) -> str | None:
+    """Rename the area called ``old`` in the file, then announce everything in an area again; the error code, or None."""
+    from boneio.webui.routes import config_backups, config_core
+
+    manager = state.manager
+    areas = [{"id": area_id, "name": name} for area_id, name in manager.config_helper.areas.items()]
+    try:
+        # As the file will be checked: a request it turns down costs no backup.
+        if _renamed(areas, old, new) is None:
+            return None
+        if not await config_backups.restore_point(f"before API key '{key.name}' renames area '{old}'"):
+            raise RuntimeError("could not back up the configuration first")
+        written, written_areas, _ = await asyncio.to_thread(
+            edit_config_section, state.yaml_config_file, partial(_rename_in_file, old, new))
+    except _Refused as refused:
+        return refused.code
+    except Exception:
+        _LOGGER.exception("Could not rename area '%s'", old)
+        return "internal"
+    if written is None:
+        return None
+    config_core.invalidate_config_cache(written, written_areas)
+    try:
+        # Not under the reload lock: the reload takes it.
+        result = await manager.reload_config(["areas"])
+    except Exception:
+        _LOGGER.exception("Area '%s' is renamed in the file but not on the controller", old)
+        return "internal"
+    if result.get("status") != "success":
+        _LOGGER.error("Area '%s' is renamed in the file but not on the controller: %s", old, result.get("message"))
+        return "internal"
+    _LOGGER.info("API key '%s' renamed area '%s' to '%s'", key.name, old, new)
+    await config_core.tell_panels(["areas"])
+    return None
+
+
+def _renamed(areas: list[dict[str, Any]], old: str, new: str) -> dict[str, Any] | None:
+    """The area called ``old``, if it is to be called ``new``; None when it is called that already.
+
+    Raises:
+        _Refused: ``unknown_area`` or ``area_name_taken``.
+    """
+    found = find_area(areas, old)
+    if found is None:
+        raise _Refused("unknown_area")
+    if found.get("name") == new:
+        return None
+    if find_area([area for area in areas if area is not found], new) is not None:
+        raise _Refused("area_name_taken")
+    return found
+
+
+def _rename_in_file(old: str, new: str, config: dict[str, Any]) -> tuple[str | None, None]:
+    areas = config.get("areas")
+    found = _renamed(areas if isinstance(areas, list) else [], old, new)
+    if found is None:
+        return None, None
+    found["name"] = new
+    return "areas", None

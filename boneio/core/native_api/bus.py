@@ -142,6 +142,11 @@ class NativeApiBus(MessageBus):
         self._warned: set[str] = set()
         _LOGGER.info("Native API enabled")
 
+    @property
+    def entities(self) -> tuple[Entity, ...]:
+        """Every entity known now."""
+        return tuple(self._entities.values())
+
     # MessageBus: a bus that records, never a broker.
 
     @property
@@ -334,10 +339,11 @@ class NativeApiBus(MessageBus):
             else:
                 _LOGGER.debug("Native API skips %s (%s): %s", topic, err.reason, err)
             return
-        self._upsert(entity, topic)
+        # The areas first: a client hears of an area before of an entity in it.
         if self._helper.areas != self._areas_sent:
             self._areas_sent = dict(self._helper.areas)
             self._broadcast({"type": "areas", "areas": self._areas()})
+        self._upsert(entity, topic)
 
     def _upsert(self, entity: Entity, topic: str) -> None:
         if (removal := self._pending.pop(entity.id, None)) is not None:

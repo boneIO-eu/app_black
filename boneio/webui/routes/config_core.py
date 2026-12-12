@@ -1130,6 +1130,39 @@ async def append_section_entries(section: str, entries: list[dict] = Body(...)):
     return {"written": True, "reloaded": True}
 
 
+async def _announce_reload(sections: list[str]) -> None:
+    """Tell every open panel to clear what it shows of ``sections``."""
+    from boneio.models.events import ConfigReloadEvent
+
+    if _websocket_manager:
+        await _websocket_manager.broadcast(ConfigReloadEvent(sections=sections).model_dump())
+
+
+async def _push_states(manager: Manager) -> None:
+    """Send every open panel the state of every entity. Never raises."""
+    if _broadcast_states is not None:
+        try:
+            await _broadcast_states(manager)
+        except Exception as err:  # noqa: BLE001
+            # The configuration is already changed. Failing the request
+            # here would report a save that actually succeeded as broken.
+            _LOGGER.warning("Could not push new states to the panel: %s", err)
+
+
+async def tell_panels(sections: list[str]) -> None:
+    """Tell every open panel that ``sections`` changed, then send it the states to show again. Never raises.
+
+    What a reload of ``sections`` from the panel does once the reload is
+    done, for a change that needed no reload.
+    """
+    try:
+        await _announce_reload(sections)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("Could not tell the panel that %s changed: %s", ", ".join(sections), err)
+    if _app_state is not None:
+        await _push_states(_app_state.manager)
+
+
 @router.post("/config/reload")
 async def reload_configuration(
     sections: list[str] | None = Body(None, description="Optional list of sections to reload"),
@@ -1138,11 +1171,7 @@ async def reload_configuration(
     manager: Manager = _get_app_state().manager
 
     try:
-        from boneio.models.events import ConfigReloadEvent
-
-        reload_event = ConfigReloadEvent(sections=sections or ["all"])
-        if _websocket_manager:
-            await _websocket_manager.broadcast(reload_event.model_dump())
+        await _announce_reload(sections or ["all"])
 
         result = await manager.reload_config(reload_sections=sections)
 
@@ -1158,13 +1187,7 @@ async def reload_configuration(
         # only other source is the burst a socket gets when it connects. So
         # saving a section emptied Outputs and Inputs until the page was
         # reloaded — which is what made F5 look like part of saving.
-        if _broadcast_states is not None:
-            try:
-                await _broadcast_states(manager)
-            except Exception as err:  # noqa: BLE001
-                # The configuration is already reloaded. Failing the request
-                # here would report a save that actually succeeded as broken.
-                _LOGGER.warning("Could not push new states to the panel: %s", err)
+        await _push_states(manager)
 
         return result
 

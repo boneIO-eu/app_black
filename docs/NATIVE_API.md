@@ -308,7 +308,7 @@ The controller finished starting. Sent once, to every connected client, when
 
 ### `result`
 
-The answer to a `command` or a `rotate_key`, with its `id`. For a command,
+The answer to a `command`, `rotate_key`, `set_area` or `rename_area`, with its `id`. For a command,
 `ok: true` means the command was accepted and passed on to the controller, not
 that the device did it: the effect arrives as a `state`. On failure `ok` is
 false and `error` holds one of the codes in Errors.
@@ -393,6 +393,61 @@ it closes with 4001 within 5 seconds. So a client stores the new key first and
 then connects again with it. Renewing again before the new key was used
 replaces it, so a client that lost the answer just asks again. The owner of the
 key is told of the renewal as of a key made in the panel.
+
+### `set_area`
+
+Puts one device in an area, or in none. `device` is a device id from the
+`snapshot`; `area_name` is the area's name, or null for no area. `id` is the
+client's own, as in `command`.
+
+```json
+{
+  "type": "set_area",
+  "id": 9,
+  "device": "blk_test01_output_out1",
+  "area_name": "Kitchen"
+}
+```
+
+Names are compared as Home Assistant compares area names: case and spaces do
+not matter, so "Living Room" and "living room" are one area, while "Lazienka"
+and "Łazienka" are two. Of two areas whose names compare equal, the first in
+the configuration is used. A name no area has yet makes a new area, with an
+id the controller picks. A name is 1 to 100 characters once its leading and
+trailing spaces are taken off, and holds no control characters or line breaks.
+
+Only a device of its own for one output, output group, cover or input of this
+controller can be moved: a device whose `kind` is `child` with `source`
+`output`, `group`, `cover` or `input`. The controller itself, a Modbus or CAN
+device and anything on one, a template and an irrigation controller answer
+`area_not_supported`. An input without an area is on the controller, so it
+cannot be moved this way; it is given an area in the panel.
+
+The change is saved in the configuration, and the device and its entities
+move without the output switching or anything restarting. They come again as
+`entity_updated` and `device_updated` with the new area, and an area that was
+made comes in an `areas`. Asking for the area the device is in already saves
+nothing and answers `ok: true`.
+
+### `rename_area`
+
+Gives an area another name. `area_name` is its name now, compared as in
+`set_area`; `new_name` is the new one. The area keeps its id, so every device
+and entity in it stays there; they come again with the new name, and the new
+list in an `areas`.
+
+```json
+{
+  "type": "rename_area",
+  "id": 10,
+  "area_name": "Salon",
+  "new_name": "Living room"
+}
+```
+
+A new name that another area has already is `area_name_taken`; only the case
+of the name may change. Renaming an area to the name it has saves nothing and
+answers `ok: true`.
 
 ## Objects
 
@@ -513,16 +568,20 @@ user to remove.
 |---|---|
 | `unknown_entity` | no entity with that id |
 | `unsupported_command` | the entity does not obey that command |
-| `invalid_args` | `args` missing, of the wrong type, or out of range |
-| `rate_limited` | the key made too many requests; try again later (`rotate_key`) |
-| `internal` | the controller failed to pass it on; its log says why |
+| `invalid_args` | `args` missing, of the wrong type, or out of range; an area name missing or not one a name can be (`set_area`, `rename_area`) |
+| `unknown_device` | no device with that id (`set_area`) |
+| `area_not_supported` | that device cannot be put in an area this way (`set_area`) |
+| `unknown_area` | no area of that name (`rename_area`) |
+| `area_name_taken` | another area has that name already (`rename_area`) |
+| `rate_limited` | the key made too many requests; try again later (`rotate_key`, `set_area`, `rename_area`) |
+| `internal` | the controller failed to pass it on, or to save or make the change; its log says why |
 
 Close codes:
 
 | Code | |
 |---|---|
 | 1001 | the controller is restarting or stopping |
-| 1003 | a binary frame, or a message that is not JSON, not an object, or of an unknown `type`; a `command` or `rotate_key` whose `id` is missing or neither an integer nor a string, or whose `entity` or `command` is not a string; a `subscribe` whose `entities` is not a list of strings |
+| 1003 | a binary frame, or a message that is not JSON, not an object, or of an unknown `type`; a `command`, `rotate_key`, `set_area` or `rename_area` whose `id` is missing or neither an integer nor a string, a `command` whose `entity` or `command` is not a string, or a `set_area` whose `device` is not a string; a `subscribe` whose `entities` is not a list of strings |
 | 1009 | a message larger than 64 KiB |
 | 1011 | the controller failed on its side; its log says why |
 | 4001 | the key was revoked or expired, or its owner is no longer an administrator: the client needs a new key |

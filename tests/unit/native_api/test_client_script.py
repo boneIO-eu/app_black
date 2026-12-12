@@ -6,10 +6,11 @@ import argparse
 import functools
 import importlib.util
 import ipaddress
+import json
 import ssl
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 from aiohttp import web
@@ -154,3 +155,44 @@ def test_the_script_computes_the_controllers_code(ca_pem):
 @pytest.mark.parametrize("url", ["ws://127.0.0.1:8701/api/native/ws", "https://127.0.0.1/api/native/ws"])
 async def test_pairing_needs_a_wss_address(url, capsys):
     assert await _script().pair(argparse.Namespace(url=url, ca_out="x", name="x")) == 2
+
+
+class _Socket:
+    """Answers every request with ``reply``, as the controller would."""
+
+    def __init__(self, reply: dict) -> None:
+        self.sent: list[dict] = []
+        self._reply = reply
+
+    async def send_json(self, message: dict) -> None:
+        self.sent.append(message)
+
+    async def receive(self, timeout=None):
+        from aiohttp import WSMsgType
+
+        return SimpleNamespace(type=WSMsgType.TEXT, data=json.dumps({"type": "result", "id": 1, **self._reply}))
+
+
+@pytest.mark.parametrize(("argv", "sent"), [
+    (["area", "blk_output_out1", "Living room"],
+     {"type": "set_area", "id": 1, "device": "blk_output_out1", "area_name": "Living room"}),
+    (["area", "blk_output_out1", "--clear"],
+     {"type": "set_area", "id": 1, "device": "blk_output_out1", "area_name": None}),
+    (["rename-area", "Salon", "Living room"],
+     {"type": "rename_area", "id": 1, "area_name": "Salon", "new_name": "Living room"}),
+])
+async def test_the_area_commands_send_one_request_and_say_how_it_went(argv, sent, capsys):
+    args = _script().build_parser().parse_args(["--url", "ws://127.0.0.1:1/api/native/ws", *argv])
+    done, refused = _Socket({"ok": True}), _Socket({"ok": False, "error": "area_name_taken"})
+
+    await args.run(done, {}, args)
+    await args.run(refused, {}, args)
+
+    assert done.sent == refused.sent == [sent]
+    assert capsys.readouterr().out.splitlines() == ["done", "not done: area_name_taken"]
+
+
+@pytest.mark.parametrize("argv", [["area", "dev"], ["area", "dev", "Salon", "--clear"]])
+def test_area_takes_a_name_or_clear_and_not_both(argv, capsys):
+    with pytest.raises(SystemExit):
+        _script().build_parser().parse_args(["--url", "ws://127.0.0.1:1/api/native/ws", *argv])

@@ -58,13 +58,13 @@ def _input(input_id: str, kind: type, area: str | None) -> MagicMock:
     return device
 
 
-async def build(child_devices: bool = False) -> SimpleNamespace:
+async def build(child_devices: bool = False, serial: str = "blk0001") -> SimpleNamespace:
     """A controller with every kind of entity an area moves, set up and announced.
 
     ``sent`` holds every ``(topic, payload)`` sent since, ``mcp`` the
     expander; both start empty.
     """
-    helper = ConfigHelper(name="black", serial_override="blk0001", ha_child_devices=child_devices)
+    helper = ConfigHelper(name="black", serial_override=serial, ha_child_devices=child_devices)
     helper.set_areas(AREAS)
     sent: list[tuple[str, Any]] = []
     mgr = Manager.__new__(Manager)
