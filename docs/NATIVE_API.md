@@ -649,8 +649,8 @@ that section are not kept; the rest of the file stays as it was.
 
 Gives an area another name. `area_name` is its name now, compared as in
 `set_area`; `new_name` is the new one. The area keeps its id, so every device
-and entity in it stays there; they come again with the new name, and the new
-list in an `areas`.
+and entity in it stays there and names it as before; the new name comes in an
+`areas`.
 
 ```json
 {

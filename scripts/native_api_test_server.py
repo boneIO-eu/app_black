@@ -13,7 +13,9 @@ one process per controller, each with its own serial and port::
     python scripts/native_api_test_server.py --serial blk_test01 --port 8701
 
 It prints a key of the kind ``integration`` for that instance, and serves on
-127.0.0.1 only, without TLS.
+127.0.0.1 only, without TLS. Its outputs, groups, covers and input with an
+area can be moved between areas and areas renamed, as on a controller: the
+change is written to ``config.yaml`` in the instance's working directory.
 """
 
 from __future__ import annotations
@@ -40,9 +42,11 @@ from boneio.core.auth.api_keys import ApiKeyStore, KeyScope
 from boneio.core.auth.models import Role
 from boneio.core.auth.store import USERS_FILENAME, UserStore
 from boneio.core.config.config_helper import ConfigHelper
+from boneio.core.config.yaml_util import load_yaml_file
 from boneio.core.manager.can_slave_ha import CANSlaveEntities, slave_device
 from boneio.core.manager.inputs import InputManager
 from boneio.core.manager.outputs import _remote_meta
+from boneio.core.messaging.dispatch import PRIVATE_META_KEY
 from boneio.hardware.can.description import DescribedCover, DescribedOutput, SlaveDescription
 from boneio.integration.homeassistant import (
     ha_adc_sensor_availabilty_message,
@@ -202,8 +206,37 @@ def _modbus_entities(helper: ConfigHelper) -> dict[str, tuple[str, str, dict[str
     return {name: (*pick, announced[pick]) for name, pick in MODBUS_PICKS.items()}
 
 
-def profile(helper: ConfigHelper) -> dict[str, tuple[str, str, dict[str, Any]]]:
-    """Every kind of entity a controller announces: name -> (platform, object id, discovery payload)."""
+#: The areas the stand-in starts with, and the area of each item a client may
+#: move, by (source, id): what ``profile`` announces and ``config.yaml`` holds.
+_AREA_LIST = [{"id": "salon", "name": "Salon"}]
+_AREAS: dict[tuple[str, str], str | None] = {
+    ("output", "out1"): None, ("output", "out2"): "salon", ("output", "out3"): None, ("output", "out4"): None,
+    ("group", "g1"): None, ("group", "g2"): None, ("cover", "c1"): None, ("cover", "c2"): "salon",
+    ("input", "in2"): "salon",
+}
+#: The configuration section each source's entries are in; the input is a binary sensor.
+_SECTIONS = {"output": "output", "group": "output_group", "cover": "cover", "input": "binary_sensor"}
+
+
+def _config_text() -> str:
+    """``config.yaml`` of the stand-in: its areas, and an entry with the id and area of every item in ``_AREAS``."""
+    lines = ["web:", "  port: 8090", "areas:"]
+    lines += [line for area in _AREA_LIST for line in (f"- id: {area['id']}", f"  name: {area['name']}")]
+    for source, section in _SECTIONS.items():
+        lines.append(f"{section}:")
+        for (item_source, item_id), area in _AREAS.items():
+            if item_source == source:
+                lines += [f"- id: {item_id}"] + ([f"  area: {area}"] if area else [])
+    return "\n".join(lines) + "\n"
+
+
+def profile(
+    helper: ConfigHelper, areas: dict[tuple[str, str], str | None] = _AREAS,
+) -> dict[str, tuple[str, str, dict[str, Any]]]:
+    """Every kind of entity a controller announces: name -> (platform, object id, discovery payload).
+
+    ``areas`` holds the area of each item a client may move.
+    """
     prefix = helper.topic_prefix
     uid = prefix.replace("/", "_")
     out: dict[str, tuple[str, str, dict[str, Any]]] = {}
@@ -212,17 +245,18 @@ def profile(helper: ConfigHelper) -> dict[str, tuple[str, str, dict[str, Any]]]:
         out[name] = (platform, object_id, payload)
 
     # Outputs, as OutputManager announces them.
-    switch = ha_switch_availabilty_message(id="out1", name="Out 1", config_helper=helper, area=None)
+    switch = ha_switch_availabilty_message(id="out1", name="Out 1", config_helper=helper, area=areas["output", "out1"])
     add("switch_output", "switch", "out1", switch)
     add("light_output", "light", "out2",
-        ha_light_availabilty_message(id="out2", name="Hall light", config_helper=helper, area="salon"))
+        ha_light_availabilty_message(id="out2", name="Hall light", config_helper=helper, area=areas["output", "out2"]))
     add("led_output", "light", "out3",
-        ha_led_availabilty_message(id="out3", name="Strip", config_helper=helper, area=None))
+        ha_led_availabilty_message(id="out3", name="Strip", config_helper=helper, area=areas["output", "out3"]))
     add("valve_output", "valve", "out4",
-        ha_valve_availabilty_message(id="out4", name="Garden valve", config_helper=helper, area=None))
+        ha_valve_availabilty_message(id="out4", name="Garden valve", config_helper=helper,
+                                     area=areas["output", "out4"]))
     add("duration", "number", "out1_duration", ha_output_duration_number_message(
         id="out1", name="Out 1 Duration", min_val=1, max_val=3600, unit="s", config_helper=helper,
-        output_discovery_payload=switch, area=None,
+        output_discovery_payload=switch, area=areas["output", "out1"],
     ))
     # A dimmable light on a remote CAN device, and a relay on an ESPHome device: remote outputs.
     led_remote = ha_led_availabilty_message(
@@ -236,11 +270,11 @@ def profile(helper: ConfigHelper) -> dict[str, tuple[str, str, dict[str, Any]]]:
 
     members = [f"{uid}_outputout1", f"{uid}_outputout2"]
     add("group_light", "light", "g1", ha_group_availabilty_message(
-        id="g1", name="All lights", config_helper=helper, output_type="light", area=None,
+        id="g1", name="All lights", config_helper=helper, output_type="light", area=areas["group", "g1"],
         member_unique_ids=members,
     ))
     add("group_switch", "switch", "g2", ha_group_availabilty_message(
-        id="g2", name="All relays", config_helper=helper, output_type="switch", area=None,
+        id="g2", name="All relays", config_helper=helper, output_type="switch", area=areas["group", "g2"],
         member_unique_ids=members,
     ))
     virtual = ha_switch_availabilty_message(
@@ -257,7 +291,7 @@ def profile(helper: ConfigHelper) -> dict[str, tuple[str, str, dict[str, Any]]]:
         ("event_input", {"ha_type": EVENT_ENTITY, "input_id": "in1", "name": "Hall button",
                          "mqtt_sequences": {"double_then_long": True}}),
         ("binary_input_area", {"ha_type": BINARY_SENSOR, "input_id": "in2", "name": "Window",
-                               "device_class": "window", "area": "salon"}),
+                               "device_class": "window", "area": areas["input", "in2"]}),
         ("can_module_input", {"ha_type": EVENT_ENTITY, "input_id": "cim1_in1", "name": "Porch button",
                               "extra_availability_topic": f"{prefix}/can/0000c1a0/state",
                               "remote_device": "cim1", "remote_source": "can"}),
@@ -274,10 +308,10 @@ def profile(helper: ConfigHelper) -> dict[str, tuple[str, str, dict[str, Any]]]:
 
     # Covers, as CoverManager announces them, and a slave boneIO Black's outputs and cover.
     add("cover", "cover", "c1", ha_cover_availabilty_message(
-        id="c1", name="Garage blind", config_helper=helper, device_class="shutter", area=None,
+        id="c1", name="Garage blind", config_helper=helper, device_class="shutter", area=areas["cover", "c1"],
     ))
     add("cover_tilt", "cover", "c2", ha_cover_with_tilt_availabilty_message(
-        id="c2", name="Kitchen blind", config_helper=helper, device_class="blind", area="salon",
+        id="c2", name="Kitchen blind", config_helper=helper, device_class="blind", area=areas["cover", "c2"],
     ))
     announcer = _Announcer(helper)
     CANSlaveEntities(announcer).publish(
@@ -471,18 +505,48 @@ class FakeController:
 
     Commands arrive as the broker would hand them over, through the
     composite's ``deliver``; states go out through the composite, on the
-    topics and in the shapes the real outputs and covers use.
+    topics and in the shapes the real outputs and covers use. An item moved
+    to another area, or every item when an area is renamed, is announced
+    again as at start.
     """
 
-    def __init__(self, helper: ConfigHelper, message_bus: CompositeMessageBus) -> None:
+    def __init__(self, helper: ConfigHelper, message_bus: CompositeMessageBus, config: Path) -> None:
         self.config_helper = helper
         self.message_bus = message_bus
+        self._config = config
+        self._areas = dict(_AREAS)
         self.event_bus = MagicMock()
         self._outputs = {i: dict(v) for i, v in _OUTPUTS.items()}
         self._can_outputs = {i: dict(v) for i, v in _CAN_OUTPUTS.items()}
         self._groups = {i: dict(v) for i, v in _GROUPS.items()}
         self._covers = {i: dict(v) for i, v in _COVERS.items()}
         self._can_covers = {i: dict(v) for i, v in _CAN_COVERS.items()}
+
+    def announce(self, source: str | None = None, item_id: str | None = None) -> None:
+        """Publish the discovery of every entity, or of the item ``source`` ``item_id`` only."""
+        helper = self.config_helper
+        for platform, object_id, payload in profile(helper, self._areas).values():
+            meta = payload.get(PRIVATE_META_KEY, {})
+            if source is None or (meta.get("source"), meta.get("id")) == (source, item_id):
+                topic = f"{helper.ha_discovery_prefix}/{platform}/{helper.serial_number}/{object_id}/config"
+                self.message_bus.send_message(topic, payload, retain=True)
+
+    async def change_area(self, source: str, config_id: str, area: str | None, persist: Any) -> bool:
+        """As Manager.change_area: nothing for an item it cannot move or one in ``area`` already, else save and move."""
+        if (source, config_id) not in self._areas:
+            raise LookupError(f"No {source} '{config_id}' whose area can be set")
+        if self._areas[source, config_id] == area:
+            return False
+        await persist()
+        self._areas[source, config_id] = area
+        self.announce(source, config_id)
+        return True
+
+    async def reload_config(self, reload_sections: list[str] | None = None) -> dict[str, str]:
+        """What a rename reloads: the areas, read from the file, and every entity announced again."""
+        self.config_helper.set_areas(load_yaml_file(str(self._config)).get("areas", []))
+        self.announce()
+        return {"status": "success"}
 
     async def receive_message(self, topic: str, message: str) -> None:
         """A command, read as Manager.receive_message reads it: ``cmd/<type>/<id>/.../<command>``."""
@@ -585,7 +649,7 @@ def build(serial: str, name: str, workdir: Path) -> tuple[FastAPI, str, NativeAp
 
     workdir.mkdir(parents=True, exist_ok=True)
     config = workdir / "config.yaml"
-    config.write_text("web:\n  port: 8090\n", encoding="utf-8")
+    config.write_text(_config_text(), encoding="utf-8")
     users = UserStore(workdir / USERS_FILENAME)
     users.load()
     if users.get_user("admin") is None:
@@ -593,18 +657,16 @@ def build(serial: str, name: str, workdir: Path) -> tuple[FastAPI, str, NativeAp
     _, key = ApiKeyStore.beside(users).create("native API test client", "admin", KeyScope.INTEGRATION, 365)
 
     helper = ConfigHelper(name=name, serial_override=serial, native_api_enabled=True)
-    helper.set_areas([{"id": "salon", "name": "Salon"}])
+    helper.set_areas(_AREA_LIST)
     message_bus = CompositeMessageBus()
     message_bus.add_bus(LocalMessageBus())
     native_bus = add_native_bus(message_bus, helper, offline_slave=False)
-    controller = FakeController(helper, message_bus)
+    controller = FakeController(helper, message_bus, config)
     message_bus.set_manager(controller)
     app = init_app(manager=controller, yaml_config_file=str(config), config_helper=helper,
                    auth_config={}, jwt_secret=secrets.token_hex(32))
 
-    for platform, object_id, payload in profile(helper).values():
-        topic = f"{helper.ha_discovery_prefix}/{platform}/{helper.serial_number}/{object_id}/config"
-        message_bus.send_message(topic, payload, retain=True)
+    controller.announce()
     for topic, payload in initial_states(helper):
         message_bus.send_message(topic, payload, retain=True)
     return app, key, native_bus

@@ -6,8 +6,10 @@ import contextlib
 from collections.abc import Iterator
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+from boneio.core.config.yaml_util import load_yaml_file
 from boneio.core.native_api.entities import Skipped, describe
 
 from .conftest import load_test_server
@@ -98,3 +100,107 @@ def test_a_command_changes_switch_light_and_cover_on_the_test_server(tmp_path):
         ]):
             ws.send_json({"type": "command", "id": number, "entity": entity, "command": command, "args": args})
             assert _answer(ws, number, entity) == ({"type": "result", "id": number, "ok": True}, expected)
+
+
+@pytest.fixture
+def areas(tmp_path, monkeypatch):
+    """The test server, a client to ask and a subscribed one that watches; and the server's config file."""
+    from boneio.webui.routes import config_core
+
+    # A write schedules a rebuild of the panel's cache 30 s later: not in a test.
+    monkeypatch.setattr(config_core, "_schedule_debounced_cache_rebuild", lambda config_file: None)
+    with _served(tmp_path, "blk_test01") as (tc, key), _connect(tc, key) as watcher, _connect(tc, key) as ws:
+        watcher.receive_json()
+        watcher.send_json({"type": "subscribe", "version": 1})
+        watcher.receive_json()
+        ws.receive_json()
+        yield ws, watcher, tmp_path / "blk_test01" / "config.yaml"
+
+
+def _ask(ws, message: dict) -> dict:
+    ws.send_json({"id": 1, **message})
+    return ws.receive_json()
+
+
+def _set(ws, device: str, area_name) -> dict:
+    return _ask(ws, {"type": "set_area", "device": f"blk_test01_{device}", "area_name": area_name})
+
+
+OK = {"type": "result", "id": 1, "ok": True}
+
+
+def _heard(watcher, entity: str, area: str | None) -> list[dict]:
+    """What the watcher is sent up to and with the update that puts ``entity`` in ``area``."""
+    heard: list[dict] = []
+    while not heard or heard[-1]["type"] != "entity_updated" or (
+            heard[-1]["entity"]["id"], heard[-1]["entity"]["area"]) != (entity, area):
+        heard.append(watcher.receive_json())
+    return heard
+
+
+def test_a_device_moves_to_a_new_area_and_a_watching_client_hears_it(areas):
+    ws, watcher, config = areas
+
+    assert _set(ws, "output_out1", "Kitchen") == OK
+
+    heard = _heard(watcher, "boneio_blk_test01_outputout1_duration", "kitchen")
+    assert heard[0] == {"type": "areas", "areas": [{"id": "salon", "name": "Salon"},
+                                                   {"id": "kitchen", "name": "Kitchen"}]}
+    assert {(m["type"], (m.get("entity") or m.get("device"))["id"], (m.get("entity") or m.get("device"))["area"])
+            for m in heard[1:]} == {
+        ("device_updated", "blk_test01_output_out1", "kitchen"),
+        ("entity_updated", "boneio_blk_test01_outputout1", "kitchen"),
+        ("entity_updated", "boneio_blk_test01_outputout1_duration", "kitchen"),
+    }
+    written = load_yaml_file(str(config))
+    assert written["areas"][-1] == {"id": "kitchen", "name": "Kitchen"}
+    assert next(e for e in written["output"] if e["id"] == "out1")["area"] == "kitchen"
+
+    stamp = config.stat().st_mtime_ns
+    assert _set(ws, "output_out1", "kitchen") == OK
+    assert config.stat().st_mtime_ns == stamp
+
+
+@pytest.mark.parametrize(("source", "section", "item"), [
+    ("output", "output", "out2"), ("group", "output_group", "g1"), ("cover", "cover", "c1"),
+    ("input", "binary_sensor", "in2"),
+])
+def test_every_kind_a_client_may_move_moves(areas, source, section, item):
+    ws, watcher, config = areas
+    entity = f"boneio_blk_test01_{source}{item}"
+
+    assert _set(ws, f"{source}_{item}", "Kitchen") == OK
+    assert "entity_removed" not in {m["type"] for m in _heard(watcher, entity, "kitchen")}
+    assert next(e for e in load_yaml_file(str(config))[section] if e["id"] == item)["area"] == "kitchen"
+
+    assert _set(ws, f"{source}_{item}", None) == OK
+    _heard(watcher, entity, None)
+    assert "area" not in next(e for e in load_yaml_file(str(config))[section] if e["id"] == item)
+
+
+def test_an_area_is_renamed_and_a_watching_client_hears_it(areas):
+    ws, watcher, config = areas
+
+    assert _ask(ws, {"type": "rename_area", "area_name": "salon", "new_name": "Living room"}) == OK
+
+    assert watcher.receive_json() == {"type": "areas", "areas": [{"id": "salon", "name": "Living room"}]}
+    assert load_yaml_file(str(config))["areas"] == [{"id": "salon", "name": "Living room"}]
+
+
+@pytest.mark.parametrize(("device", "error"), [
+    ("blk_test01", "area_not_supported"),                    # the controller itself
+    ("blk_test01_template_th1", "area_not_supported"),
+    ("blk_test01_modbus_sdm", "area_not_supported"),
+    ("blk_test01_can_s1", "area_not_supported"),             # a slave boneIO Black on CAN
+    ("blk_test01_can_s1_led1", "area_not_supported"),        # and one of its outputs
+    ("blk_test01_irrigation_garden", "area_not_supported"),
+    ("nothing", "unknown_device"),
+])
+def test_what_a_controller_refuses_the_test_server_refuses(areas, device, error):
+    ws, _, config = areas
+    text = config.read_text(encoding="utf-8")
+
+    answer = _ask(ws, {"type": "set_area", "device": device, "area_name": "Kitchen"})
+
+    assert answer == {**OK, "ok": False, "error": error}
+    assert config.read_text(encoding="utf-8") == text
