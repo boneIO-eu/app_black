@@ -239,6 +239,24 @@ async def test_well_known_paths_answer_404_json_not_the_panel(path):
     assert response.media_type == "application/json"
 
 
+@pytest.mark.parametrize("path", ["api/native/pairing", "api/no-such-route", "api", "api/", "API/Version/x"])
+@pytest.mark.asyncio
+async def test_an_unknown_api_path_answers_404_json_not_the_panel(path):
+    # A program asking the API parses the answer as JSON; the panel's
+    # index.html with a 200 reads to it as an answer that makes no sense.
+    response = await _spa_fallback()(path)
+    assert response.status_code == 404
+    assert response.media_type == "application/json"
+    assert response.body == b'{"detail":"Not Found"}'
+
+
+@pytest.mark.parametrize("path", ["settings/api-keys", "apiary", "settings/home-assistant"])
+@pytest.mark.asyncio
+async def test_a_panel_page_named_like_the_api_still_gets_the_panel(path):
+    response = await _spa_fallback()(path)
+    assert str(response.path).endswith("index.html")
+
+
 def test_a_stranger_probing_well_known_gets_404_json(store):
     # Behind the real middleware, with authentication on: no login page, no 401 to retry.
     app = FastAPI()

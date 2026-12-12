@@ -2997,6 +2997,7 @@
     "pairing_off": "Natywne API jest wyłączone albo czeka na restart.",
     "pairing_https": "Kod porównawczy widać tylko po HTTPS. Otwórz panel pod adresem https://, żeby go zobaczyć.",
     "pairing_not_ready": "Certyfikat sterownika nie jest jeszcze gotowy. Spróbuj za minutę.",
+    "pairing_unreadable": "Nie udało się odczytać danych parowania ze sterownika.",
     "clients_title": "Sparowani klienci",
     "clients_description": "Każdy Home Assistant sparowany ze sterownikiem ma własny klucz. Po odwołaniu klucza ten klient zostaje rozłączony w ciągu kilku sekund.",
     "no_clients": "Żaden klient nie jest jeszcze sparowany.",

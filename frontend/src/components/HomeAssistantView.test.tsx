@@ -44,7 +44,7 @@ const CODE = 'ABCD-EFGH-IJKL-MNOP';
 
 interface Served {
   config?: Record<string, unknown>;
-  pairing?: { status: number; data: Record<string, unknown> };
+  pairing?: { status: number; data: unknown };
   keys?: Record<string, unknown>[];
   clients?: Record<string, unknown>[];
 }
@@ -64,7 +64,9 @@ function serve({
       case '/api/config':
         return Promise.resolve({ data: { config } });
       case '/api/native/pairing':
-        return pairing.status === 200 ? Promise.resolve({ data: pairing.data }) : reject(pairing.status, pairing.data);
+        return pairing.status === 200
+          ? Promise.resolve({ data: pairing.data })
+          : reject(pairing.status, pairing.data as Record<string, unknown>);
       case '/api/security/certificate':
         return Promise.resolve({ data: { reached_by: ['boneio', 'boneio.local', '192.168.1.50'] } });
       case '/api/api-keys':
@@ -284,6 +286,18 @@ describe('HomeAssistantView', () => {
       serve({ pairing: { status, data } });
       show();
       expect(await screen.findByText(says)).toBeTruthy();
+      expect(screen.queryByText(CODE)).toBeNull();
+    }
+  });
+
+  it('reads an answer that is not pairing details as an error, never as a trust to compare', async () => {
+    for (const data of ['<!doctype html><html></html>', { trust: 'something else', code: CODE }, {}, null]) {
+      cleanup();
+      serve({ pairing: { status: 200, data } });
+      show();
+      expect(await screen.findByText('home_assistant.pairing_unreadable')).toBeTruthy();
+      expect(screen.queryByText('home_assistant.trust_pinned')).toBeNull();
+      expect(screen.queryByText('home_assistant.code_help')).toBeNull();
       expect(screen.queryByText(CODE)).toBeNull();
     }
   });

@@ -13,7 +13,8 @@ import type { StandaloneSectionProps } from './UISettings/constants/standaloneSe
 type Pairing =
   | { state: 'ready'; trust: 'pinned' | 'hostname'; code: string | null }
   | { state: 'off' | 'https' | 'not_ready' }
-  | { state: 'error'; message: string };
+  /** `message` null: an answer that is not pairing details at all. */
+  | { state: 'error'; message: string | null };
 
 interface IntegrationKey {
   id: string;
@@ -41,10 +42,14 @@ function status(err: unknown): number | undefined {
   return (err as { response?: { status?: number } })?.response?.status;
 }
 
-function readPairing(result: PromiseSettledResult<{ data: Record<string, unknown> }>): Pairing {
+function readPairing(result: PromiseSettledResult<{ data: unknown }>): Pairing {
   if (result.status === 'fulfilled') {
-    const { trust, code } = result.value.data;
-    return { state: 'ready', trust: trust === 'hostname' ? 'hostname' : 'pinned', code: typeof code === 'string' ? code : null };
+    const data: unknown = result.value.data;
+    const { trust, code } = data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
+    // Only the two trusts the controller names: anything else (a page instead
+    // of JSON, a field missing) would otherwise read as pinned with no code.
+    if (trust !== 'pinned' && trust !== 'hostname') return { state: 'error', message: null };
+    return { state: 'ready', trust, code: typeof code === 'string' ? code : null };
   }
   switch (status(result.reason)) {
     case 404:
@@ -322,7 +327,7 @@ function PairingDetails({ pairing, addresses }: { pairing: Pairing | null; addre
     case 'not_ready':
       return <NoticeCallout variant="info" message={t('home_assistant.pairing_not_ready')} />;
     case 'error':
-      return <NoticeCallout variant="error" message={pairing.message} />;
+      return <NoticeCallout variant="error" message={pairing.message ?? t('home_assistant.pairing_unreadable')} />;
   }
   if (pairing.trust === 'hostname') {
     return <p className="text-sm">{t('home_assistant.trust_hostname')}</p>;

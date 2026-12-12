@@ -2998,6 +2998,7 @@
     "pairing_off": "The native API is off, or it is waiting for a restart.",
     "pairing_https": "The comparison code is shown only over HTTPS. Open the panel at an https:// address to see it.",
     "pairing_not_ready": "The controller's certificate is not ready yet. Try again in a minute.",
+    "pairing_unreadable": "The controller's pairing details could not be read.",
     "clients_title": "Paired clients",
     "clients_description": "Each Home Assistant paired with this controller holds a key of its own. Revoke the key and that client is disconnected within seconds.",
     "no_clients": "No client has paired yet.",
