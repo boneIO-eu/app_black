@@ -18,8 +18,8 @@ Every ```` ```json ```` block in this document is one complete message. The
 tests of the controller compare the messages it really sends with these
 examples, so the examples are part of the contract. A block labelled after
 `json` (```` ```json rotate_key-result ````) is a second example of a type,
-such as the answer to one particular message, or under Pairing an HTTP body
-or the code's test vector; the tests check those too.
+such as the answer to one particular message, or under Pairing an HTTP body,
+an answer a client refuses, or the code's test vector; the tests check those too.
 
 ## Connection
 
@@ -115,13 +115,15 @@ This answer proves nothing on its own. Whoever sits between the client and the
 controller can pass the controller's real authority on and stay in the middle,
 so it only says what to check next.
 
-**2. Connect again, checked.** Build a TLS context from the answer (see Trust
-below), open a new connection with it, and ask for the pairing details again.
-Go on only if this connection is verified and the answer is the same as the
-first.
+**2. Connect again, checked.** With `pinned` trust, first take the one
+authority out of `ca` (see Trust below); an answer whose `ca` is not exactly
+one certificate authority is a failed pairing. Build a TLS context from that
+authority, open a new connection with it, and ask for the pairing details
+again. Go on only if this connection is verified and the answer is the same as
+the first.
 
-**3. Show the code.** With `pinned` trust, compute the code from `ca` (see The
-code below), check that it is the `code` the controller sent, and show it to
+**3. Show the code.** With `pinned` trust, compute the code from the same
+authority (see The code below), check that it is the `code` the controller sent, and show it to
 the person, who compares it with the code under Settings → Home Assistant in
 the controller's panel. With `hostname` trust there is no code: the ordinary
 certificate check is the proof.
@@ -200,11 +202,18 @@ in the `Authorization` header.
 `trust` says how a client checks the controller's certificate from then on:
 
 - **`pinned`:** the controller vouches for itself with its own certificate
-  authority, given in `ca` as PEM. The client trusts that authority and no
-  other (`cadata` in Python's `ssl`), does not check the host name, and
-  connects by the IP address or `.local` name it paired with. Not by the cloud
-  name (`*.black.boneio.app`) of a controller registered in the cloud: that
-  name is served with another certificate.
+  authority, given in `ca` as PEM. The client takes `ca` only if it is exactly
+  one PEM certificate, with nothing but white space around it, and that
+  certificate is a certificate authority (its basic constraints say CA);
+  anything else is a failed pairing. Both the code and the TLS context are
+  built from that one certificate's DER encoding (`cadata=der` in Python's
+  `ssl`): a TLS context trusts every certificate it is given while the code
+  names only one, so a second certificate in `ca` would be trusted without
+  the person ever comparing it. The client trusts that authority and no
+  other, does not check the host name, and connects by the IP address or
+  `.local` name it paired with. Not by the cloud name (`*.black.boneio.app`)
+  of a controller registered in the cloud: that name is served with another
+  certificate.
 - **`hostname`:** the controller serves a certificate the owner installed, and
   is not registered in the cloud. The client checks it as any other, against
   the system's authorities and by name; `ca` and `code` are null.
@@ -220,6 +229,21 @@ authority in the `pairing` example above:
 ```json comparison-code
 {
   "sha256": "bbfb9ab3aaee1d4f501e2b7cbc23f5375fc0731a648dafbfabd9aa98513ceb98",
+  "code": "XP5Z-VM5K-5YOU-6UA6"
+}
+```
+
+The code is computed from the one certificate the client took out of `ca`,
+never from `ca` as text. The controller never sends more than one
+certificate, so an answer like this one, where someone in the middle put an
+authority of their own after the controller's, is refused: read as one
+certificate it shows the controller's code, while a TLS context built from it
+would also trust the second authority.
+
+```json pairing-two-authorities
+{
+  "trust": "pinned",
+  "ca": "-----BEGIN CERTIFICATE-----\nMIIBXTCCAQOgAwIBAgIUErkW/OSCJnkG9wUlUvihUGQ9G0YwCgYIKoZIzj0EAwIw\nJDEiMCAGA1UEAwwZYm9uZUlPIEJsYWNrIGV4YW1wbGUgcm9vdDAeFw0yNjEyMTIw\nNzAwNDlaFw0yNjEyMTMwNzAwNDlaMCQxIjAgBgNVBAMMGWJvbmVJTyBCbGFjayBl\neGFtcGxlIHJvb3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQa1xwXa8O07jb4\neClsAP/Zz+UiDMJckmit9vOYfjT2VJNyxREkpYeMgbuLhF2HPHmwcWGCM/16WQDj\nVH+mOM3eoxMwETAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIFw2\nLtAhaLbuvOTpRiSrMTuREV7TC1APPyIDcMWFXOoqAiEAv9h4JnfOe+GdDuqV2qI0\n4XXuh3GYZ1Kuqlqs7Mn8u50=\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nMIIBVDCB+6ADAgECAhRK6Gmnkmm+n4W/jUkwF2k8hqkMdDAKBggqhkjOPQQDAjAg\nMR4wHAYDVQQDDBVJbnRydWRlciBleGFtcGxlIHJvb3QwHhcNMjYxMjEyMDcwMDQ5\nWhcNMjYxMjEzMDcwMDQ5WjAgMR4wHAYDVQQDDBVJbnRydWRlciBleGFtcGxlIHJv\nb3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASWXVQIlxlPkQrL1dQTMhGOp+6i\niI/7ei8mUbx7cAWtDfeEzwMX/kkr7X4ZXimIOnz19hCXY4grGPX8nQAIq30voxMw\nETAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCID3Yq67XKWqEzgqS\nI0Rbsv5AB2+TXRK9UrzFQ4gunzMjAiEA9A2xLfB3gx0tGSnRPeogJvOsvqfkkaxk\nhGlgKWiTlyY=\n-----END CERTIFICATE-----\n",
   "code": "XP5Z-VM5K-5YOU-6UA6"
 }
 ```

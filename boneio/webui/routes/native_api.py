@@ -210,7 +210,9 @@ def _read_pairing(cloud: bool) -> tuple[int, dict[str, Any]]:
     other. Otherwise ``pinned``: Caddy's own authority signs what is served for
     an IP address or a ``.local`` name (in the cloud too, whose certificate
     covers only the cloud name), and goes out with the code a person
-    compares; only the certificate itself, whatever else the helper printed.
+    compares. ``ca`` is exactly the one certificate the code is computed
+    from, re-encoded, whatever else the helper printed, and only if it is a
+    certificate authority.
     """
     if certs.installed() is not None and not cloud:
         return 200, {"trust": "hostname", "ca": None, "code": None}
@@ -220,12 +222,23 @@ def _read_pairing(cloud: bool) -> tuple[int, dict[str, Any]]:
     except ValueError as err:
         _LOGGER.warning("The controller's certificate authority cannot be read: %s", err)
         cert = None
+    if cert is not None and not _is_authority(cert):
+        _LOGGER.warning("The controller's root certificate is not a certificate authority")
+        cert = None
     if cert is None:
         return 503, {"detail": "The controller has no certificate authority yet; try again in a minute.",
                      "code": "ca_not_ready"}
     ca = cert.public_bytes(serialization.Encoding.PEM)
     _LOGGER.debug("Pairing details read")
     return 200, {"trust": "pinned", "ca": ca.decode(), "code": certs.comparison_code(ca)}
+
+
+def _is_authority(cert: x509.Certificate) -> bool:
+    """Whether the certificate may sign others: its basic constraints say it is a CA."""
+    try:
+        return cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
+    except (x509.ExtensionNotFound, ValueError):
+        return False
 
 
 class _Close(Exception):

@@ -29,6 +29,7 @@ from boneio.core.config.config_helper import ConfigHelper
 REPO = Path(__file__).resolve().parents[3]
 DOC = REPO / "docs" / "NATIVE_API.md"
 TEST_SERVER = REPO / "scripts" / "native_api_test_server.py"
+CLIENT_SCRIPT = REPO / "scripts" / "native_api_client.py"
 SECRET = "test-secret-for-native-api-tests-32-bytes"
 _JSON_BLOCK = re.compile(r"^```json\n(.*?)^```", re.MULTILINE | re.DOTALL)
 _LABELLED_BLOCK = re.compile(r"^```json ([\w-]+)\n(.*?)^```", re.MULTILINE | re.DOTALL)
@@ -38,6 +39,15 @@ _LABELLED_BLOCK = re.compile(r"^```json ([\w-]+)\n(.*?)^```", re.MULTILINE | re.
 def load_test_server() -> ModuleType:
     """``scripts/native_api_test_server.py``, loaded once."""
     spec = importlib.util.spec_from_file_location("native_api_test_server", TEST_SERVER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@functools.cache
+def load_client_script() -> ModuleType:
+    """``scripts/native_api_client.py``, loaded once."""
+    spec = importlib.util.spec_from_file_location("native_api_client", CLIENT_SCRIPT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

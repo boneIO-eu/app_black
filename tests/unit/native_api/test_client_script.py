@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import functools
-import importlib.util
 import ipaddress
 import json
 import ssl
@@ -21,17 +19,13 @@ from cryptography.x509.oid import NameOID
 
 from boneio.core.security.certificate import comparison_code
 
-from .conftest import REPO
+from .conftest import load_client_script
 
 PASSWORD = "the-administrators-password"
 
 
-@functools.cache
 def _script() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("native_api_client", REPO / "scripts" / "native_api_client.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_client_script()
 
 
 def _authority(name: str) -> tuple[ec.EllipticCurvePrivateKey, x509.Certificate]:
@@ -76,16 +70,16 @@ def _served_by(authority: tuple[ec.EllipticCurvePrivateKey, x509.Certificate], t
     return context
 
 
-async def _pair(tmp_path, monkeypatch, capsys, serving, named, code_of=None) -> tuple[int, list[str], str]:
+async def _pair(tmp_path, monkeypatch, capsys, serving, named, code_of=None, ca=None) -> tuple[int, list[str], str]:
     """Run ``pair`` against a controller serving a chain of ``serving`` whose pairing answer names ``named``.
 
-    The answer's code is ``named``'s, or ``code_of``'s.
+    The answer's code is ``named``'s, or ``code_of``'s; its ``ca`` is ``named``'s PEM, or ``ca``.
     """
     logins: list[dict] = []
     code = comparison_code(_pem((code_of or named)[1]).encode())
 
     async def pairing(request):
-        return web.json_response({"trust": "pinned", "ca": _pem(named[1]), "code": code})
+        return web.json_response({"trust": "pinned", "ca": ca or _pem(named[1]), "code": code})
 
     async def login(request):
         logins.append(await request.json())
@@ -148,8 +142,44 @@ async def test_a_code_that_is_not_the_authoritys_gets_no_password(tmp_path, monk
     assert "Comparison code" not in out
 
 
+async def test_a_second_authority_beside_the_controllers_gets_no_password(tmp_path, monkeypatch, capsys):
+    """A man in the middle adds his own authority after the controller's, whose code the panel shows.
+
+    A context built from both would trust his chain while the code shown is
+    the controller's, so the answer is refused before anything is sent.
+    """
+    controller, intruder = _authority("controller"), _authority("intruder")
+    status, asked, out = await _pair(tmp_path, monkeypatch, capsys, intruder, controller,
+                                     ca=_pem(controller[1]) + _pem(intruder[1]))
+    assert status == 1
+    assert asked == []
+    assert "not exactly one certificate authority" in out
+    assert "Comparison code" not in out
+
+
+def _not_an_authority() -> str:
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "leaf")])
+    now = datetime.now(UTC)
+    return _pem(
+        x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
+        .serial_number(x509.random_serial_number()).not_valid_before(now).not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+
+
+def test_the_authority_is_the_der_of_exactly_one_ca_certificate():
+    one = _authority("controller")[1]
+    assert _script().authority(_pem(one)) == one.public_bytes(serialization.Encoding.DER)
+    for told in (_pem(one) + _pem(_authority("other")[1]), _not_an_authority(), "noise\n" + _pem(one), "", None, 7):
+        with pytest.raises(ValueError):
+            _script().authority(told)
+
+
 def test_the_script_computes_the_controllers_code(ca_pem):
-    assert _script().comparison_code(ca_pem.decode()) == comparison_code(ca_pem)
+    der = _script().authority(ca_pem.decode())
+    assert _script().comparison_code(der) == comparison_code(ca_pem)
 
 
 @pytest.mark.parametrize("url", ["ws://127.0.0.1:8701/api/native/ws", "https://127.0.0.1/api/native/ws"])

@@ -6,12 +6,15 @@ import asyncio
 import base64
 import re
 import time
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from cryptography import x509
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from starlette.datastructures import Headers
 from starlette.testclient import WebSocketDenialResponse
 
@@ -72,6 +75,30 @@ def test_no_ca_yet_is_503(native_client, monkeypatch):
 def test_an_authority_that_does_not_parse_is_503(native_client, monkeypatch):
     monkeypatch.setattr(certs, "root_ca", lambda: b"not a certificate")
     assert native_client.tc.get(PAIRING).status_code == 503
+
+
+def test_a_certificate_that_is_no_authority_gets_no_code(native_client, monkeypatch):
+    """A code over a certificate that cannot sign another would have a person confirm nothing."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "not an authority")])
+    now = datetime.now(UTC)
+    leaf = (
+        x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
+        .serial_number(x509.random_serial_number()).not_valid_before(now).not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    monkeypatch.setattr(certs, "root_ca", lambda: leaf.public_bytes(serialization.Encoding.PEM))
+    answer = native_client.tc.get(PAIRING)
+    assert (answer.status_code, answer.json()["code"]) == (503, "ca_not_ready")
+
+
+def test_a_second_certificate_in_the_root_file_never_goes_out(native_client, ca_pem, monkeypatch):
+    """The answer is the one certificate the code is computed from, re-encoded, whatever else the file holds."""
+    monkeypatch.setattr(certs, "root_ca", lambda: ca_pem + make_ca("another root"))
+    told = native_client.tc.get(PAIRING).json()
+    assert told == {"trust": "pinned", "ca": ca_pem.decode(), "code": comparison_code(ca_pem)}
+    assert told["ca"].count("BEGIN CERTIFICATE") == 1
 
 
 def _counting(monkeypatch, answer: bytes | None) -> list[int]:

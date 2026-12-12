@@ -28,6 +28,7 @@ import getpass
 import hashlib
 import json
 import os
+import re
 import ssl
 import sys
 from collections import Counter
@@ -41,6 +42,8 @@ import aiohttp
 #: ``snapshot`` for ``ready`` and ``rotate`` for its answer.
 WAIT_SECONDS = 5.0
 PAIRING = "/api/native/pairing"
+#: One PEM certificate and nothing else: its base64 body is group 1.
+_PEM_CERTIFICATE = re.compile(r"-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\s]+)-----END CERTIFICATE-----")
 
 
 def _ssl(args: argparse.Namespace) -> ssl.SSLContext | bool:
@@ -166,9 +169,37 @@ async def _ask(ws: aiohttp.ClientWebSocketResponse, message: dict[str, Any]) -> 
     print(f"no answer within {WAIT_SECONDS:g} s")
 
 
-def comparison_code(pem: str) -> str:
+def authority(ca: object) -> bytes:
+    """The DER of the one certificate authority a pairing answer's ``ca`` holds.
+
+    ``ca`` is exactly one PEM certificate, with nothing but whitespace around
+    it, of a certificate that may sign others. A TLS context trusts every
+    certificate it is given while the code names one, so a second one would
+    be trusted without the person ever comparing it.
+
+    Raises:
+        ValueError: For anything else.
+    """
+    if not isinstance(ca, str):
+        raise ValueError("ca is not a string")
+    match = _PEM_CERTIFICATE.fullmatch(ca.strip())
+    if match is None:
+        raise ValueError("ca is not exactly one PEM certificate")
+    der = base64.b64decode("".join(match.group(1).split()), validate=True)
+    store = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    try:
+        store.load_verify_locations(cadata=der)
+    except ssl.SSLError as err:
+        raise ValueError(f"ca does not load: {err}") from None
+    stats = store.cert_store_stats()
+    if stats["x509"] != 1 or stats["x509_ca"] != 1:
+        raise ValueError("ca is not exactly one certificate authority")
+    return der
+
+
+def comparison_code(der: bytes) -> str:
     """The code of a certificate authority: the first 80 bits of its SHA-256 fingerprint, in base32."""
-    code = base64.b32encode(hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).digest()[:10]).decode()
+    code = base64.b32encode(hashlib.sha256(der).digest()[:10]).decode()
     return "-".join(code[i:i + 4] for i in range(0, len(code), 4))
 
 
@@ -191,11 +222,19 @@ async def pair(args: argparse.Namespace) -> int:
                 print(f"pairing refused: HTTP {answer.status} {await answer.text()}", file=sys.stderr)
                 return 1
             told = await answer.json()
+        der = None
         if told["trust"] == "pinned":
-            context = ssl.create_default_context(cadata=told["ca"])
+            try:
+                der = authority(told["ca"])
+            except ValueError as err:
+                print(f"The pairing answer is not exactly one certificate authority ({err}); not pairing.",
+                      file=sys.stderr)
+                return 1
+            # The code and the context from the one certificate, so what is trusted is what is compared.
+            context = ssl.create_default_context(cadata=der)
             # Reached by its address or .local name, which the authority vouches for.
             context.check_hostname = False
-            code = comparison_code(told["ca"])
+            code = comparison_code(der)
             if told["code"] != code:
                 print("The controller's code is not its certificate's; not pairing.", file=sys.stderr)
                 return 1
@@ -231,8 +270,8 @@ async def pair(args: argparse.Namespace) -> int:
                 print(f"no key made: HTTP {answer.status} {await answer.text()}", file=sys.stderr)
                 return 1
             made = await answer.json()
-    if told["ca"]:
-        Path(args.ca_out).write_text(told["ca"], encoding="utf-8")
+    if der is not None:
+        Path(args.ca_out).write_text(ssl.DER_cert_to_PEM_cert(der), encoding="utf-8")
         print(f"authority saved to {args.ca_out}")
     print(f"key {made['key']['id']}, until {made['key']['expires_at']}. Shown this once:")
     print(made["secret"])

@@ -6,13 +6,14 @@ import base64
 import hashlib
 from dataclasses import fields
 
+import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
 from boneio.core.auth.api_keys import ApiKey
 from boneio.core.security.certificate import comparison_code
 
-from .conftest import DOC, load_doc_examples, load_labelled_examples
+from .conftest import DOC, load_client_script, load_doc_examples, load_labelled_examples
 
 SERVER = {"hello", "snapshot", "state", "event", "entity_added", "entity_updated", "entity_removed",
           "device_updated", "areas", "ready", "result"}
@@ -26,9 +27,9 @@ def test_every_message_has_one_example_that_parses():
 
 def test_every_labelled_example_parses():
     labelled = load_labelled_examples()
-    assert {"pairing", "login", "login-result", "api-keys", "api-keys-result", "comparison-code",
-            "rotate_key-result"} <= set(labelled)
-    assert set(labelled["pairing"]) == {"trust", "ca", "code"}
+    assert {"pairing", "pairing-two-authorities", "login", "login-result", "api-keys", "api-keys-result",
+            "comparison-code", "rotate_key-result"} <= set(labelled)
+    assert set(labelled["pairing"]) == set(labelled["pairing-two-authorities"]) == {"trust", "ca", "code"}
     assert labelled["api-keys"]["scope"] == "integration"
     assert set(labelled["api-keys-result"]["key"]) == {f.name for f in fields(ApiKey)} - {"digest"}
 
@@ -45,6 +46,19 @@ def test_the_code_example_matches_its_fingerprint():
     der = x509.load_pem_x509_certificate(pem).public_bytes(serialization.Encoding.DER)
     assert hashlib.sha256(der).digest() == fingerprint
     assert comparison_code(pem) == pairing["code"] == vector["code"]
+
+
+def test_the_answer_with_two_authorities_is_refused():
+    """The negative example: the controller's code over a second authority, which a client turns down."""
+    labelled = load_labelled_examples()
+    refused, pairing = labelled["pairing-two-authorities"], labelled["pairing"]
+    assert refused["ca"].startswith(pairing["ca"])
+    assert refused["ca"].count("-----BEGIN CERTIFICATE-----") == 2
+    # Read as one certificate, it shows the code the panel shows: the reason to refuse it.
+    assert comparison_code(refused["ca"].encode()) == refused["code"] == pairing["code"]
+    with pytest.raises(ValueError):
+        load_client_script().authority(refused["ca"])
+    assert load_client_script().authority(pairing["ca"])
 
 
 def test_the_document_names_one_way_to_trust_the_controller():
