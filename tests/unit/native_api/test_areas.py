@@ -21,7 +21,7 @@ from boneio.integration.homeassistant import ha_event_availabilty_message
 
 def test_case_and_ascii_spaces_are_ignored_and_nothing_else():
     assert normalize("Salon Duży") == normalize("salonduży") == normalize("SALON  DUŻY")
-    assert normalize("Salon Duży") != normalize("Salon Duży")
+    assert normalize("Salon\u00a0Duży") != normalize("Salon Duży")
     assert normalize("Lazienka") != normalize("Łazienka")
     assert normalize("Straße") == normalize("STRASSE")
     assert normalize("Salon\tDuży") != normalize("Salon Duży")
@@ -54,7 +54,7 @@ def test_a_clashing_id_gets_a_suffix():
 
 
 @pytest.mark.parametrize("raw", [
-    "", "   ", "x" * (MAX_AREA_NAME + 1), "a\nb", "a\tb", "a\x00b", "a b", "a b", "a\ud800b",
+    "", "   ", "x" * (MAX_AREA_NAME + 1), "a\nb", "a\tb", "a\x00b", "a\u2028b", "a\u2029b", "a\ud800b",
     3, None, ["Salon"], {"name": "Salon"},
 ])
 def test_bad_names_are_refused(raw):
