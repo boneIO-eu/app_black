@@ -37,6 +37,11 @@ def _close_code(ws) -> int:
     raise AssertionError("the socket stayed open")
 
 
+def _renewals(nc) -> dict[str, str]:
+    """Each key waiting for its first use -> the key it renews."""
+    return {key.id: key.renews for key in nc.keys.list_keys() if key.renews}
+
+
 def _refused(nc, secret: str) -> int:
     with pytest.raises(WebSocketDenialResponse) as err, _open(nc, secret):
         pass
@@ -71,7 +76,7 @@ def test_the_key_renewed_is_the_connections_never_one_named(native_client):
     with _open(nc, nc.secret) as ws:
         result = _rotate(ws, key=other.id, key_id=other.id)
     assert result["ok"] is True
-    assert nc.keys._pending == {result["key"]["id"]: nc.key.id}
+    assert _renewals(nc) == {result["key"]["id"]: nc.key.id}
     assert {k.name for k in nc.keys.list_keys()} >= {nc.key.name, "Other"}
     assert [k.name for k in nc.keys.list_keys()].count("Other") == 1
 
@@ -83,7 +88,7 @@ def test_rotate_key_is_rate_limited(native_client, monkeypatch):
         monkeypatch.setattr(rate_limit.key_rate_limiter, "hit", lambda key_id: False)
         ws.send_json({"type": "rotate_key", "id": "r1"})
         assert ws.receive_json() == {"type": "result", "id": "r1", "ok": False, "error": "rate_limited"}
-    assert nc.keys._pending == {}
+    assert _renewals(nc) == {}
 
 
 def test_a_revoked_key_cannot_renew_itself(native_client):
@@ -93,7 +98,7 @@ def test_a_revoked_key_cannot_renew_itself(native_client):
         nc.keys.revoke(nc.key.id)
         ws.send_json({"type": "rotate_key", "id": 1})
         assert _close_code(ws) == 4001
-    assert nc.keys._pending == {}
+    assert _renewals(nc) == {}
 
 
 @pytest.mark.parametrize("request_id", [None, 1.5, [1], {"a": 1}])
@@ -103,7 +108,7 @@ def test_a_rotate_key_without_a_usable_id_closes_1003(native_client, request_id)
         assert ws.receive_json()["type"] == "hello"
         ws.send_json({"type": "rotate_key"} if request_id is None else {"type": "rotate_key", "id": request_id})
         assert _close_code(ws) == 1003
-    assert nc.keys._pending == {}
+    assert _renewals(nc) == {}
 
 
 def test_renewing_reports_api_key_created(native_client):

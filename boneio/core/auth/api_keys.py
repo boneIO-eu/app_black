@@ -67,11 +67,13 @@ class ApiKey:
     #: Where the key was last used from, and by what program.
     last_ip: str = ""
     last_agent: str = ""
+    #: The id of the key this one renews, until this one is first used; "" otherwise.
+    renews: str = ""
 
     def public(self) -> dict:
-        """What the panel may see: everything but the digest."""
+        """What the panel may see: everything but the digest and the renewal link."""
         data = asdict(self)
-        del data["digest"]
+        del data["digest"], data["renews"]
         data["scope"] = str(self.scope)
         return data
 
@@ -97,10 +99,6 @@ class ApiKeyStore:
         self._loaded = False
         self._lock = threading.RLock()
         self._persisted_use: dict[str, float] = {}
-        #: A renewed key's id -> the id of the key it replaces, until it is
-        #: first used. In memory only: an older loader makes every entry an
-        #: ApiKey(**entry), so a field more in the file would void every key.
-        self._pending: dict[str, str] = {}
 
     @classmethod
     def beside(cls, users: UserStore) -> ApiKeyStore:
@@ -196,10 +194,10 @@ class ApiKeyStore:
         """Make a successor to a key and return it with its secret, which is never stored.
 
         The successor has the key's name, owner and kind, and the lifetime on
-        offer closest to the key's own. The key keeps working until the
-        successor is first used and is retired then; a successor not used yet
-        is replaced by the next renewal. After a restart in between, both work
-        until they expire.
+        offer closest to the key's own, and names the key it renews in its
+        ``renews``, on file. The key keeps working until the successor is first
+        used and is retired then; a key has at most one successor not used
+        yet, which the next renewal replaces.
 
         Raises:
             KeyError: If there is no such key.
@@ -212,9 +210,8 @@ class ApiKeyStore:
             old = self._keys[key_id]
             lifetime = datetime.fromisoformat(old.expires_at) - datetime.fromisoformat(old.created_at)
             days = min(LIFETIMES_DAYS, key=lambda d: abs(timedelta(days=d) - lifetime))
-            for unused in [new_id for new_id, was in self._pending.items() if was == key_id]:
-                del self._pending[unused]
-                self._keys.pop(unused, None)
+            for unused in [k.id for k in self._keys.values() if k.renews == key_id]:
+                del self._keys[unused]
             key = ApiKey(
                 id=secrets.token_hex(4),
                 name=old.name,
@@ -223,9 +220,9 @@ class ApiKeyStore:
                 digest=_digest(secret),
                 created_at=now.isoformat(timespec="seconds"),
                 expires_at=(now + timedelta(days=days)).isoformat(timespec="seconds"),
+                renews=key_id,
             )
             self._keys[key.id] = key
-            self._pending[key.id] = key_id
             self._save()
         _LOGGER.info("API key '%s' (%s) renewed as %s", key.name, key_id, key.id)
         return key, secret
@@ -241,12 +238,11 @@ class ApiKeyStore:
             key = self._keys.pop(key_id, None)
             if key is None:
                 raise ApiKeyError("There is no such API key.")
-            partners = {self._pending.pop(key_id, None)}
-            partners |= {new_id for new_id, was in self._pending.items() if was == key_id}
-            partners.discard(None)
+            partners = {k.id for k in self._keys.values() if k.renews == key_id}
+            if key.renews in self._keys:
+                partners.add(key.renews)
             for partner in partners:
-                self._pending.pop(partner, None)
-                self._keys.pop(partner, None)
+                del self._keys[partner]
             self._save()
         _LOGGER.info("API key '%s' (%s) revoked%s", key.name, key.id,
                      f", and with it {', '.join(sorted(partners))}" if partners else "")
@@ -268,9 +264,10 @@ class ApiKeyStore:
             if user is None or user.role is not Role.ADMIN:
                 return None
             self._note_use(key)
-            retired = self._pending.pop(key.id, None)
-            if retired is not None and self._keys.pop(retired, None) is not None:
-                _LOGGER.info("API key %s retired: %s, its renewal, is in use", retired, key.id)
+            if key.renews:
+                retired, key.renews = key.renews, ""
+                if self._keys.pop(retired, None) is not None:
+                    _LOGGER.info("API key %s retired: %s, its renewal, is in use", retired, key.id)
                 # On the event loop: written by a thread, as last use is.
                 threading.Thread(target=self._save_quietly, args=(f"retire API key {retired}",),
                                  name="api-key-retire", daemon=True).start()

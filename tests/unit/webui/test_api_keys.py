@@ -187,21 +187,49 @@ class TestStore:
         assert keys.authenticate(new_secret) is None
         assert keys.authenticate(other_secret) is not None
         assert [k.id for k in ApiKeyStore.beside(keys._users).list_keys()] == [other.id]
-        assert keys._pending == {}
 
-    def test_the_file_gets_no_new_field(self, keys):
+    def test_the_successor_names_the_key_it_renews_until_first_used(self, keys):
         old, _ = keys.create("HA", "pawel", KeyScope.INTEGRATION, 365)
-        keys.rotate(old.id)
-        fields = set(api_keys_module.ApiKey.__dataclass_fields__)
-        for entry in json.loads(keys._path.read_text(encoding="utf-8"))["keys"]:
-            assert set(entry) == fields
+        new, new_secret = keys.rotate(old.id)
 
-    def test_a_restart_mid_renewal_leaves_both_valid(self, keys, users):
+        def on_file() -> dict[str, str]:
+            return {k["id"]: k["renews"] for k in json.loads(keys._path.read_text(encoding="utf-8"))["keys"]}
+
+        assert on_file() == {old.id: "", new.id: old.id}
+        assert "renews" not in new.public()
+        keys.authenticate(new_secret)
+        self._join()
+        assert on_file() == {new.id: ""}
+
+    def test_after_a_restart_the_first_use_of_the_successor_retires_the_old_key(self, keys, users):
         old, old_secret = keys.create("HA", "pawel", KeyScope.INTEGRATION, 365)
         _, new_secret = keys.rotate(old.id)
         again = ApiKeyStore.beside(users)
-        assert again.authenticate(new_secret) is not None
         assert again.authenticate(old_secret) is not None
+        assert again.authenticate(new_secret) is not None
+        assert again.authenticate(old_secret) is None
+        self._join()
+        assert ApiKeyStore.beside(users).authenticate(old_secret) is None
+
+    @pytest.mark.parametrize("half", ["old", "new"])
+    def test_after_a_restart_revoking_either_half_revokes_both(self, keys, users, half):
+        old, old_secret = keys.create("HA", "pawel", KeyScope.INTEGRATION, 365)
+        new, new_secret = keys.rotate(old.id)
+        again = ApiKeyStore.beside(users)
+        again.revoke(old.id if half == "old" else new.id)
+        assert again.authenticate(old_secret) is None
+        assert again.authenticate(new_secret) is None
+        assert ApiKeyStore.beside(users).list_keys() == []
+
+    def test_renewals_across_restarts_leave_one_unused_successor(self, keys, users):
+        old, old_secret = keys.create("HA", "pawel", KeyScope.INTEGRATION, 365)
+        store, secrets_made = keys, []
+        for _ in range(3):
+            secrets_made.append(store.rotate(old.id)[1])
+            store = ApiKeyStore.beside(users)
+        assert len(store.list_keys()) == 2
+        assert [store.authenticate(s) is not None for s in secrets_made] == [False, False, True]
+        assert store.authenticate(old_secret) is None
 
     def test_a_pending_renewal_survives_a_reread_of_the_file(self, keys, users):
         old, old_secret = keys.create("HA", "pawel", KeyScope.INTEGRATION, 365)
