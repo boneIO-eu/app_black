@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from boneio.core.config.secret_masking import MASK
+from boneio.core.config.yaml_util import load_yaml_file
 from boneio.webui.routes import config_core
 
 
@@ -54,3 +55,43 @@ async def test_get_config_keeps_non_secrets(config_state):
     body = await config_core.get_parsed_config()
     assert body["config"]["mqtt"]["host"] == "localhost"
     assert body["config"]["mqtt"]["username"] == "boneio"
+
+
+@pytest.fixture
+def device(tmp_path):
+    """A controller whose config the routes read from the file, as when nothing is cached."""
+    state = MagicMock()
+    state.yaml_config_file = str(tmp_path / "config.yaml")
+    state.manager.config_helper.get_config.side_effect = RuntimeError("not loaded")
+    state.manager.reload_config = AsyncMock(return_value={"status": "success"})
+    config_core.set_app_state(state)
+    config_core._config_cache["data"] = None
+    config_core._config_cache["mtime"] = 0
+    yield tmp_path
+    config_core._config_cache["data"] = None
+    config_core._config_cache["mtime"] = 0
+
+
+@pytest.mark.parametrize("stored", ["password: boneio123", "password: !secret mqtt_pass"])
+@pytest.mark.asyncio
+async def test_a_save_after_the_cache_was_emptied_keeps_the_masked_password(device, stored):
+    """Something else saved between the panel reading the section and writing it back."""
+    config_file = device / "config.yaml"
+    config_file.write_text(
+        "web:\n  port: 8090\nmqtt:\n  host: localhost\n  username: boneio\n  " + stored
+        + "\n  ha_discovery:\n    enabled: true\n", encoding="utf-8")
+    (device / "secrets.yaml").write_text("mqtt_pass: boneio123\n", encoding="utf-8")
+
+    shown = (await config_core.get_parsed_config())["config"]["mqtt"]
+    assert shown["password"] == MASK
+    config_core.invalidate_config_cache()
+    assert config_core._config_cache["data"] is None
+    await config_core.update_section_content("mqtt", {**shown, "ha_discovery": {"enabled": False}})
+
+    written = config_file.read_text(encoding="utf-8") + (device / "secrets.yaml").read_text(encoding="utf-8")
+    assert MASK not in written
+    saved = load_yaml_file(str(config_file))["mqtt"]
+    assert saved["password"] == "boneio123"
+    assert saved["ha_discovery"] == {"enabled": False}
+    if "!secret" in stored:
+        assert "password: !secret mqtt_pass" in config_file.read_text(encoding="utf-8")

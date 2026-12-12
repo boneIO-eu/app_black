@@ -906,9 +906,12 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
     # The client was shown a placeholder instead of each configured secret, and
     # posts the whole section back. Anything still carrying the placeholder is
     # resolved from what is stored, so saving an unrelated field cannot
-    # overwrite a password with the mask that stood in for it.
+    # overwrite a password with the mask that stood in for it. What is stored
+    # is the cache, or the file when another save has just emptied the cache.
+    current = _config_cache["data"]
+    if current is None:
+        current = await asyncio.to_thread(load_yaml_file, _get_app_state().yaml_config_file) or {}
     try:
-        current = _config_cache["data"] or {}
         data = restore_secrets(data, current.get(section))
     except Exception as err:  # noqa: BLE001 - a save must not fail over this
         _LOGGER.warning("Could not resolve masked secrets for %s: %s", section, err)
