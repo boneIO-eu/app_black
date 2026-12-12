@@ -82,27 +82,25 @@ NOT_READY_TTL = 10.0
 router = APIRouter()
 
 _bus: NativeApiBus | None = None
-#: The pairing answer, (kept until, status, body), and what guards reading it.
+#: The pairing answer, (kept until, status, body), and the read of it in progress.
 _pairing: tuple[float, int, dict[str, Any]] | None = None
-_pairing_lock = asyncio.Lock()
+_pairing_read: asyncio.Task[tuple[int, dict[str, Any]]] | None = None
 #: Moves on every forget_pairing, so a read it overtook is not kept.
 _pairing_generation = 0
 
 
 def set_native_bus(bus: NativeApiBus | None) -> None:
     """The bus the routes serve; without one none of them is there. Pairing is read afresh."""
-    global _bus, _pairing_lock
+    global _bus
     _bus = bus
-    # Of the loop that serves from now on: an asyncio lock stays with the
-    # loop it first waited on.
-    _pairing_lock = asyncio.Lock()
     forget_pairing()
 
 
 def forget_pairing() -> None:
     """Drop the kept pairing answer: the certificate served or the cloud registration changed."""
-    global _pairing, _pairing_generation
+    global _pairing, _pairing_read, _pairing_generation
     _pairing = None
+    _pairing_read = None
     _pairing_generation += 1
 
 
@@ -174,18 +172,25 @@ async def pairing_answer(helper: Any) -> tuple[int, dict[str, Any]]:
     """The pairing answer and its status, read at most once per PAIRING_TTL (NOT_READY_TTL while there is no authority).
 
     Those asking while it is read wait for that read and take its answer.
+    The read is a task of its own: an asker that leaves does not end it, so
+    the next one does not start another.
     """
+    global _pairing_read
+    if _pairing is not None and time.monotonic() < _pairing[0]:
+        return _pairing[1], _pairing[2]
+    if _pairing_read is None or _pairing_read.done():
+        _pairing_read = asyncio.create_task(_read_and_keep(bool(getattr(helper, "cloud_registration", False))))
+    return await asyncio.shield(_pairing_read)
+
+
+async def _read_and_keep(cloud: bool) -> tuple[int, dict[str, Any]]:
     global _pairing
-    async with _pairing_lock:
-        if _pairing is not None and time.monotonic() < _pairing[0]:
-            return _pairing[1], _pairing[2]
-        generation = _pairing_generation
-        cloud = bool(getattr(helper, "cloud_registration", False))
-        status, body = await asyncio.to_thread(_read_pairing, cloud)
-        if generation == _pairing_generation:
-            ttl = PAIRING_TTL if status == 200 else NOT_READY_TTL
-            _pairing = (time.monotonic() + ttl, status, body)
-        return status, body
+    generation = _pairing_generation
+    status, body = await asyncio.to_thread(_read_pairing, cloud)
+    if generation == _pairing_generation:
+        ttl = PAIRING_TTL if status == 200 else NOT_READY_TTL
+        _pairing = (time.monotonic() + ttl, status, body)
+    return status, body
 
 
 def _read_pairing(cloud: bool) -> tuple[int, dict[str, Any]]:

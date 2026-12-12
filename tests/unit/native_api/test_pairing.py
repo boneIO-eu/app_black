@@ -92,7 +92,7 @@ async def test_the_helper_is_asked_once_a_minute(monkeypatch, pem, status, ttl):
     """Concurrent askers share one read, later ones take it from memory until it is old."""
     monkeypatch.setattr(certs, "installed", lambda: None)
     monkeypatch.setattr(route, ttl, 0.5)
-    route.set_native_bus(None)   # a fresh lock and nothing remembered
+    route.set_native_bus(None)   # nothing remembered
     calls = _counting(monkeypatch, pem)
     helper = type("Helper", (), {"cloud_registration": False})()
 
@@ -105,6 +105,20 @@ async def test_the_helper_is_asked_once_a_minute(monkeypatch, pem, status, ttl):
     await asyncio.sleep(0.6)
     await route.pairing_answer(helper)
     assert len(calls) == 2
+
+
+async def test_an_asker_that_leaves_does_not_cost_a_second_read(monkeypatch):
+    """A request cancelled while the authority is read leaves the read going, for the next asker."""
+    monkeypatch.setattr(certs, "installed", lambda: None)
+    route.set_native_bus(None)
+    calls = _counting(monkeypatch, make_ca())
+    helper = type("Helper", (), {"cloud_registration": False})()
+    first = asyncio.create_task(route.pairing_answer(helper))
+    await asyncio.sleep(0.01)
+    first.cancel()
+    status, _ = await route.pairing_answer(helper)
+    assert status == 200
+    assert len(calls) == 1
 
 
 def test_twenty_requests_ask_the_helper_once(native_client, monkeypatch):
