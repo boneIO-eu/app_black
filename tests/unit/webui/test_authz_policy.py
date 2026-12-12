@@ -54,6 +54,12 @@ def test_non_exempt_paths(path):
     assert is_exempt(path) is False
 
 
+def test_pairing_stays_exempt_under_an_admin_only_prefix():
+    """The middleware asks is_exempt before the role, so the rest of /api/native stays the admin's."""
+    assert is_exempt("/api/native/pairing") is True
+    assert required_role("GET", "/api/native/pairing") is Role.ADMIN
+
+
 def test_only_api_paths_are_gated():
     assert is_api_path("/api/config") is True
     assert is_api_path("/assets/index.js") is False
@@ -105,6 +111,8 @@ def test_viewer_may_not_read_credential_carriers(path):
         "/api/can/status",
         "/api/can/nodes",
         "/api/modbus/ports",
+        # Which clients of the native API are connected, by key and address.
+        "/api/native/clients",
     ],
 )
 def test_viewer_may_not_read_diagnostics(path):

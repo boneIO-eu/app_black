@@ -25,6 +25,7 @@ administrator, closes the socket within that time whatever the traffic.
 a client which authority to pin and the code a person compares with the
 panel, and nothing else. Reading that authority asks a root helper, so the
 answer is kept and one read serves everybody asking meanwhile.
+``GET /api/native/clients`` lists who is connected, for an administrator.
 
 A client costs the controller at most its outbox (``Client``, bounded by
 ``bus.MAX_QUEUE``) and one message being read (MAX_MESSAGE; the server
@@ -41,6 +42,7 @@ import ipaddress
 import json
 import logging
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 from cryptography import x509
@@ -71,6 +73,7 @@ SEND_TIMEOUT = 5.0
 #: How often an open socket looks at its key again.
 RECHECK_SECONDS = 5.0
 PAIRING_PATH = "/api/native/pairing"
+CLIENTS_PATH = "/api/native/clients"
 #: How long the pairing answer is kept.
 PAIRING_TTL = 60.0
 #: How long "no authority yet" is kept: shorter, as Caddy makes one soon after a first start.
@@ -147,6 +150,24 @@ async def native_api_pairing(request: Request) -> JSONResponse:
         _LOGGER.exception("Could not tell a native API client how to pair")
         return JSONResponse(status_code=500, content={"detail": "Internal error", "code": "internal"})
     return JSONResponse(status_code=status, content=body)
+
+
+@router.get(CLIENTS_PATH)
+async def native_api_clients() -> Any:
+    """The clients connected now, oldest first: by key, address and since when. An administrator's only.
+
+    On the event loop, where the set of clients changes.
+    """
+    if _bus is None:
+        return _not_served()
+    return {"clients": [
+        {
+            "key_id": client.key_id,
+            "address": client.address,
+            "since": datetime.fromtimestamp(client.since, UTC).isoformat(timespec="seconds"),
+        }
+        for client in sorted(_bus.clients, key=lambda c: c.since)
+    ]}
 
 
 async def pairing_answer(helper: Any) -> tuple[int, dict[str, Any]]:
@@ -236,7 +257,7 @@ async def native_api_socket(websocket: WebSocket) -> None:
     # The place is taken and hello made before the first await: a second
     # upgrade cannot slip past the count meanwhile, and a ``ready`` that
     # comes later is queued for this client.
-    client = Client()
+    client = Client(key_id=key.id, address=websocket.client.host if websocket.client else "")
     bus.clients.add(client)
     hello = serialize(bus.hello())
     code: int | None = None
@@ -329,7 +350,7 @@ async def _reader(websocket: WebSocket, bus: NativeApiBus, client: Client, secre
         elif kind == "command":
             await _command(bus, client, secret, data)
         elif kind == "rotate_key":
-            await _rotate_key(websocket, client, secret, data)
+            await _rotate_key(client, secret, data)
         else:
             raise _Close(1003)
 
@@ -368,7 +389,7 @@ async def _command(bus: NativeApiBus, client: Client, secret: str, data: dict[st
     client.push(serialize(result))
 
 
-async def _rotate_key(websocket: WebSocket, client: Client, secret: str, data: dict[str, Any]) -> None:
+async def _rotate_key(client: Client, secret: str, data: dict[str, Any]) -> None:
     """Renew the key this connection was opened with, never another; its secret goes to this client once.
 
     The connection stays on the old key, which works until the new one is
@@ -396,7 +417,7 @@ async def _rotate_key(websocket: WebSocket, client: Client, secret: str, data: d
     security_events.emit(
         "api_key_created",
         username=key.owner,
-        client=websocket.client.host if websocket.client else None,
+        client=client.address or None,
         where=f"'{key.name}', renewed over the native API",
     )
     client.push(serialize(result | {

@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
@@ -59,7 +60,7 @@ def serialize(message: Mapping[str, Any]) -> str:
 
 
 class Client:
-    """One socket's outbox; the socket's sender task drains it.
+    """One socket's outbox, and who is on the other end; the socket's sender task drains it.
 
     Stream messages reach a client only once it has subscribed. States
     coalesce per entity, everything else is queued in order and never
@@ -67,7 +68,10 @@ class Client:
     instead, and the socket closes.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, key_id: str = "", address: str = "") -> None:
+        self.key_id = key_id                         # the API key the socket was opened with
+        self.address = address                       # the client's address, as the proxy forwarded it
+        self.since = time.time()                     # when it connected
         self.filter: frozenset[str] | None = None   # entity ids, None = all
         self.subscribed = False
         self.queue: deque[str] = deque()

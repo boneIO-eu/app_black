@@ -85,6 +85,9 @@ _ADMIN_ONLY_READ_PREFIXES = (
     # Recovery mode (boneio.webui.recovery): the error, the raw config files
     # and the log, served while the controller cannot start normally.
     "/api/recovery",
+    # Which clients of the native API are connected, by key and address. Its
+    # pairing details stay open: exemption is decided before the role.
+    "/api/native",
 )
 
 # Writes a viewer may perform: operating the device, never configuring it.

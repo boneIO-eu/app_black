@@ -169,7 +169,9 @@ def bus(helper: ConfigHelper, caplog: pytest.LogCaptureFixture):
 
 @pytest.fixture
 def native_client(tmp_path, bus, monkeypatch, ca_pem):
-    """The whole application over HTTPS, with an admin's key of every kind, a second admin, and the bus.
+    """The whole application over HTTPS, with an admin's key of every kind, a second admin, a viewer, and the bus.
+
+``panel.admin`` and ``panel.viewer`` are the headers of a panel login.
 
     The controller's authority is ``ca_pem`` and no certificate of its own is
     installed: nothing reaches the root helper or this machine's Caddy.
@@ -178,7 +180,13 @@ def native_client(tmp_path, bus, monkeypatch, ca_pem):
     from boneio.webui import security_events
     from boneio.webui.app import app as module_app
     from boneio.webui.app import init_app
-    from boneio.webui.middleware.auth import set_allow_anonymous, set_auth_config, set_key_store, set_user_store
+    from boneio.webui.middleware.auth import (
+        issue_token,
+        set_allow_anonymous,
+        set_auth_config,
+        set_key_store,
+        set_user_store,
+    )
     from boneio.webui.routes import native_api as route
 
     config = tmp_path / "config.yaml"
@@ -187,6 +195,7 @@ def native_client(tmp_path, bus, monkeypatch, ca_pem):
     users.load()
     users.add_user("pawel", "dobre-haslo", Role.ADMIN)
     users.add_user("druga", "dobre-haslo", Role.ADMIN)
+    users.add_user("gosc", "dobre-haslo", Role.VIEWER)
     # init_app adds its middleware to the module's application every time;
     # left there, each use of this fixture nests the whole stack once more.
     middleware = list(module_app.user_middleware)
@@ -207,6 +216,10 @@ def native_client(tmp_path, bus, monkeypatch, ca_pem):
                 tc=tc, app=app, users=users, keys=keys, events=events, bus=bus,
                 key=made[KeyScope.INTEGRATION][0], secret=made[KeyScope.INTEGRATION][1],
                 secrets={scope: secret for scope, (_, secret) in made.items()},
+                panel=SimpleNamespace(
+                    admin={"Authorization": f"Bearer {issue_token(users.get_user('pawel'))}"},
+                    viewer={"Authorization": f"Bearer {issue_token(users.get_user('gosc'))}"},
+                ),
             )
     finally:
         route.set_native_bus(None)

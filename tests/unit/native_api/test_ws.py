@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from datetime import datetime
 from unittest.mock import AsyncMock, call
 
 import pytest
@@ -430,3 +431,37 @@ def test_the_key_is_never_logged(native_client, caplog):
     _refused(nc, _bearer(nc.secret))
     for secret in nc.secrets.values():
         assert secret not in caplog.text
+
+
+# ------------------------------------------------------------------ who is connected
+
+
+def test_connected_clients_are_listed_for_an_admin(native_client):
+    nc = native_client
+    assert nc.tc.get(route.CLIENTS_PATH, headers=nc.panel.admin).json() == {"clients": []}
+    before = time.time()
+    with _open(nc) as ws, _open(nc) as other:
+        ws.receive_json()
+        other.receive_json()
+        listed = nc.tc.get(route.CLIENTS_PATH, headers=nc.panel.admin).json()["clients"]
+    assert [(c["key_id"], c["address"]) for c in listed] == [(nc.key.id, "testclient")] * 2
+    for client in listed:
+        since = datetime.fromisoformat(client["since"])
+        assert since.tzinfo is not None and before - 1 <= since.timestamp() <= time.time()
+    _wait(nc, lambda: not nc.bus.native.clients)
+    assert nc.tc.get(route.CLIENTS_PATH, headers=nc.panel.admin).json() == {"clients": []}
+
+
+def test_nobody_else_lists_clients(native_client):
+    nc = native_client
+    with _open(nc) as ws:
+        ws.receive_json()
+        assert nc.tc.get(route.CLIENTS_PATH).status_code == 401
+        assert nc.tc.get(route.CLIENTS_PATH, headers=nc.panel.viewer).status_code == 403
+        for scope, secret in nc.secrets.items():
+            assert nc.tc.get(route.CLIENTS_PATH, headers=_bearer(secret)).status_code == 403, scope
+
+
+def test_without_a_bus_no_clients_are_served(native_client):
+    route.set_native_bus(None)
+    assert native_client.tc.get(route.CLIENTS_PATH, headers=native_client.panel.admin).status_code == 404
