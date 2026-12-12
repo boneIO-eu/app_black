@@ -12,11 +12,12 @@ import logging
 import random
 import time
 from collections import deque
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
 from boneio.components.cover.remote import RemoteCoverOutput
+from boneio.components.input.remote.base import RemoteInputBase
 from boneio.components.output.remote import RemoteOutputBase
 from boneio.const import (
     BUTTON,
@@ -1946,6 +1947,62 @@ class Manager:
         """Reload inputs without racing a config reload already running."""
         async with self._reload_lock:
             await self.inputs.reload_inputs()
+
+    async def change_area(
+        self, source: str, config_id: str, area: str | None, persist: Callable[[], Awaitable[None]]
+    ) -> bool:
+        """Move one output, group, cover or input of this controller to another area, without a reload.
+
+        ``source`` is ``output``, ``group``, ``cover`` or ``input``, ``area``
+        an area id or None. Under the reload lock: when the item is in
+        ``area`` already nothing is called and the answer is False. Otherwise
+        ``persist`` saves the change first; if it raises, nothing live has
+        changed. Then the same live object takes the area and is announced
+        again (see each manager's ``move_to_area``): no section is reloaded
+        and no output switched. Should that move fail, the section is
+        reloaded from the file ``persist`` wrote, so the controller does
+        what its configuration says; only if that fails too is it an error.
+
+        Raises:
+            LookupError: Nothing of this controller's own under that source
+                and id; nothing was written.
+        """
+        async with self._reload_lock:
+            item = self._area_item(source, config_id)
+            if item is None:
+                raise LookupError(f"No {source} '{config_id}' whose area can be set")
+            if getattr(item, "area", None) == area:
+                return False
+            await persist()
+            try:
+                if source == "cover":
+                    await self.covers.move_to_area(config_id, area)
+                elif source == "input":
+                    await self.inputs.move_to_area(config_id, area)
+                else:
+                    await self.outputs.move_to_area(source, config_id, area)
+            except Exception:
+                section = "input" if source == "input" else "cover" if source == "cover" else OUTPUT
+                _LOGGER.exception("Could not move %s '%s' to area %s; reloading %s", source, config_id, area, section)
+                result = await self._reload_config_locked([section])
+                if result.get("status") != "success":
+                    raise RuntimeError(f"{source} '{config_id}' is saved in area {area} but not moved") from None
+            return True
+
+    def _area_item(self, source: str, config_id: str) -> Any:
+        """The live output, group, cover or input of the configuration's own sections, or None."""
+        if source == "output":
+            item = self.outputs.get_output(config_id)
+            return None if getattr(item, "is_remote", False) else item
+        if source == "group":
+            return self.outputs.get_output_group(config_id)
+        if source == "cover":
+            item = self.covers.get_cover(config_id)
+            return None if getattr(item, "is_remote", False) else item
+        if source == "input":
+            item = self.inputs.get_input(config_id)
+            return None if isinstance(item, RemoteInputBase) else item
+        return None
 
     async def _reload_config_locked(self, reload_sections: list[str] | None) -> dict:
         """Body of :meth:`reload_config`; the caller holds ``_reload_lock``."""

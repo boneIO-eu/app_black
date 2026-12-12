@@ -578,22 +578,41 @@ class CoverManager:
     async def send_ha_autodiscovery(self) -> None:
         """Send Home Assistant autodiscovery for all covers."""
         for cover_id, cover in self._covers.items():
-            if not cover.show_in_ha:
-                continue
-            # Use tilt variant if cover supports tilt
-            if hasattr(cover, "tilt_position"):
-                msg_func = ha_cover_with_tilt_availabilty_message
-            else:
-                msg_func = ha_cover_availabilty_message
-            payload = msg_func(
-                id=cover_id,
-                name=cover.name if hasattr(cover, "name") else cover_id,
-                config_helper=self._manager._config_helper,
-                device_class=cover.device_class,
-                area=cover.area,
-            )
-            self._manager.publish_ha_discovery(
-                id=cover_id,
-                ha_type=COVER,
-                payload=payload,
-            )
+            self._announce_cover(cover_id, cover)
+
+    def _announce_cover(self, cover_id: str, cover: Any) -> None:
+        """Announce one cover as it is now, unless it is hidden from HA."""
+        if not cover.show_in_ha:
+            return
+        # Use tilt variant if cover supports tilt
+        if hasattr(cover, "tilt_position"):
+            msg_func = ha_cover_with_tilt_availabilty_message
+        else:
+            msg_func = ha_cover_availabilty_message
+        payload = msg_func(
+            id=cover_id,
+            name=cover.name if hasattr(cover, "name") else cover_id,
+            config_helper=self._manager._config_helper,
+            device_class=cover.device_class,
+            area=cover.area,
+        )
+        self._manager.publish_ha_discovery(
+            id=cover_id,
+            ha_type=COVER,
+            payload=payload,
+        )
+
+    async def move_to_area(self, cover_id: str, area: str | None) -> None:
+        """Put one cover in ``area`` and announce it there, with its sun sensor if it has one.
+
+        The live cover stays, a movement in progress included, and neither
+        relay is touched. As a reload of the covers does, the old discovery
+        is taken down and the new one sent at once.
+        """
+        cover = self._covers[cover_id]
+        self._remove_cover_ha_discovery(cover_id)
+        cover.area = area
+        self._announce_cover(cover_id, cover)
+        facade_sun = getattr(self._manager, "facade_sun", None)
+        if facade_sun is not None:
+            facade_sun.announce_cover(cover)

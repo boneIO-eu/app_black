@@ -1661,10 +1661,19 @@ class SensorManager:
 
         # Virtual energy sensors
         for sensor in self._virtual_energy_sensors:
-            self._publish_virtual_energy_discovery(
-                sensor_id=sensor.id,
-                name=sensor.name,
-                sensor_type=sensor._sensor_type,
-                area=getattr(sensor, "area", None),
-                output_id=sensor.output_id,
-            )
+            self._announce_energy(sensor)
+
+    def announce_energy_of(self, output_id: str) -> None:
+        """Announce again the energy sensors of an output that follow its area (``_same_as_output_``)."""
+        for sensor in self._virtual_energy_sensors:
+            if sensor.output_id == output_id and getattr(sensor, "area", None) == "_same_as_output_":
+                self._announce_energy(sensor)
+
+    def _announce_energy(self, sensor: Any) -> None:
+        self._publish_virtual_energy_discovery(
+            sensor_id=sensor.id,
+            name=sensor.name,
+            sensor_type=sensor._sensor_type,
+            area=getattr(sensor, "area", None),
+            output_id=sensor.output_id,
+        )

@@ -73,6 +73,9 @@ _EXPANDER_CLASS = {MCP: MCP23017, PCA: PCA9685, PCF: PCF8575}
 EXPANDER_HEALTH_CHECK_INTERVAL = TimePeriod(seconds=30)
 # Keep the first check off the startup critical path.
 EXPANDER_HEALTH_CHECK_INITIAL_DELAY = TimePeriod(seconds=30)
+#: Seconds Home Assistant is given to drop an entity's old discovery before
+#: the entity is announced on its new device.
+DISCOVERY_REMOVAL_PAUSE = 1.0
 
 
 # Map output_type -> HA availability message builder
@@ -892,8 +895,8 @@ class OutputManager:
         
         # Wait for HA to process the removal before sending new discovery
         if area_changed:
-            _LOGGER.debug("Waiting 1s for HA to process discovery removal...")
-            await asyncio.sleep(1)
+            _LOGGER.debug("Waiting for HA to process discovery removal...")
+            await asyncio.sleep(DISCOVERY_REMOVAL_PAUSE)
         
         # THIRD: Reload outputs (this clears old outputs and sends new HA discovery)
         # Pass preserved states to maintain current output states during reload
@@ -1108,67 +1111,94 @@ class OutputManager:
 
     async def send_ha_autodiscovery(self) -> None:
         """Send Home Assistant autodiscovery for all outputs and groups."""
-        # Send autodiscovery for outputs
         for output_id, output in self._outputs.items():
-            # Remote outputs are published only when show_in_ha is set
-            if not getattr(output, "show_in_ha", True):
-                continue
-            remote = bool(getattr(output, "is_remote", False))
-            if output.output_type not in (NONE, COVER):
-                ha_func = _OUTPUT_HA_FUNC.get(output.output_type, ha_switch_availabilty_message)
-                extra: dict[str, Any] = {}
-                if remote and output.output_type == "light" and getattr(output, "supports_brightness", False):
-                    # A dimmable remote light: the state carries brightness 0-255.
-                    ha_func = ha_led_availabilty_message
-                    extra["brightness_scale"] = 255
-                payload = ha_func(
-                    id=output_id,
-                    name=output.name if hasattr(output, 'name') else output_id,
-                    config_helper=self._manager._config_helper,
-                    area=getattr(output, 'area', None),
-                    **extra,
-                )
-                if remote:
-                    _remote_meta(payload, output_id, output)
-                self._publish_discovery(
-                    id=output_id, ha_type=output.output_type, payload=payload, remote=remote,
-                )
-
-                # Duration number entity for adjustable outputs
-                if output.adjustable_duration_enabled:
-                    number_payload = ha_output_duration_number_message(
-                        id=output_id,
-                        name=f"{output.name} Duration",
-                        min_val=output.duration_min,
-                        max_val=output.duration_max,
-                        unit=output.duration_unit,
-                        config_helper=self._manager._config_helper,
-                        output_discovery_payload=payload,
-                        area=getattr(output, 'area', None),
-                    )
-                    if remote:
-                        _remote_meta(number_payload, output_id, output)
-                    self._publish_discovery(
-                        id=f"{output_id}_duration", ha_type="number", payload=number_payload,
-                        remote=remote,
-                    )
-        
-        # Send autodiscovery for groups
+            _announce_output(self, output_id, output)
         for group_id, group in self._configured_output_groups.items():
-            topic_prefix = self._manager._config_helper.topic_prefix
-            member_unique_ids = [
-                f"{topic_prefix.replace('/', '_')}_{OUTPUT}{m.id}"
-                for m in group.group_members
-            ]
-            payload = ha_group_availabilty_message(
-                id=group_id,
-                name=group.name if hasattr(group, 'name') else group_id,
-                config_helper=self._manager._config_helper,
-                output_type=group.output_type,
-                area=getattr(group, 'area', None),
-                member_unique_ids=member_unique_ids,
+            _announce_group(self, group_id, group)
+
+    async def move_to_area(self, kind: Literal["output", "group"], item_id: str, area: str | None) -> None:
+        """Put one output or group in ``area`` and announce it there.
+
+        The live object stays and no pin is written. Its discovery is taken
+        down and announced again in the order a reload of the section uses,
+        a pause for Home Assistant between; an output's energy sensors that
+        follow its area are announced again with it.
+        """
+        if kind == "output":
+            item = self._outputs[item_id]
+            self._remove_output_ha_discovery(item_id, item.area)
+        else:
+            item = self._configured_output_groups[item_id]
+            self._remove_group_ha_discovery(item_id)
+        await asyncio.sleep(DISCOVERY_REMOVAL_PAUSE)
+        item.area = area
+        if kind == "output":
+            _announce_output(self, item_id, item)
+            self._manager.sensors.announce_energy_of(item_id)
+        else:
+            _announce_group(self, item_id, item)
+
+
+def _announce_output(outputs: OutputManager, output_id: str, output: Any) -> None:
+    """Announce one output, and its duration number when it has one, as it is now."""
+    # Remote outputs are published only when show_in_ha is set
+    if not getattr(output, "show_in_ha", True):
+        return
+    remote = bool(getattr(output, "is_remote", False))
+    if output.output_type not in (NONE, COVER):
+        ha_func = _OUTPUT_HA_FUNC.get(output.output_type, ha_switch_availabilty_message)
+        extra: dict[str, Any] = {}
+        if remote and output.output_type == "light" and getattr(output, "supports_brightness", False):
+            # A dimmable remote light: the state carries brightness 0-255.
+            ha_func = ha_led_availabilty_message
+            extra["brightness_scale"] = 255
+        payload = ha_func(
+            id=output_id,
+            name=output.name if hasattr(output, 'name') else output_id,
+            config_helper=outputs._manager._config_helper,
+            area=getattr(output, 'area', None),
+            **extra,
+        )
+        if remote:
+            _remote_meta(payload, output_id, output)
+        outputs._publish_discovery(
+            id=output_id, ha_type=output.output_type, payload=payload, remote=remote,
+        )
+
+        # Duration number entity for adjustable outputs
+        if output.adjustable_duration_enabled:
+            number_payload = ha_output_duration_number_message(
+                id=output_id,
+                name=f"{output.name} Duration",
+                min_val=output.duration_min,
+                max_val=output.duration_max,
+                unit=output.duration_unit,
+                config_helper=outputs._manager._config_helper,
+                output_discovery_payload=payload,
+                area=getattr(output, 'area', None),
             )
-            self._publish_discovery(
-                id=group_id, ha_type=group.output_type, payload=payload,
+            if remote:
+                _remote_meta(number_payload, output_id, output)
+            outputs._publish_discovery(
+                id=f"{output_id}_duration", ha_type="number", payload=number_payload,
+                remote=remote,
             )
 
+def _announce_group(outputs: OutputManager, group_id: str, group: Any) -> None:
+    """Announce one output group as it is now."""
+    topic_prefix = outputs._manager._config_helper.topic_prefix
+    member_unique_ids = [
+        f"{topic_prefix.replace('/', '_')}_{OUTPUT}{m.id}"
+        for m in group.group_members
+    ]
+    payload = ha_group_availabilty_message(
+        id=group_id,
+        name=group.name if hasattr(group, 'name') else group_id,
+        config_helper=outputs._manager._config_helper,
+        output_type=group.output_type,
+        area=getattr(group, 'area', None),
+        member_unique_ids=member_unique_ids,
+    )
+    outputs._publish_discovery(
+        id=group_id, ha_type=group.output_type, payload=payload,
+    )

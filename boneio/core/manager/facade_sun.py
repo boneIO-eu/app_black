@@ -71,22 +71,12 @@ class FacadeSun(AsyncUpdater):
 
     def publish_discovery(self) -> None:
         """Bring Home Assistant's entities in line with the covers: add, keep, remove."""
-        from boneio.integration.homeassistant import ha_sun_binary_sensor_message
-
         helper = self.manager._config_helper
         wanted = {}
         if self.manager.sun.configured:
             wanted = {facade_sensor_id(c.id): c for c in self._facades() if getattr(c, "show_in_ha", True)}
         for sensor_id, cover in wanted.items():
-            payload = ha_sun_binary_sensor_message(
-                id=sensor_id,
-                name=f"{cover.name} sun",
-                config_helper=helper,
-                icon="mdi:sun-angle-outline",
-                area=getattr(cover, "area", None),
-            )
-            payload["json_attributes_topic"] = payload["state_topic"]
-            self.manager.publish_ha_discovery(id=sensor_id, ha_type=BINARY_SENSOR, payload=payload)
+            self._announce(sensor_id, cover)
         for gone in self._discovered - set(wanted):
             for ha_type, topic in helper.get_autodiscovery_topics_for_id(gone):
                 if ha_type == BINARY_SENSOR:
@@ -95,3 +85,22 @@ class FacadeSun(AsyncUpdater):
         self._discovered = set(wanted)
         if wanted:
             self.request_update()
+
+    def announce_cover(self, cover) -> None:
+        """Announce one cover's sensor again, as the cover is now, if it has one announced."""
+        sensor_id = facade_sensor_id(cover.id)
+        if sensor_id in self._discovered:
+            self._announce(sensor_id, cover)
+
+    def _announce(self, sensor_id: str, cover) -> None:
+        from boneio.integration.homeassistant import ha_sun_binary_sensor_message
+
+        payload = ha_sun_binary_sensor_message(
+            id=sensor_id,
+            name=f"{cover.name} sun",
+            config_helper=self.manager._config_helper,
+            icon="mdi:sun-angle-outline",
+            area=getattr(cover, "area", None),
+        )
+        payload["json_attributes_topic"] = payload["state_topic"]
+        self.manager.publish_ha_discovery(id=sensor_id, ha_type=BINARY_SENSOR, payload=payload)

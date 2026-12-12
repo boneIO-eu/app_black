@@ -47,6 +47,10 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+#: Seconds Home Assistant is given to drop an input's old discovery before
+#: the input is announced on its new device.
+DISCOVERY_REMOVAL_PAUSE = 1.0
+
 
 class InputManager:
     """Manages all inputs (event buttons, binary sensors).
@@ -650,8 +654,8 @@ class InputManager:
 
         # Wait for HA to process the removal before sending new discovery
         if ha_discovery_changed:
-            _LOGGER.debug("Waiting 1s for HA to process discovery removal...")
-            await asyncio.sleep(1)
+            _LOGGER.debug("Waiting for HA to process discovery removal...")
+            await asyncio.sleep(DISCOVERY_REMOVAL_PAUSE)
 
         # _configure_inputs with reload_config=True will:
         # - Update existing inputs (actions, area, name)
@@ -1008,53 +1012,69 @@ class InputManager:
         but can be called manually if needed.
         """
         for pin, input_device in self._inputs.items():
-            if not getattr(input_device, "show_in_ha", True):
-                continue
             try:
-                input_id = input_device.id if hasattr(input_device, "id") else pin
-                input_name = input_device.name if hasattr(input_device, "name") else input_id
-                input_area = getattr(input_device, "area", None)
-
-                # Determine HA type from input class/mode
-                if isinstance(input_device, GpioEventButton):
-                    self._publish_input_ha_discovery(
-                        ha_type=EVENT_ENTITY,
-                        input_id=input_id,
-                        name=input_name,
-                        device_class=input_device.device_class,
-                        area=input_area,
-                        mqtt_sequences=input_device.mqtt_sequences,
-                        enable_triple_click=getattr(
-                            input_device._detector,
-                            "_enable_triple_click",
-                            False,
-                        ),
-                    )
-                elif isinstance(input_device, RemoteInputBase):
-                    ha_type = EVENT_ENTITY if input_device.mode == "event" else BINARY_SENSOR
-                    self._publish_input_ha_discovery(
-                        ha_type=ha_type,
-                        input_id=input_id,
-                        name=input_name,
-                        device_class=input_device.device_class,
-                        area=input_area,
-                        mqtt_sequences=getattr(input_device, "mqtt_sequences", None),
-                        enable_triple_click=getattr(input_device, "_enable_triple_click", False),
-                        extra_availability_topic=getattr(input_device, "availability_topic", None),
-                        ha_device=getattr(input_device, "ha_device", None),
-                        remote_device=getattr(input_device, "_device_id", None),
-                        remote_source="can" if isinstance(input_device, CANInput) else None,
-                    )
-                elif isinstance(input_device, GpioInputBinarySensor):
-                    self._publish_input_ha_discovery(
-                        ha_type=BINARY_SENSOR,
-                        input_id=input_id,
-                        name=input_name,
-                        device_class=input_device.device_class,
-                        area=input_area,
-                    )
+                self._announce_input(input_device.id if hasattr(input_device, "id") else pin, input_device)
             except Exception as err:
                 _LOGGER.error("Failed to send HA discovery for input %s: %s", pin, err)
+
+    def _announce_input(self, input_id: str, input_device: Any) -> None:
+        """Announce one input as it is now, unless it is hidden from HA."""
+        if not getattr(input_device, "show_in_ha", True):
+            return
+        input_name = input_device.name if hasattr(input_device, "name") else input_id
+        input_area = getattr(input_device, "area", None)
+
+        # Determine HA type from input class/mode
+        if isinstance(input_device, GpioEventButton):
+            self._publish_input_ha_discovery(
+                ha_type=EVENT_ENTITY,
+                input_id=input_id,
+                name=input_name,
+                device_class=input_device.device_class,
+                area=input_area,
+                mqtt_sequences=input_device.mqtt_sequences,
+                enable_triple_click=getattr(
+                    input_device._detector,
+                    "_enable_triple_click",
+                    False,
+                ),
+            )
+        elif isinstance(input_device, RemoteInputBase):
+            ha_type = EVENT_ENTITY if input_device.mode == "event" else BINARY_SENSOR
+            self._publish_input_ha_discovery(
+                ha_type=ha_type,
+                input_id=input_id,
+                name=input_name,
+                device_class=input_device.device_class,
+                area=input_area,
+                mqtt_sequences=getattr(input_device, "mqtt_sequences", None),
+                enable_triple_click=getattr(input_device, "_enable_triple_click", False),
+                extra_availability_topic=getattr(input_device, "availability_topic", None),
+                ha_device=getattr(input_device, "ha_device", None),
+                remote_device=getattr(input_device, "_device_id", None),
+                remote_source="can" if isinstance(input_device, CANInput) else None,
+            )
+        elif isinstance(input_device, GpioInputBinarySensor):
+            self._publish_input_ha_discovery(
+                ha_type=BINARY_SENSOR,
+                input_id=input_id,
+                name=input_name,
+                device_class=input_device.device_class,
+                area=input_area,
+            )
+
+    async def move_to_area(self, input_id: str, area: str | None) -> None:
+        """Put one input in ``area`` and announce it there.
+
+        The live input stays, and with it its detector and its pin. As a
+        reload of the inputs does, the old discovery is taken down, Home
+        Assistant given a pause, and the input announced again.
+        """
+        input_device = self._inputs[input_id]
+        self._remove_input_ha_discovery(input_id, input_device.area)
+        await asyncio.sleep(DISCOVERY_REMOVAL_PAUSE)
+        input_device.area = area
+        self._announce_input(input_id, input_device)
 
     def register_remote_inputs(
         self,
