@@ -115,6 +115,14 @@ def is_offline_can_slave(config: dict) -> bool:
     )
 
 
+def native_api_served(config: dict) -> bool:
+    """Whether the native API runs on this controller: the section turns it on and someone can connect.
+
+    A CAN slave without its own network never serves it, whatever the section says.
+    """
+    return bool((config.get("native_api") or {}).get(ENABLED, False)) and not is_offline_can_slave(config)
+
+
 def discovery_wanted(has_mqtt: bool, config_helper: ConfigHelper) -> bool:
     """Whether to build entity descriptions: someone reads them, the broker or the native API."""
     return has_mqtt or config_helper.native_api_enabled
@@ -411,7 +419,7 @@ async def async_run(
         ha_child_devices=main_config.get("ha_child_devices", False),
         ha_child_devices_naming=main_config.get("ha_child_devices_naming", "default"),
         serial_override=main_config.get("serial_override"),
-        native_api_enabled=bool((config.get("native_api") or {}).get(ENABLED, False)),
+        native_api_enabled=native_api_served(config),
     )
 
     # Which unit this log came from.

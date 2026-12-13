@@ -336,7 +336,7 @@ class ConfigHelper:
 
     @property
     def native_api_enabled(self) -> bool:
-        """Whether clients may connect over the controller's own API."""
+        """Whether the native API runs on this controller, so clients may connect and it is announced."""
         return self._native_api_enabled
 
     @property
