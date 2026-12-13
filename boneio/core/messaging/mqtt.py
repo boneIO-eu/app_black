@@ -22,6 +22,7 @@ from paho.mqtt.properties import Properties
 from paho.mqtt.subscribeoptions import SubscribeOptions
 
 from boneio.const import OFFLINE, PAHO, STATE
+from boneio.core.cause import caused
 from boneio.core.config import ConfigHelper
 from boneio.core.events.bus import GracefulExit
 from boneio.core.messaging import mqtt_tls
@@ -562,16 +563,20 @@ class MQTTClient(MessageBus):
                         else:
                             self._remove_discovery_entity(topic)
                     break
-            # v3.1.1: the broker sets retain only when replaying its stored
-            # copy on subscribe, never on live ones.
-            await dispatch_inbound(
-                str(message.topic),
-                payload,
-                listeners=self._mqtt_energy_listeners,
-                retain_aware=self._retain_aware_listeners,
-                fallback=None if discovery_matched else callback,
-                retained=bool(getattr(message, "retain", False)),
-            )
+            # Only a command to this controller's own entities is caused by
+            # MQTT; what other devices report through the broker is not.
+            topic = str(message.topic)
+            with caused("mqtt" if topic_matches(topic, self._config_helper.subscribe_topic) else None):
+                # v3.1.1: the broker sets retain only when replaying its stored
+                # copy on subscribe, never on live ones.
+                await dispatch_inbound(
+                    topic,
+                    payload,
+                    listeners=self._mqtt_energy_listeners,
+                    retain_aware=self._retain_aware_listeners,
+                    fallback=None if discovery_matched else callback,
+                    retained=bool(getattr(message, "retain", False)),
+                )
 
     @override
     async def deliver(self, topic: str, payload: str, *, retained: bool = False) -> None:

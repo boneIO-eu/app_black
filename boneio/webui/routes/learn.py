@@ -31,6 +31,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from boneio.const import INPUT_SENSOR, LIGHT, OFF, ON, SWITCH
+from boneio.core.cause import caused
 from boneio.webui.routes import config_core
 
 router = APIRouter(prefix="/api/learn", tags=["learn"])
@@ -241,7 +242,16 @@ async def _turn(output: Any, state: str) -> bool:
 
 @router.post("/outputs/{output_id}/identify")
 async def identify_output(output_id: str, body: Identify | None = None):
-    """Switch an output to the other state for a few seconds and back, so a person sees which it is."""
+    """Show an output, as asked from the panel."""
+    with caused("panel"):
+        return await identify(output_id, body)
+
+
+async def identify(output_id: str, body: Identify | None = None) -> dict[str, Any]:
+    """Switch an output to the other state for a few seconds and back, so a person sees which it is.
+
+    Whoever calls it sets the cause.
+    """
     body = body or Identify()
     install()
     output = _manager().outputs.get_output(output_id)

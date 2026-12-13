@@ -43,6 +43,7 @@ from boneio.const import (
     SET_BRIGHTNESS,
     output_actions,
 )
+from boneio.core.cause import caused
 from boneio.core.utils import TimePeriod, strip_accents
 from boneio.core.utils.util import registered_id
 from boneio.core.utils.util import sanitize_string
@@ -483,9 +484,10 @@ class OutputManager:
         return relay
 
     async def _delayed_send_state(self, output: BasicOutput) -> None:
-        """Send output state after a delay."""
+        """Send output state after a delay, caused by nothing."""
         await asyncio.sleep(0.5)
-        await output.async_send_state()
+        with caused(None):
+            await output.async_send_state()
         
         # Publish initial adjustable duration value (in the user's selected unit)
         if output.adjustable_duration_enabled:
@@ -1093,21 +1095,22 @@ class OutputManager:
             self._ha_topics.discard((ha_type, group_id))
 
     def _broadcast_all_states(self) -> None:
-        """Broadcast current state of all outputs and groups via WebSocket."""
-        # Send output states
-        for output in self._outputs.values():
-            if output.output_type not in (NONE, COVER):
+        """Broadcast current state of all outputs and groups via WebSocket, caused by nothing."""
+        with caused(None):  # the tasks take the context as it is here
+            # Send output states
+            for output in self._outputs.values():
+                if output.output_type not in (NONE, COVER):
+                    try:
+                        self._manager.loop.create_task(output.async_send_state())
+                    except Exception as e:
+                        _LOGGER.debug(f"Error broadcasting output state {output.id}: {e}")
+
+            # Send group states
+            for group in self._configured_output_groups.values():
                 try:
-                    self._manager.loop.create_task(output.async_send_state())
+                    self._manager.loop.create_task(group.async_send_state())
                 except Exception as e:
-                    _LOGGER.debug(f"Error broadcasting output state {output.id}: {e}")
-        
-        # Send group states
-        for group in self._configured_output_groups.values():
-            try:
-                self._manager.loop.create_task(group.async_send_state())
-            except Exception as e:
-                _LOGGER.debug(f"Error broadcasting group state {group.id}: {e}")
+                    _LOGGER.debug(f"Error broadcasting group state {group.id}: {e}")
 
     async def send_ha_autodiscovery(self) -> None:
         """Send Home Assistant autodiscovery for all outputs and groups."""

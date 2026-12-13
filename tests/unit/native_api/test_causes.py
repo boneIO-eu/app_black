@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import MagicMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 from boneio.components.output.basic import BasicOutput
 from boneio.const import INPUT, INPUT_SENSOR, OFF, ON
-from boneio.core.cause import current
+from boneio.core.cause import caused, current
 from boneio.core.events.bus import EventBus
 from boneio.core.manager.inputs import InputManager
 from boneio.core.manager.manager import Manager
@@ -161,3 +162,110 @@ async def test_each_press_has_its_own_number_and_the_event_bus_worker_is_left_wi
     assert causes[0]["seq"] != causes[1]["seq"]
     assert "name" not in causes[0]  # the input's name is only its id
     assert after == [None, None]
+
+
+# Commands, and what republishes.
+
+
+async def test_a_native_api_command_is_caused_by_the_api(bus):
+    bus.announce("switch_output")
+    seen = []
+    bus.manager.receive_message.side_effect = lambda topic, payload: seen.append(current())
+
+    await bus.native.command(bus.entity_id("switch_output"), "turn_on", {})
+
+    assert [cause["kind"] for cause in seen] == ["api"]
+
+
+async def test_only_a_command_from_the_broker_is_caused_by_mqtt():
+    from aiomqtt import Topic
+
+    from boneio.core.messaging.mqtt import MQTTClient
+
+    helper = MagicMock(ha_discovery=False, ha_discovery_prefix="homeassistant", ha_types=[],
+                       serial_number="blk_test01", subscribe_topic=f"{PREFIX}/cmd/+/+/#", topic_prefix=PREFIX,
+                       receive_boneio_autodiscovery=False)
+    client = MQTTClient(host="localhost", config_helper=helper, port=1883, username="boneio", password="boneio")
+    seen = {}
+
+    async def remember(topic, payload, **kwargs):
+        seen[topic] = current()
+
+    client._mqtt_energy_listeners["zigbee2mqtt/lamp"] = remember  # a remote device's state
+    command, remote, status = f"{PREFIX}/cmd/output/out1/set", "zigbee2mqtt/lamp", "homeassistant/status"
+
+    async def messages():
+        for topic in (command, remote, status):
+            yield SimpleNamespace(topic=Topic(topic), payload=b"ON")
+
+    with caused("panel"):
+        await client.handle_messages(messages(), remember)
+
+    assert seen[command]["kind"] == "mqtt"
+    assert seen[remote] is None and seen[status] is None
+
+
+async def test_republishing_states_is_caused_by_nothing():
+    from boneio.core.manager.covers import CoverManager
+    from boneio.core.manager.outputs import OutputManager
+
+    seen = []
+
+    async def remember(*args, **kwargs):
+        seen.append(current())
+
+    output = SimpleNamespace(id="out1", output_type="switch", adjustable_duration_enabled=False,
+                             async_send_state=remember)
+    cover = SimpleNamespace(state="open", json_position={}, send_state=lambda *args: seen.append(current()))
+    outputs = SimpleNamespace(_outputs={"out1": output}, _configured_output_groups={},
+                              _manager=SimpleNamespace(loop=asyncio.get_running_loop()))
+    manager = MagicMock(_resend_all_states=remember)
+
+    with caused("mqtt"):
+        await Manager.resend_states(manager)
+        OutputManager._broadcast_all_states(outputs)
+        CoverManager._broadcast_all_states(SimpleNamespace(_covers={"c1": cover}))
+        await OutputManager._delayed_send_state(outputs, output)
+    await asyncio.sleep(0)  # the broadcast sends from tasks
+
+    assert seen == [None] * 4
+
+
+async def test_the_panel_s_controls_are_caused_by_the_panel():
+    from boneio.components.cover.venetian import VenetianCover
+    from boneio.models.actions import CoverAction, CoverPosition, CoverTilt
+    from boneio.webui.routes import covers, outputs, tools
+
+    seen = []
+
+    def remember(*args, **kwargs):
+        seen.append(current()["kind"])
+
+    def acting(mock, *names):
+        for name in names:
+            setattr(mock, name, AsyncMock(side_effect=remember))
+        return mock
+
+    output = acting(MagicMock(is_remote=True), "async_turn_on", "async_turn_off", "async_set_brightness")
+    manager = acting(MagicMock(), "execute_actions")
+    acting(manager.outputs, "toggle_output")
+    manager.outputs.get_all_outputs.return_value = {"out1": output}
+    manager.outputs.get_output.return_value = output
+    manager.outputs.get_output_group.return_value = acting(MagicMock(), "async_toggle")
+    manager.virtual_switches = {"away": acting(MagicMock(), "async_toggle")}
+    manager.covers.get_cover.return_value = acting(MagicMock(spec=VenetianCover, kind="venetian"),
+                                                   "open", "set_cover_position", "set_tilt")
+    manager.parse_actions.return_value = {"single": [TOGGLE_OUT1]}
+
+    await outputs.toggle_output("out1", manager)
+    await outputs.toggle_virtual_switch("away", manager)
+    await outputs.turn_on_output("out1", manager)
+    await outputs.turn_off_output("out1", manager)
+    await outputs.toggle_group("hall", manager)
+    await outputs.set_output_brightness("out1", {"brightness": 128}, manager)
+    await covers.cover_action("c1", CoverAction(action="open"), manager)
+    await covers.set_cover_position("c1", CoverPosition(position=40), manager)
+    await covers.set_cover_tilt("c1", CoverTilt(tilt=70), manager)
+    await tools.test_action(tools.TestActionRequest(action={"action": "output"}), manager)
+
+    assert seen == ["panel"] * 10

@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from boneio.core.cause import caused
 from boneio.core.manager import Manager
 
 _LOGGER = logging.getLogger(__name__)
@@ -77,7 +78,8 @@ async def test_action(
         )
 
     try:
-        await manager.execute_actions(actions=actions_list)
+        with caused("panel"):
+            await manager.execute_actions(actions=actions_list)
     except Exception as e:
         _LOGGER.error("Test-action execution error: %s", e)
         raise HTTPException(status_code=500, detail=f"Action execution failed: {e}") from None

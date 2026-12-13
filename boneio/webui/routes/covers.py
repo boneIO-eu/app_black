@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from fastapi import APIRouter, Depends, HTTPException
 
 from boneio.components.cover.venetian import VenetianCover
+from boneio.core.cause import caused
 from boneio.core.manager import Manager
 from boneio.models.actions import CoverAction, CoverPosition, CoverTilt
 
@@ -48,12 +49,13 @@ async def cover_action(cover_id: str, action_data: CoverAction, manager: Manager
     if action not in ["open", "close", "stop", "toggle"]:
         raise HTTPException(status_code=400, detail="Invalid action")
     
-    if action == "open":
-        await cover.open()
-    elif action == "close":
-        await cover.close()
-    elif action == "stop":
-        await cover.stop()
+    with caused("panel"):
+        if action == "open":
+            await cover.open()
+        elif action == "close":
+            await cover.close()
+        elif action == "stop":
+            await cover.stop()
     
     return {"status": "success"}
 
@@ -82,7 +84,8 @@ async def set_cover_position(cover_id: str, position_data: CoverPosition, manage
     if position < 0 or position > 100:
         raise HTTPException(status_code=400, detail="Invalid position")
     
-    await cover.set_cover_position(position)
+    with caused("panel"):
+        await cover.set_cover_position(position)
     
     return {"status": "success"}
 
@@ -114,7 +117,8 @@ async def set_cover_tilt(cover_id: str, tilt_data: CoverTilt, manager: Manager =
         raise HTTPException(status_code=400, detail="Invalid tilt")
     
     if isinstance(cover, VenetianCover):
-        await cover.set_tilt(tilt)
+        with caused("panel"):
+            await cover.set_tilt(tilt)
     else:
         raise HTTPException(status_code=400, detail="Cover does not support tilt control")
     

@@ -14,6 +14,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from boneio.const import COVER, DEVICE_CLASS, ID, NAME, RESTORE_STATE, SHOW_HA, cover_actions, filter_cover_extra_data
+from boneio.core.cause import caused
 from boneio.core.utils import TimePeriod, ensure_time_period, strip_accents
 from boneio.exceptions import CoverConfigurationException
 from boneio.integration import ha_cover_availabilty_message
@@ -567,13 +568,14 @@ class CoverManager:
         """Broadcast current state of all covers via WebSocket.
 
         This is called after reload to ensure frontend receives
-        the state of all covers, including newly created ones.
+        the state of all covers, including newly created ones. Nothing caused it.
         """
-        for cover in self._covers.values():
-            try:
-                cover.send_state(cover.state, cover.json_position)
-            except Exception as e:
-                _LOGGER.debug("Error broadcasting cover state %s: %s", cover.id, e)
+        with caused(None):
+            for cover in self._covers.values():
+                try:
+                    cover.send_state(cover.state, cover.json_position)
+                except Exception as e:
+                    _LOGGER.debug("Error broadcasting cover state %s: %s", cover.id, e)
 
     async def send_ha_autodiscovery(self) -> None:
         """Send Home Assistant autodiscovery for all covers."""

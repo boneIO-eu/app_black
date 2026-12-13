@@ -258,9 +258,10 @@ class NativeApiBus(MessageBus):
             client.push(text)
 
     async def command(self, entity_id: str, command: str, args: Mapping[str, Any]) -> None:
-        """Hand a client's command to the controller. Raises KeyError and CommandError."""
+        """Hand a client's command to the controller, as caused by the API. Raises KeyError and CommandError."""
         topic, payload = encode(self._entities[entity_id], command, args)
-        await self._deliver(topic, payload)
+        with cause_context.caused("api"):
+            await self._deliver(topic, payload)
 
     def snapshot(self, entities: Iterable[str] | None = None) -> dict[str, Any]:
         """Everything known now, or only ``entities`` and their devices, as a subscribing client gets it.

@@ -41,6 +41,7 @@ from boneio.const import (
     filter_cover_extra_data,
     output_actions,
 )
+from boneio.core.cause import caused
 from boneio.core.config import ConfigHelper
 from boneio.core.discovery import BlackDiscoveryPublisher
 from boneio.core.events import EventBus
@@ -2168,11 +2169,13 @@ class Manager:
         """Say the controller is online, then send every entity's state again.
 
         States are retained, so sending them twice is harmless; a bus that
-        came up after the entities did still gets every current value.
+        came up after the entities did still gets every current value. Nothing
+        caused what is sent again.
         """
         _LOGGER.info("Sending online state and resending all entity states.")
-        self.send_message(topic=f"{self._config_helper.topic_prefix}/{STATE}", payload=ONLINE, retain=True)
-        await self._resend_all_states()
+        with caused(None):
+            self.send_message(topic=f"{self._config_helper.topic_prefix}/{STATE}", payload=ONLINE, retain=True)
+            await self._resend_all_states()
 
     async def _resend_all_states(self) -> None:
         """Resend current state of all entities via MQTT with retain.

@@ -6,6 +6,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from boneio.core.cause import caused
 from boneio.core.manager import Manager
 
 _LOGGER = logging.getLogger(__name__)
@@ -35,7 +36,8 @@ async def toggle_output(output_id: str, manager: Manager = Depends(get_manager))
     """
     if output_id not in manager.outputs.get_all_outputs():
         raise HTTPException(status_code=404, detail="Output not found")
-    status = await manager.outputs.toggle_output(output_id=output_id)
+    with caused("panel"):
+        status = await manager.outputs.toggle_output(output_id=output_id)
     if status:
         return {"status": status}
     else:
@@ -63,7 +65,8 @@ async def toggle_virtual_switch(switch_id: str, manager: Manager = Depends(get_m
     switch = manager.virtual_switches.get(switch_id)
     if switch is None:
         raise HTTPException(status_code=404, detail="Virtual switch not found")
-    await switch.async_toggle()
+    with caused("panel"):
+        await switch.async_toggle()
     return {"status": switch.state}
 
 
@@ -85,7 +88,8 @@ async def turn_on_output(output_id: str, manager: Manager = Depends(get_manager)
     output = manager.outputs.get_output(output_id)
     if not output:
         raise HTTPException(status_code=404, detail="Output not found")
-    await output.async_turn_on()
+    with caused("panel"):
+        await output.async_turn_on()
     return {"status": "ok"}
 
 
@@ -107,7 +111,8 @@ async def turn_off_output(output_id: str, manager: Manager = Depends(get_manager
     output = manager.outputs.get_output(output_id)
     if not output:
         raise HTTPException(status_code=404, detail="Output not found")
-    await output.async_turn_off()
+    with caused("panel"):
+        await output.async_turn_off()
     return {"status": "ok"}
 
 
@@ -130,7 +135,8 @@ async def toggle_group(group_id: str, manager: Manager = Depends(get_manager)):
     if not group:
         raise HTTPException(status_code=404, detail="Output group not found")
     
-    await group.async_toggle()
+    with caused("panel"):
+        await group.async_toggle()
     return {"status": "ok"}
 
 
@@ -234,7 +240,8 @@ async def set_output_brightness(
     if not hasattr(output, "async_set_brightness"):
         raise HTTPException(status_code=400, detail="This output does not support brightness control")
 
-    await output.async_set_brightness(brightness_int)  # type: ignore[attr-defined]
+    with caused("panel"):
+        await output.async_set_brightness(brightness_int)  # type: ignore[attr-defined]
 
     return {"status": "ok", "brightness": brightness_int}
 

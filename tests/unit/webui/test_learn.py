@@ -173,6 +173,27 @@ async def test_a_refused_output_is_not_touched(outputs):
     assert err.value.status_code == 409 and cover.calls == []
 
 
+async def test_showing_an_output_is_caused_by_whoever_asked(outputs):
+    from boneio.core.cause import current
+    from boneio.webui.routes import mcp
+
+    outputs["l"] = lamp = FakeOutput("l")
+    on, off, kinds = lamp.async_turn_on, lamp.async_turn_off, []
+
+    async def turn_on():
+        kinds.append(current()["kind"])
+        return await on()
+
+    async def turn_off():
+        kinds.append(current()["kind"])
+        await off()
+
+    lamp.async_turn_on, lamp.async_turn_off = turn_on, turn_off
+    await learn.identify_output("l", learn.Identify(seconds=1))
+    await mcp._identify_output(None, {"output_id": "l", "seconds": 1})
+    assert kinds == ["panel", "panel", "mcp", "mcp"]
+
+
 # ------------------------------------------------------------------ scopes
 
 

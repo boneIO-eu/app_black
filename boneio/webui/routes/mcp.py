@@ -31,6 +31,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
+from boneio.core.cause import caused
 from boneio.core.config.secret_masking import mask_secrets
 from boneio.core.config.sections import AGENT_SECRET_KEYS, RESTART_REQUIRED_SECTIONS, secret_sections
 from boneio.core.config import models as config_models
@@ -401,7 +402,8 @@ async def _identify_output(request: Request, args: dict) -> Any:
         body = learn.Identify(**{k: v for k, v in args.items() if k in learn.Identify.model_fields})
     except ValueError as err:
         raise _ToolError(str(err)) from err
-    return await learn.identify_output(output_id, body)
+    with caused("mcp"):
+        return await learn.identify(output_id, body)
 
 
 async def _mute_input(request: Request, args: dict) -> Any:
