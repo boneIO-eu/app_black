@@ -669,3 +669,46 @@ def test_with_the_api_off_the_tools_say_how_to_turn_it_on(device):
     for tool, args in (("boneio_list_entities", {}), ("boneio_get_state", {"entity_ids": ["x"]})):
         reply = _call(device, token, tool, **args)
         assert reply["result"]["isError"] is True and "Settings → Home Assistant" in _text(reply), tool
+
+
+# ------------------------------------------------------------------- areas
+
+KITCHEN = {"id": "kitchen", "name": "Kitchen"}
+LAMP = {**OUTPUTS[0], "area": "kitchen"}
+
+
+@pytest.fixture
+def lamp_in_kitchen(device):
+    """The controller holds a Kitchen area and an output in it."""
+    stored = {"areas": [KITCHEN], "output": [LAMP]}
+    device.state.manager.config_helper.get_section.side_effect = stored.get
+    device.config_file.write_text(yaml.safe_dump({"areas": [KITCHEN], "output": [LAMP]}), encoding="utf-8")
+    return device
+
+
+@pytest.mark.parametrize("tool", ["boneio_save", "boneio_validate"])
+def test_areas_without_the_area_an_output_is_in_are_refused(lamp_in_kitchen, tool):
+    before = lamp_in_kitchen.config_file.read_text(encoding="utf-8")
+    reply = _call(lamp_in_kitchen, _key(lamp_in_kitchen, KeyScope.WRITE), tool,
+                  section="areas", data=[{"id": "hall", "name": "Hall"}])
+    text = _text(reply)
+    assert "output[0].area" in text and "kitchen" in text and "OUT 01" in text
+    assert lamp_in_kitchen.config_file.read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize("tool", ["boneio_save", "boneio_validate"])
+def test_an_output_in_an_area_that_does_not_exist_is_refused(lamp_in_kitchen, tool):
+    reply = _call(lamp_in_kitchen, _key(lamp_in_kitchen, KeyScope.WRITE), tool,
+                  section="output", data=[{**OUTPUTS[0], "area": "garage"}])
+    assert "output[0].area" in _text(reply) and "garage" in _text(reply) and "OUT 01" in _text(reply)
+    assert "garage" not in lamp_in_kitchen.config_file.read_text(encoding="utf-8")
+
+
+def test_areas_that_keep_every_used_one_and_outputs_in_them_are_saved(lamp_in_kitchen):
+    token = _key(lamp_in_kitchen, KeyScope.WRITE)
+    areas = [KITCHEN, {"id": "hall", "name": "Hall"}]
+    assert _call(lamp_in_kitchen, token, "boneio_save", section="areas", data=areas)["result"]["isError"] is False
+    lamp_in_kitchen.state.manager.config_helper.get_section.side_effect = {"areas": areas, "output": [LAMP]}.get
+    moved = [{**LAMP, "area": "hall"}]
+    assert _call(lamp_in_kitchen, token, "boneio_save", section="output", data=moved)["result"]["isError"] is False
+    assert "area: hall" in lamp_in_kitchen.config_file.read_text(encoding="utf-8")

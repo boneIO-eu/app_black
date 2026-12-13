@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 from boneio.core import containers
 from boneio.core.auth.models import Role
 from boneio.core.config import models as config_models
+from boneio.core.config.area_references import AREA_SECTIONS, dangling_area_errors
 from boneio.core.config.modbus_buses import bus_change_errors, bus_reference_errors
 from boneio.core.config.models.remote_devices import zigbee2mqtt_topic_errors
 from boneio.core.config.secret_masking import mask_secrets, restore_secrets
@@ -833,6 +834,19 @@ async def _modbus_bus_errors(section: str, data: list) -> list[str]:
     return bus_change_errors(buses_of(old), buses_of(data), devices_of(devices))
 
 
+async def _area_errors(section: str, data: list) -> list[str]:
+    """Entries that would name an area the ``areas`` section does not have after this save.
+
+    Saving ``areas`` checks every section that uses areas; saving one of those
+    checks its own entries. Skipped when the other sections are unreadable.
+    """
+    names = AREA_SECTIONS if section == "areas" else ("areas",)
+    stored = {name: await _stored_section(name) for name in names}
+    if any(value is None for value in stored.values()):
+        return []
+    return dangling_area_errors({**stored, section: data}, AREA_SECTIONS if section == "areas" else (section,))
+
+
 def _controller_topics() -> list[str]:
     """The topics this controller publishes under: its own and HA discovery's."""
     helper = getattr(getattr(_get_app_state(), "manager", None), "config_helper", None)
@@ -871,6 +885,9 @@ async def _section_errors(section: str, data: dict | list) -> list[str]:
 
     if section in ("modbus", "modbus_devices") and isinstance(data, list):
         errors += await _modbus_bus_errors(section, data)
+
+    if (section == "areas" or section in AREA_SECTIONS) and isinstance(data, list):
+        errors += await _area_errors(section, data)
 
     if section == "lox_udp" and isinstance(data, dict) and data.get("enabled"):
         host = str(data.get("host", "")).strip()

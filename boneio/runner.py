@@ -45,6 +45,7 @@ from boneio.const import (
     VIRTUAL_ENERGY_SENSOR,
 )
 from boneio.core.config import ConfigHelper
+from boneio.core.config.area_references import warn_dangling_areas
 from boneio.core.events import EventBus, GracefulExit
 from boneio.core.manager import Manager
 from boneio.core.messaging import MQTTClient
@@ -443,6 +444,9 @@ async def async_run(
 
     # Load areas configuration
     _config_helper.set_areas(areas_config=config.get("areas", []))
+    # A file edited by hand may name an area it does not have: that starts as
+    # it always did, the device without an area; a save would have refused it.
+    warn_dangling_areas(config)
 
     offline_slave = is_offline_can_slave(config)
 
