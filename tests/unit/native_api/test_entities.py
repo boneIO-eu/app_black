@@ -141,6 +141,14 @@ def test_an_input_is_on_the_controller_unless_it_has_an_area(catalogue, helper):
     assert with_area.public["area"] == "salon"
 
 
+def test_an_area_the_configuration_does_not_have_is_no_area(catalogue, helper):
+    helper.set_areas([{"id": "hall", "name": "Hall"}])
+    window = describe(*catalogue["binary_input_area"], helper)
+    assert window.public["area"] is None
+    # An input is on the controller unless it has an area, and it has none now.
+    assert window.device == controller_device(helper)
+
+
 def test_an_output_and_its_duration_share_one_child_device(catalogue, helper):
     output = describe(*catalogue["switch_output"], helper)
     duration = describe(*catalogue["duration"], helper)

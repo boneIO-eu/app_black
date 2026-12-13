@@ -178,7 +178,12 @@ def describe(platform: str, payload: Mapping[str, Any], helper: ConfigHelper) ->
     block = config.get("device") or {}
     # In child-device mode an entity has no name of its own: it is its device's.
     name = config.get("name") or block.get("name")
-    device, via = _devices(platform, meta, block, name, helper)
+    # An area the configuration does not have is no area: announcing one
+    # would put a device in a room no client was told about.
+    area = meta.get("area")
+    if area and helper.get_area_name(area) is None:
+        area = None
+    device, via = _devices(platform, meta, block, name, helper, area)
     public: dict[str, Any] = {
         "id": unique_id,
         "platform": platform,
@@ -186,7 +191,7 @@ def describe(platform: str, payload: Mapping[str, Any], helper: ConfigHelper) ->
         "name": name,
         "source": source,
         "dynamic": source in DYNAMIC_SOURCES,
-        "area": meta.get("area"),
+        "area": area,
         "commands": commands_for(platform, config),
     }
     public |= {field: config[key] for field, key in _COMMON if config.get(key) is not None}
@@ -212,11 +217,16 @@ def describe(platform: str, payload: Mapping[str, Any], helper: ConfigHelper) ->
 
 
 def _devices(
-    platform: str, meta: Mapping[str, Any], block: Mapping[str, Any], name: str | None, helper: ConfigHelper
+    platform: str,
+    meta: Mapping[str, Any],
+    block: Mapping[str, Any],
+    name: str | None,
+    helper: ConfigHelper,
+    area: str | None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """(the entity's device, the via-device that device is on, if it is a child of one)."""
     serial = helper.serial_number
-    source, config_id, parent, area = meta.get("source"), meta.get("id"), meta.get("parent"), meta.get("area")
+    source, config_id, parent = meta.get("source"), meta.get("id"), meta.get("parent")
     if source in DYNAMIC_SOURCES and parent:
         # A CAN device's entities may each have an area; the device has none.
         via = _via_device(source, parent, block, area if source == "modbus" else None, helper)
