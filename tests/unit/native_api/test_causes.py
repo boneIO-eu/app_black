@@ -7,9 +7,11 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+from boneio.components.group.output_group import OutputGroup
 from boneio.components.output.basic import BasicOutput
 from boneio.components.output.remote import RemoteOutputBase
 from boneio.const import INPUT, INPUT_SENSOR, OFF, ON
+from boneio.core import cause
 from boneio.core.cause import caused, current
 from boneio.core.events.bus import EventBus, utcnow
 from boneio.core.manager.inputs import InputManager
@@ -27,8 +29,9 @@ TOGGLE_OUT1 = {"action": "output", "pin": "out1", "action_to_execute": "async_to
 class Relay(BasicOutput):
     """An output with no hardware: its pin is its state."""
 
-    def __init__(self, bus, **kwargs):
-        super().__init__(id="out1", event_bus=MagicMock(), topic_prefix=PREFIX, message_bus=bus.composite, **kwargs)
+    def __init__(self, bus, event_bus=None, **kwargs):
+        super().__init__(id="out1", event_bus=event_bus or MagicMock(), topic_prefix=PREFIX,
+                         message_bus=bus.composite, **kwargs)
 
     @property
     def is_active(self) -> bool:
@@ -369,3 +372,66 @@ async def test_the_interlock_turning_a_remote_output_off_is_caused_by_the_interl
 
     (turn_off,) = remote.seen
     assert turn_off["kind"] == "interlock"
+
+
+# Across the event bus: a group's state follows its member's change.
+
+
+async def _grouped(bus):
+    """out1 in group g2, on a running event bus; a client hears both."""
+    bus.announce("switch_output")
+    bus.announce("group_switch")
+    client = bus.connect()
+    received(client)
+    events = EventBus(loop=asyncio.get_running_loop())
+    member = Relay(bus, event_bus=events)
+    OutputGroup(members=[member], id="g2", event_bus=events, topic_prefix=PREFIX, message_bus=bus.composite)
+    await events.start()
+    return client, events, member
+
+
+async def _settled(events) -> None:
+    """The member publishes from a task, its event goes through the queue, the group publishes from a task."""
+    await asyncio.sleep(0.01)
+    await events._event_queue.join()
+    await asyncio.sleep(0.01)
+
+
+async def test_a_group_s_state_carries_the_cause_of_its_member_s_change(bus):
+    client, events, member = await _grouped(bus)
+    try:
+        with caused("panel"):
+            await member.async_turn_on()
+        await _settled(events)
+    finally:
+        await events.stop()
+
+    states = {m["entity"]: m for m in received(client)}
+    out1, g2 = states[bus.entity_id("switch_output")], states[bus.entity_id("group_switch")]
+    assert (out1["state"], g2["state"]) == ({"on": True}, {"on": True})
+    assert out1["cause"]["kind"] == "panel" and g2["cause"] == out1["cause"]
+
+
+async def test_the_event_bus_worker_keeps_no_cause_once_an_event_is_handled(bus):
+    client, events, member = await _grouped(bus)
+
+    def careless(event):
+        cause._cause.set({"kind": "mqtt", "seq": 0})  # set and never reset
+        raise RuntimeError("a listener that fails")
+
+    events.add_event_listener(event_type="group", entity_id="", listener_id="careless", target=careless)
+    try:
+        with caused("panel"):
+            await member.async_turn_on()
+        await _settled(events)
+        assert events._worker_task.get_context().run(current) is None
+        received(client)
+
+        await member.async_turn_off()
+        await _settled(events)
+    finally:
+        await events.stop()
+
+    states = {m["entity"]: m for m in received(client)}
+    assert states[bus.entity_id("group_switch")]["state"] == {"on": False}
+    assert all("cause" not in m for m in states.values())

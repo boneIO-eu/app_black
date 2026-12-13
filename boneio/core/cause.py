@@ -27,6 +27,16 @@ def caused(kind: str | None, **details: Any) -> Iterator[None]:
     cause = None if kind is None else {
         "kind": kind, "seq": next(_sequence), **{k: v for k, v in details.items() if v is not None},
     }
+    with resumed(cause):
+        yield
+
+
+@contextmanager
+def resumed(cause: dict[str, Any] | None) -> Iterator[None]:
+    """Everything started inside this block is caused by `cause`, as `current()` returned it, number and all.
+
+    The previous cause is back when the block ends, whatever the block set meanwhile.
+    """
     token = _cause.set(cause)
     try:
         yield

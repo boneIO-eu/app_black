@@ -6,11 +6,12 @@ They carry context about the event and the state of the entity.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from boneio.const import ClickTypes
+from boneio.core.cause import current
 from boneio.models.state import (
     CoverState,
     GroupState,
@@ -50,11 +51,13 @@ class OutputEvent(BaseModel):
         event_type: Type of event (always "output")
         entity_id: Unique output identifier
         state: Current state of the output
+        cause: What started the change, as it was current when the event was made; not sent to the panel
     """
     
     event_type: Literal["output"] = "output"
     entity_id: str
     state: OutputState
+    cause: dict[str, Any] | None = Field(default_factory=current, exclude=True)
 
 
 class CoverEvent(BaseModel):
@@ -64,11 +67,13 @@ class CoverEvent(BaseModel):
         event_type: Type of event (always "cover")
         entity_id: Unique cover identifier
         state: Current state of the cover
+        cause: What started the change, as it was current when the event was made; not sent to the panel
     """
     
     event_type: Literal["cover"] = "cover"
     entity_id: str
     state: CoverState
+    cause: dict[str, Any] | None = Field(default_factory=current, exclude=True)
 
 
 class SensorEvent(BaseModel):
@@ -134,11 +139,13 @@ class GroupEvent(BaseModel):
         event_type: Type of event (always "group")
         entity_id: Unique group identifier
         state: Current state of the group
+        cause: What started the change, as it was current when the event was made; not sent to the panel
     """
     
     event_type: Literal["group"] = "group"
     entity_id: str
     state: GroupState
+    cause: dict[str, Any] | None = Field(default_factory=current, exclude=True)
 
 
 class ScheduleEvent(BaseModel):

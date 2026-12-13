@@ -6,6 +6,7 @@ from collections.abc import Callable, Coroutine
 from datetime import datetime
 from typing import Any, Optional
 
+from boneio.core.cause import resumed
 from boneio.core.utils.util import callback
 from boneio.models.events import Event
 
@@ -174,11 +175,17 @@ class EventBus:
 
     async def _handle_event(self, event: Event):
         """
-        Dispatch event to registered listeners.
-        
+        Dispatch event to registered listeners, inside the event's cause.
+
+        The worker's own cause is back afterwards, whatever a listener did.
+
         Args:
             event: Event model (InputEvent, OutputEvent, CoverEvent, SensorEvent, etc.)
         """
+        with resumed(getattr(event, "cause", None)):
+            await self._dispatch(event)
+
+    async def _dispatch(self, event: Event):
         # Get event_type directly from the event model (much cleaner!)
         event_type = event.event_type
         # Some events (like InputsReloadedEvent, ConfigReloadEvent) don't have entity_id
