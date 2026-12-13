@@ -13,7 +13,7 @@ _sequence = itertools.count(1)
 
 
 def current() -> dict[str, Any] | None:
-    """The cause of what is running now, or None. The dictionary is shared: callers never change it."""
+    """The cause of what is running now, or None. The returned dictionary is shared and must not be modified."""
     return _cause.get()
 
 

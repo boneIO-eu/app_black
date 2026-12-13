@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives import serialization
 from boneio.core.auth.api_keys import ApiKey
 from boneio.core.security.certificate import comparison_code
 
-from .conftest import DOC, load_client_script, load_doc_examples, load_labelled_examples
+from .conftest import DOC, load_client_script, load_doc_examples, load_labelled_examples, received
 
 SERVER = {"hello", "snapshot", "state", "event", "entity_added", "entity_updated", "entity_removed",
           "device_updated", "areas", "ready", "result"}
@@ -34,10 +34,15 @@ def test_every_labelled_example_parses():
     assert set(labelled["api-keys-result"]["key"]) == {f.name for f in fields(ApiKey)} - {"digest", "renews"}
 
 
-def test_the_cause_examples_add_only_their_optional_field():
+def test_the_cause_examples_add_only_their_optional_field(bus):
     labelled, examples = load_labelled_examples(), load_doc_examples()
     assert set(labelled["state-caused"]) == set(examples["state"]) | {"cause"}
     assert set(labelled["event-caused"]) == set(examples["event"]) | {"seq"}
+    bus.announce("switch_output")
+    client = bus.connect()
+    bus.publish("boneio/blk_test01/output/out1", {"state": "ON"})
+    (real,) = [m for m in received(client) if m["type"] == "state"]
+    assert set(labelled["state-caused"]["state"]) == set(real["state"])
     assert labelled["state-caused"]["cause"]["seq"] == labelled["event-caused"]["seq"]
 
 

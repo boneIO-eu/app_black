@@ -7,6 +7,7 @@ from unittest.mock import call
 
 import pytest
 
+from boneio.core.cause import caused, current
 from boneio.core.native_api import bus as bus_module
 from boneio.core.native_api.bus import Client, NativeApiBus
 from boneio.core.native_api.commands import CommandError
@@ -561,8 +562,6 @@ async def test_shutting_down_tells_every_client_to_close(bus):
 
 
 def test_a_state_change_carries_the_cause_it_was_announced_in(bus):
-    from boneio.core.cause import caused
-
     bus.announce("switch_output")
     client = bus.connect()
     received(client)
@@ -579,8 +578,6 @@ def test_a_state_change_carries_the_cause_it_was_announced_in(bus):
 
 
 def test_a_snapshot_never_has_a_cause(bus):
-    from boneio.core.cause import caused
-
     bus.announce("switch_output")
     with caused("panel"):
         bus.publish(OUT1, {"state": "ON"})
@@ -589,8 +586,6 @@ def test_a_snapshot_never_has_a_cause(bus):
 
 
 def test_an_input_event_has_the_number_of_the_input_cause_only(bus):
-    from boneio.core.cause import caused, current
-
     bus.announce("event_input")
     client = bus.connect()
     received(client)
@@ -608,8 +603,6 @@ def test_an_input_event_has_the_number_of_the_input_cause_only(bus):
 
 
 def test_last_cause_follows_the_last_change_with_no_client_connected(bus):
-    from boneio.core.cause import caused
-
     bus.announce("switch_output")
     entity = bus.entity_id("switch_output")
     assert bus.native.last_cause(entity) is None
@@ -618,3 +611,42 @@ def test_last_cause_follows_the_last_change_with_no_client_connected(bus):
     assert bus.native.last_cause(entity)["kind"] == "api"
     bus.publish(OUT1, {"state": "OFF"})
     assert bus.native.last_cause(entity) is None
+
+
+def test_without_a_client_an_unchanged_payload_does_not_get_a_cause(bus):
+    bus.announce("switch_output")
+    entity = bus.entity_id("switch_output")
+    bus.publish(OUT1, {"state": "OFF"})
+    bus.publish(OUT1, {"state": "ON"})
+    with caused("api"):
+        bus.publish(OUT1, {"state": "ON"})
+    assert bus.native.last_cause(entity) is None
+
+
+def test_without_a_client_the_cause_follows_the_published_payload(bus):
+    bus.announce("switch_output")
+    entity = bus.entity_id("switch_output")
+    bus.publish(OUT1, {"state": "OFF"})
+    with caused("panel"):
+        bus.publish(OUT1, {"state": "ON"})
+    assert bus.native.last_cause(entity)["kind"] == "panel"
+    bus.publish(OUT1, {"state": "OFF"})
+    assert bus.native.last_cause(entity) is None
+
+
+def test_last_cause_is_a_copy(bus):
+    bus.announce("switch_output")
+    entity = bus.entity_id("switch_output")
+    with caused("panel"):
+        bus.publish(OUT1, {"state": "ON"})
+    bus.native.last_cause(entity)["kind"] = "api"
+    assert bus.native.last_cause(entity)["kind"] == "panel"
+
+
+def test_a_client_joining_after_changes_without_one_hears_the_next_change_once(bus):
+    bus.announce("switch_output")
+    bus.publish(OUT1, {"state": "ON"})
+    client = bus.connect()
+    received(client)
+    bus.publish(OUT1, {"state": "OFF"})
+    assert [m["state"] for m in received(client)] == [{"on": False}]

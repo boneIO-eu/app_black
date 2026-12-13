@@ -197,16 +197,20 @@ class NativeApiBus(MessageBus):
                 return
             readers = self._index.get(topic)
             if (retain or readers) and not topic.startswith(self._cmd_prefix):
+                previous = self._last.get(topic)
                 self._last[topic] = dict(payload) if isinstance(payload, dict) else payload
                 if retain:
                     self._retained.add(topic)
-                # With no client only a cause, or a cause to clear, is worth the parsing.
-                if readers and (
-                    self.clients
-                    or cause_context.current() is not None
-                    or any(reader in self._causes for reader in readers)
-                ):
+                if readers and self.clients:
                     self._refresh(readers)
+                elif readers and self._last[topic] != previous:
+                    # No client: nothing is decoded; the cause follows the published payload.
+                    cause = cause_context.current()
+                    for reader in readers:
+                        if cause is None:
+                            self._causes.pop(reader, None)
+                        else:
+                            self._causes[reader] = cause
             return
         if topic.startswith(self._discovery_head):
             self._discovery(topic, payload)
@@ -317,7 +321,8 @@ class NativeApiBus(MessageBus):
 
     def last_cause(self, entity_id: str) -> dict[str, Any] | None:
         """The cause of the last state change sent for the entity; None when that change had none."""
-        return self._causes.get(entity_id)
+        cause = self._causes.get(entity_id)
+        return None if cause is None else dict(cause)
 
     def _refresh(self, readers: list[str]) -> None:
         parsed: dict[str, Any] = {}
