@@ -7,6 +7,7 @@ import logging
 import time
 
 from boneio.const import COVER, LIGHT, NONE, OFF, ON, OUTPUT, STATE, SWITCH
+from boneio.core.cause import caused
 from boneio.core.events import EventBus, async_track_point_in_time, utcnow
 from boneio.core.messaging import BasicMqtt
 from boneio.core.utils import callback
@@ -265,8 +266,10 @@ class BasicOutput(BasicMqtt):
 
     @callback
     async def _momentary_callback(self, timestamp, action):
+        """Turn the output back, caused by the timer whatever armed it."""
         _LOGGER.info("Momentary callback at %s for output %s", timestamp, self.name)
-        await action(timestamp=timestamp)
+        with caused("timer"):
+            await action(timestamp=timestamp)
         self._momentary_action = None
 
     # -- Adjustable duration -------------------------------------------------

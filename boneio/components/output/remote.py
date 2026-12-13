@@ -16,6 +16,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from boneio.const import OFF, ON, OUTPUT, STATE, SWITCH
+from boneio.core.cause import caused
 from boneio.core.events import EventBus, async_track_point_in_time, utcnow
 from boneio.core.utils import callback
 from boneio.core.config.models.base import _str_time_period
@@ -686,12 +687,13 @@ class RemoteOutputBase:
 
     @callback
     async def _momentary_callback(self, timestamp: Any, action: Any) -> None:
-        """Execute the scheduled momentary turn-on or turn-off."""
+        """Execute the scheduled momentary turn-on or turn-off, caused by the timer whatever armed it."""
         _LOGGER.info("Momentary callback at %s for remote output %s", timestamp, self._name)
         self._momentary_action = None
         self._momentary_due = None
         # The scheduler passes a datetime; the state event takes epoch seconds.
-        await action()
+        with caused("timer"):
+            await action()
 
     # -- Adjustable duration -------------------------------------------------
 
@@ -756,11 +758,12 @@ class RemoteOutputBase:
                 self._id,
             )
             return
-        success = await self._device_manager.control_output(
-            output_id=self._output_id,
-            message_bus=self._message_bus,
-            action="OFF",
-        )
+        with caused("interlock"):
+            success = await self._device_manager.control_output(
+                output_id=self._output_id,
+                message_bus=self._message_bus,
+                action="OFF",
+            )
         if success:
             _LOGGER.info("Interlock enforced: remote output '%s' turned OFF", self._id)
         else:

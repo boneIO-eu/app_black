@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from boneio.components.output.basic import BasicOutput
+from boneio.components.output.remote import RemoteOutputBase
 from boneio.const import INPUT, INPUT_SENSOR, OFF, ON
 from boneio.core.cause import caused, current
-from boneio.core.events.bus import EventBus
+from boneio.core.events.bus import EventBus, utcnow
 from boneio.core.manager.inputs import InputManager
 from boneio.core.manager.manager import Manager
+from boneio.core.utils.timeperiod import TimePeriod
 from boneio.models import InputState
 from boneio.models.events import InputEvent
 
@@ -269,3 +272,81 @@ async def test_the_panel_s_controls_are_caused_by_the_panel():
     await tools.test_action(tools.TestActionRequest(action={"action": "output"}), manager)
 
     assert seen == ["panel"] * 10
+
+
+# Timers and the interlock.
+
+
+class _Remote:
+    """What a remote output's momentary turn and interlock use of it; what it is told to do is recorded."""
+
+    _schedule_momentary = RemoteOutputBase._schedule_momentary
+    _momentary_callback = RemoteOutputBase._momentary_callback
+    _enforce_interlock_off = RemoteOutputBase._enforce_interlock_off
+
+    def __init__(self):
+        self._id = self._name = "gate"
+        self._output_id, self._message_bus = "relay1", None
+        self._loop = asyncio.get_running_loop()
+        self._momentary_action = self._momentary_due = None
+        self._device_manager = SimpleNamespace(control_output=self._remember)
+        self.seen: list = []
+
+    async def _remember(self, **kwargs):
+        self.seen.append(current())
+        return True
+
+    async def async_turn_off(self):
+        await self._remember()
+
+    def _resolve_device_manager(self):
+        return self._device_manager
+
+
+async def test_an_output_switched_on_by_a_press_goes_off_by_its_timer_with_a_number_of_its_own(bus):
+    client = _connected(bus)
+    relay = Relay(bus, momentary_turn_on=TimePeriod(milliseconds=50))
+    inputs = _inputs(_manager(bus, relay), Button({"single": [TOGGLE_OUT1]}))
+
+    await inputs.handle_input_event(_press())
+    await asyncio.sleep(0.01)
+    event, on = received(client)
+    await asyncio.sleep(0.15)
+    (off,) = received(client)
+
+    assert on["state"] == {"on": True}
+    assert on["cause"]["kind"] == "input" and on["cause"]["seq"] == event["seq"]
+    assert off["state"] == {"on": False}
+    assert off["cause"]["kind"] == "timer" and off["cause"]["seq"] != event["seq"]
+
+
+async def test_a_local_timer_is_caused_by_the_timer_wherever_it_was_armed(bus):
+    client = _connected(bus)
+    relay = Relay(bus, momentary_turn_on=TimePeriod(milliseconds=50))
+    relay._state = ON
+    with caused("input", id="in1"):
+        relay._execute_momentary_turn(momentary_type=ON)  # on the loop, inside a press
+    await asyncio.sleep(0.15)
+
+    (off,) = received(client)
+    assert off["cause"]["kind"] == "timer"
+
+
+async def test_a_remote_timer_is_caused_by_the_timer_not_by_the_press_that_armed_it():
+    remote = _Remote()
+    with caused("input", id="in1"):
+        press = current()
+        remote._schedule_momentary(ON, utcnow() + timedelta(milliseconds=50))
+    await asyncio.sleep(0.15)
+
+    (turn_off,) = remote.seen
+    assert turn_off["kind"] == "timer" and turn_off["seq"] != press["seq"]
+
+
+async def test_the_interlock_turning_a_remote_output_off_is_caused_by_the_interlock():
+    remote = _Remote()
+    with caused("mqtt"):
+        await remote._enforce_interlock_off()
+
+    (turn_off,) = remote.seen
+    assert turn_off["kind"] == "interlock"
