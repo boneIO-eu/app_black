@@ -14,12 +14,14 @@ from boneio.components.cover.venetian import VenetianCover
 from boneio.components.group.output_group import OutputGroup
 from boneio.components.output.basic import BasicOutput
 from boneio.components.output.remote import RemoteOutputBase
+from boneio.components.sensor.virtual_energy import VirtualEnergySensor
 from boneio.const import INPUT, INPUT_SENSOR, OFF, ON
 from boneio.core import cause
 from boneio.core.cause import caused, current
 from boneio.core.events.bus import EventBus, utcnow
 from boneio.core.manager.inputs import InputManager
 from boneio.core.manager.manager import Manager
+from boneio.core.manager.sensors import SensorManager
 from boneio.core.utils.timeperiod import TimePeriod
 from boneio.models import InputState
 from boneio.models.events import InputEvent
@@ -154,7 +156,8 @@ async def test_a_state_sync_of_an_input_has_no_cause(bus):
     inputs = _inputs(_manager(bus, Relay(bus)), Button({}, id="in2", name="Window"))
     inputs._inputs["in2"].input_type = INPUT_SENSOR
 
-    await inputs.handle_input_event(_press("pressed", input_id="in2", publish_only=True))
+    with caused("mqtt"):  # whatever runs when the sync is handled
+        await inputs.handle_input_event(_press("pressed", input_id="in2", publish_only=True))
 
     (state,) = received(client)
     assert "cause" not in state
@@ -206,7 +209,8 @@ async def test_only_a_command_from_the_broker_is_caused_by_mqtt():
     from boneio.core.messaging.mqtt import MQTTClient
 
     helper = MagicMock(ha_discovery=False, ha_discovery_prefix="homeassistant", ha_types=[],
-                       serial_number="blk_test01", subscribe_topic=f"{PREFIX}/cmd/+/+/#", topic_prefix=PREFIX,
+                       serial_number="blk_test01", subscribe_topic=f"{PREFIX}/cmd/+/+/#", cmd_topic_prefix=f"{PREFIX}/cmd/",
+                       topic_prefix=PREFIX,
                        receive_boneio_autodiscovery=False)
     client = MQTTClient(host="localhost", config_helper=helper, port=1883, username="boneio", password="boneio")
     seen = {}
@@ -248,16 +252,35 @@ async def test_republishing_states_is_caused_by_nothing():
     cover = SimpleNamespace(state="open", json_position={}, send_state=lambda *args: seen.append(current()))
     outputs = SimpleNamespace(_outputs={"out1": output}, _configured_output_groups={},
                               _manager=SimpleNamespace(loop=asyncio.get_running_loop()))
-    manager = MagicMock(_resend_all_states=remember)
 
     with caused("mqtt"):
-        await Manager.resend_states(manager)
         OutputManager._broadcast_all_states(outputs)
         CoverManager._broadcast_all_states(SimpleNamespace(_covers={"c1": cover}))
         await OutputManager._delayed_send_state(outputs, output)
     await asyncio.sleep(0)  # the broadcast sends from tasks
 
-    assert seen == [None] * 4
+    assert seen == [None] * 3
+
+
+async def test_a_resend_of_every_state_is_caused_by_nothing(bus):
+    client = _connected(bus)
+    relay = Relay(bus)
+    await relay.async_send_state()
+    received(client)
+    relay._state = ON  # found on, e.g. after the expander was repaired
+    manager = MagicMock(canopen=None)
+    manager._config_helper.topic_prefix = PREFIX
+    manager.send_message = bus.composite.send_message
+    manager.outputs.get_all_outputs.return_value = {"out1": relay}
+    manager.outputs.get_all_output_groups.return_value = {}
+    manager.virtual_switches.republish_states = AsyncMock()
+    manager._resend_all_states = Manager._resend_all_states.__get__(manager, Manager)
+
+    with caused("mqtt"):
+        await Manager.resend_states(manager)
+
+    (state,) = received(client)
+    assert state["state"] == {"on": True} and "cause" not in state
 
 
 async def test_the_panel_s_controls_are_caused_by_the_panel():
@@ -500,3 +523,88 @@ async def test_every_state_of_a_cover_s_move_carries_the_cause_of_the_command_th
     assert stopped and [m.get("cause") for m in stopped] == [panel] * len(stopped)
     assert len(uncaused) >= 3 and uncaused[-1]["state"]["position"] == 0
     assert all("cause" not in m for m in uncaused)
+
+
+# What outlives a command does not keep its cause.
+
+
+def _energy(bus, events, output) -> VirtualEnergySensor:
+    """A 100 W energy sensor on ``output``, told of its changes as SensorManager tells it."""
+    sensor = VirtualEnergySensor(id="heater", name="Heater", output=output, message_bus=bus.composite,
+                                 event_bus=events, loop=asyncio.get_running_loop(), topic_prefix=PREFIX,
+                                 sensor_type="power", power_usage=100.0)
+    sensor._restore_done.set()
+    events.add_event_listener(event_type="output", entity_id=output.id, listener_id="virtual_energy_heater",
+                              target=lambda event: SensorManager._on_output_state_change(None, event, sensor))
+    return sensor
+
+
+async def _pressed_with_energy(bus):
+    """in1 toggles out1, which has an energy sensor, on a running event bus; the press is handled."""
+    events = EventBus(loop=asyncio.get_running_loop())
+    relay = Relay(bus, event_bus=events)
+    sensor = _energy(bus, events, relay)
+    inputs = _inputs(_manager(bus, relay), Button({"single": [TOGGLE_OUT1]}))
+    events.add_event_listener(event_type="input", entity_id="", listener_id="input_manager",
+                              target=inputs.handle_input_event)
+    await events.start()
+    events.trigger_event(_press())
+    await _settled(events)
+    return events, sensor
+
+
+async def test_nothing_a_handled_press_leaves_running_keeps_its_cause(bus):
+    bus.announce("switch_output")
+    events, sensor = await _pressed_with_energy(bus)
+    try:
+        assert sensor._virtual_sensors_task is not None  # the press left the energy readings running
+        mine = asyncio.current_task()
+        kept = {task.get_name(): task.get_context().get(cause._cause) for task in asyncio.all_tasks() if task is not mine}
+    finally:
+        sensor.stop_tracking()
+        await events.stop()
+
+    assert {name: c for name, c in kept.items() if c is not None} == {}
+
+
+async def test_the_energy_readings_of_an_output_a_press_switched_on_have_no_cause(bus):
+    bus.announce("switch_output")
+    bus.announce("energy")
+    client = bus.connect()
+    received(client)
+    events, sensor = await _pressed_with_energy(bus)
+    try:
+        states = {m["entity"]: m for m in received(client) if m["type"] == "state"}
+    finally:
+        sensor.stop_tracking()
+        await events.stop()
+
+    assert states[bus.entity_id("switch_output")]["cause"]["kind"] == "input"
+    energy = states[bus.entity_id("energy")]
+    assert energy["state"]["value"] == 100.0 and "cause" not in energy
+
+
+async def test_a_device_connection_opened_inside_a_cause_runs_with_none(monkeypatch):
+    from boneio.core.remote import esphome
+
+    seen = []
+
+    class Reconnecting:
+        def __init__(self, **kwargs):
+            pass
+
+        async def start(self):
+            seen.append(current())
+            # A report from the device, later: delivered in the context the connection started in.
+            asyncio.get_running_loop().call_later(0.01, lambda: seen.append(current()))
+
+    monkeypatch.setattr(esphome, "ESPHOME_API_AVAILABLE", True)
+    monkeypatch.setattr(esphome, "APIClient", lambda **kwargs: object(), raising=False)
+    monkeypatch.setattr(esphome, "ReconnectLogic", Reconnecting, raising=False)
+    device = esphome.ESPHomeRemoteDevice(id="esp1", name="ESP", host="192.0.2.9")
+
+    with caused("input", id="in1"):
+        await device.start_connection()
+    await asyncio.sleep(0.05)
+
+    assert seen == [None, None]

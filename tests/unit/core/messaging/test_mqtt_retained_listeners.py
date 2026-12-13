@@ -29,6 +29,7 @@ def config_helper():
     helper.ha_types = []
     helper.serial_number = "0123456789"
     helper.subscribe_topic = "boneio/cmd/#"
+    helper.cmd_topic_prefix = "boneio/cmd/"
     helper.topic_prefix = "boneio"
     helper.receive_boneio_autodiscovery = False
     return helper

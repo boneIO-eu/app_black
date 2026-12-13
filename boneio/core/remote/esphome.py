@@ -11,6 +11,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from boneio.const import DEFAULT_TILT_STEP
+from boneio.core.cause import caused
 from boneio.core.remote.base import (
     RemoteDevice,
     RemoteDeviceProtocol,
@@ -367,25 +368,24 @@ class ESPHomeRemoteDevice(RemoteDevice):
             _LOGGER.debug("Connection already started for '%s'", self._name)
             return
 
-        # Create API client
-        self._client = APIClient(
-            address=self._host,
-            port=self._port,
-            password=self._password,
-            noise_psk=self._encryption_key if self._encryption_key else None,
-        )
-
-        # Create ReconnectLogic for persistent connection
-        self._reconnect_logic = ReconnectLogic(
-            client=self._client,
-            on_connect=self._on_connect,
-            on_disconnect=self._on_disconnect,
-            zeroconf_instance=None,
-            name=self._name,
-        )
-
-        # Start the reconnect logic
-        await self._reconnect_logic.start()
+        # The connection, its reconnects and every report from the device run in
+        # the context they were started in: whatever command opened it, nothing
+        # caused them.
+        with caused(None):
+            self._client = APIClient(
+                address=self._host,
+                port=self._port,
+                password=self._password,
+                noise_psk=self._encryption_key if self._encryption_key else None,
+            )
+            self._reconnect_logic = ReconnectLogic(
+                client=self._client,
+                on_connect=self._on_connect,
+                on_disconnect=self._on_disconnect,
+                zeroconf_instance=None,
+                name=self._name,
+            )
+            await self._reconnect_logic.start()
         _LOGGER.info(
             "Started persistent connection to ESPHome device '%s' at %s:%d", self._name, self._host, self._port
         )

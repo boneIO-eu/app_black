@@ -15,6 +15,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from boneio.const import ON
+from boneio.core.cause import caused
 from boneio.models import SensorState
 from boneio.models.events import SensorEvent
 
@@ -154,7 +155,9 @@ class VirtualEnergySensor:
             self._last_on_timestamp = time.time()
         if self._virtual_sensors_task is not None and not self._virtual_sensors_task.done():
             return  # Already running
-        self._virtual_sensors_task = self._loop.create_task(self._tracking_loop())
+        # The readings go on for as long as the output is on: they are caused by nothing.
+        with caused(None):
+            self._virtual_sensors_task = self._loop.create_task(self._tracking_loop())
         _LOGGER.debug("Started tracking for virtual sensor %s", self._id)
 
     def stop_tracking(self):

@@ -566,7 +566,10 @@ class MQTTClient(MessageBus):
             # Only a command to this controller's own entities is caused by
             # MQTT; what other devices report through the broker is not.
             topic = str(message.topic)
-            with caused("mqtt" if topic_matches(topic, self._config_helper.subscribe_topic) else None):
+            # The command tree, ``<prefix>+/+/#``: at least two levels below the prefix.
+            prefix = self._config_helper.cmd_topic_prefix
+            command = topic.startswith(prefix) and "/" in topic[len(prefix) :]
+            with caused("mqtt" if command else None):
                 # v3.1.1: the broker sets retain only when replaying its stored
                 # copy on subscribe, never on live ones.
                 await dispatch_inbound(

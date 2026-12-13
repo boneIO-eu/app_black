@@ -53,6 +53,7 @@ async def client(cache):
     helper.ha_types = ["binary_sensor", "event", "switch"]
     helper.serial_number = SERIAL
     helper.subscribe_topic = "boneio/cmd/#"
+    helper.cmd_topic_prefix = "boneio/cmd/"
     helper.topic_prefix = "boneio"
     helper.receive_boneio_autodiscovery = False
     helper.is_topic_in_autodiscovery.side_effect = cache.__contains__

@@ -1941,8 +1941,12 @@ class Manager:
                 - reloaded_sections: List of successfully reloaded sections
                 - failed_sections: List of sections that failed to reload
         """
+        # What a reload builds (outputs, covers, timers, connections) outlives
+        # whatever asked for it, and what it republishes is no change of its
+        # own: both are caused by nothing.
         async with self._reload_lock:
-            return await self._reload_config_locked(reload_sections)
+            with caused(None):
+                return await self._reload_config_locked(reload_sections)
 
     async def reload_inputs_serialized(self) -> None:
         """Reload inputs without racing a config reload already running."""
@@ -2432,15 +2436,17 @@ class Manager:
             return
 
         if msg_type == BUTTON and command == "set":
-            if device_id == "inputs_reload" and message == "inputs_reload":
-                _LOGGER.info("Reloading events and binary sensors actions")
-                asyncio.create_task(self.reload_inputs_serialized())
-            elif device_id == "cover_reload" and message == "cover_reload":
-                _LOGGER.info("Reloading covers actions")
-                self.covers.reload_covers()
-            elif device_id == "outputs_reload" and message == "outputs_reload":
-                _LOGGER.info("Reloading outputs and groups")
-                asyncio.create_task(self.outputs.reload_outputs())
+            # A reload, as reload_config: caused by nothing.
+            with caused(None):
+                if device_id == "inputs_reload" and message == "inputs_reload":
+                    _LOGGER.info("Reloading events and binary sensors actions")
+                    asyncio.create_task(self.reload_inputs_serialized())
+                elif device_id == "cover_reload" and message == "cover_reload":
+                    _LOGGER.info("Reloading covers actions")
+                    self.covers.reload_covers()
+                elif device_id == "outputs_reload" and message == "outputs_reload":
+                    _LOGGER.info("Reloading outputs and groups")
+                    asyncio.create_task(self.outputs.reload_outputs())
             return
 
         if msg_type == "modbus" and command == "set_polling":
