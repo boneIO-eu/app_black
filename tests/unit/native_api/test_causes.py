@@ -5,8 +5,12 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
+from boneio.components.cover.time_based import TimeBasedCover
+from boneio.components.cover.venetian import VenetianCover
 from boneio.components.group.output_group import OutputGroup
 from boneio.components.output.basic import BasicOutput
 from boneio.components.output.remote import RemoteOutputBase
@@ -435,3 +439,63 @@ async def test_the_event_bus_worker_keeps_no_cause_once_an_event_is_handled(bus)
     states = {m["entity"]: m for m in received(client)}
     assert states[bus.entity_id("group_switch")]["state"] == {"on": False}
     assert all("cause" not in m for m in states.values())
+
+
+# A cover's move: its states come from its thread.
+
+
+def _time_based(**kwargs):
+    return TimeBasedCover(id="c1", restored_state={"position": 0}, **kwargs)
+
+
+def _venetian(**kwargs):
+    return VenetianCover(id="c2", tilt_duration=TimePeriod(milliseconds=50),
+                         actuator_activation_duration=TimePeriod(milliseconds=0),
+                         restored_state={"position": 0, "tilt": 0}, **kwargs)
+
+
+async def _moved(client, cover) -> list[dict]:
+    """The states a client hears until the cover stands still, drained often since states coalesce."""
+    heard = []
+    while cover._movement_thread.is_alive():
+        await asyncio.sleep(0.01)
+        heard += received(client)
+    await asyncio.sleep(0.01)
+    return heard + received(client)
+
+
+@pytest.mark.parametrize(("name", "make"), [("cover", _time_based), ("cover_tilt", _venetian)])
+async def test_every_state_of_a_cover_s_move_carries_the_cause_of_the_command_that_moves_it(bus, name, make):
+    bus.announce(name)
+    relays = [MagicMock(async_send_state=AsyncMock()) for _ in range(2)]
+    # Not the state a cover sends half a second after it starts: it is no move's.
+    with patch.object(asyncio.get_running_loop(), "call_soon_threadsafe"):
+        cover = make(open_relay=relays[0], close_relay=relays[1], state_save=MagicMock(), event_bus=MagicMock(),
+                     message_bus=bus.composite, topic_prefix=PREFIX,
+                     open_time=TimePeriod(milliseconds=200), close_time=TimePeriod(milliseconds=200))
+    cover.send_state(cover.state, cover.json_position)
+    client = bus.connect()
+    received(client)
+
+    with caused("input", id="in1"):
+        press = current()
+        await cover.open()
+    opened = await _moved(client, cover)
+
+    with caused("input", id="in1"):
+        await cover.close()
+    await asyncio.sleep(0.05)
+    received(client)
+    with caused("panel"):
+        panel = current()
+        await cover.stop()
+    stopped = await _moved(client, cover)
+
+    await cover.close()
+    uncaused = await _moved(client, cover)
+
+    assert len(opened) >= 2 and opened[-1]["state"]["position"] == 100
+    assert [m.get("cause") for m in opened] == [press] * len(opened)
+    assert stopped and [m.get("cause") for m in stopped] == [panel] * len(stopped)
+    assert uncaused and uncaused[-1]["state"]["position"] == 0
+    assert all("cause" not in m for m in uncaused)

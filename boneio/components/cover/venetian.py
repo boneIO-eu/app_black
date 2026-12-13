@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import threading
 import time
@@ -112,7 +113,7 @@ class VenetianCover(BaseCover, BaseVenetianCoverABC):
 
         if total_steps == 0 or duration == 0:
             self._current_operation = IDLE
-            self._loop.call_soon_threadsafe(self.send_state, self.state, self.json_position)
+            self._loop.call_soon_threadsafe(self.send_state, self.state, self.json_position, context=self._context)
             return
 
         # Slats turn first, over the tilt range left in this direction; only
@@ -137,7 +138,7 @@ class VenetianCover(BaseCover, BaseVenetianCoverABC):
 
         self._drive_relay(relay, travel_ms, apply_movement)
         self._current_operation = IDLE
-        self._loop.call_soon_threadsafe(self.send_state_and_save, self.json_position)
+        self._loop.call_soon_threadsafe(self.send_state_and_save, self.json_position, context=self._context)
         self._last_update_time = time.monotonic()  # Upewnij się, że aktualizacja jest wysłana na końcu ruchu
 
         # Tilt restore: schedule tilt recovery on the event loop.
@@ -158,7 +159,8 @@ class VenetianCover(BaseCover, BaseVenetianCoverABC):
                     round(restore_tilt),
                 )
                 self._loop.call_soon_threadsafe(
-                    lambda t=restore_tilt: asyncio.ensure_future(self.set_tilt(int(round(t))))
+                    lambda t=restore_tilt: asyncio.ensure_future(self.set_tilt(int(round(t)))),
+                    context=self._context,
                 )
             elif at_extreme:
                 _LOGGER.debug(
@@ -348,6 +350,7 @@ class VenetianCover(BaseCover, BaseVenetianCoverABC):
         target_tilt_position: int | None = None,
         **kwargs,
     ) -> None:
+        self._context = contextvars.copy_context()
         if self._movement_thread and self._movement_thread.is_alive():
             _LOGGER.warning("Cover movement is already in progress. Stopping first.")
             await self.stop()

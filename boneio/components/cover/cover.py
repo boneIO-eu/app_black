@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import threading
@@ -169,6 +170,11 @@ class BaseVenetianCoverABC:
 
 
 class BaseCover(BaseCoverABC, BasicMqtt):
+    #: The context of the command that moves the cover now: each state of the
+    #: move is sent in it, so it carries that command's cause. A new command
+    #: (a move or a stop) replaces it.
+    _context: contextvars.Context | None = None
+
     def __init__(
         self,
         id: str,
@@ -277,7 +283,9 @@ class BaseCover(BaseCoverABC, BasicMqtt):
         relay.turn_on()
         # Send relay state to WebSocket (not MQTT - that's handled by output_type check)
         with suppress(RuntimeError):
-            self._loop.call_soon_threadsafe(lambda r=relay: asyncio.ensure_future(r.async_send_state()))
+            self._loop.call_soon_threadsafe(
+                lambda r=relay: asyncio.ensure_future(r.async_send_state()), context=self._context
+            )
         # Both timestamps are taken after the relay write returns, so the I2C
         # latency of turn_on and turn_off cancels out.
         start_time = time.monotonic()
@@ -291,7 +299,9 @@ class BaseCover(BaseCoverABC, BasicMqtt):
             self._last_timestamp = time.time()  # Wall clock for display
             if current_time - self._last_update_time >= 1:
                 with suppress(RuntimeError):
-                    self._loop.call_soon_threadsafe(lambda: self.send_state(self.state, self.json_position))
+                    self._loop.call_soon_threadsafe(
+                        lambda: self.send_state(self.state, self.json_position), context=self._context
+                    )
                 self._last_update_time = current_time
             # Waiting on the event instead of sleeping lets stop() cut in at once.
             if self._stop_event.wait(min(deadline_ms - elapsed_ms, MOVE_POLL_INTERVAL * 1000) / 1000):
@@ -304,7 +314,9 @@ class BaseCover(BaseCoverABC, BasicMqtt):
         apply_movement(max(0.0, elapsed_ms - activation_ms))
         self._last_timestamp = time.time()
         with suppress(RuntimeError):
-            self._loop.call_soon_threadsafe(lambda r=relay: asyncio.ensure_future(r.async_send_state()))
+            self._loop.call_soon_threadsafe(
+                lambda r=relay: asyncio.ensure_future(r.async_send_state()), context=self._context
+            )
 
     def _endstop_overrun_ms(self, duration: float, start: float, end: float) -> float:
         """Relay time to add so a movement ending at 0% or 100% hits the endstop.
@@ -353,6 +365,8 @@ class BaseCover(BaseCoverABC, BasicMqtt):
         await self.stop(on_exit=True)
 
     async def stop(self, on_exit=False) -> None:
+        # Before the thread is told: what it still sends belongs to this stop.
+        self._context = contextvars.copy_context()
         if self._movement_thread and self._movement_thread.is_alive():
             self._stop_event.set()
 

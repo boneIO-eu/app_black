@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextvars
 import logging
 import threading
 import time
@@ -76,7 +77,9 @@ class TimeBasedCover(BaseCover):
         if total_steps == 0 or duration == 0:
             self._current_operation = IDLE
             with suppress(RuntimeError):
-                self._loop.call_soon_threadsafe(lambda: self.send_state(self.state, self.json_position))
+                self._loop.call_soon_threadsafe(
+                    lambda: self.send_state(self.state, self.json_position), context=self._context
+                )
             return
 
         # duration is full time for 100% movement, scale it by actual distance to travel
@@ -92,10 +95,11 @@ class TimeBasedCover(BaseCover):
         self._drive_relay(relay, travel_ms, apply_movement)
         self._current_operation = IDLE
         with suppress(RuntimeError):
-            self._loop.call_soon_threadsafe(lambda: self.send_state_and_save(self.json_position))
+            self._loop.call_soon_threadsafe(lambda: self.send_state_and_save(self.json_position), context=self._context)
         self._last_update_time = time.monotonic()  # Upewnij się, że aktualizacja jest wysłana na końcu ruchu
 
     async def run_cover(self, current_operation: str, target_position: int | None = None, **kwargs) -> None:
+        self._context = contextvars.copy_context()
         if self._movement_thread and self._movement_thread.is_alive():
             _LOGGER.warning("Cover movement already in progress. Stopping first.")
             await self.stop()
