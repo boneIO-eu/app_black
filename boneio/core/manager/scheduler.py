@@ -33,6 +33,7 @@ from datetime import datetime, timedelta, timezone
 from datetime import time as dt_time
 from typing import TYPE_CHECKING, Any
 
+from boneio.core.cause import caused
 from boneio.core.events.bus import async_track_point_in_time
 from boneio.core.manager.action_conditions import (
     precompile_conditions,
@@ -816,7 +817,8 @@ class Scheduler:
             len(entry.actions),
         )
         try:
-            await self._manager.execute_actions(entry.actions)
+            with caused("schedule", id=entry.id, name=None if entry.name == entry.id else entry.name):
+                await self._manager.execute_actions(entry.actions)
         except Exception as err:  # noqa: BLE001 - one schedule must not stop the rest
             _LOGGER.error("Schedule '%s' failed: %s", entry.id, err, exc_info=True)
             self._record(entry, now, source, OUTCOME_FAILED, elapsed_ms(), str(err))

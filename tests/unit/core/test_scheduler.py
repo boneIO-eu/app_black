@@ -281,6 +281,28 @@ async def test_firing_executes_the_actions(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_firing_is_caused_by_its_schedule(monkeypatch):
+    from boneio.core.cause import current
+
+    manager = make_manager(monkeypatch)
+    seen = []
+
+    async def execute_actions(actions, **kwargs):
+        seen.append(current())
+
+    manager.execute_actions = execute_actions
+    scheduler = Scheduler(manager, [schedule(), schedule(id="plain", name=None)])
+    for entry in scheduler._entries:
+        await scheduler._run(entry)
+
+    assert [{k: v for k, v in cause.items() if k != "seq"} for cause in seen] == [
+        {"kind": "schedule", "id": "test", "name": "Test schedule"},
+        {"kind": "schedule", "id": "plain"},  # a schedule without a name of its own
+    ]
+    assert seen[0]["seq"] != seen[1]["seq"]
+
+
+@pytest.mark.asyncio
 async def test_a_schedule_condition_can_block_the_firing(monkeypatch):
     """The schedule's own condition gates the whole firing, separately from any
     condition on an individual action."""
