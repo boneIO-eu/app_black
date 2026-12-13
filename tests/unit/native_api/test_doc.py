@@ -34,6 +34,13 @@ def test_every_labelled_example_parses():
     assert set(labelled["api-keys-result"]["key"]) == {f.name for f in fields(ApiKey)} - {"digest", "renews"}
 
 
+def test_the_cause_examples_add_only_their_optional_field():
+    labelled, examples = load_labelled_examples(), load_doc_examples()
+    assert set(labelled["state-caused"]) == set(examples["state"]) | {"cause"}
+    assert set(labelled["event-caused"]) == set(examples["event"]) | {"seq"}
+    assert labelled["state-caused"]["cause"]["seq"] == labelled["event-caused"]["seq"]
+
+
 def test_the_code_example_matches_its_fingerprint():
     """The code's algorithm as the text gives it, its test vector, and the controller's own code agree."""
     labelled = load_labelled_examples()

@@ -22,6 +22,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
+from boneio.core import cause as cause_context
 from boneio.core.messaging.basic import MessageBus
 from boneio.core.native_api.commands import encode
 from boneio.core.native_api.entities import (
@@ -135,6 +136,7 @@ class NativeApiBus(MessageBus):
         self._holders: dict[str, set[str]] = {}          # device id -> ids of the entities naming it
         self._devices: dict[str, dict[str, Any]] = {}    # every device but the controller
         self._sent: dict[str, tuple[Any, bool]] = {}     # entity id -> (state, available)
+        self._causes: dict[str, dict[str, Any]] = {}     # entity id -> cause of the last change sent
         self._retained: set[str] = set()                 # kept topics that were published retained
         self._discovery_topic: dict[str, str] = {}       # entity id -> the topic that announced it last
         self._announced: dict[str, str] = {}             # that topic -> entity id
@@ -198,7 +200,12 @@ class NativeApiBus(MessageBus):
                 self._last[topic] = dict(payload) if isinstance(payload, dict) else payload
                 if retain:
                     self._retained.add(topic)
-                if readers and self.clients:
+                # With no client only a cause, or a cause to clear, is worth the parsing.
+                if readers and (
+                    self.clients
+                    or cause_context.current() is not None
+                    or any(reader in self._causes for reader in readers)
+                ):
                     self._refresh(readers)
             return
         if topic.startswith(self._discovery_head):
@@ -294,13 +301,23 @@ class NativeApiBus(MessageBus):
         if self._sent.get(entity.id) == current:
             return
         self._sent[entity.id] = current
+        cause = cause_context.current()
+        if cause is None:
+            self._causes.pop(entity.id, None)
+        else:
+            self._causes[entity.id] = cause
         text = None
         for client in self.clients:
             if client.wants(entity.id):
-                text = text or serialize(
-                    {"type": "state", "entity": entity.id, "state": current[0], "available": current[1]}
-                )
+                message = {"type": "state", "entity": entity.id, "state": current[0], "available": current[1]}
+                if cause is not None:
+                    message["cause"] = cause
+                text = text or serialize(message)
                 client.push_state(entity.id, text)
+
+    def last_cause(self, entity_id: str) -> dict[str, Any] | None:
+        """The cause of the last state change sent for the entity; None when that change had none."""
+        return self._causes.get(entity_id)
 
     def _refresh(self, readers: list[str]) -> None:
         parsed: dict[str, Any] = {}
@@ -320,12 +337,13 @@ class NativeApiBus(MessageBus):
             return
         event_type = payload["event_type"]
         attributes = {key: value for key, value in payload.items() if key != "event_type"}
+        cause = cause_context.current()
         for entity_id in entity_ids:
             if event_type in self._entities[entity_id].public["event_types"]:
-                self._broadcast(
-                    {"type": "event", "entity": entity_id, "event_type": event_type, "attributes": attributes},
-                    entity_id,
-                )
+                message = {"type": "event", "entity": entity_id, "event_type": event_type, "attributes": attributes}
+                if cause is not None and cause["kind"] == "input":
+                    message["seq"] = cause["seq"]
+                self._broadcast(message, entity_id)
 
     # The registry.
 
@@ -375,6 +393,7 @@ class NativeApiBus(MessageBus):
             self._broadcast({"type": "device_updated", "device": device})
         if old is None:
             self._sent.pop(entity.id, None)
+            self._causes.pop(entity.id, None)
             self._broadcast({"type": "entity_added", "entity": entity.public}, entity.id)
         elif _described(old) != _described(entity):
             self._broadcast({"type": "entity_updated", "entity": entity.public}, entity.id)
@@ -399,6 +418,7 @@ class NativeApiBus(MessageBus):
         entity = self._entities.pop(entity_id)
         self._forget_topic(self._discovery_topic.pop(entity_id), entity_id)
         self._sent.pop(entity_id, None)
+        self._causes.pop(entity_id, None)
         self._unlink(entity)
         for topic in _topics(entity) | _event_topics(entity):
             if topic not in self._index and topic not in self._retained:

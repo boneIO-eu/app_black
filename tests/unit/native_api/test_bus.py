@@ -558,3 +558,63 @@ async def test_shutting_down_tells_every_client_to_close(bus):
     await bus.composite.announce_offline()
     assert first.closing and second.closing
     assert first.wake.is_set() and second.wake.is_set()
+
+
+def test_a_state_change_carries_the_cause_it_was_announced_in(bus):
+    from boneio.core.cause import caused
+
+    bus.announce("switch_output")
+    client = bus.connect()
+    received(client)
+
+    with caused("panel"):
+        bus.publish(OUT1, {"state": "ON"})
+        seq = bus.native.last_cause(bus.entity_id("switch_output"))["seq"]
+        bus.publish(OUT1, {"state": "ON"})
+    (first,) = received(client)
+    bus.publish(OUT1, {"state": "OFF"})
+    (second,) = received(client)
+    assert first["cause"] == {"kind": "panel", "seq": seq}
+    assert "cause" not in second
+
+
+def test_a_snapshot_never_has_a_cause(bus):
+    from boneio.core.cause import caused
+
+    bus.announce("switch_output")
+    with caused("panel"):
+        bus.publish(OUT1, {"state": "ON"})
+    client = bus.connect()
+    assert "cause" not in json.dumps(received(client))
+
+
+def test_an_input_event_has_the_number_of_the_input_cause_only(bus):
+    from boneio.core.cause import caused, current
+
+    bus.announce("event_input")
+    client = bus.connect()
+    received(client)
+    topic = "boneio/blk_test01/input/in1"
+
+    with caused("input", id="in1"):
+        bus.publish(topic, {"event_type": "single"})
+        seq = current()["seq"]
+    with caused("panel"):
+        bus.publish(topic, {"event_type": "single"})
+    bus.publish(topic, {"event_type": "single"})
+    with_seq, other, none = received(client)
+    assert with_seq["seq"] == seq
+    assert "seq" not in other and "seq" not in none
+
+
+def test_last_cause_follows_the_last_change_with_no_client_connected(bus):
+    from boneio.core.cause import caused
+
+    bus.announce("switch_output")
+    entity = bus.entity_id("switch_output")
+    assert bus.native.last_cause(entity) is None
+    with caused("api"):
+        bus.publish(OUT1, {"state": "ON"})
+    assert bus.native.last_cause(entity)["kind"] == "api"
+    bus.publish(OUT1, {"state": "OFF"})
+    assert bus.native.last_cause(entity) is None

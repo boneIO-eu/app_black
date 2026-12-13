@@ -409,7 +409,7 @@ those belong to.
 An entity's state or availability changed. Sent only when the decoded value
 differs from the last one sent, so a Modbus device polled every few seconds
 without change sends nothing. The shape of `state` depends on the platform
-(see Platforms).
+(see Platforms). The optional `cause` says what started the change (see Cause).
 
 ```json
 {
@@ -432,6 +432,8 @@ An input's events are exactly those MQTT gets on `<prefix>/input/<id>`, after
 the input's own filters (`mqtt_sequences`, `long_press_mqtt_mode`): a client
 moving from MQTT to this API sees the same events, no more and no fewer. An
 input hidden from Home Assistant has no entity and sends no events.
+When the press started changes of state, the optional `seq` is the `seq` of
+their `cause` (see Cause).
 
 ```json
 {
@@ -441,6 +443,59 @@ input hidden from Home Assistant has no entity and sends no events.
   "attributes": {"duration": 1.2}
 }
 ```
+
+### Cause
+
+A `state` message may carry `cause`, an object saying what started the change;
+an `event` message may carry `seq`. Both are optional and sit at the top level
+of the message. A client that does not know them ignores them, as it ignores
+any unknown field: adding them does not change the protocol version.
+
+```json state-caused
+{
+  "type": "state",
+  "entity": "boneio_blk_test01_outputout1",
+  "state": {"on": true},
+  "available": true,
+  "cause": {"kind": "input", "seq": 17, "id": "in1", "name": "Kitchen button", "event_type": "single"}
+}
+```
+
+```json event-caused
+{
+  "type": "event",
+  "entity": "boneio_blk_test01_inputin1",
+  "event_type": "single",
+  "attributes": {},
+  "seq": 17
+}
+```
+
+`cause.kind` says who started the change; the other fields depend on it. A
+client skips a `kind` it does not know and fields it does not know.
+
+| `kind` | When | Extra fields |
+|---|---|---|
+| `input` | Actions and templates of an input (local, remote or over CAN) | `id` (the input's id), `name` (its name, when it has one), `event_type` (the kind of press) |
+| `api` | A command of this API | none |
+| `mqtt` | A command from the broker for an entity of the controller | none |
+| `panel` | The web panel (outputs, groups, covers, virtual switches, "test action") | none |
+| `schedule` | A schedule | `id` and `name` of the entry, when it has them |
+| `timer` | An output switching itself off or on after a time (`momentary_*`) | none |
+| `interlock` | A forced switch-off by an interlock | none |
+| `mcp` | An MCP tool that switches something (`boneio_identify_output`) | none |
+
+`seq` is an integer from 1, rising within one run of the controller: one for
+each thing that started a change. Every `state` message of one chain has the
+same `seq`, and it starts again from 1 after the controller restarts. An
+`event` has `seq` only when it was sent inside a cause of the kind `input`, so
+a button's event and the states it caused share a number. The event is always
+sent before those states.
+
+The cause is not part of the state: a `snapshot` never has it, it is not
+compared when deciding whether a state changed, and a state that did not
+change sends nothing, so no cause either. A state that was announced again
+without a new change, or that nothing started, has no `cause`.
 
 ### `entity_added`, `entity_updated`
 
