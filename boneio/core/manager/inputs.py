@@ -33,6 +33,7 @@ from boneio.const import (
     PIN,
     SHOW_HA,
 )
+from boneio.core.cause import caused
 from boneio.core.manager.remote_input_registrar import RemoteInputRegistrar
 from boneio.exceptions import GPIOInputException
 from boneio.integration.homeassistant import (
@@ -850,6 +851,21 @@ class InputManager:
         return left
 
     async def handle_input_event(self, event: InputEvent) -> None:
+        """Handle an input event; its publication and everything it starts are caused by the input.
+
+        A state sync (``publish_only``) is caused by nothing.
+        """
+        input_instance = self._inputs.get(event.entity_id)
+        name = getattr(input_instance, "name", None)
+        with caused(
+            None if event.publish_only or not event.click_type else "input",
+            id=event.entity_id,
+            name=None if name == event.entity_id else name,
+            event_type=event.click_type,
+        ):
+            await self._handle_input_event(event)
+
+    async def _handle_input_event(self, event: InputEvent) -> None:
         """Handle input event from EventBus.
 
         Called when an input (event or binary_sensor) triggers.
