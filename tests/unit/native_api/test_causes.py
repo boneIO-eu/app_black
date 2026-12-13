@@ -458,6 +458,7 @@ async def _moved(client, cover) -> list[dict]:
     """The states a client hears until the cover stands still, drained often since states coalesce."""
     heard = []
     while cover._movement_thread.is_alive():
+        cover._last_update_time = 0  # the next poll sends the position, not only once a second
         await asyncio.sleep(0.01)
         heard += received(client)
     await asyncio.sleep(0.01)
@@ -494,8 +495,8 @@ async def test_every_state_of_a_cover_s_move_carries_the_cause_of_the_command_th
     await cover.close()
     uncaused = await _moved(client, cover)
 
-    assert len(opened) >= 2 and opened[-1]["state"]["position"] == 100
+    assert len(opened) >= 3 and opened[-1]["state"]["position"] == 100
     assert [m.get("cause") for m in opened] == [press] * len(opened)
     assert stopped and [m.get("cause") for m in stopped] == [panel] * len(stopped)
-    assert uncaused and uncaused[-1]["state"]["position"] == 0
+    assert len(uncaused) >= 3 and uncaused[-1]["state"]["position"] == 0
     assert all("cause" not in m for m in uncaused)
