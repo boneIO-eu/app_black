@@ -455,10 +455,17 @@ async def _get_state(request: Request, args: dict) -> Any:
         raise _ToolError(f"'entity_ids' is a list of 1 to {MAX_STATES} ids from boneio_list_entities.")
     asked = list(dict.fromkeys(asked))
     told = {e["id"]: e for e in _snapshot(asked)["entities"]}
-    return {
-        "states": [{"id": i, "state": told[i]["state"], "available": told[i]["available"]} for i in asked if i in told],
-        "unknown": [i for i in asked if i not in told],
-    }
+    from boneio.webui.routes.native_api import native_bus
+
+    bus = native_bus()
+    states = []
+    for i in asked:
+        if i in told:
+            state = {"id": i, "state": told[i]["state"], "available": told[i]["available"]}
+            if (cause := bus.last_cause(i)) is not None:
+                state["cause"] = cause
+            states.append(state)
+    return {"states": states, "unknown": [i for i in asked if i not in told]}
 
 
 async def _save(request: Request, args: dict) -> Any:
@@ -543,7 +550,9 @@ TOOLS = (
          title="List entities", read_only=True),
     Tool("boneio_get_state",
          "The state of the entities named, as Home Assistant gets it now, and whether each is "
-         "available; ids not found come back under 'unknown'.",
+         "available; ids not found come back under 'unknown'. An entity whose last change had a known "
+         "cause also has 'cause': what started it ('kind': input, api, mqtt, panel, schedule, timer, "
+         "interlock or mcp) and 'seq', one number for everything a press or command changed.",
          {"entity_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_STATES,
                          "description": "Ids from boneio_list_entities."}},
          ("entity_ids",), "GET", "/api/entities", _get_state,

@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from boneio.core.auth.api_keys import ApiKeyStore, KeyScope
 from boneio.core.auth.models import Role
 from boneio.core.auth.store import USERS_FILENAME, UserStore
+from boneio.core.cause import caused
 from boneio.version import __version__
 from boneio.webui import security_events
 from boneio.webui.middleware.auth import (
@@ -662,6 +663,24 @@ def test_get_state_returns_the_asked_entities_and_names_unknown_ones(device, nat
     for wrong in ([], ["x"] * 51, [3], "x"):
         refused = _call(device, token, "boneio_get_state", entity_ids=wrong)
         assert refused["result"]["isError"] is True and "entity_ids" in _text(refused), wrong
+
+
+def test_get_state_says_what_caused_the_last_change(device, native):
+    token = _key(device, KeyScope.READ)
+    switch = native.entity_id("switch_output")
+
+    def state():
+        (told,) = json.loads(_text(_call(device, token, "boneio_get_state", entity_ids=[switch])))["states"]
+        return told
+
+    with caused("panel"):
+        native.publish("boneio/blk_test01/output/out1", {"state": "OFF"}, retain=True)
+    told = state()
+    assert told["cause"] == native.native.last_cause(switch) and told["cause"]["kind"] == "panel"
+
+    native.publish("boneio/blk_test01/output/out1", {"state": "ON"}, retain=True)
+    assert set(state()) == {"id", "state", "available"}
+    assert "'cause'" in mcp_routes._BY_NAME["boneio_get_state"].definition()["description"]
 
 
 def test_with_the_api_off_the_tools_say_how_to_turn_it_on(device):
