@@ -41,6 +41,7 @@ from boneio.const import BINARY_SENSOR, EVENT_ENTITY, PAUSE, VIRTUAL_SWITCH
 from boneio.core.auth.api_keys import ApiKeyStore, KeyScope
 from boneio.core.auth.models import Role
 from boneio.core.auth.store import USERS_FILENAME, UserStore
+from boneio.core.cause import caused
 from boneio.core.config.config_helper import ConfigHelper
 from boneio.core.config.yaml_util import load_yaml_file
 from boneio.core.manager.can_slave_ha import CANSlaveEntities, slave_device
@@ -623,7 +624,7 @@ class FakeController:
         return True
 
     async def animate(self, native_bus: NativeApiBus) -> None:
-        """Start-up ends after 2 s; the meter reads every 5 s, and a button is clicked every 10 s."""
+        """Start-up ends after 2 s; the meter reads every 5 s, and in1 is clicked every 10 s."""
         p = self.config_helper.topic_prefix
         await asyncio.sleep(2)
         native_bus.mark_ready()
@@ -633,7 +634,14 @@ class FakeController:
             self.message_bus.send_message(f"{p}/modbus/sdm/state", "online", retain=True)
             self.message_bus.send_message(f"{p}/modbus/sdm/0", meter, retain=True)
             if tick % 2 == 0:
-                self.message_bus.send_message(f"{p}/input/in1", {"event_type": "single"})
+                await self.click()
+
+    async def click(self) -> None:
+        """A single click of in1, whose action toggles out1: its event, then out1's state, both caused by it."""
+        helper = self.config_helper
+        with caused("input", id="in1", name="Hall button", event_type="single"):
+            self.message_bus.send_message(f"{helper.topic_prefix}/input/in1", {"event_type": "single"})
+            await self.receive_message(f"{helper.cmd_topic_prefix}output/out1/set", "TOGGLE")
 
 
 def build(serial: str, name: str, workdir: Path) -> tuple[FastAPI, str, NativeApiBus]:

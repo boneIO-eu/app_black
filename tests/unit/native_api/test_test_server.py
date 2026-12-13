@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+import json
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,20 +18,26 @@ from .conftest import load_test_server
 
 
 @contextlib.contextmanager
-def _served(tmp_path: Path, serial: str) -> Iterator[tuple[TestClient, str]]:
+def _built(tmp_path: Path, serial: str) -> Iterator[tuple[Any, str, Any]]:
+    """The test server's (app, key, bus), and nothing of it left behind afterwards."""
     from boneio.webui.middleware.auth import set_key_store, set_user_store
     from boneio.webui.routes import native_api as route
 
-    app, key, _ = load_test_server().build(serial, "Test", tmp_path / serial)
+    app, key, native_bus = load_test_server().build(serial, "Test", tmp_path / serial)
     try:
-        # From the loopback, without TLS, as the test server is reached.
-        with TestClient(app, client=("127.0.0.1", 50000)) as tc:
-            yield tc, key
+        yield app, key, native_bus
     finally:
         route.set_native_bus(None)
         app.middleware_stack = None
         set_user_store(None)
         set_key_store(None)
+
+
+@contextlib.contextmanager
+def _served(tmp_path: Path, serial: str) -> Iterator[tuple[TestClient, str]]:
+    # From the loopback, without TLS, as the test server is reached.
+    with _built(tmp_path, serial) as (app, key, _), TestClient(app, client=("127.0.0.1", 50000)) as tc:
+        yield tc, key
 
 
 def _connect(tc: TestClient, key: str):
@@ -100,6 +108,23 @@ def test_a_command_changes_switch_light_and_cover_on_the_test_server(tmp_path):
         ]):
             ws.send_json({"type": "command", "id": number, "entity": entity, "command": command, "args": args})
             assert _answer(ws, number, entity) == ({"type": "result", "id": number, "ok": True}, expected)
+
+
+async def test_a_click_sends_its_event_then_the_output_it_switches_with_the_same_number(tmp_path):
+    from boneio.core.native_api.bus import Client
+
+    with _built(tmp_path, "blk_test01") as (app, _, native_bus):
+        client = Client()
+        native_bus.clients.add(client)
+        native_bus.subscribe(client, None)
+        client.drain()
+        await app.state.manager.click()
+        event, state = (json.loads(text) for text in client.drain())
+
+    assert (event["type"], event["entity"], event["event_type"]) == ("event", "boneio_blk_test01_inputin1", "single")
+    assert (state["type"], state["entity"], state["state"]) == ("state", "boneio_blk_test01_outputout1", {"on": True})
+    assert state["cause"] == {"kind": "input", "seq": event["seq"], "id": "in1", "name": "Hall button",
+                              "event_type": "single"}
 
 
 @pytest.fixture
