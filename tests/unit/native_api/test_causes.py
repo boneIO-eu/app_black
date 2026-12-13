@@ -83,10 +83,11 @@ def _inputs(manager, *buttons: Button) -> InputManager:
     return inputs
 
 
-def _press(click_type: str = "single", input_id: str = "in1", publish_only: bool = False) -> InputEvent:
+def _press(click_type: str = "single", input_id: str = "in1", publish_only: bool = False,
+           duration: float | None = None) -> InputEvent:
     state = InputState(name=input_id, state=click_type, type=INPUT, pin="P8_30", timestamp=0.0,
                        boneio_input=input_id, area=None)
-    return InputEvent(entity_id=input_id, click_type=click_type, duration=None, state=state,
+    return InputEvent(entity_id=input_id, click_type=click_type, duration=duration, state=state,
                       publish_only=publish_only)
 
 
@@ -113,6 +114,18 @@ async def test_an_input_s_event_and_the_states_its_actions_change_share_its_caus
     assert state["cause"] == {"kind": "input", "seq": event["seq"], "id": "in1", "name": "Hall button",
                               "event_type": "single"}
     assert current() is None
+
+
+async def test_a_long_press_s_actions_carry_it_as_their_cause(bus):
+    client = _connected(bus)
+    inputs = _inputs(_manager(bus, Relay(bus)), Button({"long": [TOGGLE_OUT1]}))
+
+    await inputs.handle_input_event(_press("long", duration=0.6))
+    await asyncio.sleep(0.01)
+
+    state = received(client)[-1]
+    assert state["type"] == "state"
+    assert state["cause"]["kind"] == "input" and state["cause"]["event_type"] == "long"
 
 
 async def test_a_delayed_action_keeps_the_cause_of_the_press_that_scheduled_it(bus):
@@ -206,6 +219,12 @@ async def test_only_a_command_from_the_broker_is_caused_by_mqtt():
 
     assert seen[command]["kind"] == "mqtt"
     assert seen[remote] is None and seen[status] is None
+
+    # A native API command handed to this bus keeps the cause it came with.
+    client._manager = SimpleNamespace(receive_message=remember)
+    with caused("api"):
+        await client.deliver(command, "ON")
+    assert seen[command]["kind"] == "api"
 
 
 async def test_republishing_states_is_caused_by_nothing():
