@@ -352,6 +352,7 @@ class TestCancelDelayedIfMatching:
                 im._event_pins = []
                 im._binary_pins = []
                 im._long_press_mqtt_last_ts = {}
+                im._holds = {}
                 im._muted_until = {}
                 return im
 
@@ -437,6 +438,7 @@ class TestHandleInputEventDelayIntegration:
                 im._event_pins = []
                 im._binary_pins = []
                 im._long_press_mqtt_last_ts = {}
+                im._holds = {}
                 im._muted_until = {}
                 return im
 

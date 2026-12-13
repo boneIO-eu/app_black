@@ -88,6 +88,7 @@ def _inputs(manager, *buttons: Button) -> InputManager:
     inputs._manager = manager
     inputs._inputs = {button.id: button for button in buttons}
     inputs._long_press_mqtt_last_ts = {}
+    inputs._holds = {}
     inputs._muted_until = {}
     return inputs
 
@@ -608,3 +609,27 @@ async def test_a_device_connection_opened_inside_a_cause_runs_with_none(monkeypa
     await asyncio.sleep(0.05)
 
     assert seen == [None, None]
+
+
+# One hold, one cause.
+
+
+async def test_a_hold_s_repeats_carry_the_cause_of_its_first_long_press(bus):
+    client = _connected(bus)
+    repeat = {**TOGGLE_OUT1, "repeat": True, "repeat_interval": 500}
+    inputs = _inputs(_manager(bus, Relay(bus)), Button({"long": [repeat], "single": [TOGGLE_OUT1]}))
+
+    async def press(click_type, duration=None):
+        await inputs.handle_input_event(_press(click_type, duration=duration))
+        await asyncio.sleep(0.01)
+        return received(client)
+
+    event, first = await press("long", 0.6)
+    (repeated,) = await press("long", 1.6)  # the hold goes on: no event of its own in the default mode
+    single, after = await press("single")
+    next_hold, _ = await press("long", 0.6)
+
+    assert repeated["state"] != first["state"]
+    assert first["cause"]["seq"] == repeated["cause"]["seq"] == event["seq"]
+    assert single["seq"] != event["seq"] and after["cause"]["seq"] == single["seq"]
+    assert next_hold["seq"] not in (event["seq"], single["seq"])

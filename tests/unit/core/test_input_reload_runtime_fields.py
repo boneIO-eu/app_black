@@ -368,6 +368,7 @@ class TestBinarySensorReloadAppliesInverted:
         im._manager = MagicMock()
         im._inputs = {}
         im._long_press_mqtt_last_ts = {}
+        im._holds = {}
         return im
 
     def _existing(self, changed: bool):

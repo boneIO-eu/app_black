@@ -33,7 +33,7 @@ from boneio.const import (
     PIN,
     SHOW_HA,
 )
-from boneio.core.cause import caused
+from boneio.core.cause import caused, current, resumed
 from boneio.core.manager.remote_input_registrar import RemoteInputRegistrar
 from boneio.exceptions import GPIOInputException
 from boneio.integration.homeassistant import (
@@ -91,6 +91,10 @@ class InputManager:
         # Track inputs that already had first long press published to MQTT (for single mode)
         # Maps input_id -> timestamp of last long press MQTT publish
         self._long_press_mqtt_last_ts: dict[str, float] = {}
+
+        # The hold an input's button is in: input id -> (duration of its last
+        # long press report, the cause of its first one).
+        self._holds: dict[str, tuple[float, dict | None]] = {}
 
         # Inputs whose presses run nothing for a while (learning mode), by id
         # -> monotonic deadline. Kept apart from _inputs so a reload keeps it.
@@ -853,8 +857,18 @@ class InputManager:
     async def handle_input_event(self, event: InputEvent) -> None:
         """Handle an input event; its publication and everything it starts are caused by the input.
 
-        A state sync (``publish_only``) is caused by nothing.
+        A state sync (``publish_only``) is caused by nothing. A long press held
+        on is reported again with a growing duration; those reports belong to
+        the same hold and carry the cause of its first long press. Any other
+        click, or a duration that starts again, ends the hold.
         """
+        hold = self._holds.get(event.entity_id)
+        duration = event.duration or 0.0
+        if event.click_type == LONG and hold is not None and duration > hold[0]:
+            self._holds[event.entity_id] = (duration, hold[1])
+            with resumed(hold[1]):
+                await self._handle_input_event(event)
+            return
         input_instance = self._inputs.get(event.entity_id)
         name = getattr(input_instance, "name", None)
         with caused(
@@ -863,6 +877,10 @@ class InputManager:
             name=None if name == event.entity_id else name,
             event_type=event.click_type,
         ):
+            if event.click_type == LONG:
+                self._holds[event.entity_id] = (duration, current())
+            else:
+                self._holds.pop(event.entity_id, None)
             await self._handle_input_event(event)
 
     async def _handle_input_event(self, event: InputEvent) -> None:
