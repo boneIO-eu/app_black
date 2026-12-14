@@ -111,23 +111,21 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
     setConnections(live.status === 'fulfilled' ? (live.value.data?.clients ?? []) : []);
   }, []);
 
+  // Each part is shown as soon as it answers: the pairing answer can take a
+  // root helper call of seconds, and the switches need not wait for it.
   const load = useCallback(async () => {
-    const [stored, paired, certificate] = await Promise.allSettled([
-      axios.get('/api/config'),
-      axios.get('/api/native/pairing'),
-      axios.get('/api/security/certificate'),
-      loadClients(),
-    ]);
-    if (stored.status === 'fulfilled') {
-      setConfig(asSection(stored.value.data?.config));
-    } else {
-      setError(apiErrorMessage(stored.reason));
-    }
-    setPairing(readPairing(paired));
-    if (certificate.status === 'fulfilled') {
-      const reached: unknown = certificate.value.data?.reached_by;
+    const stored = axios.get('/api/config').then(
+      ({ data }) => setConfig(asSection(data?.config)),
+      (err) => setError(apiErrorMessage(err)),
+    );
+    const paired = Promise.allSettled([axios.get('/api/native/pairing', SLOW)]).then(([result]) =>
+      setPairing(readPairing(result)),
+    );
+    const certificate = axios.get('/api/security/certificate', SLOW).then(({ data }) => {
+      const reached: unknown = data?.reached_by;
       setAddresses(Array.isArray(reached) ? reached.filter((a): a is string => typeof a === 'string' && isLocalAddress(a)) : []);
-    }
+    }, () => undefined);
+    await Promise.all([stored, paired, certificate, loadClients()]);
   }, [loadClients]);
 
   useEffect(() => {

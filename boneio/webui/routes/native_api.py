@@ -78,8 +78,10 @@ SEND_TIMEOUT = 5.0
 RECHECK_SECONDS = 5.0
 PAIRING_PATH = "/api/native/pairing"
 CLIENTS_PATH = "/api/native/clients"
-#: How long the pairing answer is kept.
-PAIRING_TTL = 60.0
+#: How long the pairing answer is kept. Reading it costs a root helper call of
+#: seconds; a certificate change from the panel forgets it at once, so the
+#: lifetime only bounds a root Caddy replaced behind the application's back.
+PAIRING_TTL = 3600.0
 #: How long "no authority yet" is kept: shorter, as Caddy makes one soon after a first start.
 NOT_READY_TTL = 10.0
 

@@ -160,6 +160,17 @@ describe('HomeAssistantView', () => {
     expect(saved).not.toHaveBeenCalled();
   });
 
+  it('shows the switches while the pairing answer is still being read', async () => {
+    serve();
+    const served = get.getMockImplementation()!;
+    get.mockImplementation((url: string, ...rest: unknown[]) =>
+      url === '/api/native/pairing' ? new Promise(() => {}) : served(url, ...rest),
+    );
+    show();
+    expect(await discoverySwitch()).toBeTruthy();
+    expect(screen.getByText('home_assistant.native_toggle')).toBeTruthy();
+  });
+
   it('asks nothing more and does nothing when the question is declined', async () => {
     serve();
     vi.spyOn(window, 'confirm').mockReturnValue(false);
