@@ -26,7 +26,7 @@ def test_the_defaults_here_are_the_models():
 
 def test_a_key_that_predates_permissions_has_what_earlier_keys_had():
     assert _key(KeyScope.INTEGRATION).effective_permissions() == {
-        "control": True, "system": True, "areas": True, "area_names": True, "names": False}
+        "control": True, "alarm": True, "system": True, "areas": True, "area_names": True, "names": False}
     assert _key(KeyScope.WRITE).effective_permissions() == {
         "control": True, "config": True, "areas": True, "names": True}
     assert _key(KeyScope.READ).effective_permissions() == {}
@@ -95,10 +95,10 @@ def test_the_helper_gives_the_section_without_loading_the_file():
 
 
 @pytest.mark.parametrize(("platform", "action"), [
-    ("update", "system"), ("button", "system"), ("switch", "control"), ("alarm_control_panel", "control"),
+    ("update", "system"), ("button", "system"), ("switch", "control"), ("alarm_control_panel", "alarm"),
     ("number", "control"), ("cover", "control"),
 ])
-def test_an_update_and_a_button_are_system_the_rest_control(platform, action):
+def test_an_alarm_panel_is_alarm_an_update_and_a_button_system_the_rest_control(platform, action):
     assert cp.command_action(platform) == action
 
 

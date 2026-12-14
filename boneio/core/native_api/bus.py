@@ -271,7 +271,8 @@ class NativeApiBus(MessageBus):
     async def command(self, key: ApiKey, entity_id: str, command: str, args: Mapping[str, Any]) -> None:
         """Hand the command of a client with ``key`` to the controller, as caused by the API. Raises KeyError and CommandError.
 
-        An update or a button needs the key's ``system`` permission, anything else its ``control``.
+        An alarm panel needs the key's ``alarm`` permission, an update or a button its ``system``,
+        anything else its ``control``.
         """
         entity = self._entities[entity_id]
         action = client_permissions.command_action(entity.platform)

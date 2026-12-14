@@ -33,7 +33,7 @@ def _command(nc, entity, command="turn_on", request_id=1):
     ("switch_output", "turn_on", "control"),
     ("cover", "open", "control"),
     ("modbus_number", "set_value", "control"),
-    ("alarm", "disarm", "control"),
+    ("alarm", "disarm", "alarm"),
     ("update", "install", "system"),
     ("modbus_button", "press", "system"),
     ("irrigation_button", "press", "system"),
@@ -100,7 +100,7 @@ def test_areas_and_area_names_are_separate_fields(api):
 # ------------------------------------------------------- what a client is told
 
 
-DEFAULT = {"control": True, "system": True, "areas": True, "area_names": True, "names": False}
+DEFAULT = {"control": True, "alarm": True, "system": True, "areas": True, "area_names": True, "names": False}
 
 
 def test_hello_says_what_the_key_may_do(native_client):

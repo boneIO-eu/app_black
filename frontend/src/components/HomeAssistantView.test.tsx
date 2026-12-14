@@ -305,7 +305,7 @@ describe('HomeAssistantView', () => {
 
   it('opens the permissions of a paired client and saves them for that key', async () => {
     serve({
-      keys: [{ id: 'k1', name: 'Home Assistant', scope: 'integration', last_used: '', permissions: { control: true, system: true, areas: true, area_names: true, names: false } }],
+      keys: [{ id: 'k1', name: 'Home Assistant', scope: 'integration', last_used: '', permissions: { control: true, alarm: true, system: true, areas: true, area_names: true, names: false } }],
     });
     show();
     const row = within((await screen.findByText('Home Assistant')).closest('li') as HTMLElement);
@@ -315,7 +315,7 @@ describe('HomeAssistantView', () => {
     await userEvent.click(screen.getByText('common.save'));
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith('/api/api-keys/k1/permissions', {
-        permissions: { control: true, system: true, areas: true, area_names: true, names: true },
+        permissions: { control: true, alarm: true, system: true, areas: true, area_names: true, names: true },
       }),
     );
   });

@@ -82,7 +82,9 @@ def missing(key: ApiKey, actions: set[str]) -> str | None:
 
 
 def command_action(platform: str) -> str:
-    """The field a native API command needs: updates and buttons are ``system``, the rest ``control``."""
+    """The field a native API command needs: an alarm panel ``alarm``, updates and buttons ``system``, the rest ``control``."""
+    if platform == "alarm_control_panel":
+        return "alarm"
     return "system" if platform in ("update", "button") else "control"
 
 

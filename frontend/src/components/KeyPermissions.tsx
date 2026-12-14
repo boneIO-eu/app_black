@@ -8,7 +8,7 @@ export type KeyPermissions = Record<string, boolean>;
 
 /** Which permissions a key of this scope has; read and propose keys have none (the server agrees). */
 const FIELDS: Record<string, string[]> = {
-  integration: ['control', 'system', 'areas', 'area_names', 'names'],
+  integration: ['control', 'alarm', 'system', 'areas', 'area_names', 'names'],
   write: ['control', 'config', 'areas', 'names'],
 };
 
@@ -17,7 +17,7 @@ const FIELDS: Record<string, string[]> = {
  * type that gains, say, renaming joins the field that is already there.
  */
 const GROUPS: { id: string; fields: string[] }[] = [
-  { id: 'control', fields: ['control', 'system'] },
+  { id: 'control', fields: ['control', 'alarm', 'system'] },
   { id: 'organise', fields: ['config', 'areas', 'area_names', 'names'] },
 ];
 

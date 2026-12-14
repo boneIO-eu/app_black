@@ -55,7 +55,8 @@ class KeyScope(StrEnum):
 #: person approves, so neither has a field. Permissions only narrow: the scope
 #: still decides which routes a key reaches at all.
 PERMISSION_DEFAULTS: dict[KeyScope, dict[str, bool]] = {
-    KeyScope.INTEGRATION: {"control": True, "system": True, "areas": True, "area_names": True, "names": False},
+    KeyScope.INTEGRATION: {"control": True, "alarm": True, "system": True, "areas": True, "area_names": True,
+                           "names": False},
     KeyScope.WRITE: {"control": True, "config": True, "areas": True, "names": True},
     KeyScope.READ: {},
     KeyScope.PROPOSE: {},
@@ -66,7 +67,8 @@ PERMISSION_DEFAULTS: dict[KeyScope, dict[str, bool]] = {
 #: it, so an update never widens what an existing key may do. New keys store
 #: every field of their scope.
 PERMISSIONS_OF_EARLIER_KEYS: dict[KeyScope, dict[str, bool]] = {
-    KeyScope.INTEGRATION: {"control": True, "system": True, "areas": True, "area_names": True, "names": False},
+    KeyScope.INTEGRATION: {"control": True, "alarm": True, "system": True, "areas": True, "area_names": True,
+                           "names": False},
     KeyScope.WRITE: {"control": True, "config": True, "areas": True, "names": True},
     KeyScope.READ: {},
     KeyScope.PROPOSE: {},

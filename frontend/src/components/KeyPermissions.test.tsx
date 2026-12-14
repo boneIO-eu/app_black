@@ -10,7 +10,7 @@ const put = vi.fn();
 vi.mock('@/api/axios', () => ({ default: { put: (...args: unknown[]) => put(...args) } }));
 vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
-const HA = { control: true, system: true, areas: true, area_names: true, names: false };
+const HA = { control: true, alarm: true, system: true, areas: true, area_names: true, names: false };
 
 beforeEach(() => {
   put.mockReset();
@@ -57,7 +57,7 @@ describe('KeyPermissionsButton', () => {
     await userEvent.click(screen.getByText('common.save'));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(put).toHaveBeenCalledWith('/api/api-keys/k1/permissions', {
-      permissions: { control: false, system: true, areas: true, area_names: true, names: true },
+      permissions: { control: false, alarm: true, system: true, areas: true, area_names: true, names: true },
     });
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -71,6 +71,15 @@ describe('KeyPermissionsButton', () => {
     await screen.findByText('nope');
     expect(onSaved).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('shows the alarm as a field of its own under control', async () => {
+    render(<KeyPermissionsButton keyId="k1" keyName="HA" scope="integration" permissions={{ ...HA, alarm: false }} onSaved={vi.fn()} />);
+    await userEvent.click(screen.getByText('key_permissions.button'));
+    expect(box('alarm').checked).toBe(false);
+    expect(box('control').checked).toBe(true);
+    const control = screen.getByText('key_permissions.groups.control').closest('section')!;
+    expect(control.textContent).toContain('key_permissions.fields.alarm');
   });
 
   it('summarises what is off, or that nothing is', () => {

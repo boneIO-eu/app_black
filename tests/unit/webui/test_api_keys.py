@@ -94,7 +94,7 @@ class TestStore:
         agent, _ = keys.create("Agent", "pawel", KeyScope.WRITE, 30)
         reader, _ = keys.create("Reader", "pawel", KeyScope.READ, 30)
         assert wide.public()["permissions"] == {
-            "control": True, "system": True, "areas": True, "area_names": True, "names": False}
+            "control": True, "alarm": True, "system": True, "areas": True, "area_names": True, "names": False}
         assert agent.public()["permissions"] == {"control": True, "config": True, "areas": True, "names": True}
         assert reader.public()["permissions"] == {}
         stored = json.loads(keys._path.read_text(encoding="utf-8"))["keys"]
@@ -618,7 +618,7 @@ def test_an_admin_sets_a_keys_permissions_with_a_fresh_password(panel, keys):
     done = panel.put(url, headers=panel.admin, json={"permissions": {"names": True, "control": False}})
     assert done.status_code == 200
     assert done.json()["key"]["permissions"] == {
-        "control": False, "system": True, "areas": True, "area_names": True, "names": True}
+        "control": False, "alarm": True, "system": True, "areas": True, "area_names": True, "names": True}
     assert panel.get("/api/api-keys", headers=panel.admin).json()["keys"][0]["permissions"]["control"] is False
     kind, event = panel.events[-1]
     assert kind == "api_key_permissions_changed" and "control off" in event["where"]

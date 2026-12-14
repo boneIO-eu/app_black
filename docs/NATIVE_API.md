@@ -434,7 +434,7 @@ Identity). `ready` is false while the controller is still starting.
 `permissions` is what the administrator lets the key this connection was opened
 with do: see Permissions. A controller from before permissions sends no
 `permissions`; a client then takes it
-as `control`, `system`, `areas` and `area_names` allowed and `names` not.
+as `control`, `alarm`, `system`, `areas` and `area_names` allowed and `names` not.
 
 ```json
 {
@@ -449,6 +449,7 @@ as `control`, `system`, `areas` and `area_names` allowed and `names` not.
   "ready": true,
   "permissions": {
     "control": true,
+    "alarm": true,
     "system": true,
     "areas": true,
     "area_names": true,
@@ -734,6 +735,7 @@ needs; one it sends anyway is answered `not_permitted`.
   "type": "permissions",
   "permissions": {
     "control": true,
+    "alarm": true,
     "system": true,
     "areas": true,
     "area_names": true,
@@ -957,7 +959,8 @@ there is no message for it.
 
 | Field | Default | Allows |
 |---|---|---|
-| `control` | on | `command` on every platform but `update` and `button`: switches, lights, covers, numbers, selections (Modbus's too), alarm panels |
+| `control` | on | `command` on every platform but `alarm_control_panel`, `update` and `button`: switches, lights, covers, numbers, selections (Modbus's too) |
+| `alarm` | on | `command` on an `alarm_control_panel`: arming, disarming, triggering |
 | `system` | on | `command` on an `update` or a `button` entity, so an irrigation or Modbus button too |
 | `areas` | on | `set_area` |
 | `area_names` | on | `rename_area` |
