@@ -497,6 +497,27 @@ export default function UISettings() {
   }, [sections]);
 
   /**
+   * Take a section that something other than the form saved, as a load would
+   * give it. The form's unsaved edits in that section are replaced; those in
+   * other sections stay.
+   */
+  const takeStoredSection = useCallback(async (section: string) => {
+    invalidateConfigCache();
+    try {
+      const stored = ((await fetchConfig())?.config as ConfigRecord | undefined)?.[section];
+      if (stored === undefined) return;
+      const schema = sections.find(s => s.name === section)?.schema;
+      const shown = schema
+        ? convertDataToSchemaTypes({ [section]: stored } as ConfigRecord, { properties: { [section]: schema } } as JsonSchema)[section]
+        : stored;
+      setFormData(prev => ({ ...prev, [section]: JSON.parse(JSON.stringify(shown)) }));
+      setOriginalData(prev => ({ ...prev, [section]: JSON.parse(JSON.stringify(shown)) }));
+    } catch {
+      // Not read now, the editor reads it at its next load.
+    }
+  }, [sections]);
+
+  /**
    * Load configuration and schemas (lazy loading - config first, schema in background)
    */
   const loadConfiguration = useCallback(async () => {
@@ -1537,7 +1558,7 @@ export default function UISettings() {
         ) : activeSection === 'yaml_editor' ? (
           <Suspense fallback={<div className="flex justify-center py-12"><span className="loading loading-ring loading-lg text-primary" /></div>}>
             <div className="flex-1 overflow-hidden h-full">
-              {StandaloneComponent && <StandaloneComponent onRestartRequired={() => setRestartRequired(true)} />}
+              {StandaloneComponent && <StandaloneComponent onRestartRequired={() => setRestartRequired(true)} onSectionSaved={(section) => void takeStoredSection(section)} />}
             </div>
           </Suspense>
         ) : StandaloneComponent ? (
@@ -1556,7 +1577,7 @@ export default function UISettings() {
                 {/* The page decides its own column width through SettingsPage —
                     the shell only supplies the canvas and the outer padding. */}
                 <div className={cn('flex-1', standaloneSave && 'pb-5')}>
-                  <StandaloneComponent onRestartRequired={() => setRestartRequired(true)} />
+                  <StandaloneComponent onRestartRequired={() => setRestartRequired(true)} onSectionSaved={(section) => void takeStoredSection(section)} />
                 </div>
 
                 {standaloneSave && (

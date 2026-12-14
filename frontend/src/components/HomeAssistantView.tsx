@@ -84,7 +84,7 @@ function isLocalAddress(name: string): boolean {
  * the setting is saved, then the app restarts, because until then it would
  * announce everything again.
  */
-export default function HomeAssistantView({ onRestartRequired }: StandaloneSectionProps) {
+export default function HomeAssistantView({ onRestartRequired, onSectionSaved }: StandaloneSectionProps) {
   const { t } = useTranslation();
   const [config, setConfig] = useState<Section | null>(null);
   const [pairing, setPairing] = useState<Pairing | null>(null);
@@ -147,6 +147,7 @@ export default function HomeAssistantView({ onRestartRequired }: StandaloneSecti
     try {
       await updateSection('native_api', (section) => ({ ...section, enabled }), SLOW);
       setConfig((current) => ({ ...current, native_api: { ...asSection(current?.native_api), enabled } }));
+      onSectionSaved?.('native_api');
       setNotice(t('home_assistant.native_saved'));
       onRestartRequired?.();
     } catch (err) {
@@ -176,6 +177,7 @@ export default function HomeAssistantView({ onRestartRequired }: StandaloneSecti
         const stored = asSection(current?.mqtt);
         return { ...current, mqtt: { ...stored, ha_discovery: { ...asSection(stored.ha_discovery), enabled } } };
       });
+      onSectionSaved?.('mqtt');
       step = 'restart';
       const { data } = await axios.post('/api/restart');
       // Not run as a service (a development run), the app cannot restart itself.

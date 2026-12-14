@@ -79,10 +79,10 @@ function serve({
   });
 }
 
-function show() {
+function show(onSectionSaved?: (section: string) => void) {
   return render(
     <MemoryRouter>
-      <HomeAssistantView />
+      <HomeAssistantView onSectionSaved={onSectionSaved} />
     </MemoryRouter>,
   );
 }
@@ -132,6 +132,32 @@ describe('HomeAssistantView', () => {
       post.mock.invocationCallOrder[1],
     ]);
     expect(await screen.findByText('home_assistant.restarting')).toBeTruthy();
+  });
+
+  it('tells the editor which sections it saved, so its form does not write the old values back', async () => {
+    serve();
+    const saved = vi.fn();
+    show(saved);
+    await userEvent.click(await discoverySwitch());
+    await waitFor(() => expect(saved).toHaveBeenCalledWith('mqtt'));
+
+    cleanup();
+    serve();
+    const savedNative = vi.fn();
+    show(savedNative);
+    const native = (await screen.findByText('home_assistant.native_toggle')).closest('label')!.querySelector('input')!;
+    await userEvent.click(native);
+    await waitFor(() => expect(savedNative).toHaveBeenCalledWith('native_api'));
+  });
+
+  it('tells the editor nothing when saving fails', async () => {
+    serve();
+    put.mockRejectedValue(new Error('down'));
+    const saved = vi.fn();
+    show(saved);
+    await userEvent.click(await discoverySwitch());
+    await screen.findByText(/home_assistant.failed_save/);
+    expect(saved).not.toHaveBeenCalled();
   });
 
   it('asks nothing more and does nothing when the question is declined', async () => {
