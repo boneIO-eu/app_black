@@ -109,7 +109,8 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
   const [config, setConfig] = useState<Section | null>(null);
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [addresses, setAddresses] = useState<string[]>([]);
-  const [keys, setKeys] = useState<IntegrationKey[]>([]);
+  // null until the list has been read: not read is not the same as none paired.
+  const [keys, setKeys] = useState<IntegrationKey[] | null>(null);
   const [connections, setConnections] = useState<Connection[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -118,8 +119,8 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
 
   const loadClients = useCallback(async () => {
     const [listed, live] = await Promise.allSettled([
-      axios.get('/api/api-keys'),
-      axios.get('/api/native/clients'),
+      axios.get('/api/api-keys', SLOW),
+      axios.get('/api/native/clients', SLOW),
     ]);
     if (listed.status === 'fulfilled') {
       const all: IntegrationKey[] = listed.value.data?.keys ?? [];
@@ -134,7 +135,10 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
   // Each part is shown as soon as it answers: the pairing answer can take a
   // root helper call of seconds, and the switches need not wait for it.
   const load = useCallback(async () => {
-    const stored = axios.get('/api/config').then(
+    setError(null);
+    // Right after the controller starts, the first reads can take longer than
+    // the panel's usual 5 s while it builds what it serves.
+    const stored = axios.get('/api/config', SLOW).then(
       ({ data }) => setConfig(asSection(data?.config)),
       (err) => setError(apiErrorMessage(err)),
     );
@@ -241,7 +245,17 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
 
   return (
     <SettingsPage>
-      {error && <NoticeCallout variant="error" message={error} />}
+      {error && (
+        <NoticeCallout
+          variant="error"
+          message={error}
+          action={
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => void load()}>
+              {t('home_assistant.retry')}
+            </button>
+          }
+        />
+      )}
       {notice && <NoticeCallout variant="success" message={notice} />}
       {nativeOn && discoveryOn && <NoticeCallout variant="warning" message={t('home_assistant.duplicates')} />}
 
@@ -251,7 +265,7 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
           onChange={(on) => void setNativeApi(on)}
           label={t('home_assistant.native_toggle')}
           description={t('home_assistant.native_toggle_help')}
-          busy={busy === 'native'}
+          busy={busy === 'native' || (config === null && error === null)}
           disabled={busy !== null || config === null}
         />
       </SettingsCard>
@@ -262,7 +276,9 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
 
       <SettingsCard icon={<FaKey />} title={t('home_assistant.clients_title')} description={t('home_assistant.clients_description')}>
         <div className="space-y-3">
-          {keys.length === 0 ? (
+          {keys === null ? (
+            error === null && <span className="loading loading-spinner loading-sm text-primary" />
+          ) : keys.length === 0 ? (
             <p className="text-sm text-base-content/60">{t('home_assistant.no_clients')}</p>
           ) : (
             <ul className="stg-inset divide-y divide-base-content/10">

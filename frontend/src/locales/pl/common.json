@@ -3016,6 +3016,7 @@
     "new_note": "Uprawnienie dodane w nowszej wersji jest dla tego klucza wyłączone, dopóki go nie włączysz."
   },
   "home_assistant": {
+    "retry": "Spróbuj ponownie",
     "native_title": "Natywne API",
     "native_description": "Home Assistant łączy się ze sterownikiem bezpośrednio i szyfrowanym kanałem, bez brokera MQTT. Działa po restarcie.",
     "native_toggle": "Przyjmuj połączenia od Home Assistant",

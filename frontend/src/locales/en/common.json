@@ -3017,6 +3017,7 @@
     "new_note": "A permission added in a later version stays off for this key until you turn it on."
   },
   "home_assistant": {
+    "retry": "Try again",
     "native_title": "Native API",
     "native_description": "Home Assistant connects straight to the controller, encrypted, with no MQTT broker in between. Takes effect after a restart.",
     "native_toggle": "Accept connections from Home Assistant",
