@@ -496,8 +496,9 @@ publish every long-press report): a client treats a `seq` it already knows as
 the same press.
 
 An irrigation cycle's zone changes carry the cause of what started (or
-resumed) the cycle. What fires later by a timer of the alarm (the automatic
-disarm) carries no cause; a zone that triggers the alarm carries its input.
+resumed) the cycle. What a timer of the alarm fires later (the alarm after
+an entry delay, the automatic disarm) carries no cause; a zone that triggers the alarm at once
+carries its input, and with an entry delay only the pending state does.
 
 The cause is not part of the state: a `snapshot` never has it, it is not
 compared when deciding whether a state changed, and a state that did not
