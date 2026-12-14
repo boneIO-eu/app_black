@@ -159,6 +159,12 @@ async def approve_proposal(proposal_id: str, request: Request, body: Approval | 
         proposal = await asyncio.to_thread(store.get, proposal_id)
     except ProposalError as err:
         raise HTTPException(status_code=404, detail=str(err)) from err
+    if proposal.section == client_permissions.SECTION:
+        raise HTTPException(
+            status_code=400,
+            detail="What clients may change is not approved from a proposal: set it in Settings > Access > "
+            "Client permissions, with the password. Reject this proposal.",
+        )
     if not (body and body.force) and _digest(await _current(proposal.section)) != proposal.base:
         raise HTTPException(
             status_code=409,

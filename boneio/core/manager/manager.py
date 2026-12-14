@@ -2061,6 +2061,8 @@ class Manager:
             "virtual_switch": self._reload_virtual_switches,  # Flags read by conditions
             "threshold": self._reload_thresholds,  # Numeric sensors as binary inputs; after their targets
             "oled": self.display.reload_oled,  # OLED display screens, screensaver
+            # Read by reload_config above; the route then tells the clients.
+            "client_permissions": lambda: None,
             "usage_history": lambda: self.usage_history.configure(
                 (self._config_helper.get_config() or {}).get("usage_history")
             ),  # Usage counts for AI suggestions: on, off and forget

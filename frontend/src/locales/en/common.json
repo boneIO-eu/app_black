@@ -3796,7 +3796,7 @@
   "client_permissions": {
     "intro": "Choose what Home Assistant, an AI agent and another boneIO Black controller may change on this controller. A setting only narrows what a client's key or connection already allows. Changing it asks for your password.",
     "scope_note": "This covers the native API, the MCP server and CAN. MQTT does not pass through here: Home Assistant over MQTT discovery and a controller added as an MQTT device act as before, and the broker's accounts and ACL govern them. Turning off Home Assistant control does not stop control over MQTT.",
-    "can_note": "The sender of a CAN frame can be forged by anything on the bus (see docs/CAN.md). The boneIO Black column is a switch of consent between controllers, not authentication.",
+    "can_note": "The sender of a CAN frame can be forged by anything on the bus (see the CAN documentation on boneio.eu). The boneIO Black column is a switch of consent between controllers, not authentication.",
     "action": "Action",
     "unavailable": "This client has no such action.",
     "needs_signing": "Needs a signed configuration over CAN.",
@@ -3808,9 +3808,9 @@
     },
     "rows": {
       "control": "Control",
-      "control_hint": "Switch outputs, move covers, set Modbus numbers and selections, arm and disarm an alarm, start irrigation. For an agent: show an output and mute an input.",
+      "control_hint": "Switch outputs, move covers, set Modbus numbers and selections, arm and disarm an alarm. For an agent: show an output and mute an input.",
       "system": "System: updates and buttons",
-      "system_hint": "Install an update and press a button, such as the controller's restart or a Modbus action.",
+      "system_hint": "Install an update and press a button, such as the controller's restart, a Modbus action or starting irrigation.",
       "config": "Save configuration",
       "config_hint": "Save a section, add a discovered device, reload the configuration. Proposals still reach you for approval.",
       "areas": "Assign to an area",

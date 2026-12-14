@@ -135,25 +135,53 @@ class _Tagged(FastSafeLoader):
 _Tagged.add_multi_constructor("!", lambda loader, tag, node: (tag, loader.construct_scalar(node)))
 
 
-def _client_permissions_in(text: str) -> object:
-    """The ``client_permissions`` value a file's text holds as written, or None when it holds none or is no YAML."""
+def _load_tagged(text: str) -> object:
+    """A file's YAML with tags kept as written, or None when it is no YAML."""
     try:
-        document = yaml.load(text, Loader=_Tagged)  # noqa: S506 - a safe loader with tags kept as text
+        return yaml.load(text, Loader=_Tagged)  # noqa: S506 - a safe loader with tags kept as text
     except yaml.YAMLError:
         return None
+
+
+def _client_permissions_in(text: str) -> object:
+    """The ``client_permissions`` value a file's text holds as written, or None when it holds none or is no YAML."""
+    document = _load_tagged(text)
     return document.get(client_permissions.SECTION) if isinstance(document, dict) else None
 
 
+def _include_targets(value: object, base: Path) -> list[Path]:
+    """Every ``!include`` target anywhere in a tagged tree, resolved against the directory ``base``."""
+    if isinstance(value, tuple):
+        return [(base / value[1]).resolve()] if value[0].startswith("include") else []
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        return [t for item in value for t in _include_targets(item, base)]
+    return []
+
+
+def _reaches(value: object, base: Path, edited: Path, seen: frozenset[Path] = frozenset()) -> bool:
+    """Whether a tagged tree includes ``edited`` (or a file above it) anywhere, through chained includes too."""
+    for target in _include_targets(value, base):
+        if edited == target or edited.is_relative_to(target):
+            return True
+        if target.is_file() and target not in seen:
+            try:
+                nested = _load_tagged(target.read_text(encoding="utf-8"))
+            except OSError:
+                continue
+            if _reaches(nested, target.parent, edited, seen | {target}):
+                return True
+    return False
+
+
 def _feeds_client_permissions(config_file: Path, edited: Path) -> bool:
-    """Whether the main file takes ``client_permissions`` from ``edited``, by an include tag."""
+    """Whether the main file builds ``client_permissions`` from ``edited``, by an include anywhere under it."""
     try:
         value = _client_permissions_in(config_file.read_text(encoding="utf-8"))
     except OSError:
         return False
-    if not (isinstance(value, tuple) and value[0].startswith("include")):
-        return False
-    target = (config_file.parent / value[1]).resolve()
-    return edited.resolve() == target or edited.resolve().is_relative_to(target)
+    return _reaches(value, config_file.parent, edited.resolve())
 
 
 def _changes_client_permissions(config_file: Path, edited: Path, old: str, new: str) -> bool:

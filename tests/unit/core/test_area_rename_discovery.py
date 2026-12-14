@@ -83,3 +83,14 @@ async def test_modbus_resends_only_what_it_has_announced():
     c._discovery_sent = datetime(2026, 12, 11)
     await ModbusCoordinator.send_ha_autodiscovery(c)
     assert c._discovery_sent == "t"
+
+
+async def test_reloading_the_client_permissions_is_a_quiet_no_op(caplog):
+    fake = MagicMock()
+    fake._publish_discovery_for_sections = AsyncMock()
+    fake._config_helper.reload_config.return_value = {}
+
+    result = await Manager._reload_config_locked(fake, ["client_permissions"])
+
+    assert result["reloaded_sections"] == ["client_permissions"]
+    assert "Unknown reload section" not in caplog.text

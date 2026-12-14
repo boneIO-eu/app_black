@@ -39,8 +39,6 @@ def test_a_field_left_out_keeps_its_default_and_one_given_wins():
     assert cp.allowed(helper, "mcp", "control")
 
 
-def test_a_value_that_is_no_boolean_is_ignored():
-    assert cp.allowed(_helper({"mcp": {"names": "no"}}), "mcp", "names")
 
 
 def test_an_action_a_kind_has_no_field_for_is_refused():
@@ -143,3 +141,40 @@ def test_what_a_save_changes(section, old, new, expected):
 def test_every_save_needs_config_besides():
     assert cp.write_requirements("output", [OUT], [{**OUT, "name": "x"}]) == {"config", "names"}
     assert cp.write_requirements("output", [OUT], [dict(OUT)]) == {"config"}
+
+
+def _held(section, in_memory=True):
+    """A helper whose cache can be emptied, as a failed reload does."""
+    helper = SimpleNamespace(config_in_memory=in_memory, section=section)
+    helper.cached_section = lambda name: helper.section if helper.config_in_memory and name == cp.SECTION else None
+    return helper
+
+
+def test_a_failed_reload_keeps_the_last_table_instead_of_the_defaults():
+    helper = _held({"home_assistant": {"control": False}, "mcp": {"names": False}})
+    assert not cp.allowed(helper, "home_assistant", "control")
+    helper.config_in_memory = False  # what a failed reload leaves
+    assert not cp.allowed(helper, "home_assistant", "control")
+    assert not cp.allowed(helper, "mcp", "names")
+    helper.config_in_memory = True
+    helper.section = None  # populated again, section gone: the defaults really apply
+    assert cp.allowed(helper, "home_assistant", "control")
+
+
+def test_without_a_table_ever_read_the_defaults_apply_while_the_cache_is_empty():
+    assert cp.allowed(_held(None, in_memory=False), "home_assistant", "control")
+
+
+def test_a_field_that_is_no_boolean_is_off():
+    helper = _held({"mcp": {"names": "no", "control": 1, "areas": None}})
+    assert not cp.allowed(helper, "mcp", "names")
+    assert not cp.allowed(helper, "mcp", "control")
+    assert not cp.allowed(helper, "mcp", "areas")
+    assert cp.allowed(helper, "mcp", "config")  # left out: its default
+
+
+def test_a_nested_name_or_area_in_a_paired_entry_is_a_rename():
+    old = [{"id": "irr", "zones": [{"name": "Lawn", "area": "garden"}]}]
+    assert cp.changed_actions("irrigation", old, [{"id": "irr", "zones": [{"name": "Grass", "area": "garden"}]}]) == {"names"}
+    assert cp.changed_actions("irrigation", old, [{"id": "irr", "zones": [{"name": "Lawn", "area": "yard"}]}]) == {"areas"}
+    assert cp.changed_actions("irrigation", old, [{"id": "irr", "zones": [{"name": "Lawn", "area": "garden"}]}]) == set()

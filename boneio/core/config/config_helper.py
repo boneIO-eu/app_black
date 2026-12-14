@@ -531,6 +531,11 @@ class ConfigHelper:
         
         return self._config_cache
 
+    @property
+    def config_in_memory(self) -> bool:
+        """Whether the configuration is held in memory; False after a failed reload emptied the cache."""
+        return self._config_cache is not None
+
     def cached_section(self, section: str) -> Any:
         """A section of the configuration already in memory; None when it is not there. Never loads the file."""
         return (self._config_cache or {}).get(section)

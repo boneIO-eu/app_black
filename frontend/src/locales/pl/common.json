@@ -3795,7 +3795,7 @@
   "client_permissions": {
     "intro": "Wybierz, co Home Assistant, agent AI i inny sterownik boneIO Black mogą zmieniać w tym sterowniku. Ustawienie tylko zawęża to, na co klucz lub połączenie klienta już pozwala. Zmiana wymaga hasła.",
     "scope_note": "Tabela obejmuje natywne API, serwer MCP i CAN. MQTT nie przechodzi przez nią: Home Assistant przez MQTT discovery i sterownik dodany jako urządzenie MQTT działają jak dotąd, a rządzą nimi konta i ACL brokera. Wyłączenie sterowania dla Home Assistant nie wyłącza sterowania przez MQTT.",
-    "can_note": "Nadawcę ramki CAN może podrobić wszystko, co jest na magistrali (zob. docs/CAN.md). Kolumna sterownika boneIO Black to przełącznik zgody między sterownikami, a nie uwierzytelnienie.",
+    "can_note": "Nadawcę ramki CAN może podrobić wszystko, co jest na magistrali (zob. dokumentację CAN na boneio.eu). Kolumna sterownika boneIO Black to przełącznik zgody między sterownikami, a nie uwierzytelnienie.",
     "action": "Działanie",
     "unavailable": "Ten klient nie ma takiego działania.",
     "needs_signing": "Wymaga podpisu konfiguracji po CAN.",
@@ -3807,9 +3807,9 @@
     },
     "rows": {
       "control": "Sterowanie",
-      "control_hint": "Włączanie wyjść, ruch rolet, ustawianie liczb i wyborów Modbus, uzbrajanie i rozbrajanie alarmu, nawadnianie. Dla agenta: pokazanie wyjścia i wyciszenie wejścia.",
+      "control_hint": "Włączanie wyjść, ruch rolet, ustawianie liczb i wyborów Modbus, uzbrajanie i rozbrajanie alarmu. Dla agenta: pokazanie wyjścia i wyciszenie wejścia.",
       "system": "System: aktualizacje i przyciski",
-      "system_hint": "Instalacja aktualizacji i naciśnięcie przycisku, na przykład restartu sterownika albo akcji Modbus.",
+      "system_hint": "Instalacja aktualizacji i naciśnięcie przycisku, na przykład restartu sterownika, akcji Modbus albo uruchomienia nawadniania.",
       "config": "Zapis konfiguracji",
       "config_hint": "Zapis sekcji, dodanie znalezionego urządzenia, przeładowanie konfiguracji. Propozycje nadal trafiają do Ciebie do zatwierdzenia.",
       "areas": "Przypisanie do obszaru",

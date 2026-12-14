@@ -653,6 +653,11 @@ async def _call(request: Request, params: dict) -> dict:
     try:
         section = args.get("section") if isinstance(args.get("section"), str) else None
         if section and not tool.allowed(key.scope, section):
+            if section == client_permissions.SECTION:
+                raise _ToolError(
+                    "What clients may change is decided only by a person in the panel "
+                    "(Settings > Access > Client permissions), not by a key. Nothing was changed."
+                )
             raise _ToolError(
                 f"This key may not do that with '{section}': sections holding secrets, or applied "
                 "at a restart, are changed by a person. boneio_propose files it for approval."

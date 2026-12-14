@@ -114,6 +114,7 @@ def test_an_entry_without_an_id_in_the_file_pairs_with_the_one_the_agent_sends_b
 def test_the_table_is_read_by_an_agent_and_saved_only_by_a_person(lamp):
     reply = _save(lamp, SECTION, {"mcp": {"names": False}})
     assert reply["result"]["isError"] is True
+    assert "only by a person in the panel (Settings > Access > Client permissions)" in _text(reply)
     assert SECTION not in lamp.config_file.read_text(encoding="utf-8")
     got = _call(lamp, _key(lamp, KeyScope.READ), "boneio_get_config", section=SECTION)
     assert got["result"]["isError"] is False
@@ -290,3 +291,38 @@ def test_the_routes_ask_for_nothing_where_the_device_has_no_accounts(panel):
         assert panel.http.put(f"/api/config/{SECTION}", json=NEW_TABLE).status_code == 200
     finally:
         set_allow_anonymous(False)
+
+
+def test_a_name_only_output_echoed_back_keeps_its_entity_id(panel):
+    from boneio.core.native_api.areas import entry_id
+
+    fresh, _ = _tokens()
+    bare = {"name": "Salon Lampa", "output_type": "switch"}
+    panel.device.config_file.write_text(yaml.safe_dump({"output": [bare]}), encoding="utf-8")
+    config_core._config_cache["data"] = {"boneio": {"config_version": 7, "name": "test", "version": 1.1,
+                                                   "device_type": "24x16A"}, "output": [bare]}
+    served = config_core.api_shape({"output": [bare]})["output"][0]
+    assert served["id"] == "salon_lampa"  # what the panel shows
+
+    saved = panel.http.put("/api/config/output", json=[{**served, "pin": 4}], headers=fresh)
+
+    assert saved.status_code == 200, saved.text
+    written = yaml.safe_load(panel.device.config_file.read_text(encoding="utf-8"))["output"][0]
+    assert entry_id("output", written) == entry_id("output", bare)
+    assert "id" not in written
+
+
+def test_a_file_included_deeper_under_the_table_is_guarded_too(panel):
+    fresh, stale = _tokens()
+    folder = panel.device.config_file.parent
+    (folder / "ha.yaml").write_text("names: true\n", encoding="utf-8")
+    (folder / "chain.yaml").write_text("names: false\n", encoding="utf-8")
+    (folder / "perms.yaml").write_text("mcp:\n  names: true\nhome_assistant: !include chain.yaml\n", encoding="utf-8")
+    panel.device.config_file.write_text(
+        "output: []\nclient_permissions:\n  boneio_black: !include ha.yaml\n  mcp: !include perms.yaml\n",
+        encoding="utf-8",
+    )
+
+    assert _put_file(panel, "names: false\n", stale, "ha.yaml").status_code == 403  # nested mapping value
+    assert _put_file(panel, "names: true\n", stale, "chain.yaml").status_code == 403  # chained include
+    assert _put_file(panel, "names: true\n", fresh, "chain.yaml").status_code == 200

@@ -11,6 +11,7 @@ leaves out, or a field it leaves out, has the default of the model.
 
 from __future__ import annotations
 
+import contextlib
 from collections import defaultdict
 from collections.abc import Mapping
 from typing import Any, Literal
@@ -19,6 +20,7 @@ from boneio.core.auth.api_keys import ApiKey, KeyScope
 
 Kind = Literal["home_assistant", "mcp", "boneio_black"]
 SECTION = "client_permissions"
+_LAST_ATTR = "_last_client_permissions"
 
 #: Every field of the table with its default; models/misc.py holds the same, and a test holds them equal.
 DEFAULTS: dict[str, dict[str, bool]] = {
@@ -32,26 +34,37 @@ _ENTRY_ID_SECTIONS = frozenset({"output", "output_group", "cover", "event", "bin
 
 
 def table_of(helper: Any) -> dict[str, dict[str, bool]]:
-    """The table as configured, every field filled in; the defaults when the configuration is not in memory.
+    """The table as configured, every field filled in.
 
     Runs for every native API command and CAN frame, so it reads only what
-    the helper holds already and never loads the file.
+    the helper holds already and never loads the file. While the configuration
+    is not in memory (a reload failed) the last table read from a populated
+    configuration stays in force, so a failure never re-allows what the
+    administrator turned off; the defaults apply only when none was ever read.
+    A field that is present but not a boolean is off; a field that is absent
+    has the default.
 
     Args:
         helper: Anything with ``cached_section(name)``, the ConfigHelper.
     """
     try:
         configured = helper.cached_section(SECTION)
+        populated = getattr(helper, "config_in_memory", True)
     except Exception:  # noqa: BLE001 - a configuration that cannot be read grants nothing it did not before
-        configured = None
+        configured, populated = None, False
+    if not populated and (last := getattr(helper, _LAST_ATTR, None)) is not None:
+        return {kind: dict(fields) for kind, fields in last.items()}
     out = {kind: dict(fields) for kind, fields in DEFAULTS.items()}
     if isinstance(configured, Mapping):
         for kind, fields in out.items():
             column = configured.get(kind)
             if isinstance(column, Mapping):
                 for action in fields:
-                    if isinstance(column.get(action), bool):
-                        fields[action] = column[action]
+                    if action in column:
+                        fields[action] = column[action] is True
+    if populated:
+        with contextlib.suppress(AttributeError, TypeError):
+            setattr(helper, _LAST_ATTR, {kind: dict(fields) for kind, fields in out.items()})
     return out
 
 
@@ -99,8 +112,18 @@ def _key(section: str, entry: Any) -> str | None:
     return str(entry["id"]) if entry.get("id") not in (None, "") else None
 
 
-def _same(a: Any, b: Any) -> bool:
-    return (a if a not in ("", None) else None) == (b if b not in ("", None) else None)
+def _nested(value: Any, key: str) -> list[Any]:
+    """Every value of ``key`` anywhere inside ``value``, in order, however deep (zones, steps, lists)."""
+    found: list[Any] = []
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k == key and v not in ("", None):  # an empty one is none, as when it is left out
+                found.append(v)
+            found.extend(_nested(v, key))
+    elif isinstance(value, list):
+        for v in value:
+            found.extend(_nested(v, key))
+    return found
 
 
 def changed_actions(section: str, old: Any, new: Any) -> set[str]:
@@ -108,8 +131,8 @@ def changed_actions(section: str, old: Any, new: Any) -> set[str]:
 
     Entries are paired by the id their manager gives them (``entry_id``) or by
     ``id``; those without one pair by position among themselves. A paired
-    entry that changes ``name`` changes ``names``, one that changes ``area``
-    changes ``areas``. An entry added or removed alone is only a
+    entry that changes ``name`` (or a nested ``name``, such as a zone's) changes
+    ``names``, one that changes ``area`` likewise changes ``areas``. An entry added or removed alone is only a
     configuration change, but a save that removes and adds entries in the same
     section may be a rename in disguise, so it counts for both. The ``areas``
     section is ``areas``.
@@ -133,9 +156,10 @@ def changed_actions(section: str, old: Any, new: Any) -> set[str]:
         for one, other in zip(before, after, strict=False):
             if not (isinstance(one, dict) and isinstance(other, dict)):
                 continue
-            if not _same(one.get("name"), other.get("name")):
+            # Any nested name or area counts too: an irrigation zone is renamed inside its controller.
+            if _nested(one, "name") != _nested(other, "name"):
                 changed.add("names")
-            if not _same(one.get("area"), other.get("area")):
+            if _nested(one, "area") != _nested(other, "area"):
                 changed.add("areas")
         # Entries without a key pair by position, so extras there are as good as an entry added or removed.
         removed = removed or len(before) > pairs

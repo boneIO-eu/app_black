@@ -267,6 +267,35 @@ def _get_config_mtime(config_file: str) -> float:
     return max_mtime
 
 
+def _slug(name: str) -> str:
+    """The id the panel is served for an entry that has none, from its name."""
+    import re
+
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
+def _without_served_ids(stored: object, data: object) -> object:
+    """``data`` with the id api_shape made up taken off an entry the file keeps without one.
+
+    The manager registers an output with no ``id`` under its name (without
+    accents and spaces), not under the slug the panel is served, so an id
+    written from that slug would change the entity. An id the file never had
+    and that is the served slug of the entry's name is not the author's.
+    """
+    if not (isinstance(stored, list) and isinstance(data, list)):
+        return data
+    bare = {
+        e["name"] for e in stored
+        if isinstance(e, dict) and e.get("name") and not e.get("id") and not e.get("boneio_output")
+    }
+    return [
+        {k: v for k, v in e.items() if k != "id"}
+        if isinstance(e, dict) and e.get("name") in bare and e.get("id") == _slug(str(e["name"]))
+        else e
+        for e in data
+    ]
+
+
 def api_shape(source_config: dict) -> dict:
     """The config as GET /api/config serves it, from the config as loaded.
 
@@ -287,9 +316,7 @@ def api_shape(source_config: dict) -> dict:
                 if out.get("boneio_output"):
                     out["id"] = out["boneio_output"]
                 elif out.get("name"):
-                    name = out["name"].lower()
-                    name = re.sub(r"[^a-z0-9]+", "_", name)
-                    out["id"] = name.strip("_")
+                    out["id"] = _slug(out["name"])
                 enriched.append(out)
             else:
                 enriched.append(output)
@@ -961,6 +988,9 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
     # A duration posted as the dict a TimePeriod JSON-encodes to is written as
     # its string; the dict would stop config.yaml from loading.
     data = plain_time_periods(data)
+
+    if section == "output":
+        data = _without_served_ids(current.get(section), data)
 
     key = getattr(getattr(request, "state", None), "api_key", None)
     if key is not None:

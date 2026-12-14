@@ -939,8 +939,8 @@ this API, is announced in `hello.permissions` and in `permissions`:
 
 | Field | Allows |
 |---|---|
-| `control` | `command` on every platform but `update` and `button`: switches, lights, covers, numbers, selections, alarm panels, irrigation |
-| `system` | `command` on an `update` or a `button` entity |
+| `control` | `command` on every platform but `update` and `button`: switches, lights, covers, numbers, selections (Modbus's too), alarm panels |
+| `system` | `command` on an `update` or a `button` entity, so an irrigation or Modbus button too |
 | `areas` | `set_area` |
 | `area_names` | `rename_area` |
 | `names` | `rename` |
