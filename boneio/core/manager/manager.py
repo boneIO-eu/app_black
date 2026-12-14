@@ -1989,7 +1989,8 @@ class Manager:
             except Exception:
                 section = "input" if source == "input" else "cover" if source == "cover" else OUTPUT
                 _LOGGER.exception("Could not move %s '%s' to area %s; reloading %s", source, config_id, area, section)
-                result = await self._reload_config_locked([section])
+                with caused(None):  # a reload is caused by nothing, as in reload_config
+                    result = await self._reload_config_locked([section])
                 if result.get("status") != "success":
                     raise RuntimeError(f"{source} '{config_id}' is saved in area {area} but not moved") from None
             return True

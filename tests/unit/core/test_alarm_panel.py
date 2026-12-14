@@ -527,6 +527,25 @@ class TestOutputs:
         assert panel.state == DISARMED
         siren.output.async_turn_off.assert_awaited()
 
+    async def test_what_the_alarm_does_later_by_a_timer_carries_no_cause(self):
+        from boneio.core.cause import caused, current
+
+        seen: list = []
+        siren = make_output()
+        siren.output.async_turn_on.side_effect = lambda: seen.append(("siren", current()))
+        panel = make_panel(zones=[_zone()], outputs=[siren], arming_time_s=0, trigger_time_s=0.05)
+        panel._message_bus.send_message.side_effect = lambda **kw: seen.append((kw["payload"], current()))
+        await panel.handle_command("", "ARM_AWAY")
+        with caused("input", id="in_05"):
+            panel.on_input_event("in_05", "pressed")
+            await asyncio.sleep(0.02)
+        assert panel.state == TRIGGERED
+        assert [c["kind"] for name, c in seen if name in ("siren", TRIGGERED)] == ["input", "input"]
+        seen.clear()
+        await asyncio.sleep(0.12)
+        assert panel.state == DISARMED
+        assert seen and all(c is None for _, c in seen), seen
+
     async def test_a_failing_output_does_not_break_the_others(self):
         broken, good = make_output("broken"), make_output("good")
         broken.output.async_turn_on.side_effect = RuntimeError("relay stuck")

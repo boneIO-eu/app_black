@@ -618,3 +618,36 @@ def test_an_ordinary_evening_schedule_is_untouched_by_either(monkeypatch):
     for day in (date(2026, 3, 29), date(2026, 10, 25)):
         when = scheduler._fire_time_on(scheduler._entries[0], day, at("2026-01-01 00:10"))
         assert when.astimezone(WARSAW).strftime("%H:%M") == "23:10"
+
+
+# ── what it is caused by ─────────────────────────────────────────────────
+
+
+async def test_a_schedule_switched_on_by_a_command_does_not_keep_its_cause_on_later_firings(monkeypatch):
+    from boneio.core.cause import caused, current
+
+    manager = make_manager(monkeypatch)
+    manager.loop = asyncio.get_running_loop()
+    manager._config_helper.topic_prefix = "boneio"
+    own, acted = [], []
+    manager.send_message = lambda topic, payload, retain=False: own.append(current())
+
+    async def execute_actions(actions, **kwargs):
+        manager.executed.append(list(actions))
+        acted.append(current())
+
+    manager.execute_actions = execute_actions
+    scheduler = Scheduler(manager, [schedule(enabled=False)])
+    scheduler._running = True
+    monkeypatch.setattr(scheduler, "_clock_ready", lambda now: True)
+    monkeypatch.setattr(scheduler, "_next_fire",
+                        lambda entry, now: datetime.now().astimezone() + timedelta(seconds=0.1))
+    with caused("mqtt"):
+        scheduler.set_enabled("test", True)
+    own.clear()
+    await asyncio.sleep(0.45)  # several firings, each re-arming the next from inside the timer
+    scheduler.stop()
+
+    assert len(acted) >= 3
+    assert all(c is None for c in own), own
+    assert all(c is not None and c["kind"] == "schedule" for c in acted), acted

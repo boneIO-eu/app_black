@@ -19,6 +19,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from boneio.const import ALARM_CONTROL_PANEL, STATE
+from boneio.core.cause import caused
 
 if TYPE_CHECKING:
     from boneio.components.output.basic import BasicOutput
@@ -521,7 +522,8 @@ class BoneIOAlarmPanel:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
-        self._code_unlock_timer = loop.call_later(delay_s, self._on_code_unlock)
+        with caused(None):  # what a timer fires later is caused by nothing
+            self._code_unlock_timer = loop.call_later(delay_s, self._on_code_unlock)
 
     def _on_code_unlock(self) -> None:
         """Lockout over: tell HA, and refresh the attributes it reads."""
@@ -754,10 +756,11 @@ class BoneIOAlarmPanel:
                           self._id, target_mode, self._arming_time_s)
 
             loop = asyncio.get_running_loop()
-            self._arming_timer = loop.call_later(
-                self._arming_time_s,
-                lambda: asyncio.ensure_future(self._complete_arming()),
-            )
+            with caused(None):
+                self._arming_timer = loop.call_later(
+                    self._arming_time_s,
+                    lambda: asyncio.ensure_future(self._complete_arming()),
+                )
         else:
             await self._complete_arming()
 
@@ -801,12 +804,13 @@ class BoneIOAlarmPanel:
                       self._id, self._delay_time_s, zone_name, input_id)
 
         loop = asyncio.get_running_loop()
-        self._delay_timer = loop.call_later(
-            self._delay_time_s,
-            lambda: asyncio.ensure_future(
-                self._trigger(zone_name, input_id)
-            ),
-        )
+        with caused(None):
+            self._delay_timer = loop.call_later(
+                self._delay_time_s,
+                lambda: asyncio.ensure_future(
+                    self._trigger(zone_name, input_id)
+                ),
+            )
 
     async def _trigger(self, zone_name: str, input_id: str) -> None:
         """Trigger the alarm — activate outputs.
@@ -829,10 +833,11 @@ class BoneIOAlarmPanel:
         # Auto-disarm after trigger_time
         if self._trigger_time_s > 0:
             loop = asyncio.get_running_loop()
-            self._trigger_timer = loop.call_later(
-                self._trigger_time_s,
-                lambda: asyncio.ensure_future(self._disarm()),
-            )
+            with caused(None):
+                self._trigger_timer = loop.call_later(
+                    self._trigger_time_s,
+                    lambda: asyncio.ensure_future(self._disarm()),
+                )
 
     # -- Output control ------------------------------------------------------
 

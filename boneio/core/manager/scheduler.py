@@ -646,12 +646,15 @@ class Scheduler:
 
             entry.disarm()
             entry.next_fire = when
-            entry.cancel = async_track_point_in_time(
-                loop=self._manager.loop,
-                job=self._fire,
-                point_in_time=when,
-                entry_id=entry.id,
-            )
+            # The timer copies the context it is armed in: armed under a command's
+            # cause it would keep that cause on every later firing and re-arm.
+            with caused(None):
+                entry.cancel = async_track_point_in_time(
+                    loop=self._manager.loop,
+                    job=self._fire,
+                    point_in_time=when,
+                    entry_id=entry.id,
+                )
             _LOGGER.debug("Schedule '%s' armed for %s", entry.id, when.isoformat())
             # The "next firing" sensor in Home Assistant is only worth having
             # if it moves when the plan does, and the panel shows the same

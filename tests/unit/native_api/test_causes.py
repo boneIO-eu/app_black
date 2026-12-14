@@ -540,10 +540,10 @@ def _energy(bus, events, output) -> VirtualEnergySensor:
     return sensor
 
 
-async def _pressed_with_energy(bus):
+async def _pressed_with_energy(bus, **relay_kwargs):
     """in1 toggles out1, which has an energy sensor, on a running event bus; the press is handled."""
     events = EventBus(loop=asyncio.get_running_loop())
-    relay = Relay(bus, event_bus=events)
+    relay = Relay(bus, event_bus=events, **relay_kwargs)
     sensor = _energy(bus, events, relay)
     inputs = _inputs(_manager(bus, relay), Button({"single": [TOGGLE_OUT1]}))
     events.add_event_listener(event_type="input", entity_id="", listener_id="input_manager",
@@ -556,11 +556,15 @@ async def _pressed_with_energy(bus):
 
 async def test_nothing_a_handled_press_leaves_running_keeps_its_cause(bus):
     bus.announce("switch_output")
-    events, sensor = await _pressed_with_energy(bus)
+    events, sensor = await _pressed_with_energy(bus, momentary_turn_on=TimePeriod(seconds=30))
     try:
         assert sensor._virtual_sensors_task is not None  # the press left the energy readings running
         mine = asyncio.current_task()
         kept = {task.get_name(): task.get_context().get(cause._cause) for task in asyncio.all_tasks() if task is not mine}
+        # Timers armed by the press run later in the context they were armed in.
+        loop = asyncio.get_running_loop()
+        assert loop._scheduled  # the momentary turn-off is waiting
+        kept.update({f"timer {handle._callback!r}": handle._context.get(cause._cause) for handle in loop._scheduled})
     finally:
         sensor.stop_tracking()
         await events.stop()
