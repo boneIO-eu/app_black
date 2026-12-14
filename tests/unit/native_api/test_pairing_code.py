@@ -31,6 +31,7 @@ def raw_of(code: str) -> bytes:
 def clean():
     pc.codes._held = None
     rate_limit.pairing_rate_limiter._failures.clear()
+    route._forgot_at = float("-inf")
     yield
     pc.codes._held = None
     rate_limit.pairing_rate_limiter._failures.clear()
@@ -267,7 +268,7 @@ def test_wrong_answers_are_slowed_not_locked_out(native_client):
     nc = native_client
     raw = issue(nc)
     wrong = pair_body(nc, raw, der=b"x")
-    for _ in range(rate_limit.LOGIN_MAX_ATTEMPTS):
+    for _ in range(rate_limit.PAIRING_MAX_ATTEMPTS):
         assert nc.tc.post(route.PAIR_PATH, json=wrong).status_code == 401
     slowed = nc.tc.post(route.PAIR_PATH, json=pair_body(nc, raw))
     assert slowed.status_code == 429
@@ -289,3 +290,81 @@ def test_the_code_never_reaches_the_log(native_client, caplog):
     for secret in (code, plain, raw.hex(), b64(raw), pc._key(raw).hex(), body["secret"], body["proof"],
                    pair_body(nc, raw)["answer"]):
         assert secret not in text
+
+
+def test_wrong_answers_forget_the_pairing_once_a_minute(native_client, monkeypatch):
+    nc = native_client
+    raw = issue(nc)
+    forgotten = []
+    monkeypatch.setattr(route, "forget_pairing", lambda: forgotten.append(1))
+    now = [1000.0]
+    monkeypatch.setattr(route.time, "monotonic", lambda: now[0])
+    wrong = pair_body(nc, raw, der=b"x")
+    for _ in range(3):
+        assert nc.tc.post(route.PAIR_PATH, json=wrong).status_code == 401
+    assert forgotten == [1]
+    now[0] += route.FORGET_EVERY
+    nc.tc.post(route.PAIR_PATH, json=wrong)
+    assert forgotten == [1, 1]
+
+
+def test_two_calls_with_the_same_answer_make_one_key(native_client):
+    import threading
+    nc = native_client
+    body = pair_body(nc, issue(nc))
+    before = len(nc.keys.list_keys())
+    results = []
+    barrier = threading.Barrier(2)
+
+    def call():
+        barrier.wait()
+        results.append(nc.tc.post(route.PAIR_PATH, json=body).status_code)
+
+    threads = [threading.Thread(target=call) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(results) == [200, 409]
+    assert len(nc.keys.list_keys()) == before + 1
+
+
+def test_an_issuer_demoted_meanwhile_gets_no_key_and_the_code_is_spent(native_client):
+    from boneio.core.auth.models import Role
+    nc = native_client
+    from boneio.webui.middleware.auth import issue_token
+    other = {"Authorization": f"Bearer {issue_token(nc.users.get_user('druga'))}"}
+    body = pair_body(nc, issue(nc, other))
+    nc.users.get_user("druga").role = Role.VIEWER
+    before = len(nc.keys.list_keys())
+    answer = nc.tc.post(route.PAIR_PATH, json=body)
+    assert (answer.status_code, answer.json()["code"]) == (409, "no_pairing_code")
+    assert len(nc.keys.list_keys()) == before
+    assert not pc.codes.active()
+
+
+def test_a_key_that_cannot_be_written_is_500_and_logs_no_code(native_client, monkeypatch, caplog):
+    nc = native_client
+    raw = issue(nc)
+    body = pair_body(nc, raw)
+
+    def broken(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(nc.keys, "create", broken)
+    answer = nc.tc.post(route.PAIR_PATH, json=body)
+    assert (answer.status_code, answer.json()["code"]) == (500, "internal")
+    assert "secret" not in answer.text
+    assert raw.hex() not in caplog.text and b64(raw) not in caplog.text
+
+
+def test_issuing_wants_a_recent_password(native_client):
+    import time
+
+    from boneio.webui.middleware.auth import REAUTH_WINDOW, create_token
+    nc = native_client
+    old = int(time.time() - REAUTH_WINDOW.total_seconds() - 60)
+    stale = {"Authorization": f"Bearer {create_token({'sub': 'pawel', 'role': 'admin', 'auth_time': old})}"}
+    answer = nc.tc.post(route.PAIRING_CODE_PATH, headers=stale)
+    assert (answer.status_code, answer.json()["code"]) == (403, "reauth_required")
+    assert not pc.codes.active()

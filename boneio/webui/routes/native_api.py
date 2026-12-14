@@ -58,6 +58,7 @@ from starlette.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnect
 
 from boneio.core.auth.api_keys import ApiKey, ApiKeyError
+from boneio.core.auth.models import Role
 from boneio.core.config.models.misc import Area
 from boneio.core.config.yaml_util import edit_config_section
 from boneio.core.native_api.areas import clean_name, entry_id, find_area, new_area_id, target_of
@@ -67,7 +68,7 @@ from boneio.core.native_api.pairing_code import b64, codes, controller_proof, un
 from boneio.core.security import certificate as certs
 from boneio.webui import security_events
 from boneio.webui.middleware import policy
-from boneio.webui.middleware.auth import check_api_key, current_key, get_key_store
+from boneio.webui.middleware.auth import check_api_key, current_key, get_key_store, get_user_store
 from boneio.webui.rate_limit import ip_key, key_rate_limiter, pairing_rate_limiter
 from boneio.webui.routes.api_keys import _store
 
@@ -171,6 +172,24 @@ async def native_api_pairing(request: Request) -> JSONResponse:
     return JSONResponse(status_code=status, content=body)
 
 
+#: Wrong answers forget the kept pairing answer at most this often, so they cannot make the root helper read it again and again.
+FORGET_EVERY = 60.0
+_forgot_at = float("-inf")
+
+
+def _forget_pairing_rarely() -> None:
+    """``forget_pairing`` for a wrong answer, at most once per FORGET_EVERY.
+
+    A certificate authority replaced behind the application's back must not
+    read as a wrong code for an hour.
+    """
+    global _forgot_at
+    now = time.monotonic()
+    if now - _forgot_at >= FORGET_EVERY:
+        _forgot_at = now
+        forget_pairing()
+
+
 def _error(status: int, code: str, **headers: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"detail": code, "code": code}, headers=headers)
 
@@ -230,18 +249,22 @@ async def native_api_pair(request: Request) -> Any:
         return JSONResponse(status_code=status, content=told)
     verified = codes.verify(trust, der, nonce, answer)
     if verified is None:
-        # A certificate authority replaced behind the application's back must not read as a wrong code for an hour.
-        forget_pairing()
+        _forget_pairing_rarely()
         if codes.active():
             pairing_rate_limiter.record_failure(bucket)
             return _error(401, "wrong_code")
         return _error(409, "no_pairing_code")
     issuer, raw = verified
-    try:
-        key, secret = await asyncio.to_thread(_store().create, name.strip(), issuer, "integration", 365)
-    except ApiKeyError:
+    users = get_user_store()
+    owner = users.get_user(issuer) if users is not None else None
+    if owner is None or owner.role is not Role.ADMIN:
         # The issuer is no longer an administrator: the code is spent with nobody to own what it makes.
         return _error(409, "no_pairing_code")
+    try:
+        key, secret = await asyncio.to_thread(_store().create, name.strip(), issuer, "integration", 365)
+    except Exception:
+        _LOGGER.exception("Could not make the key for a native API client pairing with a code")
+        return _error(500, "internal")
     security_events.emit(
         "api_key_created",
         username=issuer,

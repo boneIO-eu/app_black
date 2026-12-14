@@ -242,9 +242,12 @@ login_rate_limiter = RateLimiter(
 # grind on the one unauthenticated route that creates a key, and never locks
 # the owner out (a code is one of 80 bits, so the count is no defence, see
 # docs/NATIVE_API.md).
+PAIRING_MAX_ATTEMPTS = 10
+PAIRING_WINDOW_SECONDS = 300
+
 pairing_rate_limiter = RateLimiter(
-    max_attempts=LOGIN_MAX_ATTEMPTS,
-    window_seconds=LOGIN_WINDOW_SECONDS,
+    max_attempts=PAIRING_MAX_ATTEMPTS,
+    window_seconds=PAIRING_WINDOW_SECONDS,
     name="pairing rate limit",
 )
 
