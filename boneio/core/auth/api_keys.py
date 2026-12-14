@@ -61,6 +61,17 @@ PERMISSION_DEFAULTS: dict[KeyScope, dict[str, bool]] = {
     KeyScope.PROPOSE: {},
 }
 
+#: What a key that predates permissions may do. Frozen: a permission added
+#: later is off for such a key, as for any key that has no value stored for
+#: it, so an update never widens what an existing key may do. New keys store
+#: every field of their scope.
+PERMISSIONS_OF_EARLIER_KEYS: dict[KeyScope, dict[str, bool]] = {
+    KeyScope.INTEGRATION: {"control": True, "system": True, "areas": True, "area_names": True, "names": False},
+    KeyScope.WRITE: {"control": True, "config": True, "areas": True, "names": True},
+    KeyScope.READ: {},
+    KeyScope.PROPOSE: {},
+}
+
 
 class ApiKeyError(Exception):
     """A key could not be made, found or stored."""
@@ -86,19 +97,20 @@ class ApiKey:
     permissions: dict | None = None
 
     def effective_permissions(self) -> dict[str, bool]:
-        """Every permission field of the key's scope: the stored value, or the scope's default where none is stored.
+        """Every permission field of the key's scope, and whether it is on.
 
-        A stored value that is not a boolean is off, and so is every field
-        when the stored permissions are not a mapping, so a damaged file never
-        grants what it cannot be read to grant.
+        A field with no stored value is off, so a permission added in a later
+        version is never granted to an existing key without an administrator
+        turning it on. A key that predates permissions has what earlier keys
+        had (:data:`PERMISSIONS_OF_EARLIER_KEYS`). A stored value that is not
+        a boolean is off, and so is every field when the stored permissions
+        are not a mapping: a damaged file never grants anything.
         """
-        defaults = PERMISSION_DEFAULTS[self.scope]
-        if self.permissions is None:
-            return dict(defaults)
-        if not isinstance(self.permissions, dict):
-            return dict.fromkeys(defaults, False)
-        return {name: (self.permissions[name] is True) if name in self.permissions else default
-                for name, default in defaults.items()}
+        fields_ = PERMISSION_DEFAULTS[self.scope]
+        stored = PERMISSIONS_OF_EARLIER_KEYS[self.scope] if self.permissions is None else self.permissions
+        if not isinstance(stored, dict):
+            return dict.fromkeys(fields_, False)
+        return {name: stored.get(name) is True for name in fields_}
 
     def public(self) -> dict:
         """What the panel may see: everything but the digest and the renewal link."""

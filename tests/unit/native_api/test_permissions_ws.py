@@ -142,7 +142,7 @@ def test_a_change_reaches_only_the_connections_of_that_key_and_survives_a_subscr
     waiting = Client(key_id="mine")
     native.clients.add(waiting)
 
-    mine.permissions = {"names": True}
+    mine.permissions = {**DEFAULT, "names": True}
     native.announce_permissions(mine)
 
     told = {"type": "permissions", "permissions": {**DEFAULT, "names": True}}

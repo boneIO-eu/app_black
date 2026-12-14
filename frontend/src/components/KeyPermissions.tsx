@@ -12,6 +12,15 @@ const FIELDS: Record<string, string[]> = {
   write: ['control', 'config', 'areas', 'names'],
 };
 
+/**
+ * The dialog's groups, by kind of action rather than kind of device: a device
+ * type that gains, say, renaming joins the field that is already there.
+ */
+const GROUPS: { id: string; fields: string[] }[] = [
+  { id: 'control', fields: ['control', 'system'] },
+  { id: 'organise', fields: ['config', 'areas', 'area_names', 'names'] },
+];
+
 /** A key has permissions to set when its scope has fields. */
 export function hasPermissions(scope: string): boolean {
   return scope in FIELDS;
@@ -87,27 +96,35 @@ export default function KeyPermissionsButton({ keyId, keyName, scope, permission
             <h3 className="font-semibold text-base">{t('key_permissions.title', { name: keyName })}</h3>
             <p className="text-sm text-base-content/70">{t('key_permissions.intro')}</p>
             {error && <NoticeCallout variant="error" message={error} />}
-            <ul className="space-y-2">
-              {fields.map((field) => (
-                <li key={field}>
-                  <label className="flex items-start gap-3 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      className="checkbox checkbox-sm mt-0.5"
-                      checked={draft[field] === true}
-                      disabled={(field === 'names' || field === 'areas') && draft.config === false}
-                      onChange={(e) => setDraft({ ...draft, [field]: e.target.checked })}
-                    />
-                    <span>
-                      <span className="block text-sm font-medium">{t(`key_permissions.fields.${field}`)}</span>
-                      <span className="block text-xs text-base-content/60">
-                        {t(`key_permissions.hints.${field}`)}
-                      </span>
-                    </span>
-                  </label>
-                </li>
-              ))}
-            </ul>
+            {GROUPS.filter((group) => group.fields.some((field) => fields.includes(field))).map((group) => (
+              <section key={group.id} className="space-y-2">
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-base-content/60">
+                  {t(`key_permissions.groups.${group.id}`)}
+                </h4>
+                <ul className="space-y-2">
+                      {group.fields.filter((field) => fields.includes(field)).map((field) => (
+                    <li key={field}>
+                      <label className="flex items-start gap-3 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          className="checkbox checkbox-sm mt-0.5"
+                          checked={draft[field] === true}
+                          disabled={(field === 'names' || field === 'areas') && draft.config === false}
+                          onChange={(e) => setDraft({ ...draft, [field]: e.target.checked })}
+                        />
+                        <span>
+                          <span className="block text-sm font-medium">{t(`key_permissions.fields.${field}`)}</span>
+                          <span className="block text-xs text-base-content/60">
+                            {t(`key_permissions.hints.${field}`)}
+                          </span>
+                        </span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+            <p className="text-xs text-base-content/60">{t('key_permissions.new_note')}</p>
             <p className="text-xs text-base-content/60">{t('key_permissions.mqtt_note')}</p>
             <div className="modal-action">
               <button type="button" className="btn btn-outline btn-sm" disabled={saving} onClick={() => setOpen(false)}>

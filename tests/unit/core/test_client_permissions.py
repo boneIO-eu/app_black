@@ -16,14 +16,15 @@ def _helper(section=None):
 
 
 def _key(scope: KeyScope, **permissions) -> ApiKey:
-    return ApiKey("id", "key", "pawel", scope, "", "", "", permissions=permissions)
+    # No permissions given: a key that predates them, as an old key file holds it.
+    return ApiKey("id", "key", "pawel", scope, "", "", "", permissions=permissions or None)
 
 
 def test_the_defaults_here_are_the_models():
     assert models.load("client_permissions", {}) == cp.DEFAULTS
 
 
-def test_a_key_without_the_field_has_the_defaults_of_its_scope():
+def test_a_key_that_predates_permissions_has_what_earlier_keys_had():
     assert _key(KeyScope.INTEGRATION).effective_permissions() == {
         "control": True, "system": True, "areas": True, "area_names": True, "names": False}
     assert _key(KeyScope.WRITE).effective_permissions() == {
@@ -32,21 +33,21 @@ def test_a_key_without_the_field_has_the_defaults_of_its_scope():
     assert _key(KeyScope.PROPOSE).effective_permissions() == {}
 
 
-def test_a_stored_field_wins_one_left_out_keeps_its_default_and_a_non_boolean_is_off():
-    key = _key(KeyScope.WRITE, names=False, control="yes", areas=1, unknown=True)
-    assert key.effective_permissions() == {"control": False, "config": True, "areas": False, "names": False}
+def test_a_field_with_no_stored_value_is_off_so_a_later_permission_is_never_granted_silently():
+    key = _key(KeyScope.WRITE, names=True, control="yes", areas=1, unknown=True)
+    assert key.effective_permissions() == {"control": False, "config": False, "areas": False, "names": True}
     key.permissions = "garbage"
     assert not any(key.effective_permissions().values())
 
 
 def test_two_keys_of_one_scope_are_judged_apart():
-    narrow, wide = _key(KeyScope.WRITE, names=False), _key(KeyScope.WRITE)
+    narrow, wide = _key(KeyScope.WRITE, **{**{"control": True, "config": True, "areas": True, "names": True}, "names": False}), _key(KeyScope.WRITE)
     assert cp.missing(narrow, {"config", "names"}) == "names"
     assert cp.missing(wide, {"config", "names"}) is None
 
 
 def test_missing_names_the_first_that_is_off_and_an_action_without_a_field_is_off():
-    key = _key(KeyScope.WRITE, names=False, areas=False)
+    key = _key(KeyScope.WRITE, **{**{"control": True, "config": True, "areas": True, "names": True}, "names": False, "areas": False})
     assert cp.missing(key, {"config", "names", "areas"}) == "areas"
     assert cp.missing(key, {"config"}) is None
     assert cp.missing(_key(KeyScope.WRITE), {"system"}) == "system"

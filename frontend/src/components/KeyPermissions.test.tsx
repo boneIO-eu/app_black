@@ -28,6 +28,12 @@ describe('KeyPermissionsButton', () => {
     expect(box('control').checked).toBe(true);
     expect(box('names').checked).toBe(false);
     expect(screen.queryByText('key_permissions.fields.config')).toBeNull();
+    // Grouped by kind of action: control and system together, the rest under organising.
+    const control = screen.getByText('key_permissions.groups.control').closest('section')!;
+    expect(control.textContent).toContain('key_permissions.fields.system');
+    const organise = screen.getByText('key_permissions.groups.organise').closest('section')!;
+    expect(organise.textContent).toContain('key_permissions.fields.names');
+    expect(organise.textContent).not.toContain('key_permissions.fields.control');
   });
 
   it('shows the fields of a write key', async () => {

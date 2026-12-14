@@ -3000,7 +3000,7 @@
       "config": "Save configuration",
       "areas": "Assign to areas",
       "area_names": "Rename areas",
-      "names": "Rename outputs, covers, groups and inputs"
+      "names": "Renaming"
     },
     "hints": {
       "control": "Switch outputs, move covers, set Modbus numbers and selections, arm and disarm an alarm, start irrigation. For an agent: show an output and mute an input.",
@@ -3008,8 +3008,13 @@
       "config": "Save a section, add a discovered device, reload the configuration. Proposals still come to you for approval. Without it an agent cannot rename or assign either.",
       "areas": "Move a device to an area, a new area. For an agent also the areas section.",
       "area_names": "Give an area another name.",
-      "names": "The name also goes to MQTT discovery and to Loxone templates."
-    }
+      "names": "Outputs, covers, groups and inputs. The name also reaches MQTT discovery and the Loxone templates."
+    },
+    "groups": {
+      "control": "Control",
+      "organise": "Organising"
+    },
+    "new_note": "A permission added in a later version stays off for this key until you turn it on."
   },
   "home_assistant": {
     "native_title": "Native API",
