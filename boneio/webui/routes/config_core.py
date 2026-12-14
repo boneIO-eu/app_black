@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from starlette.datastructures import State
 
 from boneio.core import containers
+from boneio.core.auth import client_permissions
 from boneio.core.auth.models import Role
 from boneio.core.config import models as config_models
 from boneio.core.config.area_references import AREA_SECTIONS, dangling_area_errors
@@ -43,6 +44,7 @@ from boneio.webui import security_events
 from boneio.webui.action_validation import target_check, unknown_targets
 from boneio.webui.action_validation import validate_section_actions as _validate_section_actions
 from boneio.webui.bind import DEFAULT_PROXY_PORT, proxy_is_serving_cached
+from boneio.webui.middleware.auth import require_fresh_password
 from boneio.webui.input_validation import has_long_bounce_time, validate_bounce_times
 
 _LOGGER = logging.getLogger(__name__)
@@ -915,11 +917,27 @@ async def validate_section_content(section: str, data: dict | list = Body(...)):
     return {"valid": not errors, "errors": errors}
 
 
+def _refuse_unless_permitted(key, section: str, stored: object, data: object) -> None:
+    """403 unless the client permissions let ``key`` make this save; nothing is written or backed up first.
+
+    ``stored`` is shaped as the API serves it, so an entry without an ``id``
+    in the file pairs with the one an agent sends back with its id filled in.
+    """
+    old = api_shape({section: stored}).get(section) if stored is not None else None
+    wanted = client_permissions.write_requirements(section, old, data)
+    gap = client_permissions.missing(_get_app_state().manager.config_helper, key, wanted)
+    if gap:
+        raise HTTPException(status_code=403, detail=client_permissions.refusal_text(gap))
+
+
 @router.put("/config/{section}")
 async def update_section_content(section: str, data: dict | list = Body(...), request: Request = None):  # type: ignore[assignment]
     """Update content of a configuration section."""
     if not _SECTION_NAME.match(section):
         raise HTTPException(status_code=404, detail=f"Not a configuration section: '{section}'")
+    if section == client_permissions.SECTION:
+        # Whoever holds a session for weeks must not widen what clients may do.
+        require_fresh_password(request)
     # The client was shown a placeholder instead of each configured secret, and
     # posts the whole section back. Anything still carrying the placeholder is
     # resolved from what is stored, so saving an unrelated field cannot
@@ -936,6 +954,10 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
     # its string; the dict would stop config.yaml from loading.
     data = plain_time_periods(data)
 
+    key = getattr(getattr(request, "state", None), "api_key", None)
+    if key is not None:
+        _refuse_unless_permitted(key, section, current.get(section), data)
+
     errors = await _section_errors(section, data)
     if section in config_models.SECTIONS:
         # The model is quick enough for every save.
@@ -946,7 +968,6 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
             detail={"message": f"Invalid {section} configuration", "errors": errors},
         )
 
-    key = getattr(getattr(request, "state", None), "api_key", None)
     if key is not None:
         # Nobody looked at an agent's change before it is written, so there
         # must be a way back. Imported here: config_backups builds on this module.
@@ -1186,9 +1207,13 @@ async def tell_panels(sections: list[str]) -> None:
 @router.post("/config/reload")
 async def reload_configuration(
     sections: list[str] | None = Body(None, description="Optional list of sections to reload"),
+    request: Request = None,  # type: ignore[assignment]
 ):
     """Reload configuration from file."""
     manager: Manager = _get_app_state().manager
+    key = getattr(getattr(request, "state", None), "api_key", None)
+    if key is not None and (gap := client_permissions.missing(manager.config_helper, key, {"config"})):
+        raise HTTPException(status_code=403, detail=client_permissions.refusal_text(gap))
 
     try:
         await _announce_reload(sections or ["all"])

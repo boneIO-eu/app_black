@@ -7,9 +7,13 @@ import logging
 import os
 from pathlib import Path
 
-from fastapi import Body, HTTPException
+import yaml
+from fastapi import Body, HTTPException, Request
 
 from boneio.core.atomic_file import write_atomically
+from boneio.core.auth import client_permissions
+from boneio.core.config.yaml_compat import FastSafeLoader
+from boneio.webui.middleware.auth import require_fresh_password
 from boneio.webui.routes.config_core import _get_app_state, router
 
 _LOGGER = logging.getLogger(__name__)
@@ -124,9 +128,48 @@ async def get_file_content(file_path: str):
         raise HTTPException(status_code=500, detail="Failed to read file") from e
 
 
+class _Tagged(FastSafeLoader):
+    """Reads a file only to compare it: a tagged value (``!include``, ``!secret``) stays as written."""
+
+
+_Tagged.add_multi_constructor("!", lambda loader, tag, node: (tag, loader.construct_scalar(node)))
+
+
+def _client_permissions_in(text: str) -> object:
+    """The ``client_permissions`` value a file's text holds as written, or None when it holds none or is no YAML."""
+    try:
+        document = yaml.load(text, Loader=_Tagged)  # noqa: S506 - a safe loader with tags kept as text
+    except yaml.YAMLError:
+        return None
+    return document.get(client_permissions.SECTION) if isinstance(document, dict) else None
+
+
+def _feeds_client_permissions(config_file: Path, edited: Path) -> bool:
+    """Whether the main file takes ``client_permissions`` from ``edited``, by an include tag."""
+    try:
+        value = _client_permissions_in(config_file.read_text(encoding="utf-8"))
+    except OSError:
+        return False
+    if not (isinstance(value, tuple) and value[0].startswith("include")):
+        return False
+    target = (config_file.parent / value[1]).resolve()
+    return edited.resolve() == target or edited.resolve().is_relative_to(target)
+
+
+def _changes_client_permissions(config_file: Path, edited: Path, old: str, new: str) -> bool:
+    """Whether writing ``new`` over ``old`` in ``edited`` changes what clients may do.
+
+    True when the file holds a different ``client_permissions`` than before,
+    or is the file the main one includes it from and changes at all.
+    """
+    if _client_permissions_in(old) != _client_permissions_in(new):
+        return True
+    return old != new and _feeds_client_permissions(config_file, edited)
+
+
 @router.put("/files/{file_path:path}")
-async def update_file_content(file_path: str, content: dict = Body(...)):
-    """Update content of a file."""
+async def update_file_content(file_path: str, content: dict = Body(...), request: Request = None):  # type: ignore[assignment]
+    """Update content of a file; a change of the client permissions wants the password again."""
     config_dir = Path(_get_app_state().yaml_config_file).parent
     full_path = _resolve_safe_path(config_dir, file_path)
 
@@ -139,8 +182,15 @@ async def update_file_content(file_path: str, content: dict = Body(...)):
     if not full_path.name.endswith((".yaml", ".yml", ".json")):
         raise HTTPException(status_code=400, detail="Invalid file type")
 
+    new_text = content.get("content")
+    if not isinstance(new_text, str):
+        raise HTTPException(status_code=400, detail="'content' must be the file's text")
+    old_text = await asyncio.to_thread(full_path.read_text, "utf-8")
+    if _changes_client_permissions(Path(_get_app_state().yaml_config_file), full_path, old_text, new_text):
+        require_fresh_password(request)
+
     try:
-        await asyncio.to_thread(write_atomically, full_path, content["content"])
+        await asyncio.to_thread(write_atomically, full_path, new_text)
         return {"status": "success"}
     except HTTPException:
         raise

@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from boneio.const import INPUT_SENSOR, LED
 from boneio.core.atomic_file import write_atomically
+from boneio.core.auth import client_permissions
 from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
 from boneio.hardware.can.client import (
     BLACK_COVER_STATES,
@@ -1292,16 +1293,28 @@ class CANopenManager:
     def _command_allowed(self, sender_id: int) -> bool:
         """Whether to run an output command naming ``sender_id`` as its sender.
 
-        Only the configured master's; none without ``master_node_id``. The
-        sender byte can be forged by anything on the bus - this stops a
+        Only the configured master's, and only while the client permissions let
+        another boneIO Black control this one; none without ``master_node_id``.
+        The sender byte can be forged by anything on the bus - this stops a
         mistaken sender, not an attacker (docs/CAN.md).
         """
         if self._master_node_id is not None and sender_id == self._master_node_id:
-            return True
+            helper = getattr(self._manager, "config_helper", None)
+            if helper is None or client_permissions.allowed(helper, "boneio_black", "control"):
+                return True
+            refused_by_table = True
+        else:
+            refused_by_table = False
         now = time.monotonic()
         if now - self._last_rpdo_warning >= 60.0:
             self._last_rpdo_warning = now
-            if self._master_node_id is None:
+            if refused_by_table:
+                _LOGGER.warning(
+                    "Refused an output command over CAN from master node %d: Client permissions turn off "
+                    "control for another boneIO Black",
+                    sender_id,
+                )
+            elif self._master_node_id is None:
                 _LOGGER.warning(
                     "Refused an output command over CAN from node %d: this slave runs commands only from its "
                     "master, and none is set. To accept this one, add to config.yaml:  can: master_node_id: %d",

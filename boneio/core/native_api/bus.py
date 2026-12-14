@@ -23,8 +23,9 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from boneio.core import cause as cause_context
+from boneio.core.auth import client_permissions
 from boneio.core.messaging.basic import MessageBus
-from boneio.core.native_api.commands import encode
+from boneio.core.native_api.commands import CommandError, encode
 from boneio.core.native_api.entities import (
     Entity,
     Skipped,
@@ -239,6 +240,14 @@ class NativeApiBus(MessageBus):
             "ready": self.ready,
         }
 
+    def permissions(self) -> dict[str, bool]:
+        """What the client permissions let Home Assistant do: control, system, areas, area_names, names."""
+        return client_permissions.home_assistant_permissions(self._helper)
+
+    def allows(self, action: str) -> bool:
+        """Whether the client permissions let a native API client do ``action``."""
+        return self.permissions().get(action, False)
+
     def subscribe(self, client: Client, entities: Iterable[str] | None) -> None:
         """Start the client's stream afresh: its snapshot first, then what changes.
 
@@ -258,8 +267,15 @@ class NativeApiBus(MessageBus):
             client.push(text)
 
     async def command(self, entity_id: str, command: str, args: Mapping[str, Any]) -> None:
-        """Hand a client's command to the controller, as caused by the API. Raises KeyError and CommandError."""
-        topic, payload = encode(self._entities[entity_id], command, args)
+        """Hand a client's command to the controller, as caused by the API. Raises KeyError and CommandError.
+
+        An update or a button is ``system`` in the client permissions, anything else ``control``.
+        """
+        entity = self._entities[entity_id]
+        action = client_permissions.command_action(entity.platform)
+        if not self.allows(action):
+            raise CommandError("not_permitted", f"Client permissions turn off {action} for Home Assistant")
+        topic, payload = encode(entity, command, args)
         with cause_context.caused("api"):
             await self._deliver(topic, payload)
 

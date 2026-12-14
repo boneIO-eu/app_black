@@ -19,9 +19,10 @@ RESTART_REQUIRED_SECTIONS = frozenset({
 AGENT_SECRET_KEYS = frozenset({"encryption_key", "code"})
 
 
-#: Sections an API key may propose but never save: collecting how the house
-#: is used is a person's decision, not an agent's.
-PERSON_ONLY_SECTIONS = frozenset({"usage_history"})
+#: Sections an API key may read but never save: collecting how the house is
+#: used, and what a client may change, are a person's decisions, not an
+#: agent's. Proposing is refused for client_permissions only (proposals.py).
+PERSON_ONLY_SECTIONS = frozenset({"usage_history", "client_permissions"})
 
 
 @cache

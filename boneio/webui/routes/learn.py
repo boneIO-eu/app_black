@@ -27,10 +27,11 @@ import time
 from collections import deque
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from boneio.const import INPUT_SENSOR, LIGHT, OFF, ON, SWITCH
+from boneio.core.auth import client_permissions
 from boneio.core.cause import caused
 from boneio.webui.routes import config_core
 
@@ -51,6 +52,13 @@ _identify_lock = asyncio.Lock()
 
 def _manager():
     return config_core._get_app_state().manager
+
+
+def _require_control(request: Request | None) -> None:
+    """403 when the request is an API key's and the client permissions turn control off for its kind."""
+    key = getattr(getattr(request, "state", None), "api_key", None)
+    if key is not None and (gap := client_permissions.missing(_manager().config_helper, key, {"control"})):
+        raise HTTPException(status_code=403, detail=client_permissions.refusal_text(gap))
 
 
 def _record(event: Any) -> None:
@@ -217,8 +225,9 @@ class Mute(BaseModel):
 
 
 @router.post("/inputs/{input_id}/mute")
-async def mute_input(input_id: str, body: Mute | None = None):
+async def mute_input(input_id: str, body: Mute | None = None, request: Request = None):  # type: ignore[assignment]
     """Let an input's presses run none of its actions for a while, to learn it without doing them."""
+    _require_control(request)
     body = body or Mute()
     inputs = _manager().inputs
     if inputs.get_input(input_id) is None:
@@ -241,17 +250,18 @@ async def _turn(output: Any, state: str) -> bool:
 
 
 @router.post("/outputs/{output_id}/identify")
-async def identify_output(output_id: str, body: Identify | None = None):
+async def identify_output(output_id: str, body: Identify | None = None, request: Request = None):  # type: ignore[assignment]
     """Show an output, as asked from the panel."""
     with caused("panel"):
-        return await identify(output_id, body)
+        return await identify(output_id, body, request)
 
 
-async def identify(output_id: str, body: Identify | None = None) -> dict[str, Any]:
+async def identify(output_id: str, body: Identify | None = None, request: Request | None = None) -> dict[str, Any]:
     """Switch an output to the other state for a few seconds and back, so a person sees which it is.
 
     Whoever calls it sets the cause.
     """
+    _require_control(request)
     body = body or Identify()
     install()
     output = _manager().outputs.get_output(output_id)

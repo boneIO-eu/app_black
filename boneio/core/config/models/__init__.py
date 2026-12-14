@@ -19,6 +19,7 @@ from typing import Any
 _MODULES = {
     "areas": "misc",
     "usage_history": "misc",
+    "client_permissions": "misc",
     "location": "misc",
     "remote_devices": "remote_devices",
     "remote_inputs": "remote_inputs",

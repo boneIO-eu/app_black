@@ -27,6 +27,7 @@ import yaml
 from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel
 
+from boneio.core.auth import client_permissions
 from boneio.core.config.proposals import PROPOSALS_FILENAME, ProposalError, ProposalStore
 from boneio.core.config.sections import RESTART_REQUIRED_SECTIONS, secret_sections
 from boneio.core.config.yaml_util import _strip_empty_strings_deep, validate_section
@@ -105,6 +106,12 @@ async def propose_section(section: str, body: NewProposal, request: Request):
     """File a change for an administrator to approve; refused if a save would be."""
     if not config_core._SECTION_NAME.match(section):
         raise HTTPException(status_code=404, detail=f"Not a configuration section: '{section}'")
+    if section == client_permissions.SECTION:
+        raise HTTPException(
+            status_code=403,
+            detail="What clients may change is decided in the panel, with the password: Settings > Access > "
+            "Client permissions. It is not proposed.",
+        )
     if section in secret_sections():
         raise HTTPException(
             status_code=403,

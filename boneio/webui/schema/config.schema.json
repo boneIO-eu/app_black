@@ -79,6 +79,322 @@
       "description": "Hourly counts of how outputs, covers and inputs are used, kept on the controller, for an AI assistant to suggest automations from. Off unless turned on; turning it off deletes what was collected.",
       "title": "Usage history"
     },
+    "client_permissions": {
+      "properties": {
+        "home_assistant": {
+          "properties": {
+            "control": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "yes",
+                    "no",
+                    "true",
+                    "false",
+                    "on",
+                    "off"
+                  ],
+                  "x-yaml-boolean": true
+                }
+              ],
+              "default": true,
+              "description": "Switch outputs, move covers, set values.",
+              "title": "Control"
+            },
+            "system": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "yes",
+                    "no",
+                    "true",
+                    "false",
+                    "on",
+                    "off"
+                  ],
+                  "x-yaml-boolean": true
+                }
+              ],
+              "default": true,
+              "description": "Install updates and press buttons.",
+              "title": "System"
+            },
+            "areas": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "yes",
+                    "no",
+                    "true",
+                    "false",
+                    "on",
+                    "off"
+                  ],
+                  "x-yaml-boolean": true
+                }
+              ],
+              "default": true,
+              "description": "Put a device in an area, or in a new one.",
+              "title": "Areas"
+            },
+            "area_names": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "yes",
+                    "no",
+                    "true",
+                    "false",
+                    "on",
+                    "off"
+                  ],
+                  "x-yaml-boolean": true
+                }
+              ],
+              "default": true,
+              "description": "Rename an area.",
+              "title": "Area names"
+            },
+            "names": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "yes",
+                    "no",
+                    "true",
+                    "false",
+                    "on",
+                    "off"
+                  ],
+                  "x-yaml-boolean": true
+                }
+              ],
+              "default": false,
+              "description": "Rename an output, cover, group or input.",
+              "title": "Names"
+            }
+          },
+          "type": [
+            "object",
+            "string"
+          ],
+          "default": {
+            "control": true,
+            "system": true,
+            "areas": true,
+            "area_names": true,
+            "names": false
+          }
+        },
+        "mcp": {
+          "properties": {
+            "control": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "yes",
+                    "no",
+                    "true",
+                    "false",
+                    "on",
+                    "off"
+                  ],
+                  "x-yaml-boolean": true
+                }
+              ],
+              "default": true,
+              "description": "Show an output, mute an input.",
+              "title": "Control"
+            },
+            "config": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "yes",
+                    "no",
+                    "true",
+                    "false",
+                    "on",
+                    "off"
+                  ],
+                  "x-yaml-boolean": true
+                }
+              ],
+              "default": true,
+              "description": "Save a section or add a discovered device.",
+              "title": "Config"
+            },
+            "areas": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "yes",
+                    "no",
+                    "true",
+                    "false",
+                    "on",
+                    "off"
+                  ],
+                  "x-yaml-boolean": true
+                }
+              ],
+              "default": true,
+              "description": "Change the area of an entry or the areas section.",
+              "title": "Areas"
+            },
+            "names": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "yes",
+                    "no",
+                    "true",
+                    "false",
+                    "on",
+                    "off"
+                  ],
+                  "x-yaml-boolean": true
+                }
+              ],
+              "default": true,
+              "description": "Change the name of an entry.",
+              "title": "Names"
+            }
+          },
+          "type": [
+            "object",
+            "string"
+          ],
+          "default": {
+            "control": true,
+            "config": true,
+            "areas": true,
+            "names": true
+          }
+        },
+        "boneio_black": {
+          "properties": {
+            "control": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "yes",
+                    "no",
+                    "true",
+                    "false",
+                    "on",
+                    "off"
+                  ],
+                  "x-yaml-boolean": true
+                }
+              ],
+              "default": true,
+              "description": "Switch outputs and covers over CAN, as a master.",
+              "title": "Control"
+            },
+            "names": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "yes",
+                    "no",
+                    "true",
+                    "false",
+                    "on",
+                    "off"
+                  ],
+                  "x-yaml-boolean": true
+                }
+              ],
+              "default": false,
+              "description": "Reserved until a configuration pushed over CAN is signed.",
+              "title": "Names"
+            },
+            "areas": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "yes",
+                    "no",
+                    "true",
+                    "false",
+                    "on",
+                    "off"
+                  ],
+                  "x-yaml-boolean": true
+                }
+              ],
+              "default": false,
+              "description": "Reserved until a configuration pushed over CAN is signed.",
+              "title": "Areas"
+            }
+          },
+          "type": [
+            "object",
+            "string"
+          ],
+          "default": {
+            "control": true,
+            "names": false,
+            "areas": false
+          }
+        }
+      },
+      "type": [
+        "object",
+        "string"
+      ],
+      "description": "What each kind of client may change: Home Assistant over the native API, an agent over MCP, and another boneIO Black over CAN. A person turns a field off or on in the panel, with the password; MQTT is not covered, the broker governs it. The table only narrows what a key's scope allows.",
+      "title": "Client permissions"
+    },
     "location": {
       "properties": {
         "latitude": {

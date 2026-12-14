@@ -531,6 +531,10 @@ class ConfigHelper:
         
         return self._config_cache
 
+    def cached_section(self, section: str) -> Any:
+        """A section of the configuration already in memory; None when it is not there. Never loads the file."""
+        return (self._config_cache or {}).get(section)
+
     def reload_config(self) -> dict[str, Any]:
         """Reload configuration from YAML file (fast path for hot-reload).
         

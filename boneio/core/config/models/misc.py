@@ -61,6 +61,33 @@ class UsageHistory(Model):
     days: Annotated[int, Field(ge=7, le=90, description="Days kept")] = 30
 
 
+class HomeAssistantPermissions(Model):
+    control: bool = Field(True, description="Switch outputs, move covers, set values.")
+    system: bool = Field(True, description="Install updates and press buttons.")
+    areas: bool = Field(True, description="Put a device in an area, or in a new one.")
+    area_names: bool = Field(True, description="Rename an area.")
+    names: bool = Field(False, description="Rename an output, cover, group or input.")
+
+
+class McpPermissions(Model):
+    control: bool = Field(True, description="Show an output, mute an input.")
+    config: bool = Field(True, description="Save a section or add a discovered device.")
+    areas: bool = Field(True, description="Change the area of an entry or the areas section.")
+    names: bool = Field(True, description="Change the name of an entry.")
+
+
+class BoneioBlackPermissions(Model):
+    control: bool = Field(True, description="Switch outputs and covers over CAN, as a master.")
+    names: bool = Field(False, description="Reserved until a configuration pushed over CAN is signed.")
+    areas: bool = Field(False, description="Reserved until a configuration pushed over CAN is signed.")
+
+
+class ClientPermissions(Model):
+    home_assistant: HomeAssistantPermissions = Field(default_factory=HomeAssistantPermissions)
+    mcp: McpPermissions = Field(default_factory=McpPermissions)
+    boneio_black: BoneioBlackPermissions = Field(default_factory=BoneioBlackPermissions)
+
+
 _HOST = (
     r"^(((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)"
     r"|([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)$"
@@ -104,6 +131,12 @@ SECTION_ADAPTERS = {
         UsageHistory,
         "Hourly counts of how outputs, covers and inputs are used, kept on the controller, for an AI assistant "
         "to suggest automations from. Off unless turned on; turning it off deletes what was collected.",
+    ),
+    "client_permissions": section(
+        ClientPermissions,
+        "What each kind of client may change: Home Assistant over the native API, an agent over MCP, and "
+        "another boneIO Black over CAN. A person turns a field off or on in the panel, with the password; "
+        "MQTT is not covered, the broker governs it. The table only narrows what a key's scope allows.",
     ),
     "lox_udp": section(LoxUdp, "Lox UDP Messaging"),
     "logger": section(

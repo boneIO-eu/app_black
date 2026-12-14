@@ -465,10 +465,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 )
                 return JSONResponse(
                     status_code=403,
-                    content={
-                        "detail": "Confirm your password to continue.",
-                        "code": "reauth_required",
-                    },
+                    content=REAUTH_BODY,
                 )
 
         # Downstream handlers can read who is calling without decoding again.
@@ -476,6 +473,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         request.state.role = role
         request.state.session_id = session_id
         request.state.token_exp = int(payload.get("exp", 0))
+        request.state.password_fresh = recently_authenticated(payload)
 
         return await call_next(request)
 
@@ -561,6 +559,25 @@ async def _dispatch_api_key(request: Request, call_next, secret: str):
     request.state.session_id = f"key:{key.id}"
     request.state.token_exp = int(datetime.fromisoformat(key.expires_at).timestamp())
     return await call_next(request)
+
+
+class ReauthRequired(Exception):
+    """A change that wants the password typed again, asked for by the code making it, not by its route."""
+
+
+#: The answer to a request that wants the password again, as the panel reads it.
+REAUTH_BODY = {"detail": "Confirm your password to continue.", "code": "reauth_required"}
+
+
+def require_fresh_password(request: Request) -> None:
+    """Refuse, with ReauthRequired, unless the session's password was typed within REAUTH_WINDOW.
+
+    For a change that can come by more than one route (a section save, the
+    file editor): the route's pattern in policy._REAUTH_WRITES would miss the
+    others. Nothing to confirm where the device has no accounts.
+    """
+    if _step_up_applies() and not getattr(getattr(request, "state", None), "password_fresh", False):
+        raise ReauthRequired
 
 
 def _step_up_applies() -> bool:

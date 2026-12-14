@@ -496,7 +496,7 @@ async def _reader(websocket: WebSocket, bus: NativeApiBus, client: Client, secre
         elif kind == "set_area":
             await _set_area(websocket, bus, client, secret, data)
         elif kind == "rename_area":
-            await _rename_area(websocket, client, secret, data)
+            await _rename_area(websocket, bus, client, secret, data)
         else:
             raise _Close(1003)
 
@@ -610,6 +610,9 @@ async def _set_area(websocket: WebSocket, bus: NativeApiBus, client: Client, sec
     request_id, key = _area_request(client, secret, data)
     if key is None:
         return
+    if not bus.allows("areas"):
+        _answer(client, request_id, "not_permitted")
+        return
     raw = data.get("area_name", "")
     name = None if raw is None else clean_name(raw)
     target = target_of(bus.entities, device)
@@ -709,10 +712,15 @@ def _the_entry(config: dict[str, Any], section: str, item_id: str) -> dict[str, 
     return matching[0]
 
 
-async def _rename_area(websocket: WebSocket, client: Client, secret: str, data: dict[str, Any]) -> None:
+async def _rename_area(
+    websocket: WebSocket, bus: NativeApiBus, client: Client, secret: str, data: dict[str, Any]
+) -> None:
     """Give an area another name; its id, and so every device in it, stays."""
     request_id, key = _area_request(client, secret, data)
     if key is None:
+        return
+    if not bus.allows("area_names"):
+        _answer(client, request_id, "not_permitted")
         return
     old, new = clean_name(data.get("area_name")), clean_name(data.get("new_name"))
     if old is None or new is None:
@@ -782,3 +790,4 @@ def _rename_in_file(old: str, new: str, config: dict[str, Any]) -> tuple[str | N
         return None, None
     found["name"] = new
     return "areas", None
+

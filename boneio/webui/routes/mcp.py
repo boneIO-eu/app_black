@@ -31,6 +31,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
+from boneio.core.auth import client_permissions
 from boneio.core.cause import caused
 from boneio.core.config.secret_masking import mask_secrets
 from boneio.core.config.sections import AGENT_SECRET_KEYS, RESTART_REQUIRED_SECTIONS, secret_sections
@@ -225,7 +226,11 @@ async def _list_sections(request: Request, args: dict) -> Any:
 
 
 async def _get_config(request: Request, args: dict) -> Any:
-    return (await _config(request)).get(_section(args))
+    section = _section(args)
+    if section == client_permissions.SECTION:
+        # Whole, defaults filled in, so an agent that was never given a table still sees what it may not do.
+        return client_permissions.table_of(config_core._get_app_state().manager.config_helper)
+    return (await _config(request)).get(section)
 
 
 def _strip(value: Any) -> Any:
@@ -403,7 +408,7 @@ async def _identify_output(request: Request, args: dict) -> Any:
     except ValueError as err:
         raise _ToolError(str(err)) from err
     with caused("mcp"):
-        return await learn.identify(output_id, body)
+        return await learn.identify(output_id, body, request)
 
 
 async def _mute_input(request: Request, args: dict) -> Any:
@@ -414,7 +419,7 @@ async def _mute_input(request: Request, args: dict) -> Any:
         body = learn.Mute(**{k: v for k, v in args.items() if k in learn.Mute.model_fields})
     except ValueError as err:
         raise _ToolError(str(err)) from err
-    return await learn.mute_input(input_id, body)
+    return await learn.mute_input(input_id, body, request)
 
 
 #: The most entities one boneio_get_state reads.

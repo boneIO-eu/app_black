@@ -53,7 +53,9 @@ from boneio.webui.middleware.proxy import TrustedProxyMiddleware
 from boneio.webui import security_events
 from boneio.webui.security_headers import apply_security_headers
 from boneio.webui.middleware.auth import (
+    REAUTH_BODY,
     AuthMiddleware,
+    ReauthRequired,
     is_auth_required,
     set_allow_anonymous,
     set_auth_config,
@@ -179,6 +181,11 @@ app = BoneIOApp(
     redoc_url="/redoc" if _DEV_MODE else None,
     openapi_url="/openapi.json" if _DEV_MODE else None,
 )
+
+
+@app.exception_handler(ReauthRequired)
+async def _reauth_required(request, exc):
+    return JSONResponse(status_code=403, content=REAUTH_BODY)
 
 
 # Dependency to get manager instance

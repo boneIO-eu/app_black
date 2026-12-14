@@ -81,6 +81,37 @@ async def test_rpdo_from_other_sender_refused(caplog):
     assert "12" in caplog.text
 
 
+def _control_off(mgr: CANopenManager) -> None:
+    mgr._manager.config_helper.cached_section.return_value = {"boneio_black": {"control": False}}
+
+
+async def test_the_master_is_refused_while_the_table_turns_control_off(caplog):
+    caplog.set_level(logging.WARNING)
+    mgr = make_slave(master_node_id=10)
+    mgr._execute_local_cover_command = AsyncMock()
+    _control_off(mgr)
+    mgr._on_pdo(0x20B, rpdo(2, 1, sender=10))
+    mgr._on_pdo(0x30B, bytes([0, 1, 0, 10]))
+    await settle()
+    mgr._execute_local_output_command.assert_not_called()
+    mgr._execute_local_cover_command.assert_not_called()
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and "Client permissions" in warnings[0]  # at most one a minute
+
+    mgr._manager.config_helper.cached_section.return_value = None
+    mgr._on_pdo(0x20B, rpdo(2, 1, sender=10))
+    await settle()
+    mgr._execute_local_output_command.assert_awaited_once_with(2, 1, 0)
+
+
+async def test_a_cover_command_from_the_master_runs_by_default():
+    mgr = make_slave(master_node_id=10)
+    mgr._execute_local_cover_command = AsyncMock()
+    mgr._on_pdo(0x30B, bytes([0, 1, 0, 10]))
+    await settle()
+    mgr._execute_local_cover_command.assert_awaited_once()
+
+
 def test_can_model_master_node_id_range():
     assert Can(enabled=True, mode="slave", master_node_id=10).master_node_id == 10
     for bad in (0, 128):
