@@ -491,6 +491,13 @@ same `seq`, and it starts again from 1 after the controller restarts. An
 `event` has `seq` only when it was sent inside a cause of the kind `input`, so
 a button's event and the states it caused share a number. The event is always
 sent before those states.
+Several `event` messages of one hold may carry the same `seq` (modes that
+publish every long-press report): a client treats a `seq` it already knows as
+the same press.
+
+An irrigation cycle's zone changes carry the cause of what started (or
+resumed) the cycle. What fires later by a timer of the alarm (the automatic
+disarm) carries no cause; a zone that triggers the alarm carries its input.
 
 The cause is not part of the state: a `snapshot` never has it, it is not
 compared when deciding whether a state changed, and a state that did not
