@@ -103,7 +103,9 @@ export default function ReauthDialog() {
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && cancel()}>
-      <DialogContent className="sm:max-w-sm">
+      {/* Above every other window, daisyUI modals (z-index 999) included: any
+          of them may send the request that needs the password. */}
+      <DialogContent className="sm:max-w-sm z-[1000]" overlayClassName="z-[1000]">
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <DialogHeader>
             <div className="flex items-center gap-3">

@@ -66,9 +66,12 @@ function DialogContent({
   children,
   showCloseButton = true,
   maxWidthClass = "sm:max-w-lg",
+  overlayClassName,
   ...props
 }: React.ComponentProps<typeof BaseDialog.Popup> & {
   showCloseButton?: boolean
+  /** Extra classes for the backdrop, e.g. a higher z-index to match the popup's. */
+  overlayClassName?: string
   /** Override the default desktop max-width. Pass a Tailwind max-w class, e.g. "sm:max-w-xl". */
   maxWidthClass?: string
 }) {
@@ -77,7 +80,7 @@ function DialogContent({
 
   return (
     <DialogPortal>
-      <DialogOverlay />
+      <DialogOverlay className={overlayClassName} />
       <BaseDialog.Popup
         data-dialog-popup
         className={cn(
