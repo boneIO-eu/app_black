@@ -23,6 +23,7 @@ _PROTECTED_FILENAMES = frozenset({
     "secrets.yaml",
     "jwt_secret",
     "users.json",
+    "api_keys.json",
     ".env",
 })
 

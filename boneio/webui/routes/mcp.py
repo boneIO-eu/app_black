@@ -228,7 +228,8 @@ async def _list_sections(request: Request, args: dict) -> Any:
 async def _get_config(request: Request, args: dict) -> Any:
     section = _section(args)
     if section == client_permissions.SECTION:
-        # Whole, defaults filled in, so an agent that was never given a table still sees what it may not do.
+        # The section holds only what a boneIO Black over CAN may do, defaults filled in;
+        # an agent learns its own key's permissions from a refusal.
         return client_permissions.table_of(config_core._get_app_state().manager.config_helper)
     return (await _config(request)).get(section)
 

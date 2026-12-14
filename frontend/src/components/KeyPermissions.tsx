@@ -95,6 +95,7 @@ export default function KeyPermissionsButton({ keyId, keyName, scope, permission
                       type="checkbox"
                       className="checkbox checkbox-sm mt-0.5"
                       checked={draft[field] === true}
+                      disabled={(field === 'names' || field === 'areas') && draft.config === false}
                       onChange={(e) => setDraft({ ...draft, [field]: e.target.checked })}
                     />
                     <span>

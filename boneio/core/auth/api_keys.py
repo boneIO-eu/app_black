@@ -18,7 +18,7 @@ import logging
 import secrets
 import threading
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -82,19 +82,23 @@ class ApiKey:
     #: The id of the key this one renews, until this one is first used; "" otherwise.
     renews: str = ""
     #: What the administrator allowed, as stored; read it through ``effective_permissions``.
-    permissions: dict = field(default_factory=dict)
+    #: None when the file holds no permissions for the key: the scope's defaults apply.
+    permissions: dict | None = None
 
     def effective_permissions(self) -> dict[str, bool]:
         """Every permission field of the key's scope: the stored value, or the scope's default where none is stored.
 
-        A stored value that is not a boolean is off, so a damaged file never
+        A stored value that is not a boolean is off, and so is every field
+        when the stored permissions are not a mapping, so a damaged file never
         grants what it cannot be read to grant.
         """
-        stored = self.permissions if isinstance(self.permissions, dict) else {}
-        return {
-            name: (stored[name] is True) if name in stored else default
-            for name, default in PERMISSION_DEFAULTS[self.scope].items()
-        }
+        defaults = PERMISSION_DEFAULTS[self.scope]
+        if self.permissions is None:
+            return dict(defaults)
+        if not isinstance(self.permissions, dict):
+            return dict.fromkeys(defaults, False)
+        return {name: (self.permissions[name] is True) if name in self.permissions else default
+                for name, default in defaults.items()}
 
     def public(self) -> dict:
         """What the panel may see: everything but the digest and the renewal link."""
@@ -113,6 +117,9 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+_KEY_FIELDS = frozenset(f.name for f in fields(ApiKey))
+
+
 class ApiKeyStore:
     """Loads, checks and persists API keys."""
 
@@ -122,6 +129,7 @@ class ApiKeyStore:
         self._keys: dict[str, ApiKey] = {}
         #: Entries of a kind this version does not know, as read.
         self._foreign: list[dict] = []
+        self._extras: dict[str, dict] = {}
         self._stamp: tuple[int, int] | None = None
         self._loaded = False
         self._lock = threading.RLock()
@@ -152,6 +160,7 @@ class ApiKeyStore:
             return
         keys: dict[str, ApiKey] = {}
         foreign: list[dict] = []
+        extras: dict[str, dict] = {}
         if stamp is not None:
             try:
                 raw = json.loads(self._path.read_text(encoding="utf-8"))
@@ -161,16 +170,22 @@ class ApiKeyStore:
                                         entry.get("id"), entry["scope"])
                         foreign.append(entry)
                         continue
-                    keys[entry["id"]] = ApiKey(**{**entry, "scope": KeyScope(entry["scope"])})
+                    known = {k: v for k, v in entry.items() if k in _KEY_FIELDS}
+                    keys[entry["id"]] = ApiKey(**{**known, "scope": KeyScope(entry["scope"])})
+                    if extra := {k: v for k, v in entry.items() if k not in _KEY_FIELDS}:
+                        extras[entry["id"]] = extra
             except (OSError, ValueError, TypeError, KeyError) as err:
                 # A key file that cannot be read grants nothing; keys must be
                 # made again, but no request is let through on a guess.
                 _LOGGER.error("Cannot read %s, no API key is accepted: %s", self._path, err)
-                keys, foreign = {}, []
+                keys, foreign, extras = {}, [], {}
         self._keys, self._foreign, self._stamp, self._loaded = keys, foreign, stamp, True
+        self._extras = extras
 
     def _save(self) -> None:
-        payload = {"version": 1, "keys": [asdict(k) for k in self._keys.values()] + self._foreign}
+        # Fields a newer version wrote are kept with their key.
+        entries = [{**self._extras.get(k.id, {}), **asdict(k)} for k in self._keys.values()]
+        payload = {"version": 1, "keys": entries + self._foreign}
         try:
             write_atomically(self._path, json.dumps(payload, indent=2), mode=0o600)
         except OSError as err:

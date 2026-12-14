@@ -36,7 +36,7 @@ def test_a_stored_field_wins_one_left_out_keeps_its_default_and_a_non_boolean_is
     key = _key(KeyScope.WRITE, names=False, control="yes", areas=1, unknown=True)
     assert key.effective_permissions() == {"control": False, "config": True, "areas": False, "names": False}
     key.permissions = "garbage"
-    assert key.effective_permissions() == _key(KeyScope.WRITE).effective_permissions()
+    assert not any(key.effective_permissions().values())
 
 
 def test_two_keys_of_one_scope_are_judged_apart():
