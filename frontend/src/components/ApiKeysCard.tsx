@@ -7,6 +7,7 @@ import { useTranslation } from '../hooks/useTranslation';
 import { SettingsCard, FormField, FormActions, NoticeCallout } from './UISettings/ui';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { MCP_CLIENTS } from './mcpClients';
+import KeyPermissionsButton, { permissionSummary, type KeyPermissions } from './KeyPermissions';
 
 type Scope = 'read' | 'propose' | 'write' | 'integration';
 
@@ -20,6 +21,7 @@ interface ApiKey {
   last_used: string;
   last_ip?: string;
   last_agent?: string;
+  permissions?: KeyPermissions;
 }
 
 const SCOPES: Scope[] = ['read', 'propose', 'write', 'integration'];
@@ -194,7 +196,17 @@ export default function ApiKeysCard() {
                       </span>
                     )}
                   </div>
+                  {permissionSummary(t, key.scope, key.permissions) && (
+                    <div className="text-xs text-base-content/60">{permissionSummary(t, key.scope, key.permissions)}</div>
+                  )}
                 </div>
+                <KeyPermissionsButton
+                  keyId={key.id}
+                  keyName={key.name}
+                  scope={key.scope}
+                  permissions={key.permissions}
+                  onSaved={() => void load()}
+                />
                 {revoking === key.id ? (
                   <div className="flex items-center gap-1">
                     <span className="text-xs">{t('api_keys.revoke_confirm')}</span>

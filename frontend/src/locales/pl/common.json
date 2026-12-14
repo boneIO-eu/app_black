@@ -760,7 +760,7 @@
       "virtual_switch": "Przełącznik wł/wył, za którym nie stoi żaden przekaźnik. Służy do warunkowania innych akcji, żeby przycisk działał tylko gdy tryb w rodzaju wieczornego jest włączony.",
       "proposals": "Zmiany konfiguracji zaproponowane przez asystenta AI kluczem API, czekające na Twoje zatwierdzenie.",
       "usage_history": "Godzinowe zestawienia, jak używane są wyjścia, rolety i przyciski — trzymane na sterowniku, żeby asystent AI mógł na ich podstawie proponować automatyzacje. Wyłączone, dopóki tego nie włączysz; wyłączenie kasuje zebrane dane. To, co czyta AI, trafia do jego dostawcy: historia pokazuje, kiedy ktoś jest w domu.",
-      "client_permissions": "Co Home Assistant, agent AI i inny sterownik boneIO Black mogą zmieniać w tym sterowniku. Zmiana wymaga hasła.",
+      "client_permissions": "Co inny sterownik boneIO Black może robić z tym sterownikiem po CAN. Zmiana wymaga hasła.",
       "threshold": "Próg zamienia dowolny czujnik liczbowy — temperaturę, moc, pomiar z Modbus czy Zigbee — w wejście binarne: akcje ruszają, gdy wartość przekroczy granicę, i drugi raz, gdy wróci. Działa też jako warunek w innych akcjach.",
       "home_assistant": "Połączenie z Home Assistant przez natywne API albo discovery MQTT i lista sparowanych klientów."
     },
@@ -2985,6 +2985,31 @@
     "mcp_web_apps": "ChatGPT, claude.ai i aplikacja Gemini łączą się z chmury producenta i wymagają publicznego adresu oraz OAuth, których ten sterownik nie oferuje. Zamiast nich użyj Codex, Claude Code albo Gemini CLI (lub Antigravity).",
     "last_from": "z {{ip}}"
   },
+  "key_permissions": {
+    "button": "Uprawnienia",
+    "title": "Uprawnienia klucza „{{name}}”",
+    "intro": "Co ten klucz może robić. Uprawnienie tylko zawęża to, na co pozwala zakres klucza. Zapis wymaga hasła.",
+    "mqtt_note": "MQTT nie jest objęty: rządzą nim konta brokera.",
+    "save_failed": "Nie udało się zapisać uprawnień.",
+    "off": "wył.",
+    "summary_all": "Wszystkie uprawnienia włączone",
+    "fields": {
+      "control": "Sterowanie",
+      "system": "System: aktualizacje i przyciski",
+      "config": "Zapis konfiguracji",
+      "areas": "Przypisanie do obszaru",
+      "area_names": "Zmiana nazwy obszaru",
+      "names": "Zmiana nazw wyjść, rolet, grup i wejść"
+    },
+    "hints": {
+      "control": "Włączanie wyjść, ruch rolet, ustawianie liczb i wyborów Modbus, uzbrajanie i rozbrajanie alarmu, nawadnianie. Dla agenta: pokazanie wyjścia i wyciszenie wejścia.",
+      "system": "Instalacja aktualizacji i naciśnięcie przycisku, na przykład restartu sterownika albo akcji Modbus.",
+      "config": "Zapis sekcji, dodanie znalezionego urządzenia, przeładowanie konfiguracji. Propozycje nadal trafiają do Ciebie do zatwierdzenia. Bez tego agent nie zmieni też nazw ani obszarów.",
+      "areas": "Przeniesienie urządzenia do obszaru, nowy obszar. Dla agenta także sekcja obszarów.",
+      "area_names": "Nadanie obszarowi innej nazwy.",
+      "names": "Nazwa trafia też do MQTT discovery i do szablonów Loxone."
+    }
+  },
   "home_assistant": {
     "native_title": "Natywne API",
     "native_description": "Home Assistant łączy się ze sterownikiem bezpośrednio i szyfrowanym kanałem, bez brokera MQTT. Działa po restarcie.",
@@ -3793,32 +3818,19 @@
     "collected": "Zebrano dotąd: {{days}} dni."
   },
   "client_permissions": {
-    "intro": "Wybierz, co Home Assistant, agent AI i inny sterownik boneIO Black mogą zmieniać w tym sterowniku. Ustawienie tylko zawęża to, na co klucz lub połączenie klienta już pozwala. Zmiana wymaga hasła.",
-    "scope_note": "Tabela obejmuje natywne API, serwer MCP i CAN. MQTT nie przechodzi przez nią: Home Assistant przez MQTT discovery i sterownik dodany jako urządzenie MQTT działają jak dotąd, a rządzą nimi konta i ACL brokera. Wyłączenie sterowania dla Home Assistant nie wyłącza sterowania przez MQTT.",
-    "can_note": "Nadawcę ramki CAN może podrobić wszystko, co jest na magistrali (zob. dokumentację CAN na boneio.eu). Kolumna sterownika boneIO Black to przełącznik zgody między sterownikami, a nie uwierzytelnienie.",
-    "action": "Działanie",
-    "unavailable": "Ten klient nie ma takiego działania.",
-    "needs_signing": "Wymaga podpisu konfiguracji po CAN.",
-    "needs_config": "Wyłączone, dopóki wyłączony jest zapis sekcji.",
-    "clients": {
-      "home_assistant": "Home Assistant",
-      "mcp": "Agent MCP",
-      "boneio_black": "Sterownik boneIO Black"
-    },
-    "rows": {
+    "can_title": "Sterownik boneIO Black po CAN",
+    "can_description": "Co inny sterownik boneIO Black może robić z tym sterownikiem po CAN. Zmiana wymaga hasła.",
+    "fields": {
       "control": "Sterowanie",
-      "control_hint": "Włączanie wyjść, ruch rolet, ustawianie liczb i wyborów Modbus, uzbrajanie i rozbrajanie alarmu. Dla agenta: pokazanie wyjścia i wyciszenie wejścia.",
-      "system": "System: aktualizacje i przyciski",
-      "system_hint": "Instalacja aktualizacji i naciśnięcie przycisku, na przykład restartu sterownika, akcji Modbus albo uruchomienia nawadniania.",
-      "config": "Zapis konfiguracji",
-      "config_hint": "Zapis sekcji, dodanie znalezionego urządzenia, przeładowanie konfiguracji. Propozycje nadal trafiają do Ciebie do zatwierdzenia.",
-      "areas": "Przypisanie do obszaru",
-      "areas_hint": "Przeniesienie urządzenia do obszaru, nowy obszar. Dla agenta także sekcja obszarów.",
-      "area_names": "Zmiana nazwy obszaru",
-      "area_names_hint": "Dla agenta wchodzi w skład obszarów.",
-      "names": "Zmiana nazwy wyjść, rolet, grup i wejść",
-      "names_hint": "Nazwa trafia też do MQTT discovery i do szablonów Loxone."
-    }
+      "names": "Zmiana nazw wyjść, rolet, grup i wejść",
+      "areas": "Przypisanie do obszarów"
+    },
+    "hints": {
+      "control": "Włączanie wyjść i ruch rolet tego sterownika przez master."
+    },
+    "needs_signing": "Wymaga podpisu konfiguracji po CAN.",
+    "scope_note": "Home Assistant i agenci AI mają uprawnienia ustawiane osobno dla każdego klucza API (Dostęp → Klucze API → Uprawnienia). MQTT w ogóle nie przechodzi przez uprawnienia: Home Assistant przez MQTT discovery i sterownik dodany jako urządzenie MQTT działają jak dotąd, a rządzą nimi konta i ACL brokera. Wyłączenie sterowania dla klucza nie wyłącza sterowania przez MQTT.",
+    "can_note": "Nadawcę ramki CAN może podrobić wszystko, co jest na magistrali (zob. docs/CAN.md). Ten przełącznik to zgoda między sterownikami, a nie uwierzytelnienie."
   },
   "can": {
     "title": "Magistrala CAN",

@@ -32,6 +32,7 @@ const integrationKey = {
   created_at: '2026-12-11T10:00:00+00:00',
   expires_at: '2027-12-11T10:00:00+00:00',
   last_used: '',
+  permissions: { control: true, system: true, areas: true, area_names: true, names: false },
 };
 
 beforeEach(() => {
@@ -94,5 +95,15 @@ describe('ApiKeysCard', () => {
     render(<ApiKeysCard />);
     await waitFor(() => expect(screen.getByText('Home Assistant')).toBeTruthy());
     expect(screen.getAllByText('api_keys.scope_integration').length).toBeGreaterThan(0);
+  });
+
+  it('shows what a key may not do and a Permissions button for it, but none for a read key', async () => {
+    get.mockResolvedValue({
+      data: { keys: [integrationKey, { ...integrationKey, id: 'r1', name: 'Reader', scope: 'read', permissions: {} }] },
+    });
+    render(<ApiKeysCard />);
+    await screen.findByText('Home Assistant');
+    expect(screen.getByText('key_permissions.fields.names: key_permissions.off')).toBeTruthy();
+    expect(screen.getAllByText('key_permissions.button')).toHaveLength(1);
   });
 });

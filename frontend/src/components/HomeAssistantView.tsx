@@ -8,6 +8,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { copyToClipboard } from '@/utils/clipboard';
 import { NoticeCallout, SettingsCard, SettingsPage, ToggleRow } from './UISettings/ui';
+import KeyPermissionsButton, { permissionSummary, type KeyPermissions } from './KeyPermissions';
 import type { StandaloneSectionProps } from './UISettings/constants/standaloneSections';
 
 /** What GET /api/native/pairing told, in the words the page uses. */
@@ -22,6 +23,7 @@ interface IntegrationKey {
   name: string;
   scope: string;
   last_used: string;
+  permissions?: KeyPermissions;
 }
 
 interface Connection {
@@ -288,7 +290,17 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
                           </>
                         )}
                       </span>
+                      <span className="block text-xs text-base-content/60">
+                        {permissionSummary(t, key.scope, key.permissions)}
+                      </span>
                     </div>
+                    <KeyPermissionsButton
+                      keyId={key.id}
+                      keyName={key.name}
+                      scope={key.scope}
+                      permissions={key.permissions}
+                      onSaved={() => void loadClients()}
+                    />
                     {revoking === key.id ? (
                       <div className="flex flex-wrap items-center gap-1">
                         <span className="text-xs">{t('home_assistant.revoke_confirm')}</span>

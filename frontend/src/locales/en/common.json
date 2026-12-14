@@ -817,7 +817,7 @@
       "virtual_switch": "An on/off flag with no relay behind it. Use it to qualify other actions, so that a button works only while a mode such as evening mode is on.",
       "proposals": "Configuration changes an AI assistant proposed with an API key, waiting for your approval.",
       "usage_history": "Hourly counts of how outputs, covers and buttons are used, kept on the controller, for an AI assistant to suggest automations from. Off unless you turn it on; turning it off deletes what was collected. What an AI reads goes to its vendor: the history shows when somebody is at home.",
-      "client_permissions": "What Home Assistant, an AI agent and another boneIO Black controller may change on this controller. Changing it asks for your password.",
+      "client_permissions": "What another boneIO Black may do to this controller over CAN. Changing it asks for your password.",
       "threshold": "A threshold turns any numeric sensor (a temperature, a power reading, a Modbus or Zigbee value) into a binary input: actions run when the value crosses a bound, and again when it comes back. It also works as a condition in other actions.",
       "home_assistant": "Connect Home Assistant over the native API or MQTT discovery, and see the paired clients."
     },
@@ -2986,6 +2986,31 @@
     "mcp_web_apps": "ChatGPT, claude.ai and the Gemini app connect from their vendor's cloud and need a public address and OAuth, which this controller does not offer. Use Codex, Claude Code or Gemini CLI (or Antigravity) instead.",
     "last_from": "from {{ip}}"
   },
+  "key_permissions": {
+    "button": "Permissions",
+    "title": "Permissions of “{{name}}”",
+    "intro": "What this key may do. A permission only narrows what the key's scope allows. Saving asks for your password.",
+    "mqtt_note": "MQTT is not covered: the broker's accounts govern it.",
+    "save_failed": "Could not save the permissions.",
+    "off": "off",
+    "summary_all": "All permissions on",
+    "fields": {
+      "control": "Control",
+      "system": "System: updates and buttons",
+      "config": "Save configuration",
+      "areas": "Assign to areas",
+      "area_names": "Rename areas",
+      "names": "Rename outputs, covers, groups and inputs"
+    },
+    "hints": {
+      "control": "Switch outputs, move covers, set Modbus numbers and selections, arm and disarm an alarm, start irrigation. For an agent: show an output and mute an input.",
+      "system": "Install an update and press a button, such as the controller's restart or a Modbus action.",
+      "config": "Save a section, add a discovered device, reload the configuration. Proposals still come to you for approval. Without it an agent cannot rename or assign either.",
+      "areas": "Move a device to an area, a new area. For an agent also the areas section.",
+      "area_names": "Give an area another name.",
+      "names": "The name also goes to MQTT discovery and to Loxone templates."
+    }
+  },
   "home_assistant": {
     "native_title": "Native API",
     "native_description": "Home Assistant connects straight to the controller, encrypted, with no MQTT broker in between. Takes effect after a restart.",
@@ -3794,32 +3819,19 @@
     "collected": "Collected so far: {{days}} days."
   },
   "client_permissions": {
-    "intro": "Choose what Home Assistant, an AI agent and another boneIO Black controller may change on this controller. A setting only narrows what a client's key or connection already allows. Changing it asks for your password.",
-    "scope_note": "This covers the native API, the MCP server and CAN. MQTT does not pass through here: Home Assistant over MQTT discovery and a controller added as an MQTT device act as before, and the broker's accounts and ACL govern them. Turning off Home Assistant control does not stop control over MQTT.",
-    "can_note": "The sender of a CAN frame can be forged by anything on the bus (see the CAN documentation on boneio.eu). The boneIO Black column is a switch of consent between controllers, not authentication.",
-    "action": "Action",
-    "unavailable": "This client has no such action.",
-    "needs_signing": "Needs a signed configuration over CAN.",
-    "needs_config": "Off while saving sections is off.",
-    "clients": {
-      "home_assistant": "Home Assistant",
-      "mcp": "MCP agent",
-      "boneio_black": "boneIO Black controller"
-    },
-    "rows": {
+    "can_title": "boneIO Black controller over CAN",
+    "can_description": "What another boneIO Black may do to this controller over CAN. Changing it asks for your password.",
+    "fields": {
       "control": "Control",
-      "control_hint": "Switch outputs, move covers, set Modbus numbers and selections, arm and disarm an alarm. For an agent: show an output and mute an input.",
-      "system": "System: updates and buttons",
-      "system_hint": "Install an update and press a button, such as the controller's restart, a Modbus action or starting irrigation.",
-      "config": "Save configuration",
-      "config_hint": "Save a section, add a discovered device, reload the configuration. Proposals still reach you for approval.",
-      "areas": "Assign to an area",
-      "areas_hint": "Put a device in an area, create an area. For an agent also the areas section.",
-      "area_names": "Rename an area",
-      "area_names_hint": "For an agent this is part of areas.",
       "names": "Rename outputs, covers, groups and inputs",
-      "names_hint": "The name also goes to MQTT discovery and to Loxone templates."
-    }
+      "areas": "Assign to areas"
+    },
+    "hints": {
+      "control": "Switch this controller's outputs and covers as a master."
+    },
+    "needs_signing": "Requires a signed configuration over CAN.",
+    "scope_note": "Home Assistant and AI agents are set per API key (Access → API keys → Permissions). MQTT does not pass through permissions at all: Home Assistant over MQTT discovery and a controller added as an MQTT device act as before, and the broker's accounts and ACL govern them. Turning off control for a key does not stop control over MQTT.",
+    "can_note": "The sender of a CAN frame can be forged by anything on the bus (see docs/CAN.md). This switch is consent between controllers, not authentication."
   },
   "can": {
     "title": "CAN bus",

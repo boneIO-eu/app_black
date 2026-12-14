@@ -1,0 +1,125 @@
+import { useState } from 'react';
+import type { AxiosError } from 'axios';
+import axios from '@/api/axios';
+import { useTranslation } from '@/hooks/useTranslation';
+import { NoticeCallout } from './UISettings/ui';
+
+export type KeyPermissions = Record<string, boolean>;
+
+/** Which permissions a key of this scope has; read and propose keys have none (the server agrees). */
+const FIELDS: Record<string, string[]> = {
+  integration: ['control', 'system', 'areas', 'area_names', 'names'],
+  write: ['control', 'config', 'areas', 'names'],
+};
+
+/** A key has permissions to set when its scope has fields. */
+export function hasPermissions(scope: string): boolean {
+  return scope in FIELDS;
+}
+
+/** A short line for a list of keys: what is turned off, or that nothing is. */
+export function permissionSummary(
+  t: (key: string, options?: Record<string, string | number>) => string,
+  scope: string,
+  permissions: KeyPermissions | undefined,
+): string | null {
+  if (!hasPermissions(scope)) return null;
+  const off = FIELDS[scope].filter((field) => permissions?.[field] === false);
+  if (off.length === 0) return t('key_permissions.summary_all');
+  return off.map((field) => `${t(`key_permissions.fields.${field}`)}: ${t('key_permissions.off')}`).join(', ');
+}
+
+interface Props {
+  keyId: string;
+  keyName: string;
+  scope: string;
+  permissions: KeyPermissions | undefined;
+  /** Called with nothing once the controller has stored the change, so the list can load again. */
+  onSaved: () => void;
+}
+
+/**
+ * The "Permissions" button of an API key and the dialog it opens: a checkbox
+ * for each thing the key's scope lets it be allowed.
+ *
+ * Saving asks for the password the panel's usual way: the controller answers
+ * reauth_required and the axios interceptor prompts and retries.
+ */
+export default function KeyPermissionsButton({ keyId, keyName, scope, permissions, onSaved }: Props) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<KeyPermissions>({});
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fields = FIELDS[scope];
+  if (!fields) return null;
+
+  const show = () => {
+    setDraft(Object.fromEntries(fields.map((field) => [field, permissions?.[field] === true])));
+    setError(null);
+    setOpen(true);
+  };
+
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await axios.put(`/api/api-keys/${encodeURIComponent(keyId)}/permissions`, { permissions: draft });
+      setOpen(false);
+      onSaved();
+    } catch (err: unknown) {
+      setError(
+        (err as AxiosError<{ detail?: string }>)?.response?.data?.detail || t('key_permissions.save_failed'),
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <button type="button" className="btn btn-ghost btn-xs" onClick={show}>
+        {t('key_permissions.button')}
+      </button>
+      {open && (
+        <div className="modal modal-open" role="dialog" aria-label={t('key_permissions.title', { name: keyName })}>
+          <div className="modal-box space-y-3">
+            <h3 className="font-semibold text-base">{t('key_permissions.title', { name: keyName })}</h3>
+            <p className="text-sm text-base-content/70">{t('key_permissions.intro')}</p>
+            {error && <NoticeCallout variant="error" message={error} />}
+            <ul className="space-y-2">
+              {fields.map((field) => (
+                <li key={field}>
+                  <label className="flex items-start gap-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="checkbox checkbox-sm mt-0.5"
+                      checked={draft[field] === true}
+                      onChange={(e) => setDraft({ ...draft, [field]: e.target.checked })}
+                    />
+                    <span>
+                      <span className="block text-sm font-medium">{t(`key_permissions.fields.${field}`)}</span>
+                      <span className="block text-xs text-base-content/60">
+                        {t(`key_permissions.hints.${field}`)}
+                      </span>
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-base-content/60">{t('key_permissions.mqtt_note')}</p>
+            <div className="modal-action">
+              <button type="button" className="btn btn-ghost btn-sm" disabled={saving} onClick={() => setOpen(false)}>
+                {t('common.cancel')}
+              </button>
+              <button type="button" className="btn btn-primary btn-sm gap-2" disabled={saving} onClick={() => void save()}>
+                {saving && <span className="loading loading-spinner loading-xs" />}
+                {t('common.save')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
