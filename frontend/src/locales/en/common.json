@@ -28,6 +28,7 @@
     "logged_in_as_label": "Signed in as"
   },
   "outputs": {
+    "new_area_save_failed": "The new area could not be saved, so nothing was saved.",
     "title": "Outputs",
     "output_group": "Output Group",
     "name": "Name",

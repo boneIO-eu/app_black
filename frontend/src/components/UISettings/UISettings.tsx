@@ -4,6 +4,7 @@ import { ThresholdsContext } from '@/components/UISettings/ActionFields/threshol
 import axios from '@/api/axios';
 import { fetchConfig, invalidateConfigCache } from '@/api/configCache';
 import { describeSaveError, flushPendingRemoteOutputs } from '@/components/UISettings/helpers/pendingRemoteOutputs';
+import { namesUnsavedArea } from '@/components/UISettings/helpers/unsavedAreas';
 import { enrichRemoteDevicesWithCan, enrichRemoteDevicesWithWled } from '@/hooks/useActionEditorData';
 import { fetchSchema } from '@/api/schemaCache';
 import { buildLocalInputsSchema, withFilteredInputs } from './helpers/inputSchema';
@@ -994,6 +995,24 @@ export default function UISettings() {
     }
 
     setSaveStatus(prev => ({ ...prev, [sectionName]: 'saving' }));
+
+    // An area added in the form but not saved yet is written first when the
+    // section about to be saved puts an entry in it: the controller refuses a
+    // reference to an area it does not have. Refused, and nothing else is saved.
+    const namesNewArea = sectionName !== 'areas' && namesUnsavedArea(dataToUse, originalData.areas);
+    if (namesNewArea && Array.isArray(formData.areas)) {
+      const areas = formData.areas.map(a => ({ id: a.id, name: a.name }));
+      try {
+        await axios.put('/api/config/areas', areas, { timeout: 30000 });
+        setOriginalData(prev => ({ ...prev, areas: JSON.parse(JSON.stringify(formData.areas)) }));
+      } catch (error) {
+        console.error('Error saving the new area:', error);
+        setSaveStatus(prev => ({ ...prev, [sectionName]: 'error' }));
+        alert(`${t('outputs.new_area_save_failed')}\n${describeSaveError(error, t)}`);
+        setTimeout(() => setSaveStatus(prev => ({ ...prev, [sectionName]: 'idle' })), 5000);
+        return;
+      }
+    }
 
     // A remote output picked in an action editor is written first: the
     // section about to be saved names it. Refused, and nothing else is saved.
