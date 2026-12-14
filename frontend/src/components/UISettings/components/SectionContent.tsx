@@ -22,6 +22,7 @@ import { busIdsOf } from '../helpers/modbusBus';
 import type { ConfigSection, SettingsFormData } from '../types/section';
 import type { ConfigRecord } from '@/types/jsonSchema';
 import type { AutodiscoveredDevice } from '../tables/RemoteDeviceTable';
+import ClientPermissionsForm from '../ClientPermissionsForm';
 import UsageHistoryForm from '../UsageHistoryForm';
 import RemoteDevicesScreen from '../RemoteDevicesScreen';
 
@@ -238,6 +239,8 @@ function CustomFormContent({
           onChange={handleChange}
         />
       );
+    case 'client_permissions':
+      return <ClientPermissionsForm data={formData['client_permissions'] as ConfigRecord} onChange={handleChange} />;
     case 'usage_history':
       return <UsageHistoryForm data={formData['usage_history'] as ConfigRecord} onChange={handleChange} />;
     default:

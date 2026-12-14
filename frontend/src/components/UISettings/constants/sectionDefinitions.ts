@@ -95,6 +95,7 @@ export const RELOAD_SECTIONS: SectionDefinition[] = [
   { name: 'security', icon: '🛡️', translationKey: 'sections.security', group: 'access' },
   { name: 'accounts', icon: '👥', translationKey: 'sections.accounts', group: 'access' },
   { name: 'proposals', icon: '🤖', translationKey: 'sections.proposals', group: 'access' },
+  { name: 'client_permissions', icon: '🔐', translationKey: 'sections.client_permissions', group: 'access' },
   { name: 'usage_history', icon: '📈', translationKey: 'sections.usage_history', group: 'access' },
 
   { name: 'logger', icon: '📝', translationKey: 'sections.logger', group: 'advanced' },
