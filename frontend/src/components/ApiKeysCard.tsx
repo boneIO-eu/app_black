@@ -210,15 +210,15 @@ export default function ApiKeysCard() {
                 {revoking === key.id ? (
                   <div className="flex items-center gap-1">
                     <span className="text-xs">{t('api_keys.revoke_confirm')}</span>
-                    <button className="btn btn-error btn-xs" onClick={() => handleRevoke(key)}>
+                    <button className="btn btn-error btn-sm" onClick={() => handleRevoke(key)}>
                       {t('api_keys.revoke')}
                     </button>
-                    <button className="btn btn-ghost btn-xs" onClick={() => setRevoking(null)}>
+                    <button className="btn btn-outline btn-sm" onClick={() => setRevoking(null)}>
                       {t('common.cancel')}
                     </button>
                   </div>
                 ) : (
-                  <button className="btn btn-ghost btn-xs text-error" onClick={() => setRevoking(key.id)}>
+                  <button className="btn btn-outline btn-error btn-sm" onClick={() => setRevoking(key.id)}>
                     {t('api_keys.revoke')}
                   </button>
                 )}

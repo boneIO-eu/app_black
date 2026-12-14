@@ -78,7 +78,7 @@ export default function KeyPermissionsButton({ keyId, keyName, scope, permission
 
   return (
     <>
-      <button type="button" className="btn btn-ghost btn-xs" onClick={show}>
+      <button type="button" className="btn btn-outline btn-sm" onClick={show}>
         {t('key_permissions.button')}
       </button>
       {open && (
@@ -110,7 +110,7 @@ export default function KeyPermissionsButton({ keyId, keyName, scope, permission
             </ul>
             <p className="text-xs text-base-content/60">{t('key_permissions.mqtt_note')}</p>
             <div className="modal-action">
-              <button type="button" className="btn btn-ghost btn-sm" disabled={saving} onClick={() => setOpen(false)}>
+              <button type="button" className="btn btn-outline btn-sm" disabled={saving} onClick={() => setOpen(false)}>
                 {t('common.cancel')}
               </button>
               <button type="button" className="btn btn-primary btn-sm gap-2" disabled={saving} onClick={() => void save()}>

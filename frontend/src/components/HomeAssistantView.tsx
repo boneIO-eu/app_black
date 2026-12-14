@@ -304,17 +304,17 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
                     {revoking === key.id ? (
                       <div className="flex flex-wrap items-center gap-1">
                         <span className="text-xs">{t('home_assistant.revoke_confirm')}</span>
-                        <button type="button" className="btn btn-error btn-xs" onClick={() => void revoke(key)}>
+                        <button type="button" className="btn btn-error btn-sm" onClick={() => void revoke(key)}>
                           {t('api_keys.revoke')}
                         </button>
-                        <button type="button" className="btn btn-ghost btn-xs" onClick={() => setRevoking(null)}>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => setRevoking(null)}>
                           {t('common.cancel')}
                         </button>
                       </div>
                     ) : (
                       <button
                         type="button"
-                        className="btn btn-ghost btn-xs text-error"
+                        className="btn btn-outline btn-error btn-sm"
                         onClick={() => setRevoking(key.id)}
                       >
                         {t('api_keys.revoke')}
