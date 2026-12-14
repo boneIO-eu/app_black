@@ -25,6 +25,10 @@ administrator, closes the socket within that time whatever the traffic.
 a client which authority to pin and the code a person compares with the
 panel, and nothing else. Reading that authority asks a root helper, so the
 answer is kept and one read serves everybody asking meanwhile.
+``POST /api/native/pairing-code`` is an administrator's: it issues the code a
+person pastes into the client. ``POST /api/native/pair`` is the other route
+without a login: the client proves it knows that code and gets a key, and
+proves the controller knew it too.
 ``GET /api/native/clients`` lists who is connected, for an administrator.
 
 A client costs the controller at most its outbox (``Client``, bounded by
@@ -59,11 +63,13 @@ from boneio.core.config.yaml_util import edit_config_section
 from boneio.core.native_api.areas import clean_name, entry_id, find_area, new_area_id, target_of
 from boneio.core.native_api.bus import MIN_VERSION, VERSION, Client, NativeApiBus, serialize
 from boneio.core.native_api.commands import CommandError
+from boneio.core.native_api.pairing_code import b64, codes, controller_proof, unb64
 from boneio.core.security import certificate as certs
 from boneio.webui import security_events
 from boneio.webui.middleware import policy
 from boneio.webui.middleware.auth import check_api_key, current_key, get_key_store
-from boneio.webui.rate_limit import key_rate_limiter
+from boneio.webui.rate_limit import ip_key, key_rate_limiter, pairing_rate_limiter
+from boneio.webui.routes.api_keys import _store
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -78,6 +84,10 @@ SEND_TIMEOUT = 5.0
 RECHECK_SECONDS = 5.0
 PAIRING_PATH = "/api/native/pairing"
 CLIENTS_PATH = "/api/native/clients"
+PAIRING_CODE_PATH = "/api/native/pairing-code"
+PAIR_PATH = "/api/native/pair"
+#: The longest name a client may give its key, as a key's own limit.
+MAX_NAME = 64
 #: How long the pairing answer is kept. Reading it costs a root helper call of
 #: seconds; a certificate change from the panel forgets it at once, so the
 #: lifetime only bounds a root Caddy replaced behind the application's back.
@@ -159,6 +169,86 @@ async def native_api_pairing(request: Request) -> JSONResponse:
         _LOGGER.exception("Could not tell a native API client how to pair")
         return JSONResponse(status_code=500, content={"detail": "Internal error", "code": "internal"})
     return JSONResponse(status_code=status, content=body)
+
+
+def _error(status: int, code: str, **headers: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"detail": code, "code": code}, headers=headers)
+
+
+@router.post(PAIRING_CODE_PATH)
+async def native_api_pairing_code(request: Request) -> Any:
+    """Issue the one pairing code, for the administrator asking; it replaces any held.
+
+    An administrator's only (policy), and the native API must be on.
+    """
+    if _bus is None:
+        return _not_served()
+    code, expires_at = codes.issue(getattr(request.state, "user", None) or "")
+    return {"code": code, "expires_at": expires_at}
+
+
+@router.post(PAIR_PATH)
+async def native_api_pair(request: Request) -> Any:
+    """Exchange the pairing code for a key, with no login, over HTTPS.
+
+    The client's ``answer`` binds the code to the authority it was shown, so
+    one an intruder put in the middle fails here; the ``proof`` returned binds
+    it to the key, so a client keeps the key only from a controller that knew
+    the code. A wrong answer costs the address one failed attempt and leaves
+    the code as it was; the right one uses it up. Neither the code nor an
+    answer is logged.
+    """
+    if _bus is None:
+        return _not_served()
+    host = request.client.host if request.client else ""
+    if not secure_transport(request.headers, request.url.scheme, host):
+        return _https_required()
+    bucket = ip_key(host)
+    if not pairing_rate_limiter.check(bucket):
+        return _error(429, "rate_limited", **{"Retry-After": str(pairing_rate_limiter.retry_after(bucket))})
+    try:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError
+        name, nonce, answer = body["name"], unb64(body["client_nonce"]), unb64(body["answer"])
+        if (not isinstance(name, str) or not name.strip() or len(name) > MAX_NAME
+                or any(ord(c) < 32 or ord(c) == 127 for c in name) or len(nonce) != 32 or len(answer) != 32):
+            raise ValueError
+    except (ValueError, KeyError, RecursionError):
+        return _error(422, "invalid_request")
+    if not codes.active():
+        return _error(409, "no_pairing_code")
+    try:
+        status, told = await pairing_answer(getattr(request.app.state, "config_helper", None))
+        trust = told["trust"] if status == 200 else ""
+        der = b"" if told.get("ca") is None else x509.load_pem_x509_certificate(told["ca"].encode()).public_bytes(
+            serialization.Encoding.DER)
+    except Exception:
+        _LOGGER.exception("Could not pair a native API client")
+        return _error(500, "internal")
+    if status != 200:
+        return JSONResponse(status_code=status, content=told)
+    verified = codes.verify(trust, der, nonce, answer)
+    if verified is None:
+        # A certificate authority replaced behind the application's back must not read as a wrong code for an hour.
+        forget_pairing()
+        if codes.active():
+            pairing_rate_limiter.record_failure(bucket)
+            return _error(401, "wrong_code")
+        return _error(409, "no_pairing_code")
+    issuer, raw = verified
+    try:
+        key, secret = await asyncio.to_thread(_store().create, name.strip(), issuer, "integration", 365)
+    except ApiKeyError:
+        # The issuer is no longer an administrator: the code is spent with nobody to own what it makes.
+        return _error(409, "no_pairing_code")
+    security_events.emit(
+        "api_key_created",
+        username=issuer,
+        client=host or None,
+        where=f"'{key.name}', {key.scope}, until {key.expires_at[:10]}, paired with a code",
+    )
+    return {"key": key.public(), "secret": secret, "proof": b64(controller_proof(raw, trust, der, nonce, secret))}
 
 
 @router.get(CLIENTS_PATH)

@@ -197,6 +197,117 @@ checks it by opening the socket.
 `wss://<controller>:8443/api/native/ws` with the same TLS context and the key
 in the `Authorization` header.
 
+### Pairing with a code
+
+The way that asks no password of the client. An administrator, in the panel
+(Settings → Home Assistant → Pair Home Assistant), asks the controller for a
+pairing code and pastes it into the client. The code replaces steps 3 and 4:
+the person compares nothing and types no password, and the client still
+learns whether it talks to the controller.
+
+```text
+POST https://192.168.1.50:8443/api/native/pairing-code
+Authorization: Bearer eyJhbGciOi...
+```
+
+```json pairing-code
+{
+  "code": "HA-04106-1050r-3gg28a",
+  "expires_at": "2026-12-14T10:10:00+00:00"
+}
+```
+
+Only an administrator's token asks (and, like making a key, one issued in the
+last 10 minutes). The code is 80 random bits written in Crockford's base32
+(`0123456789abcdefghjkmnpqrstvwxyz`, the 10 bytes as one big-endian number, 5
+bits a character, the 16 characters grouped `HA-` 5-5-6). It looks nothing
+like the comparison code. It is valid for 10 minutes and works once, one is
+held at a time (a new one voids the old), and it lives in the controller's
+memory only: a restart loses it. A client takes it with case, spaces, dashes
+and the `HA-` prefix ignored, `i` and `l` read as `1`, `o` as `0`; anything
+else, or another length than 16 characters, is not a code and nothing is sent.
+
+With `R` the code's 10 bytes, `K = HMAC-SHA256(R, "boneio-pair-v1 key")` and
+`B = trust ‖ 0x00 ‖ CA_DER` (`CA_DER` is the DER of the authority from step 1,
+empty for `hostname`), the client, over a connection checked against that
+authority (for `hostname`, against the system's), sends one request:
+
+```text
+POST https://192.168.1.50:8443/api/native/pair
+```
+
+```json pair
+{
+  "client_nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "name": "Home Assistant",
+  "answer": "ecYtedkb-yvjAnHvp2NfdkTKhU1texXgHNbjYE9hcmQ"
+}
+```
+
+`client_nonce` is 32 random bytes and `answer = HMAC-SHA256(K, "client" ‖ B ‖
+client_nonce)`; bytes are base64url without padding. `name` is up to 64
+characters, no control characters. The request needs no login and goes over
+HTTPS only. The controller computes `answer` for its own authority and
+compares it in constant time. If it matches, the code is used up, an
+`integration` key of 365 days named `name` is made for the administrator who
+issued the code, and the answer is that of `POST /api/api-keys` plus a
+`proof`:
+
+```json pair-result
+{
+  "key": {
+    "id": "5e0c19a7",
+    "name": "Home Assistant",
+    "owner": "admin",
+    "scope": "integration",
+    "created_at": "2026-12-14T10:00:00+00:00",
+    "expires_at": "2027-12-14T10:00:00+00:00",
+    "last_used": "",
+    "last_ip": "",
+    "last_agent": ""
+  },
+  "secret": "bk_example_secret",
+  "proof": "7sj6zida4zwsZnIl3mWk5viKEEtk69ml6u39-rxjlvg"
+}
+```
+
+`proof = HMAC-SHA256(K, "controller" ‖ B ‖ client_nonce ‖
+SHA256(secret))`. The client keeps the key only if the `proof` is what it
+computes itself (constant-time comparison); otherwise whoever answered did not
+know the code, and the key is dropped. For this example the code is
+`HA-04106-1050r-3gg28a` and `CA_DER` is `3003020101` (the nonce is the bytes
+0 to 31); with `hostname` trust and an empty `CA_DER`, `answer` is
+`L8T0C-7XCWTqPeSNE8EFD0FRZz0sZ3hEp_evbhmcbGc` and `proof`
+`r1Q9pH6VNumRLFeGD0pNdXah95GF-e3zpTlMeKUvf9s`.
+
+| Status | `code` | When |
+|---|---|---|
+| 401 | `wrong_code` | `answer` does not match for this controller's authority; nothing was made and the code stays valid |
+| 403 | `https_required` | not over HTTPS |
+| 404 | | the native API is off |
+| 409 | `no_pairing_code` | no code is held, or it expired |
+| 422 | `invalid_request` | a body of the wrong shape, or a `name` too long or with control characters (never echoed) |
+| 429 | `rate_limited` | too many wrong answers from this address; `Retry-After` says when |
+
+**The attack this prevents.** In step 1 the connection is not yet checked, so
+someone on the way can answer with an authority of their own and stay in the
+middle. The client then sends an `answer` computed for *their* authority;
+passed on to the real controller it does not match, as the controller
+computes it for its own. They cannot make a `proof` without the code, so they
+cannot pose as the controller to the client either. All the person in the
+middle gets is the `answer`, which is why the code has **80 bits**: it can be
+guessed offline from one `answer`, and in 10 minutes 80 bits are out of reach
+(a short PIN would need a password-authenticated key exchange, and this is
+not one). Someone not on the way gets nothing to guess: the code is never in
+an answer. There is no counter that burns a code after some wrong answers,
+as anybody on the network could then keep pairing from ever succeeding;
+wrong answers only slow the address down (10 in 5 minutes).
+
+**`hostname` trust.** The certificate is then one the owner installed and a
+public authority vouches for, and no authority can be put in its place
+without breaking the public PKI. The code there authenticates mainly the
+client: it is the administrator's consent to this client.
+
 ### Trust
 
 `trust` says how a client checks the controller's certificate from then on:

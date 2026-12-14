@@ -34,8 +34,11 @@ from boneio.core.auth.models import Role
 # themselves by refusing once an admin exists. The native API's pairing
 # details are what a client checks before it sends a password: the public
 # certificate authority and its code, nothing that identifies the controller.
+# ``/api/native/pair`` carries its own credential, the pairing code an
+# administrator issued, and is the one request a client makes with nothing else.
 _EXEMPT_PATHS = frozenset(
-    {"/api/login", "/api/auth/required", "/api/version", "/api/init", "/api/native/pairing"}
+    {"/api/login", "/api/auth/required", "/api/version", "/api/init", "/api/native/pairing",
+     "/api/native/pair"}
 )
 _EXEMPT_PREFIXES = ("/api/onboarding",)
 
@@ -169,6 +172,8 @@ _REAUTH_WRITES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("PUT", r"^/api/accounts/ssh-password$"),
         # An API key is a credential that outlives the session making it.
         ("POST", r"^/api/api-keys$"),
+        # A pairing code is one, made by whoever pastes it.
+        ("POST", r"^/api/native/pairing-code$"),
         # Replacing the whole configuration.
         ("POST", r"^/api/config/restore$"),
         ("POST", r"^/api/config/restore_backup$"),

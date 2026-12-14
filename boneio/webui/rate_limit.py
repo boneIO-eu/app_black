@@ -238,6 +238,17 @@ login_rate_limiter = RateLimiter(
 )
 
 
+# Wrong pairing codes, per client address. Ten per five minutes: it slows a
+# grind on the one unauthenticated route that creates a key, and never locks
+# the owner out (a code is one of 80 bits, so the count is no defence, see
+# docs/NATIVE_API.md).
+pairing_rate_limiter = RateLimiter(
+    max_attempts=LOGIN_MAX_ATTEMPTS,
+    window_seconds=LOGIN_WINDOW_SECONDS,
+    name="pairing rate limit",
+)
+
+
 # Requests per API key. An agent works in sequential steps of a second or
 # more (each waits for the model), so sixty a minute only stops a loop.
 KEY_MAX_REQUESTS = 60
