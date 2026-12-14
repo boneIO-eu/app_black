@@ -51,7 +51,7 @@ MAX_QUEUE = 1000
 #: How long an entity stays gone before it is removed: a reload announces it again sooner.
 QUIET_SECONDS = 30.0
 #: Messages a new subscribe does not take away: they answer the client, not the stream.
-_NOT_STREAM = ('{"type":"result"', '{"type":"ready"')
+_NOT_STREAM = ('{"type":"result"', '{"type":"ready"', '{"type":"permissions"')
 #: Discovery payloads that remove an entity; Modbus sends the empty string.
 _EMPTY = (None, "", b"")
 
@@ -143,6 +143,7 @@ class NativeApiBus(MessageBus):
         self._announced: dict[str, str] = {}             # that topic -> entity id
         self._pending: dict[str, asyncio.TimerHandle] = {}   # entity id -> its removal
         self._areas_sent = dict(helper.areas)
+        self._permissions_sent: dict[str, bool] | None = None   # what the clients were last told they may do
         self._warned: set[str] = set()
         _LOGGER.info("Native API enabled")
 
@@ -238,6 +239,7 @@ class NativeApiBus(MessageBus):
             "device_type": self._helper.device_type,
             "app_version": __version__,
             "ready": self.ready,
+            "permissions": self.permissions(),
         }
 
     def permissions(self) -> dict[str, bool]:
@@ -247,6 +249,16 @@ class NativeApiBus(MessageBus):
     def allows(self, action: str) -> bool:
         """Whether the client permissions let a native API client do ``action``."""
         return self.permissions().get(action, False)
+
+    def announce_permissions(self, only_if_changed: bool = False) -> None:
+        """Tell every client, subscribed or not, what it may do now; with ``only_if_changed``, if it was told otherwise."""
+        current = self.permissions()
+        if only_if_changed and current == self._permissions_sent:
+            return
+        self._permissions_sent = current
+        text = serialize({"type": "permissions", "permissions": current})
+        for client in self.clients:
+            client.push(text)
 
     def subscribe(self, client: Client, entities: Iterable[str] | None) -> None:
         """Start the client's stream afresh: its snapshot first, then what changes.

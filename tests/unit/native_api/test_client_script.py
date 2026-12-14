@@ -211,6 +211,8 @@ class _Socket:
      {"type": "set_area", "id": 1, "device": "blk_output_out1", "area_name": None}),
     (["rename-area", "Salon", "Living room"],
      {"type": "rename_area", "id": 1, "area_name": "Salon", "new_name": "Living room"}),
+    (["rename", "blk_output_out1", "Reading lamp"],
+     {"type": "rename", "id": 1, "device": "blk_output_out1", "name": "Reading lamp"}),
 ])
 async def test_the_area_commands_send_one_request_and_say_how_it_went(argv, sent, capsys):
     args = _script().build_parser().parse_args(["--url", "ws://127.0.0.1:1/api/native/ws", *argv])

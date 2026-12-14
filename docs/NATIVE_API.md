@@ -417,6 +417,10 @@ the one before it.
 The first message on every connection, sent unasked. `serial` is the
 controller's effective serial, the one every id below is made from (see
 Identity). `ready` is false while the controller is still starting.
+`permissions` is what the administrator lets a client of this API do, from the
+Home Assistant column of the client permissions table: see Permissions. A
+controller from before the table sends no `permissions`; a client then takes it
+as `control`, `system`, `areas` and `area_names` allowed and `names` not.
 
 ```json
 {
@@ -428,7 +432,14 @@ Identity). `ready` is false while the controller is still starting.
   "model": "boneIO Black",
   "device_type": "32x10A",
   "app_version": "1.7.0",
-  "ready": true
+  "ready": true,
+  "permissions": {
+    "control": true,
+    "system": true,
+    "areas": true,
+    "area_names": true,
+    "names": false
+  }
 }
 ```
 
@@ -697,6 +708,26 @@ seen in the next `snapshot`.
 }
 ```
 
+### `permissions`
+
+What a client may do changed: the administrator saved the client permissions
+table. Always the whole set, as in `hello`, and sent to every connected client,
+subscribed or not. A client that sees a field turn off stops sending what it
+needs; one it sends anyway is answered `not_permitted`.
+
+```json
+{
+  "type": "permissions",
+  "permissions": {
+    "control": true,
+    "system": true,
+    "areas": true,
+    "area_names": true,
+    "names": true
+  }
+}
+```
+
 ### `ready`
 
 The controller finished starting. Sent once, to every connected client, when
@@ -710,7 +741,7 @@ The controller finished starting. Sent once, to every connected client, when
 
 ### `result`
 
-The answer to a `command`, `rotate_key`, `set_area` or `rename_area`, with its `id`. For a command,
+The answer to a `command`, `rotate_key`, `set_area`, `rename_area` or `rename`, with its `id`. For a command,
 `ok: true` means the command was accepted and passed on to the controller, not
 that it had an effect: the effect arrives as a `state`. A command the
 controller then turns down still answers `ok: true` and changes nothing, such
@@ -867,6 +898,58 @@ A new name that another area has already is `area_name_taken`; only the case
 of the name may change. Renaming an area to the name it has saves nothing and
 answers `ok: true`. The new name is saved as `set_area` saves, in `areas`.
 
+### `rename`
+
+Gives a device of this controller another name. `device` is a device id from
+the `snapshot`, of the kind `set_area` takes; `name` is the new name, 1 to 100
+characters once its leading and trailing spaces are taken off, with no control
+characters or line breaks. `id` is the client's own, as in `command`.
+
+```json
+{
+  "type": "rename",
+  "id": 11,
+  "device": "blk_test01_output_out1",
+  "name": "Reading lamp"
+}
+```
+
+Only a client that saw `hello.permissions.names` true may send it: a controller
+from before this message closes the connection with 1003 on a type it does not
+know. The administrator turns `names` on in the panel; off, the answer is
+`not_permitted`. A device of a CAN slave, a Modbus device or anything else
+`set_area` cannot move is `name_not_supported`: its name belongs to whoever owns
+it.
+
+The name is saved in the configuration entry of the device, the section is
+reloaded and the panel shows it at once; the device and its entities then come
+again as `entity_updated` and `device_updated`, and the name goes to MQTT
+discovery as well. The entry's `id` does not change: an output given no `id`
+in the configuration gets its id from its name, so the controller writes that
+id into the entry before it changes the name, and every id in this document,
+the entities' and devices', stays. Asking for the name the device has saves
+nothing and answers `ok: true`. Saving works as for `set_area`, with its backup
+and its `!include` handling.
+
+## Permissions
+
+A table in the controller's settings, section `client_permissions`, says what
+each kind of client may change. The column for Home Assistant, the clients of
+this API, is announced in `hello.permissions` and in `permissions`:
+
+| Field | Allows |
+|---|---|
+| `control` | `command` on every platform but `update` and `button`: switches, lights, covers, numbers, selections, alarm panels, irrigation |
+| `system` | `command` on an `update` or a `button` entity |
+| `areas` | `set_area` |
+| `area_names` | `rename_area` |
+| `names` | `rename` |
+
+A request the table does not allow is answered `not_permitted` and changes
+nothing: nothing is delivered, written or backed up. The table only narrows
+what a key allows. MQTT does not pass through it: Home Assistant over MQTT
+discovery acts as before, and the broker's accounts govern it.
+
 ## Objects
 
 ### Area
@@ -986,12 +1069,14 @@ user to remove.
 |---|---|
 | `unknown_entity` | no entity with that id |
 | `unsupported_command` | the entity does not obey that command |
-| `invalid_args` | `args` missing, of the wrong type, or out of range; an area name missing or not one a name can be (`set_area`, `rename_area`) |
-| `unknown_device` | no device with that id (`set_area`) |
+| `invalid_args` | `args` missing, of the wrong type, or out of range; an area name missing or not one a name can be (`set_area`, `rename_area`); a device name missing or not one a name can be (`rename`) |
+| `not_permitted` | the client permissions table does not allow it, see Permissions (`command`, `set_area`, `rename_area`, `rename`) |
+| `unknown_device` | no device with that id (`set_area`, `rename`) |
 | `area_not_supported` | that device cannot be put in an area this way (`set_area`) |
+| `name_not_supported` | the name of that device cannot be changed this way (`rename`) |
 | `unknown_area` | no area of that name (`rename_area`) |
 | `area_name_taken` | another area has that name already (`rename_area`) |
-| `rate_limited` | the key made too many requests; try again later (`rotate_key`, `set_area`, `rename_area`) |
+| `rate_limited` | the key made too many requests; try again later (`rotate_key`, `set_area`, `rename_area`, `rename`) |
 | `internal` | the controller failed to pass it on, or to save or make the change; its log says why |
 
 Close codes:
@@ -999,7 +1084,7 @@ Close codes:
 | Code | |
 |---|---|
 | 1001 | the controller is restarting or stopping |
-| 1003 | a binary frame, or a message that is not JSON, not an object, or of an unknown `type`; a `command`, `rotate_key`, `set_area` or `rename_area` whose `id` is missing or neither an integer nor a string, a `command` whose `entity` or `command` is not a string, or a `set_area` whose `device` is not a string; a `subscribe` whose `entities` is not a list of strings |
+| 1003 | a binary frame, or a message that is not JSON, not an object, or of an unknown `type`; a `command`, `rotate_key`, `set_area`, `rename_area` or `rename` whose `id` is missing or neither an integer nor a string, a `command` whose `entity` or `command` is not a string, or a `set_area` or `rename` whose `device` is not a string; a `subscribe` whose `entities` is not a list of strings |
 | 1009 | a message larger than 64 KiB |
 | 1011 | the controller failed on its side; its log says why |
 | 4001 | the key was revoked or expired, or its owner is no longer an administrator: the client needs a new key |

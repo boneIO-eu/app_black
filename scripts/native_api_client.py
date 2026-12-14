@@ -161,6 +161,10 @@ async def rename_area(ws: aiohttp.ClientWebSocketResponse, hello: dict[str, Any]
     await _ask(ws, {"type": "rename_area", "id": 1, "area_name": args.old, "new_name": args.new})
 
 
+async def rename(ws: aiohttp.ClientWebSocketResponse, hello: dict[str, Any], args: argparse.Namespace) -> None:
+    await _ask(ws, {"type": "rename", "id": 1, "device": args.device, "name": args.name})
+
+
 async def _ask(ws: aiohttp.ClientWebSocketResponse, message: dict[str, Any]) -> None:
     """Send one request and print whether it was done."""
     await ws.send_json(message)
@@ -331,6 +335,10 @@ def build_parser() -> argparse.ArgumentParser:
     renaming.add_argument("old", help="its name now")
     renaming.add_argument("new", help="its new name")
     renaming.set_defaults(run=rename_area)
+    naming = commands.add_parser("rename", help="give a device another name, if the controller lets a client")
+    naming.add_argument("device", help="the device's id")
+    naming.add_argument("name", help="its new name")
+    naming.set_defaults(run=rename)
     pairing = commands.add_parser("pair", help="make a key with an administrator's login, after comparing the code")
     pairing.add_argument("--ca-out", default="root.crt", help="where to save the controller's authority")
     pairing.add_argument("--name", default="native API client", help="the key's name")

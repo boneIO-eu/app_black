@@ -60,7 +60,7 @@ from starlette.websockets import WebSocketDisconnect
 from boneio.core.auth.api_keys import ApiKey, ApiKeyError
 from boneio.core.auth.models import Role
 from boneio.core.config.models.misc import Area
-from boneio.core.config.yaml_util import edit_config_section
+from boneio.core.config.yaml_util import edit_config_section, load_yaml_file
 from boneio.core.native_api.areas import clean_name, entry_id, find_area, new_area_id, target_of
 from boneio.core.native_api.bus import MIN_VERSION, VERSION, Client, NativeApiBus, serialize
 from boneio.core.native_api.commands import CommandError
@@ -497,6 +497,8 @@ async def _reader(websocket: WebSocket, bus: NativeApiBus, client: Client, secre
             await _set_area(websocket, bus, client, secret, data)
         elif kind == "rename_area":
             await _rename_area(websocket, bus, client, secret, data)
+        elif kind == "rename":
+            await _set_name(websocket, bus, client, secret, data)
         else:
             raise _Close(1003)
 
@@ -791,3 +793,81 @@ def _rename_in_file(old: str, new: str, config: dict[str, Any]) -> tuple[str | N
     found["name"] = new
     return "areas", None
 
+
+async def _set_name(websocket: WebSocket, bus: NativeApiBus, client: Client, secret: str, data: dict[str, Any]) -> None:
+    """Give a device of this controller another name, as long as the client permissions let a client."""
+    device = data.get("device")
+    if not isinstance(device, str):
+        raise _Close(1003)
+    request_id, key = _area_request(client, secret, data)
+    if key is None:
+        return
+    if not bus.allows("names"):
+        _answer(client, request_id, "not_permitted")
+        return
+    name = clean_name(data.get("name"))
+    target = target_of(bus.entities, device)
+    if name is None:
+        error: str | None = "invalid_args"
+    elif target is None:
+        error = "unknown_device"
+    elif target == "unsupported":
+        error = "name_not_supported"
+    else:
+        # Shielded: a client that leaves must not stop a rename half done.
+        error = await asyncio.shield(_name(websocket.app.state, key, device, target, name))
+    _answer(client, request_id, error)
+
+
+async def _name(state: Any, key: ApiKey, device: str, target: tuple[str, str, str], name: str) -> str | None:
+    """Save ``device``'s name in its configuration entry and reload its section; the error code, or None.
+
+    The entry's ``id`` is written down first when the file leaves it to be
+    derived from the name: discovery's ``unique_id``, the native API's entity
+    ids and the actions that refer to the entry all follow the id, and a
+    rename must not move them. Nothing is saved or announced when the entry
+    has that name already.
+    """
+    from boneio.webui.routes import config_backups, config_core
+
+    _, section, item_id = target
+    manager = state.manager
+    try:
+        # As the file will be changed: a request it turns down costs no backup.
+        stored = await asyncio.to_thread(load_yaml_file, state.yaml_config_file)
+        if _the_entry(stored or {}, section, item_id).get("name") == name:
+            return None
+        if not await config_backups.restore_point(f"before API key '{key.name}' renames {device}"):
+            raise RuntimeError("could not back up the configuration first")
+        written, entries, _ = await asyncio.to_thread(
+            edit_config_section, state.yaml_config_file, partial(_set_entry_name, section, item_id, name))
+    except ValueError:
+        return "name_not_supported"
+    except Exception:
+        _LOGGER.exception("Could not rename %s", device)
+        return "internal"
+    if written is None:
+        return None
+    config_core.invalidate_config_cache(written, entries)
+    try:
+        # Not under the reload lock: the reload takes it.
+        result = await manager.reload_config([section])
+    except Exception:
+        _LOGGER.exception("%s is renamed in the file but not on the controller", device)
+        return "internal"
+    if result.get("status") != "success":
+        _LOGGER.error("%s is renamed in the file but not on the controller: %s", device, result.get("message"))
+        return "internal"
+    _LOGGER.info("API key '%s' renamed %s to '%s'", key.name, device, name)
+    await config_core.tell_panels([section])
+    return None
+
+
+def _set_entry_name(section: str, item_id: str, name: str, config: dict[str, Any]) -> tuple[str | None, None]:
+    """Set ``name`` on the one entry of ``section`` that is ``item_id``, with its ``id`` written down."""
+    entry = _the_entry(config, section, item_id)
+    if entry.get("name") == name:
+        return None, None
+    entry.setdefault("id", item_id)
+    entry["name"] = name
+    return section, None

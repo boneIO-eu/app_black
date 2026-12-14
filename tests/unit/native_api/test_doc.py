@@ -16,8 +16,8 @@ from boneio.core.security.certificate import comparison_code
 from .conftest import DOC, load_client_script, load_doc_examples, load_labelled_examples, received
 
 SERVER = {"hello", "snapshot", "state", "event", "entity_added", "entity_updated", "entity_removed",
-          "device_updated", "areas", "ready", "result"}
-CLIENT = {"subscribe", "command", "rotate_key", "set_area", "rename_area"}
+          "device_updated", "areas", "permissions", "ready", "result"}
+CLIENT = {"subscribe", "command", "rotate_key", "set_area", "rename_area", "rename"}
 
 
 def test_every_message_has_one_example_that_parses():

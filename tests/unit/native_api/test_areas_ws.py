@@ -97,6 +97,11 @@ INPUTS = "- id: door\n  pin: P8_8\n  area: salon\n"
 @pytest.fixture
 def api(native_client, monkeypatch):
     """The socket in front of a controller whose configuration is on disk; backups and panels recorded."""
+    return make_api(native_client, monkeypatch)
+
+
+def make_api(native_client, monkeypatch):
+    """What ``api`` is, built from this module's ``CONFIG`` and the controller's ``OUTPUTS`` as they are now."""
     nc = native_client
     config = Path(nc.app.state.yaml_config_file)
     config.write_text(CONFIG, encoding="utf-8")

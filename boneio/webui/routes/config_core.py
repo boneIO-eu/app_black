@@ -917,6 +917,14 @@ async def validate_section_content(section: str, data: dict | list = Body(...)):
     return {"valid": not errors, "errors": errors}
 
 
+def _announce_permissions(only_if_changed: bool = False) -> None:
+    """Tell the native API's clients what they may do now."""
+    from boneio.webui.routes.native_api import native_bus
+
+    if (bus := native_bus()) is not None:
+        bus.announce_permissions(only_if_changed)
+
+
 def _refuse_unless_permitted(key, section: str, stored: object, data: object) -> None:
     """403 unless the client permissions let ``key`` make this save; nothing is written or backed up first.
 
@@ -1023,6 +1031,8 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
             raise HTTPException(status_code=500, detail=result["message"])
 
         invalidate_config_cache(section=section, section_data=data)
+        if section == client_permissions.SECTION:
+            _announce_permissions()
 
         cloud_outcome = None
         mqtt_outcome = None
@@ -1233,6 +1243,8 @@ async def reload_configuration(
         # saving a section emptied Outputs and Inputs until the page was
         # reloaded — which is what made F5 look like part of saving.
         await _push_states(manager)
+        # A table edited in the file is in force from this reload on.
+        _announce_permissions(only_if_changed=True)
 
         return result
 
