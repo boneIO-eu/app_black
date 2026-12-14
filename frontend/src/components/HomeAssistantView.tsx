@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FaBroadcastTower, FaHome, FaKey, FaLink } from 'react-icons/fa';
 import axios from '@/api/axios';
@@ -69,6 +69,9 @@ interface IssuedCode {
   code: string;
   expiresAt: number;
 }
+
+/** How long the controller takes a code, as docs/NATIVE_API.md says. */
+const CODE_LIFETIME_MS = 10 * 60 * 1000;
 
 /** Seconds as m:ss. */
 function clock(seconds: number): string {
@@ -204,6 +207,14 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
     }
   };
 
+  const paired = useCallback(
+    (name: string) => {
+      setNotice(t('home_assistant.paired', { name }));
+      void loadClients();
+    },
+    [t, loadClients],
+  );
+
   const revoke = async (key: IntegrationKey) => {
     setError(null);
     setNotice(null);
@@ -244,7 +255,7 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
       </SettingsCard>
 
       <SettingsCard icon={<FaLink />} title={t('home_assistant.pairing_title')} description={t('home_assistant.pairing_description')}>
-        <PairingDetails pairing={pairing} addresses={addresses} />
+        <PairingDetails pairing={pairing} addresses={addresses} onPaired={paired} />
       </SettingsCard>
 
       <SettingsCard icon={<FaKey />} title={t('home_assistant.clients_title')} description={t('home_assistant.clients_description')}>
@@ -331,7 +342,15 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
   );
 }
 
-function PairingDetails({ pairing, addresses }: { pairing: Pairing | null; addresses: string[] }) {
+function PairingDetails({
+  pairing,
+  addresses,
+  onPaired,
+}: {
+  pairing: Pairing | null;
+  addresses: string[];
+  onPaired: (name: string) => void;
+}) {
   const { t } = useTranslation();
   if (pairing === null) return <LoadingState className="py-6" />;
   switch (pairing.state) {
@@ -346,7 +365,7 @@ function PairingDetails({ pairing, addresses }: { pairing: Pairing | null; addre
   }
   return (
     <div className="space-y-4">
-      <PairWithCode />
+      <PairWithCode onPaired={onPaired} />
       {pairing.trust === 'hostname' ? (
         <p className="text-sm">{t('home_assistant.trust_hostname')}</p>
       ) : (
@@ -380,7 +399,7 @@ function PairingDetails({ pairing, addresses }: { pairing: Pairing | null; addre
 }
 
 /** "Pair Home Assistant": asks for a code, shows it large with the time it has left. */
-function PairWithCode() {
+function PairWithCode({ onPaired }: { onPaired: (name: string) => void }) {
   const { t } = useTranslation();
   const [issued, setIssued] = useState<IssuedCode | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -393,6 +412,35 @@ function PairWithCode() {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [issued]);
+
+  // While a code is shown, look for the key it makes: an integration key
+  // made after the code was (by the controller's clock: its expiry minus the
+  // code's lifetime). Seen, the code is gone and the page says who paired.
+  // In a ref: a callback that changes with every render would restart the timer before it ever fires.
+  const notify = useRef(onPaired);
+  useEffect(() => {
+    notify.current = onPaired;
+  });
+  const shown = issued !== null && issued.expiresAt > now ? issued : null;
+  useEffect(() => {
+    if (shown === null) return;
+    const since = shown.expiresAt - CODE_LIFETIME_MS;
+    const timer = window.setInterval(async () => {
+      try {
+        const { data } = await axios.get('/api/api-keys');
+        const made = ((data?.keys ?? []) as { name: string; scope: string; created_at: string }[]).find(
+          (key) => key.scope === 'integration' && Date.parse(key.created_at) >= since - 1000,
+        );
+        if (made) {
+          setIssued(null);
+          notify.current(made.name);
+        }
+      } catch {
+        // Asked again in three seconds.
+      }
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [shown]);
 
   const issue = async () => {
     setBusy(true);

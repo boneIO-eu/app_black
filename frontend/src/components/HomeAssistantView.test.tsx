@@ -415,5 +415,63 @@ describe('HomeAssistantView', () => {
       expect(await screen.findByRole('button', { name: 'home_assistant.pair_button' })).toBeTruthy();
       expect(screen.queryByText('home_assistant.other_clients')).toBeNull();
     });
+
+    it('polls for the key the code makes, then hides the code and says who paired', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], shouldAdvanceTime: true });
+      try {
+        serve();
+        post.mockResolvedValue(issued());
+        show();
+        await userEvent.click(await screen.findByRole('button', { name: 'home_assistant.pair_button' }));
+        await screen.findByText('HA-04106-1050r-3gg28a');
+        const listCalls = () => get.mock.calls.filter(([url]) => url === '/api/api-keys').length;
+        const before = listCalls();
+        // Not yet: an older key does not count.
+        get.mockImplementation((url: string) =>
+          url === '/api/api-keys'
+            ? Promise.resolve({ data: { keys: [{ id: 'k0', name: 'Old', scope: 'integration', created_at: '2020-01-01T00:00:00+00:00', last_used: '' }] } })
+            : Promise.resolve({ data: { clients: [], config: {} } }),
+        );
+        await vi.advanceTimersByTimeAsync(3100);
+        expect(listCalls()).toBeGreaterThan(before);
+        expect(screen.getByText('HA-04106-1050r-3gg28a')).toBeTruthy();
+
+        const created = new Date(Date.now() + 1000).toISOString();
+        get.mockImplementation((url: string) =>
+          url === '/api/api-keys'
+            ? Promise.resolve({ data: { keys: [{ id: 'k9', name: 'HA salon', scope: 'integration', created_at: created, last_used: '' }] } })
+            : Promise.resolve({ data: { clients: [], config: {} } }),
+        );
+        await vi.advanceTimersByTimeAsync(3100);
+        await waitFor(() => expect(screen.queryByText('HA-04106-1050r-3gg28a')).toBeNull());
+        expect(screen.getByText('home_assistant.paired')).toBeTruthy();
+        // Polling has stopped with the code.
+        const stopped = listCalls();
+        await vi.advanceTimersByTimeAsync(10000);
+        const after = listCalls();
+        expect(after).toBeGreaterThanOrEqual(stopped);
+        await vi.advanceTimersByTimeAsync(10000);
+        expect(listCalls()).toBe(after);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('stops polling when the view goes away', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], shouldAdvanceTime: true });
+      try {
+        serve();
+        post.mockResolvedValue(issued());
+        const view = show();
+        await userEvent.click(await screen.findByRole('button', { name: 'home_assistant.pair_button' }));
+        await screen.findByText('HA-04106-1050r-3gg28a');
+        view.unmount();
+        const calls = get.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(10000);
+        expect(get.mock.calls.length).toBe(calls);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });
