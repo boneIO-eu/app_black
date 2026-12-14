@@ -5,6 +5,7 @@ import axios from '@/api/axios';
 import { fetchConfig, invalidateConfigCache } from '@/api/configCache';
 import { describeSaveError, flushPendingRemoteOutputs } from '@/components/UISettings/helpers/pendingRemoteOutputs';
 import { namesUnsavedArea } from '@/components/UISettings/helpers/unsavedAreas';
+import { addGlobalMessageListener, isConfigReloadEvent } from '@/hooks/useWebSocket';
 import { enrichRemoteDevicesWithCan, enrichRemoteDevicesWithWled } from '@/hooks/useActionEditorData';
 import { fetchSchema } from '@/api/schemaCache';
 import { buildLocalInputsSchema, withFilteredInputs } from './helpers/inputSchema';
@@ -502,17 +503,23 @@ export default function UISettings() {
    * give it. The form's unsaved edits in that section are replaced; those in
    * other sections stay.
    */
-  const takeStoredSection = useCallback(async (section: string) => {
+  const takeStoredSection = useCallback(async (wanted: string | string[]) => {
     invalidateConfigCache();
     try {
-      const stored = ((await fetchConfig())?.config as ConfigRecord | undefined)?.[section];
-      if (stored === undefined) return;
-      const schema = sections.find(s => s.name === section)?.schema;
-      const shown = schema
-        ? convertDataToSchemaTypes({ [section]: stored } as ConfigRecord, { properties: { [section]: schema } } as JsonSchema)[section]
-        : stored;
-      setFormData(prev => ({ ...prev, [section]: JSON.parse(JSON.stringify(shown)) }));
-      setOriginalData(prev => ({ ...prev, [section]: JSON.parse(JSON.stringify(shown)) }));
+      const config = (await fetchConfig())?.config as ConfigRecord | undefined;
+      const taken: ConfigRecord = {};
+      for (const section of Array.isArray(wanted) ? wanted : [wanted]) {
+        const stored = config?.[section];
+        if (stored === undefined) continue;
+        const schema = sections.find(s => s.name === section)?.schema;
+        const shown = schema
+          ? convertDataToSchemaTypes({ [section]: stored } as ConfigRecord, { properties: { [section]: schema } } as JsonSchema)[section]
+          : stored;
+        taken[section] = JSON.parse(JSON.stringify(shown));
+      }
+      if (Object.keys(taken).length === 0) return;
+      setFormData(prev => ({ ...prev, ...JSON.parse(JSON.stringify(taken)) }));
+      setOriginalData(prev => ({ ...prev, ...taken }));
     } catch {
       // Not read now, the editor reads it at its next load.
     }
@@ -1005,6 +1012,7 @@ export default function UISettings() {
       try {
         await axios.put('/api/config/areas', areas, { timeout: 30000 });
         setOriginalData(prev => ({ ...prev, areas: JSON.parse(JSON.stringify(formData.areas)) }));
+        setUnsavedChanges(prev => ({ ...prev, areas: false }));
       } catch (error) {
         console.error('Error saving the new area:', error);
         setSaveStatus(prev => ({ ...prev, [sectionName]: 'error' }));
@@ -1156,6 +1164,7 @@ export default function UISettings() {
 
         setSaveStatus(prev => ({ ...prev, [sectionName]: 'success' }));
         setUnsavedChanges(prev => ({ ...prev, [sectionName]: false }));
+        setChangedElsewhere(prev => prev.filter(s => s !== sectionName));
         setOriginalData(prev => ({
           ...prev,
           [sectionName]: JSON.parse(JSON.stringify(dataToUse)),
@@ -1182,6 +1191,7 @@ export default function UISettings() {
 
         setSaveStatus(prev => ({ ...prev, [sectionName]: 'success' }));
         setUnsavedChanges(prev => ({ ...prev, [sectionName]: false }));
+        setChangedElsewhere(prev => prev.filter(s => s !== sectionName));
         // Update original data to reflect the saved state (deep copy to avoid reference issues)
         setOriginalData(prev => ({
           ...prev,
@@ -1324,6 +1334,29 @@ export default function UISettings() {
     window.addEventListener(CONFIG_SAVED_ELSEWHERE, reload);
     return () => window.removeEventListener(CONFIG_SAVED_ELSEWHERE, reload);
   }, [loadConfiguration, mergeWrittenEntries]);
+
+  // A change made elsewhere (Home Assistant, the MCP server, another tab)
+  // reaches the editor as config_reload. A section with nothing unsaved takes
+  // the stored version; one with unsaved edits keeps them and says so.
+  const [changedElsewhere, setChangedElsewhere] = useState<string[]>([]);
+  const unsavedRef = useRef(unsavedChanges);
+  unsavedRef.current = unsavedChanges;
+  const loadedRef = useRef(originalData);
+  loadedRef.current = originalData;
+  useEffect(() => addGlobalMessageListener((message) => {
+    if (!isConfigReloadEvent(message)) return;
+    const names = message.sections.includes('all') ? Object.keys(loadedRef.current) : message.sections;
+    const clean = names.filter(s => !unsavedRef.current[s]);
+    const dirty = names.filter(s => unsavedRef.current[s]);
+    if (clean.length > 0) void takeStoredSection(clean);
+    if (dirty.length > 0) setChangedElsewhere(prev => [...new Set([...prev, ...dirty])]);
+  }), [takeStoredSection]);
+
+  const takeChangedElsewhere = (section: string) => {
+    void takeStoredSection(section);
+    setUnsavedChanges(prev => ({ ...prev, [section]: false }));
+    setChangedElsewhere(prev => prev.filter(s => s !== section));
+  };
 
   // A save about to reload all of it: unsaved changes go with the reload.
   useEffect(() => {
@@ -1639,6 +1672,14 @@ export default function UISettings() {
             {/* Grows to fill a short section, so the bar below stays at the
                 bottom edge; the padding keeps the last card off it. */}
             <div className="flex-1 pb-5">
+              {changedElsewhere.includes(activeSection) && (
+                <div role="alert" className="alert alert-warning mb-4">
+                  <span>{t('settings.changed_elsewhere')}</span>
+                  <button type="button" className="btn btn-sm" onClick={() => takeChangedElsewhere(activeSection)}>
+                    {t('settings.take_stored_version')}
+                  </button>
+                </div>
+              )}
               {formReady ? <SectionContent
                 activeSection={activeSection}
                 activeSectionData={activeSection_data}

@@ -328,6 +328,8 @@
     "select_outputs": "Select outputs"
   },
   "settings": {
+    "changed_elsewhere": "This section was changed elsewhere (for example in Home Assistant) while you have unsaved changes here. Saving will overwrite that change.",
+    "take_stored_version": "Load the saved version",
     "admin_only": "Settings are available to administrators only. A read-only account can operate the device — switch outputs, move covers, run irrigation — but not change how it is configured.",
     "title": "Settings",
     "basic_settings": "Basic Settings",

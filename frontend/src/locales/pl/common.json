@@ -328,6 +328,8 @@
     "output_used_as_cover": "To wyjście jest używane jako przekaźnik rolety i będzie ignorowane w tej grupie"
   },
   "settings": {
+    "changed_elsewhere": "Ta sekcja została zmieniona gdzie indziej (np. w Home Assistant), a tutaj masz niezapisane zmiany. Zapis nadpisze tamtą zmianę.",
+    "take_stored_version": "Wczytaj zapisaną wersję",
     "admin_only": "Ustawienia są dostępne tylko dla administratora. Konto tylko do odczytu może obsługiwać urządzenie — przełączać wyjścia, ruszać roletami, uruchamiać nawadnianie — ale nie zmieniać jego konfiguracji.",
     "title": "Ustawienia",
     "basic_settings": "Ustawienia Podstawowe",

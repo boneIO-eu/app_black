@@ -40,6 +40,17 @@ const config: Record<string, unknown> = {};
 // Arrives after the first render, as the real request does.
 vi.mock('@/api/configCache', () => ({
   fetchConfig: vi.fn(() => new Promise((resolve) => setTimeout(() => resolve({ config }), 30))),
+  invalidateConfigCache: vi.fn(),
+}));
+
+// The editor's websocket listeners, to send them what the controller would.
+const socketListeners = vi.hoisted(() => new Set<(message: unknown) => void>());
+vi.mock('@/hooks/useWebSocket', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/hooks/useWebSocket')>()),
+  addGlobalMessageListener: (listener: (message: unknown) => void) => {
+    socketListeners.add(listener);
+    return () => socketListeners.delete(listener);
+  },
 }));
 
 function Where() {
@@ -135,5 +146,29 @@ describe('UISettings and a save made elsewhere', () => {
     expect(mayReloadConfig()).toBe(true);
     expect(confirm).not.toHaveBeenCalled();
     confirm.mockRestore();
+  });
+});
+
+describe('UISettings and a change made outside the panel', () => {
+  afterEach(() => {
+    cleanup();
+    for (const key of Object.keys(config)) delete config[key];
+  });
+
+  it('shows an area Home Assistant added without a page reload', async () => {
+    Object.assign(config, {
+      boneio: { name: 't', version: '1.1', device_type: '32x10A' },
+      areas: [{ id: 'salon', name: 'Salon' }],
+    });
+    renderAt('/settings/areas');
+    await settled();
+    await waitFor(() => expect(screen.getAllByText('Salon').length).toBeGreaterThan(0));
+    expect(screen.queryByText('Gabinet')).toBeNull();
+
+    config.areas = [{ id: 'salon', name: 'Salon' }, { id: 'gabinet', name: 'Gabinet' }];
+    for (const listener of socketListeners) listener({ event_type: 'config_reload', sections: ['output', 'areas'] });
+
+    await waitFor(() => expect(screen.getAllByText('Gabinet').length).toBeGreaterThan(0));
+    expect(screen.queryByText('settings.changed_elsewhere')).toBeNull();
   });
 });
