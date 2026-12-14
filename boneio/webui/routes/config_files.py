@@ -197,7 +197,7 @@ def _changes_client_permissions(config_file: Path, edited: Path, old: str, new: 
 
 @router.put("/files/{file_path:path}")
 async def update_file_content(file_path: str, content: dict = Body(...), request: Request = None):  # type: ignore[assignment]
-    """Update content of a file; a change of the client permissions wants the password again."""
+    """Update content of a file; a change of the CAN permissions wants the password again."""
     config_dir = Path(_get_app_state().yaml_config_file).parent
     full_path = _resolve_safe_path(config_dir, file_path)
 

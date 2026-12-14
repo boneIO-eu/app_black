@@ -1,4 +1,4 @@
-"""The client permissions over the socket: ``command``, ``set_area`` and ``rename_area`` answer ``not_permitted``.
+"""A key's permissions over the socket: ``command``, ``set_area``, ``rename_area`` and ``rename`` answer ``not_permitted``.
 
 A refusal changes nothing: no command is delivered, no file is written, no restore point is made.
 """
@@ -9,6 +9,7 @@ import json
 
 import pytest
 
+from boneio.core.auth.api_keys import ApiKey, KeyScope
 from boneio.core.native_api.bus import Client
 
 from .test_areas_ws import _device, _error, _ok, _rename, _set, _unchanged
@@ -16,8 +17,9 @@ from .test_areas_ws import api as api  # noqa: F401 - the controller behind the 
 from .test_ws import _open
 
 
-def _table(native, **home_assistant):
-    native._helper.cached_section = lambda name: {"home_assistant": home_assistant}
+def _table(nc, **permissions):
+    """Set what the integration key of the connection may do."""
+    nc.keys.set_permissions(nc.key.id, permissions)
 
 
 def _command(nc, entity, command="turn_on", request_id=1):
@@ -39,7 +41,7 @@ def _command(nc, entity, command="turn_on", request_id=1):
 def test_a_command_is_refused_when_its_field_is_off(native_client, name, command, field):
     nc = native_client
     nc.bus.announce(name)
-    _table(nc.bus.native, **{field: False})
+    _table(nc, **{field: False})
     answer = _command(nc, nc.bus.entity_id(name), command)
     assert answer == {"type": "result", "id": 1, "ok": False, "error": "not_permitted"}
     nc.bus.manager.receive_message.assert_not_awaited()
@@ -49,10 +51,10 @@ def test_control_and_system_are_separate_fields(native_client):
     nc = native_client
     for name in ("switch_output", "update"):
         nc.bus.announce(name)
-    _table(nc.bus.native, control=False, system=True)
+    _table(nc, control=False, system=True)
     assert _command(nc, nc.bus.entity_id("update"), "install")["ok"] is True
     assert _command(nc, nc.bus.entity_id("switch_output"))["error"] == "not_permitted"
-    _table(nc.bus.native, control=True, system=False)
+    _table(nc, control=True, system=False)
     assert _command(nc, nc.bus.entity_id("switch_output"))["ok"] is True
     assert _command(nc, nc.bus.entity_id("update"), "install")["error"] == "not_permitted"
 
@@ -64,34 +66,34 @@ def test_a_command_is_permitted_by_default(native_client):
 
 
 def test_an_entity_that_is_not_there_is_still_unknown(native_client):
-    _table(native_client.bus.native, control=False)
+    _table(native_client, control=False)
     assert _command(native_client, "nope")["error"] == "unknown_entity"
 
 
 def test_an_area_is_set_only_with_areas_on(api):
-    _table(api.native, areas=False)
+    _table(api.nc, areas=False)
     _error(_set(api, _device("output", "out1"), "Kuchnia"), "not_permitted")
     _error(_set(api, _device("output", "out1"), None), "not_permitted")
     _unchanged(api)
     assert api.ctl.sent == [] and api.reloads == []
 
-    _table(api.native, areas=True)
+    _table(api.nc, areas=True)
     _ok(_set(api, _device("output", "out1"), "Kuchnia"))
 
 
 def test_an_area_is_renamed_only_with_area_names_on(api):
-    _table(api.native, area_names=False)
+    _table(api.nc, area_names=False)
     _error(_rename(api, "Salon", "Pokój"), "not_permitted")
     _unchanged(api)
 
-    _table(api.native, area_names=True)
+    _table(api.nc, area_names=True)
     _ok(_rename(api, "Salon", "Pokój"), request_id=6)
 
 
 def test_areas_and_area_names_are_separate_fields(api):
-    _table(api.native, areas=False, area_names=True)
+    _table(api.nc, areas=False, area_names=True)
     _ok(_rename(api, "Salon", "Pokój"), request_id=6)
-    _table(api.native, areas=True, area_names=False)
+    _table(api.nc, areas=True, area_names=False)
     _error(_rename(api, "Kuchnia", "Jadalnia"), "not_permitted")
 
 
@@ -101,67 +103,68 @@ def test_areas_and_area_names_are_separate_fields(api):
 DEFAULT = {"control": True, "system": True, "areas": True, "area_names": True, "names": False}
 
 
-def test_hello_says_what_the_client_may_do(native_client):
+def test_hello_says_what_the_key_may_do(native_client):
     nc = native_client
     with _open(nc) as ws:
         assert ws.receive_json()["permissions"] == DEFAULT
-    _table(nc.bus.native, names=True, control=False)
+    _table(nc, names=True, control=False)
     with _open(nc) as ws:
         assert ws.receive_json()["permissions"] == {**DEFAULT, "names": True, "control": False}
 
 
-def test_a_change_reaches_every_client_and_survives_a_subscribe(bus):
-    native = bus.native
-    watching, waiting = bus.connect(), Client()
-    native.clients.add(waiting)
-    watching.drain()
+def test_two_keys_may_do_different_things_over_the_same_controller(native_client):
+    nc = native_client
+    nc.bus.announce("switch_output")
+    other, other_secret = nc.keys.create("other", "pawel", KeyScope.INTEGRATION, 365)
+    nc.keys.set_permissions(other.id, {"control": False, "names": True})
+    entity = nc.bus.entity_id("switch_output")
 
-    _table(native, names=True)
-    native.announce_permissions()
+    assert _command(nc, entity)["ok"] is True
+    with _open(nc, other_secret) as ws:
+        assert ws.receive_json()["permissions"] == {**DEFAULT, "control": False, "names": True}
+        ws.send_json({"type": "command", "id": 1, "entity": entity, "command": "turn_on"})
+        assert ws.receive_json()["error"] == "not_permitted"
+
+
+def _connect(bus, key):
+    client = Client(key_id=key.id)
+    bus.native.clients.add(client)
+    bus.native.subscribe(client, None)
+    client.drain()
+    return client
+
+
+def test_a_change_reaches_only_the_connections_of_that_key_and_survives_a_subscribe(bus):
+    native = bus.native
+    mine = ApiKey("mine", "mine", "pawel", KeyScope.INTEGRATION, "", "", "")
+    theirs = ApiKey("theirs", "theirs", "pawel", KeyScope.INTEGRATION, "", "", "")
+    watching, also_mine, other = _connect(bus, mine), _connect(bus, mine), _connect(bus, theirs)
+    waiting = Client(key_id="mine")
+    native.clients.add(waiting)
+
+    mine.permissions = {"names": True}
+    native.announce_permissions(mine)
 
     told = {"type": "permissions", "permissions": {**DEFAULT, "names": True}}
     assert [json.loads(t) for t in watching.drain()] == [told]
+    assert [json.loads(t) for t in also_mine.drain()] == [told]
+    assert other.drain() == []
     # Not subscribed yet: the message waits, and the snapshot a subscribe makes does not take it away.
     native.subscribe(waiting, None)
-    kinds = [json.loads(t)["type"] for t in waiting.drain()]
-    assert kinds == ["snapshot", "permissions"]
+    assert [json.loads(t)["type"] for t in waiting.drain()] == ["snapshot", "permissions"]
 
 
-def test_after_a_reload_only_a_change_is_told(bus):
-    native = bus.native
-    client = bus.connect()
-    client.drain()
-
-    native.announce_permissions(only_if_changed=True)
-    assert len(client.drain()) == 1
-    native.announce_permissions(only_if_changed=True)
-    assert client.drain() == []
-    _table(native, names=True)
-    native.announce_permissions(only_if_changed=True)
-    assert len(client.drain()) == 1
-
-
-def test_saving_the_table_tells_the_clients_but_a_stale_session_cannot(native_client, monkeypatch):
-    from unittest.mock import MagicMock
-
-    from boneio.webui.routes import config_core
-
+def test_changing_a_key_over_http_tells_its_connection_and_a_stale_session_cannot(native_client):
     nc = native_client
-    monkeypatch.setattr(config_core, "_schedule_debounced_cache_rebuild", lambda config_file: None)
-    announced = MagicMock()
-    monkeypatch.setattr(nc.bus.native, "announce_permissions", announced)
-    stale = _stale_headers()
-    saved = {"home_assistant": {"names": True}}
-
-    refused = nc.tc.put("/api/config/client_permissions", json=saved, headers=stale)
-    assert refused.status_code == 403 and refused.json()["code"] == "reauth_required"
-    announced.assert_not_called()
-
-    assert nc.tc.put("/api/config/client_permissions", json=saved, headers=nc.panel.admin).status_code == 200
-    announced.assert_called_once_with(False)
-    # The other sections say nothing of it.
-    nc.tc.put("/api/config/logger", json={"default": "info"}, headers=nc.panel.admin)
-    announced.assert_called_once()
+    with _open(nc) as ws:
+        ws.receive_json()
+        stale = nc.tc.put(f"/api/api-keys/{nc.key.id}/permissions", json={"permissions": {"names": True}},
+                          headers=_stale_headers())
+        assert stale.status_code == 403 and stale.json()["code"] == "reauth_required"
+        done = nc.tc.put(f"/api/api-keys/{nc.key.id}/permissions", json={"permissions": {"names": True}},
+                         headers=nc.panel.admin)
+        assert done.status_code == 200
+        assert ws.receive_json() == {"type": "permissions", "permissions": {**DEFAULT, "names": True}}
 
 
 def _stale_headers():

@@ -12,7 +12,7 @@ from boneio.core.native_api import bus as bus_module
 from boneio.core.native_api.bus import Client, NativeApiBus
 from boneio.core.native_api.commands import CommandError
 
-from .conftest import received
+from .conftest import A_KEY, received
 
 OUT1 = "boneio/blk_test01/output/out1"
 SDM = "boneio/blk_test01/modbus/sdm/0"
@@ -99,7 +99,7 @@ def test_the_snapshot_matches_the_doc_example_keys(bus, doc_examples):
 
 
 def test_hello_says_who_the_controller_is(bus, doc_examples):
-    hello = bus.native.hello()
+    hello = bus.native.hello(A_KEY)
     assert set(hello) == set(doc_examples["hello"])
     assert (hello["type"], hello["serial"], hello["name"], hello["ready"]) == ("hello", "blk_test01", "black", False)
     assert (hello["version"], hello["min_version"]) == (bus_module.VERSION, bus_module.MIN_VERSION) == (1, 1)
@@ -387,7 +387,7 @@ async def test_a_command_reaches_the_manager_once_and_comes_back_as_state(bus, m
     published = []
     monkeypatch.setattr(bus.local, "send_message", lambda *a, **k: published.append(a))
 
-    await bus.native.command(bus.entity_id("switch_output"), "toggle", {})
+    await bus.native.command(A_KEY, bus.entity_id("switch_output"), "toggle", {})
 
     assert bus.manager.receive_message.await_args == call("boneio/blk_test01/cmd/output/out1/set", "TOGGLE")
     assert bus.manager.receive_message.await_count == 1
@@ -404,7 +404,7 @@ async def test_a_command_reaches_a_listener_on_its_topic_as_mqtt_would(bus):
         heard.append((topic, payload))
 
     await bus.composite.subscribe_and_listen("boneio/blk_test01/cmd/cover/c2/set", listener)
-    await bus.native.command(bus.entity_id("cover_tilt"), "tilt_step_open", {})
+    await bus.native.command(A_KEY, bus.entity_id("cover_tilt"), "tilt_step_open", {})
 
     assert heard == [("boneio/blk_test01/cmd/cover/c2/set", "TILT_STEP_OPEN")]
     bus.manager.receive_message.assert_not_awaited()       # claimed by the listener, as over MQTT
@@ -413,9 +413,9 @@ async def test_a_command_reaches_a_listener_on_its_topic_as_mqtt_would(bus):
 async def test_a_command_on_an_unknown_entity_is_a_key_error(bus):
     bus.announce("adc")
     with pytest.raises(KeyError):
-        await bus.native.command("boneio_blk_test01_nothing", "turn_on", {})
+        await bus.native.command(A_KEY, "boneio_blk_test01_nothing", "turn_on", {})
     with pytest.raises(CommandError) as err:
-        await bus.native.command(bus.entity_id("adc"), "turn_on", {})
+        await bus.native.command(A_KEY, bus.entity_id("adc"), "turn_on", {})
     assert err.value.code == "unsupported_command"
     bus.manager.receive_message.assert_not_awaited()
 

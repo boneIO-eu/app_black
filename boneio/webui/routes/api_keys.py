@@ -11,7 +11,7 @@ import asyncio
 import logging
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 
 from boneio.core.auth.api_keys import DEFAULT_LIFETIME_DAYS, ApiKeyError, ApiKeyStore, KeyScope
 from boneio.webui import security_events
@@ -26,6 +26,10 @@ class NewKey(BaseModel):
     name: str
     scope: KeyScope
     days: int = DEFAULT_LIFETIME_DAYS
+
+
+class Permissions(BaseModel):
+    permissions: dict[str, StrictBool]
 
 
 def _store() -> ApiKeyStore:
@@ -67,3 +71,34 @@ async def revoke_api_key(key_id: str):
     except ApiKeyError as err:
         raise HTTPException(status_code=404, detail=str(err)) from err
     return {"revoked": key.public()}
+
+
+@router.put("/api-keys/{key_id}/permissions")
+async def set_api_key_permissions(key_id: str, body: Permissions, request: Request):
+    """Change what a key may do; the password was confirmed within minutes (policy), and no key reaches this route.
+
+    Only the fields named change. A name the key's scope has no permission
+    for, and a ``read`` or ``propose`` key, are refused with 422.
+    """
+    store = _store()
+    if not any(k.id == key_id for k in await asyncio.to_thread(store.list_keys)):
+        raise HTTPException(status_code=404, detail="There is no such API key.")
+    try:
+        changed = await asyncio.to_thread(store.set_permissions, key_id, body.permissions)
+    except ApiKeyError as err:
+        raise HTTPException(status_code=422, detail=str(err)) from err
+    key = changed[0]
+    # Local: the native API module imports this one.
+    from boneio.webui.routes.native_api import native_bus
+
+    if (bus := native_bus()) is not None:
+        for each in changed:
+            bus.announce_permissions(each)
+    security_events.emit(
+        "api_key_permissions_changed",
+        username=getattr(request.state, "user", None) or "",
+        client=request.client.host if request.client else None,
+        where=f"'{key.name}', {key.id}: " + ", ".join(
+            f"{name} {'on' if on else 'off'}" for name, on in sorted(key.effective_permissions().items())),
+    )
+    return {"key": key.public()}

@@ -109,8 +109,8 @@ async def propose_section(section: str, body: NewProposal, request: Request):
     if section == client_permissions.SECTION:
         raise HTTPException(
             status_code=403,
-            detail="What clients may change is decided in the panel, with the password: Settings > Access > "
-            "Client permissions. It is not proposed.",
+            detail="What another boneIO Black may do over CAN is decided in the panel, with the password: "
+            "Settings > Access. It is not proposed.",
         )
     if section in secret_sections():
         raise HTTPException(
@@ -162,8 +162,8 @@ async def approve_proposal(proposal_id: str, request: Request, body: Approval | 
     if proposal.section == client_permissions.SECTION:
         raise HTTPException(
             status_code=400,
-            detail="What clients may change is not approved from a proposal: set it in Settings > Access > "
-            "Client permissions, with the password. Reject this proposal.",
+            detail="What another boneIO Black may do over CAN is not approved from a proposal: set it in "
+            "Settings > Access, with the password. Reject this proposal.",
         )
     if not (body and body.force) and _digest(await _current(proposal.section)) != proposal.base:
         raise HTTPException(

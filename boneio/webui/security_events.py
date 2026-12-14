@@ -23,7 +23,7 @@ _LOGGER = logging.getLogger(__name__)
 #: refused there with an error in HA's log, so emit() only sends these.
 EVENT_TYPES = (
     "password_guessing", "session_signed_out", "api_key_created",
-    "config_saved_by_key", "proposal_filed", "api_key_new_source",
+    "config_saved_by_key", "proposal_filed", "api_key_new_source", "api_key_permissions_changed",
 )
 
 # The username in a guessing event is whatever was typed at the login form,
@@ -36,6 +36,7 @@ _MESSAGES = {
     # A key outlives the session that made it: if that session was not the
     # owner's, this is how the owner finds out.
     "api_key_created": "An API key was made by '{username}': {where}.",
+    "api_key_permissions_changed": "What an API key may do was changed by '{username}': {where}.",
     # What an agent changed without asking, and what it asks to change: the
     # owner hears of both without opening the panel.
     "config_saved_by_key": "An API key of '{username}' saved the configuration: {where}.",

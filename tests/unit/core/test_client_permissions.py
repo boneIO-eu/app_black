@@ -1,4 +1,4 @@
-"""The client permissions table: defaults, narrowing, and what a save of a section changes."""
+"""Client permissions: a key's own, the CAN table, and what a save of a section changes."""
 
 from __future__ import annotations
 
@@ -15,34 +15,63 @@ def _helper(section=None):
     return SimpleNamespace(cached_section=lambda name: section if name == cp.SECTION else None)
 
 
-def _key(scope: KeyScope) -> ApiKey:
-    return ApiKey("id", "key", "pawel", scope, "", "", "")
+def _key(scope: KeyScope, **permissions) -> ApiKey:
+    return ApiKey("id", "key", "pawel", scope, "", "", "", permissions=permissions)
 
 
 def test_the_defaults_here_are_the_models():
     assert models.load("client_permissions", {}) == cp.DEFAULTS
 
 
-def test_without_the_section_the_defaults_apply():
-    assert cp.allowed(_helper(), "home_assistant", "control")
-    assert not cp.allowed(_helper(), "home_assistant", "names")
-    assert cp.allowed(_helper(), "mcp", "names")
+def test_a_key_without_the_field_has_the_defaults_of_its_scope():
+    assert _key(KeyScope.INTEGRATION).effective_permissions() == {
+        "control": True, "system": True, "areas": True, "area_names": True, "names": False}
+    assert _key(KeyScope.WRITE).effective_permissions() == {
+        "control": True, "config": True, "areas": True, "names": True}
+    assert _key(KeyScope.READ).effective_permissions() == {}
+    assert _key(KeyScope.PROPOSE).effective_permissions() == {}
+
+
+def test_a_stored_field_wins_one_left_out_keeps_its_default_and_a_non_boolean_is_off():
+    key = _key(KeyScope.WRITE, names=False, control="yes", areas=1, unknown=True)
+    assert key.effective_permissions() == {"control": False, "config": True, "areas": False, "names": False}
+    key.permissions = "garbage"
+    assert key.effective_permissions() == _key(KeyScope.WRITE).effective_permissions()
+
+
+def test_two_keys_of_one_scope_are_judged_apart():
+    narrow, wide = _key(KeyScope.WRITE, names=False), _key(KeyScope.WRITE)
+    assert cp.missing(narrow, {"config", "names"}) == "names"
+    assert cp.missing(wide, {"config", "names"}) is None
+
+
+def test_missing_names_the_first_that_is_off_and_an_action_without_a_field_is_off():
+    key = _key(KeyScope.WRITE, names=False, areas=False)
+    assert cp.missing(key, {"config", "names", "areas"}) == "areas"
+    assert cp.missing(key, {"config"}) is None
+    assert cp.missing(_key(KeyScope.WRITE), {"system"}) == "system"
+    assert cp.missing(_key(KeyScope.READ), {"config"}) == "config"
+
+
+def test_the_refusal_names_the_key_and_where_to_change_it():
+    text = cp.refusal_text(_key(KeyScope.WRITE), "names")
+    assert "'names'" in text and "'key'" in text and "Settings > Access > API keys > Permissions" in text
+
+
+def test_without_the_section_the_can_defaults_apply():
+    assert cp.allowed(_helper(), "boneio_black", "control")
     assert not cp.allowed(_helper(), "boneio_black", "areas")
 
 
-def test_a_field_left_out_keeps_its_default_and_one_given_wins():
-    helper = _helper({"home_assistant": {"names": True, "control": False}, "mcp": {"config": False}})
-    assert cp.allowed(helper, "home_assistant", "names")
-    assert not cp.allowed(helper, "home_assistant", "control")
-    assert cp.allowed(helper, "home_assistant", "system")
-    assert not cp.allowed(helper, "mcp", "config")
-    assert cp.allowed(helper, "mcp", "control")
+def test_a_can_field_left_out_keeps_its_default_and_one_given_wins():
+    helper = _helper({"boneio_black": {"names": True, "control": False}})
+    assert cp.allowed(helper, "boneio_black", "names")
+    assert not cp.allowed(helper, "boneio_black", "control")
+    assert not cp.allowed(helper, "boneio_black", "areas")
 
 
-
-
-def test_an_action_a_kind_has_no_field_for_is_refused():
-    assert not cp.allowed(_helper(), "mcp", "area_names")
+def test_a_column_that_is_gone_or_an_action_without_a_field_is_refused():
+    assert not cp.allowed(_helper(), "mcp", "names")
     assert not cp.allowed(_helper(), "boneio_black", "config")
 
 
@@ -50,7 +79,7 @@ def test_a_configuration_that_cannot_be_read_gives_the_defaults():
     def broken(name):
         raise ValueError("no file")
 
-    assert cp.allowed(SimpleNamespace(cached_section=broken), "mcp", "names")
+    assert cp.allowed(SimpleNamespace(cached_section=broken), "boneio_black", "control")
 
 
 def test_the_helper_gives_the_section_without_loading_the_file():
@@ -58,21 +87,10 @@ def test_the_helper_gives_the_section_without_loading_the_file():
 
     helper = ConfigHelper(name="black", serial_override="blk0001")
     assert helper.cached_section(cp.SECTION) is None
-    assert cp.allowed(helper, "mcp", "names")
-    helper._config_cache = {cp.SECTION: {"mcp": {"names": False}}}
-    assert helper.cached_section(cp.SECTION) == {"mcp": {"names": False}}
-    assert not cp.allowed(helper, "mcp", "names")
-
-
-def test_an_integration_key_is_home_assistant_and_any_other_an_agent():
-    assert cp.kind_of(_key(KeyScope.INTEGRATION)) == "home_assistant"
-    assert {cp.kind_of(_key(s)) for s in (KeyScope.READ, KeyScope.PROPOSE, KeyScope.WRITE)} == {"mcp"}
-
-
-def test_missing_names_the_first_field_that_is_off():
-    helper = _helper({"mcp": {"names": False, "areas": False}})
-    assert cp.missing(helper, _key(KeyScope.WRITE), {"config", "names", "areas"}) == "mcp.areas"
-    assert cp.missing(helper, _key(KeyScope.WRITE), {"config"}) is None
+    assert cp.allowed(helper, "boneio_black", "control")
+    helper._config_cache = {cp.SECTION: {"boneio_black": {"control": False}}}
+    assert helper.cached_section(cp.SECTION) == {"boneio_black": {"control": False}}
+    assert not cp.allowed(helper, "boneio_black", "control")
 
 
 @pytest.mark.parametrize(("platform", "action"), [
@@ -151,26 +169,24 @@ def _held(section, in_memory=True):
 
 
 def test_a_failed_reload_keeps_the_last_table_instead_of_the_defaults():
-    helper = _held({"home_assistant": {"control": False}, "mcp": {"names": False}})
-    assert not cp.allowed(helper, "home_assistant", "control")
+    helper = _held({"boneio_black": {"control": False}})
+    assert not cp.allowed(helper, "boneio_black", "control")
     helper.config_in_memory = False  # what a failed reload leaves
-    assert not cp.allowed(helper, "home_assistant", "control")
-    assert not cp.allowed(helper, "mcp", "names")
+    assert not cp.allowed(helper, "boneio_black", "control")
     helper.config_in_memory = True
     helper.section = None  # populated again, section gone: the defaults really apply
-    assert cp.allowed(helper, "home_assistant", "control")
+    assert cp.allowed(helper, "boneio_black", "control")
 
 
 def test_without_a_table_ever_read_the_defaults_apply_while_the_cache_is_empty():
-    assert cp.allowed(_held(None, in_memory=False), "home_assistant", "control")
+    assert cp.allowed(_held(None, in_memory=False), "boneio_black", "control")
 
 
-def test_a_field_that_is_no_boolean_is_off():
-    helper = _held({"mcp": {"names": "no", "control": 1, "areas": None}})
-    assert not cp.allowed(helper, "mcp", "names")
-    assert not cp.allowed(helper, "mcp", "control")
-    assert not cp.allowed(helper, "mcp", "areas")
-    assert cp.allowed(helper, "mcp", "config")  # left out: its default
+def test_a_can_field_that_is_no_boolean_is_off():
+    helper = _held({"boneio_black": {"names": "no", "control": 1, "areas": None}})
+    assert not cp.allowed(helper, "boneio_black", "names")
+    assert not cp.allowed(helper, "boneio_black", "control")
+    assert not cp.allowed(helper, "boneio_black", "areas")
 
 
 def test_a_nested_name_or_area_in_a_paired_entry_is_a_rename():

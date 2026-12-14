@@ -17,7 +17,7 @@ from boneio.core.manager.inputs import InputManager
 from boneio.core.native_api import bus as bus_module
 from boneio.core.native_api.bus import Client
 
-from .conftest import load_test_server, received
+from .conftest import A_KEY, load_test_server, received
 
 OUT1 = "boneio/blk_test01/output/out1"
 
@@ -92,7 +92,7 @@ async def test_an_entity_gone_for_the_quiet_period_is_removed(bus, doc_examples)
     assert OUT1 not in bus.native._last and f"{OUT1}/duration" in bus.native._last
     assert bus.native._pending == {}
     with pytest.raises(KeyError):
-        await bus.native.command(bus.entity_id("switch_output"), "toggle", {})
+        await bus.native.command(A_KEY, bus.entity_id("switch_output"), "toggle", {})
 
 
 async def test_a_removed_entity_drops_its_pending_state(bus):
@@ -194,12 +194,12 @@ def test_ready_is_sent_once(bus, doc_examples):
     waiting, subscribed = Client(), bus.connect()
     bus.native.clients.add(waiting)
     received(subscribed)
-    assert bus.native.hello()["ready"] is False
+    assert bus.native.hello(A_KEY)["ready"] is False
 
     bus.native.mark_ready()
     bus.native.mark_ready()
     assert received(waiting) == received(subscribed) == [{"type": "ready"}] == [doc_examples["ready"]]
-    assert bus.native.hello()["ready"] is True
+    assert bus.native.hello(A_KEY)["ready"] is True
 
 
 def test_ready_before_subscribe_survives_it(bus):

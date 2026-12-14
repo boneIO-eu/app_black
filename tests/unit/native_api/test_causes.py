@@ -26,7 +26,7 @@ from boneio.core.utils.timeperiod import TimePeriod
 from boneio.models import InputState
 from boneio.models.events import InputEvent
 
-from .conftest import received
+from .conftest import A_KEY, received
 
 PREFIX = "boneio/blk_test01"
 TOGGLE_OUT1 = {"action": "output", "pin": "out1", "action_to_execute": "async_toggle"}
@@ -199,7 +199,7 @@ async def test_a_native_api_command_is_caused_by_the_api(bus):
     seen = []
     bus.manager.receive_message.side_effect = lambda topic, payload: seen.append(current())
 
-    await bus.native.command(bus.entity_id("switch_output"), "turn_on", {})
+    await bus.native.command(A_KEY, bus.entity_id("switch_output"), "turn_on", {})
 
     assert [cause["kind"] for cause in seen] == ["api"]
 

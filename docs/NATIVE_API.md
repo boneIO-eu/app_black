@@ -177,7 +177,14 @@ Authorization: Bearer eyJhbGciOi...
     "expires_at": "2027-12-11T10:00:00+00:00",
     "last_used": "",
     "last_ip": "",
-    "last_agent": ""
+    "last_agent": "",
+    "permissions": {
+      "control": true,
+      "system": true,
+      "areas": true,
+      "area_names": true,
+      "names": false
+    }
   },
   "secret": "boneio_pat_..."
 }
@@ -264,7 +271,14 @@ issued the code, and the answer is that of `POST /api/api-keys` plus a
     "expires_at": "2027-12-14T10:00:00+00:00",
     "last_used": "",
     "last_ip": "",
-    "last_agent": ""
+    "last_agent": "",
+    "permissions": {
+      "control": true,
+      "system": true,
+      "areas": true,
+      "area_names": true,
+      "names": false
+    }
   },
   "secret": "bk_example_secret",
   "proof": "7sj6zida4zwsZnIl3mWk5viKEEtk69ml6u39-rxjlvg"
@@ -417,9 +431,9 @@ the one before it.
 The first message on every connection, sent unasked. `serial` is the
 controller's effective serial, the one every id below is made from (see
 Identity). `ready` is false while the controller is still starting.
-`permissions` is what the administrator lets a client of this API do, from the
-Home Assistant column of the client permissions table: see Permissions. A
-controller from before the table sends no `permissions`; a client then takes it
+`permissions` is what the administrator lets the key this connection was opened
+with do: see Permissions. A controller from before permissions sends no
+`permissions`; a client then takes it
 as `control`, `system`, `areas` and `area_names` allowed and `names` not.
 
 ```json
@@ -710,9 +724,9 @@ seen in the next `snapshot`.
 
 ### `permissions`
 
-What a client may do changed: the administrator saved the client permissions
-table. Always the whole set, as in `hello`, and sent to every connected client,
-subscribed or not. A client that sees a field turn off stops sending what it
+What the key may do changed: the administrator saved its permissions. Always the
+whole set, as in `hello`, and sent to the connections opened with that key,
+subscribed or not, and to no other. A client that sees a field turn off stops sending what it
 needs; one it sends anyway is answered `not_permitted`.
 
 ```json
@@ -933,22 +947,27 @@ and its `!include` handling.
 
 ## Permissions
 
-A table in the controller's settings, section `client_permissions`, says what
-each kind of client may change. The column for Home Assistant, the clients of
-this API, is announced in `hello.permissions` and in `permissions`:
+Permissions are per key. The administrator sets them for each key in the panel
+(Settings → Access → API keys → Permissions, or the Home Assistant page for the
+clients paired with a code), with the password; the key's own are announced in
+`hello.permissions` and in `permissions`. A key made without a choice has the
+defaults shown below, and so does one made before permissions existed. A key
+renewed with `rotate_key` keeps them. No key can change its own or another's:
+there is no message for it.
 
-| Field | Allows |
-|---|---|
-| `control` | `command` on every platform but `update` and `button`: switches, lights, covers, numbers, selections (Modbus's too), alarm panels |
-| `system` | `command` on an `update` or a `button` entity, so an irrigation or Modbus button too |
-| `areas` | `set_area` |
-| `area_names` | `rename_area` |
-| `names` | `rename` |
+| Field | Default | Allows |
+|---|---|---|
+| `control` | on | `command` on every platform but `update` and `button`: switches, lights, covers, numbers, selections (Modbus's too), alarm panels |
+| `system` | on | `command` on an `update` or a `button` entity, so an irrigation or Modbus button too |
+| `areas` | on | `set_area` |
+| `area_names` | on | `rename_area` |
+| `names` | off | `rename` |
 
-A request the table does not allow is answered `not_permitted` and changes
-nothing: nothing is delivered, written or backed up. The table only narrows
-what a key allows. MQTT does not pass through it: Home Assistant over MQTT
-discovery acts as before, and the broker's accounts govern it.
+A request the key's permissions do not allow is answered `not_permitted` and
+changes nothing: nothing is delivered, written or backed up. Permissions only
+narrow what the key's scope allows. MQTT does not pass through them: Home
+Assistant over MQTT discovery acts as before, and the broker's accounts govern
+it.
 
 ## Objects
 
@@ -1070,7 +1089,7 @@ user to remove.
 | `unknown_entity` | no entity with that id |
 | `unsupported_command` | the entity does not obey that command |
 | `invalid_args` | `args` missing, of the wrong type, or out of range; an area name missing or not one a name can be (`set_area`, `rename_area`); a device name missing or not one a name can be (`rename`) |
-| `not_permitted` | the client permissions table does not allow it, see Permissions (`command`, `set_area`, `rename_area`, `rename`) |
+| `not_permitted` | the key's permissions do not allow it, see Permissions (`command`, `set_area`, `rename_area`, `rename`) |
 | `unknown_device` | no device with that id (`set_area`, `rename`) |
 | `area_not_supported` | that device cannot be put in an area this way (`set_area`) |
 | `name_not_supported` | the name of that device cannot be changed this way (`rename`) |

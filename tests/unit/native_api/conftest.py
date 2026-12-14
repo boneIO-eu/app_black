@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from fastapi.testclient import TestClient
 
-from boneio.core.auth.api_keys import ApiKeyStore, KeyScope
+from boneio.core.auth.api_keys import ApiKey, ApiKeyStore, KeyScope
 from boneio.core.auth.models import Role
 from boneio.core.auth.store import USERS_FILENAME, UserStore
 from boneio.core.config.config_helper import ConfigHelper
@@ -30,6 +30,8 @@ REPO = Path(__file__).resolve().parents[3]
 DOC = REPO / "docs" / "NATIVE_API.md"
 TEST_SERVER = REPO / "scripts" / "native_api_test_server.py"
 CLIENT_SCRIPT = REPO / "scripts" / "native_api_client.py"
+#: An integration key with the default permissions, for a bus that no socket opened.
+A_KEY = ApiKey("a-key", "a key", "pawel", KeyScope.INTEGRATION, "", "", "")
 SECRET = "test-secret-for-native-api-tests-32-bytes"
 _JSON_BLOCK = re.compile(r"^```json\n(.*?)^```", re.MULTILINE | re.DOTALL)
 _LABELLED_BLOCK = re.compile(r"^```json ([\w-]+)\n(.*?)^```", re.MULTILINE | re.DOTALL)

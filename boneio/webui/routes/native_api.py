@@ -401,7 +401,7 @@ async def native_api_socket(websocket: WebSocket) -> None:
     # comes later is queued for this client.
     client = Client(key_id=key.id, address=websocket.client.host if websocket.client else "")
     bus.clients.add(client)
-    hello = serialize(bus.hello())
+    hello = serialize(bus.hello(key))
     code: int | None = None
     try:
         await websocket.accept()
@@ -496,7 +496,7 @@ async def _reader(websocket: WebSocket, bus: NativeApiBus, client: Client, secre
         elif kind == "set_area":
             await _set_area(websocket, bus, client, secret, data)
         elif kind == "rename_area":
-            await _rename_area(websocket, bus, client, secret, data)
+            await _rename_area(websocket, client, secret, data)
         elif kind == "rename":
             await _set_name(websocket, bus, client, secret, data)
         else:
@@ -519,14 +519,15 @@ async def _command(bus: NativeApiBus, client: Client, secret: str, data: dict[st
     command_id, entity, command = data.get("id"), data.get("entity"), data.get("command")
     if type(command_id) not in (int, str) or not isinstance(entity, str) or not isinstance(command, str):
         raise _Close(1003)
-    if current_key(secret) is None:
+    key = current_key(secret)
+    if key is None:
         raise _Close(4001)
     args = data.get("args")
     result: dict[str, Any] = {"type": "result", "id": command_id, "ok": True}
     try:
         # Shielded: a client that leaves mid-command must not cut the
         # controller's handling of it short, which a broker never does.
-        await asyncio.shield(bus.command(entity, command, {} if args is None else args))
+        await asyncio.shield(bus.command(key, entity, command, {} if args is None else args))
     except KeyError:
         result |= {"ok": False, "error": "unknown_entity"}
     except CommandError as err:
@@ -612,7 +613,7 @@ async def _set_area(websocket: WebSocket, bus: NativeApiBus, client: Client, sec
     request_id, key = _area_request(client, secret, data)
     if key is None:
         return
-    if not bus.allows("areas"):
+    if not key.effective_permissions()["areas"]:
         _answer(client, request_id, "not_permitted")
         return
     raw = data.get("area_name", "")
@@ -714,14 +715,12 @@ def _the_entry(config: dict[str, Any], section: str, item_id: str) -> dict[str, 
     return matching[0]
 
 
-async def _rename_area(
-    websocket: WebSocket, bus: NativeApiBus, client: Client, secret: str, data: dict[str, Any]
-) -> None:
+async def _rename_area(websocket: WebSocket, client: Client, secret: str, data: dict[str, Any]) -> None:
     """Give an area another name; its id, and so every device in it, stays."""
     request_id, key = _area_request(client, secret, data)
     if key is None:
         return
-    if not bus.allows("area_names"):
+    if not key.effective_permissions()["area_names"]:
         _answer(client, request_id, "not_permitted")
         return
     old, new = clean_name(data.get("area_name")), clean_name(data.get("new_name"))
@@ -795,14 +794,14 @@ def _rename_in_file(old: str, new: str, config: dict[str, Any]) -> tuple[str | N
 
 
 async def _set_name(websocket: WebSocket, bus: NativeApiBus, client: Client, secret: str, data: dict[str, Any]) -> None:
-    """Give a device of this controller another name, as long as the client permissions let a client."""
+    """Give a device of this controller another name, as long as the key's permissions let it."""
     device = data.get("device")
     if not isinstance(device, str):
         raise _Close(1003)
     request_id, key = _area_request(client, secret, data)
     if key is None:
         return
-    if not bus.allows("names"):
+    if not key.effective_permissions()["names"]:
         _answer(client, request_id, "not_permitted")
         return
     name = clean_name(data.get("name"))

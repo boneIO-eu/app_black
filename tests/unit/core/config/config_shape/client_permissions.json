@@ -1,4 +1,4 @@
 [
-{"input": {}, "shape": {"home_assistant": {"control": true, "system": true, "areas": true, "area_names": true, "names": false}, "mcp": {"control": true, "config": true, "areas": true, "names": true}, "boneio_black": {"control": true, "names": false, "areas": false}}},
-{"input": {"home_assistant": {"names": true}, "mcp": {"config": false}}, "shape": {"home_assistant": {"control": true, "system": true, "areas": true, "area_names": true, "names": true}, "mcp": {"control": true, "config": false, "areas": true, "names": true}, "boneio_black": {"control": true, "names": false, "areas": false}}}
+{"input": {}, "shape": {"boneio_black": {"control": true, "names": false, "areas": false}}},
+{"input": {"boneio_black": {"control": false}}, "shape": {"boneio_black": {"control": false, "names": false, "areas": false}}}
 ]

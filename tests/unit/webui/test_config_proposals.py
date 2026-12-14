@@ -194,9 +194,9 @@ async def test_a_section_applied_at_restart_is_not_reloaded(device):
 @pytest.mark.asyncio
 async def test_a_client_permissions_proposal_is_not_approved(device):
     # One filed before the section was person-only, or by hand, is still never saved from the queue.
-    stored = routes._store().add("client_permissions", {"mcp": {"names": False}}, "", "key:x", "abc")
+    stored = routes._store().add("client_permissions", {"boneio_black": {"names": True}}, "", "key:x", "abc")
     with pytest.raises(HTTPException) as err:
         await routes.approve_proposal(stored.id, AGENT, routes.Approval(force=True))
-    assert err.value.status_code == 400 and "Client permissions" in err.value.detail
+    assert err.value.status_code == 400 and "over CAN" in err.value.detail
     assert "client_permissions" not in _stored(device)
     routes._store().get(stored.id)  # still there, to be rejected

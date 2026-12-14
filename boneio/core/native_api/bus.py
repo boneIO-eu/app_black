@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from boneio.core import cause as cause_context
 from boneio.core.auth import client_permissions
+from boneio.core.auth.api_keys import ApiKey
 from boneio.core.messaging.basic import MessageBus
 from boneio.core.native_api.commands import CommandError, encode
 from boneio.core.native_api.entities import (
@@ -143,7 +144,6 @@ class NativeApiBus(MessageBus):
         self._announced: dict[str, str] = {}             # that topic -> entity id
         self._pending: dict[str, asyncio.TimerHandle] = {}   # entity id -> its removal
         self._areas_sent = dict(helper.areas)
-        self._permissions_sent: dict[str, bool] | None = None   # what the clients were last told they may do
         self._warned: set[str] = set()
         _LOGGER.info("Native API enabled")
 
@@ -228,7 +228,8 @@ class NativeApiBus(MessageBus):
         for client in self.clients:
             client.push(text)
 
-    def hello(self) -> dict[str, Any]:
+    def hello(self, key: ApiKey) -> dict[str, Any]:
+        """The first message of a connection opened with ``key``, which says what that key may do."""
         return {
             "type": "hello",
             "version": VERSION,
@@ -239,26 +240,15 @@ class NativeApiBus(MessageBus):
             "device_type": self._helper.device_type,
             "app_version": __version__,
             "ready": self.ready,
-            "permissions": self.permissions(),
+            "permissions": key.effective_permissions(),
         }
 
-    def permissions(self) -> dict[str, bool]:
-        """What the client permissions let Home Assistant do: control, system, areas, area_names, names."""
-        return client_permissions.home_assistant_permissions(self._helper)
-
-    def allows(self, action: str) -> bool:
-        """Whether the client permissions let a native API client do ``action``."""
-        return self.permissions().get(action, False)
-
-    def announce_permissions(self, only_if_changed: bool = False) -> None:
-        """Tell every client, subscribed or not, what it may do now; with ``only_if_changed``, if it was told otherwise."""
-        current = self.permissions()
-        if only_if_changed and current == self._permissions_sent:
-            return
-        self._permissions_sent = current
-        text = serialize({"type": "permissions", "permissions": current})
+    def announce_permissions(self, key: ApiKey) -> None:
+        """Tell the connections opened with ``key``, subscribed or not, what the key may do now; no other."""
+        text = serialize({"type": "permissions", "permissions": key.effective_permissions()})
         for client in self.clients:
-            client.push(text)
+            if client.key_id == key.id:
+                client.push(text)
 
     def subscribe(self, client: Client, entities: Iterable[str] | None) -> None:
         """Start the client's stream afresh: its snapshot first, then what changes.
@@ -278,15 +268,15 @@ class NativeApiBus(MessageBus):
         for text in kept:
             client.push(text)
 
-    async def command(self, entity_id: str, command: str, args: Mapping[str, Any]) -> None:
-        """Hand a client's command to the controller, as caused by the API. Raises KeyError and CommandError.
+    async def command(self, key: ApiKey, entity_id: str, command: str, args: Mapping[str, Any]) -> None:
+        """Hand the command of a client with ``key`` to the controller, as caused by the API. Raises KeyError and CommandError.
 
-        An update or a button is ``system`` in the client permissions, anything else ``control``.
+        An update or a button needs the key's ``system`` permission, anything else its ``control``.
         """
         entity = self._entities[entity_id]
         action = client_permissions.command_action(entity.platform)
-        if not self.allows(action):
-            raise CommandError("not_permitted", f"Client permissions turn off {action} for Home Assistant")
+        if not key.effective_permissions().get(action, False):
+            raise CommandError("not_permitted", f"The key's permissions turn off {action}")
         topic, payload = encode(entity, command, args)
         with cause_context.caused("api"):
             await self._deliver(topic, payload)

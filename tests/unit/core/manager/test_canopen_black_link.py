@@ -96,7 +96,7 @@ async def test_the_master_is_refused_while_the_table_turns_control_off(caplog):
     mgr._execute_local_output_command.assert_not_called()
     mgr._execute_local_cover_command.assert_not_called()
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert len(warnings) == 1 and "Client permissions" in warnings[0]  # at most one a minute
+    assert len(warnings) == 1 and "CAN permissions" in warnings[0]  # at most one a minute
 
     mgr._manager.config_helper.cached_section.return_value = None
     mgr._on_pdo(0x20B, rpdo(2, 1, sender=10))

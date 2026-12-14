@@ -172,6 +172,8 @@ _REAUTH_WRITES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("PUT", r"^/api/accounts/ssh-password$"),
         # An API key is a credential that outlives the session making it.
         ("POST", r"^/api/api-keys$"),
+        # What a key may do is what an agent or Home Assistant is trusted with.
+        ("PUT", r"^/api/api-keys/[^/]+/permissions$"),
         # A pairing code is one, made by whoever pastes it.
         ("POST", r"^/api/native/pairing-code$"),
         # Replacing the whole configuration.

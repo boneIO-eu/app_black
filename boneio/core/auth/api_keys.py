@@ -18,7 +18,7 @@ import logging
 import secrets
 import threading
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -50,6 +50,18 @@ class KeyScope(StrEnum):
     INTEGRATION = "integration"
 
 
+#: What a key may be allowed to do beyond its scope, with the default of each. A
+#: ``read`` key changes nothing and a ``propose`` key only files proposals a
+#: person approves, so neither has a field. Permissions only narrow: the scope
+#: still decides which routes a key reaches at all.
+PERMISSION_DEFAULTS: dict[KeyScope, dict[str, bool]] = {
+    KeyScope.INTEGRATION: {"control": True, "system": True, "areas": True, "area_names": True, "names": False},
+    KeyScope.WRITE: {"control": True, "config": True, "areas": True, "names": True},
+    KeyScope.READ: {},
+    KeyScope.PROPOSE: {},
+}
+
+
 class ApiKeyError(Exception):
     """A key could not be made, found or stored."""
 
@@ -69,12 +81,27 @@ class ApiKey:
     last_agent: str = ""
     #: The id of the key this one renews, until this one is first used; "" otherwise.
     renews: str = ""
+    #: What the administrator allowed, as stored; read it through ``effective_permissions``.
+    permissions: dict = field(default_factory=dict)
+
+    def effective_permissions(self) -> dict[str, bool]:
+        """Every permission field of the key's scope: the stored value, or the scope's default where none is stored.
+
+        A stored value that is not a boolean is off, so a damaged file never
+        grants what it cannot be read to grant.
+        """
+        stored = self.permissions if isinstance(self.permissions, dict) else {}
+        return {
+            name: (stored[name] is True) if name in stored else default
+            for name, default in PERMISSION_DEFAULTS[self.scope].items()
+        }
 
     def public(self) -> dict:
         """What the panel may see: everything but the digest and the renewal link."""
         data = asdict(self)
         del data["digest"], data["renews"]
         data["scope"] = str(self.scope)
+        data["permissions"] = self.effective_permissions()
         return data
 
 
@@ -182,6 +209,7 @@ class ApiKeyStore:
             digest=_digest(secret),
             created_at=now.isoformat(timespec="seconds"),
             expires_at=(now + timedelta(days=days)).isoformat(timespec="seconds"),
+            permissions=dict(PERMISSION_DEFAULTS[KeyScope(scope)]),
         )
         with self._lock:
             self._ensure_loaded()
@@ -193,7 +221,7 @@ class ApiKeyStore:
     def rotate(self, key_id: str) -> tuple[ApiKey, str]:
         """Make a successor to a key and return it with its secret, which is never stored.
 
-        The successor has the key's name, owner and kind, and the lifetime on
+        The successor has the key's name, owner, kind and permissions, and the lifetime on
         offer closest to the key's own, and names the key it renews in its
         ``renews``, on file. The key keeps working until the successor is first
         used and is retired then; a key has at most one successor not used
@@ -221,11 +249,45 @@ class ApiKeyStore:
                 created_at=now.isoformat(timespec="seconds"),
                 expires_at=(now + timedelta(days=days)).isoformat(timespec="seconds"),
                 renews=key_id,
+                permissions=old.effective_permissions(),
             )
             self._keys[key.id] = key
             self._save()
         _LOGGER.info("API key '%s' (%s) renewed as %s", key.name, key_id, key.id)
         return key, secret
+
+    def set_permissions(self, key_id: str, changes: dict[str, bool]) -> list[ApiKey]:
+        """Change some of a key's permissions; the keys changed, which are the key and its half of a renewal in progress.
+
+        A successor not yet in use, or the key it renews, takes the same
+        change: whichever of the two ends up as the key in use has what was
+        last decided.
+
+        Raises:
+            ApiKeyError: If there is no such key, a name is no permission of the
+                key's scope, or a value is not a boolean; nothing is changed.
+        """
+        with self._lock:
+            self._ensure_loaded()
+            key = self._keys.get(key_id)
+            if key is None:
+                raise ApiKeyError("There is no such API key.")
+            allowed = PERMISSION_DEFAULTS[key.scope]
+            if not allowed:
+                raise ApiKeyError(f"A {key.scope} key has no permissions to set.")
+            unknown = sorted(set(changes) - set(allowed))
+            if unknown:
+                raise ApiKeyError(f"A {key.scope} key has no permission {', '.join(unknown)}.")
+            if any(type(value) is not bool for value in changes.values()):
+                raise ApiKeyError("A permission is on or off.")
+            affected = [key] + [k for k in self._keys.values() if k.renews == key_id]
+            if key.renews in self._keys:
+                affected.append(self._keys[key.renews])
+            for each in affected:
+                each.permissions = {**each.effective_permissions(), **changes}
+            self._save()
+        _LOGGER.info("API key '%s' (%s) permissions now %s", key.name, key.id, key.permissions)
+        return affected
 
     def revoke(self, key_id: str) -> ApiKey:
         """Remove a key; it stops working at once, and so does the other half of a renewal in progress.

@@ -55,10 +55,10 @@ def _manager():
 
 
 def _require_control(request: Request | None) -> None:
-    """403 when the request is an API key's and the client permissions turn control off for its kind."""
+    """403 when the request is an API key's and the key's permissions turn control off."""
     key = getattr(getattr(request, "state", None), "api_key", None)
-    if key is not None and (gap := client_permissions.missing(_manager().config_helper, key, {"control"})):
-        raise HTTPException(status_code=403, detail=client_permissions.refusal_text(gap))
+    if key is not None and (gap := client_permissions.missing(key, {"control"})):
+        raise HTTPException(status_code=403, detail=client_permissions.refusal_text(key, gap))
 
 
 def _record(event: Any) -> None:

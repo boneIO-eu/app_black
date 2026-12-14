@@ -1293,7 +1293,7 @@ class CANopenManager:
     def _command_allowed(self, sender_id: int) -> bool:
         """Whether to run an output command naming ``sender_id`` as its sender.
 
-        Only the configured master's, and only while the client permissions let
+        Only the configured master's, and only while the CAN permissions let
         another boneIO Black control this one; none without ``master_node_id``.
         The sender byte can be forged by anything on the bus - this stops a
         mistaken sender, not an attacker (docs/CAN.md).
@@ -1310,7 +1310,7 @@ class CANopenManager:
             self._last_rpdo_warning = now
             if refused_by_table:
                 _LOGGER.warning(
-                    "Refused an output command over CAN from master node %d: Client permissions turn off "
+                    "Refused an output command over CAN from master node %d: The CAN permissions turn off "
                     "control for another boneIO Black",
                     sender_id,
                 )

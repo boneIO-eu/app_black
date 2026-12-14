@@ -30,7 +30,7 @@ def api(native_client, monkeypatch):
     monkeypatch.setattr(area_controller, "OUTPUTS", [*area_controller.OUTPUTS, BARE])
     monkeypatch.setattr(areas, "CONFIG", CONFIG)
     made = areas.make_api(native_client, monkeypatch)
-    made.native._helper.cached_section = lambda name: {"home_assistant": {"names": True}}
+    native_client.keys.set_permissions(native_client.key.id, {"names": True})
     return made
 
 
@@ -109,9 +109,10 @@ def test_the_name_it_has_already_writes_and_announces_nothing(api):
 
 
 def test_nothing_changes_while_names_is_off(api):
-    api.native._helper.cached_section = lambda name: None
+    # Off by default, and still off with other permissions on.
+    api.nc.keys.set_permissions(api.nc.key.id, {"names": False})
     _error(_name(api, _device("output", "out1"), "Reading lamp"), "not_permitted")
-    api.native._helper.cached_section = lambda name: {"home_assistant": {"names": False, "areas": True}}
+    api.nc.keys.set_permissions(api.nc.key.id, {"areas": True})
     _error(_name(api, _device("output", "out1"), "Reading lamp"), "not_permitted")
     assert api.config.read_text(encoding="utf-8") == CONFIG
     api.backups.assert_not_awaited()

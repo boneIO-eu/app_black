@@ -1,12 +1,14 @@
-"""What each kind of client may change: the ``client_permissions`` table.
+"""What a client may change.
 
-The table covers the native API (Home Assistant), the MCP server and the HTTP
-routes an API key reaches (an agent), and another boneIO Black sending over
-CAN. MQTT is not covered: the broker governs it.
+An API key carries its own permissions (``ApiKey.permissions``, set per key in
+the panel): Home Assistant over the native API, an agent over MCP and HTTP.
+Only another boneIO Black sending over CAN is described by the
+``client_permissions`` section of the configuration, as it has no key. MQTT is
+not covered: the broker governs it.
 
-The table only narrows. The effective right is the key's scope *and* the
-table, so no field here gives a ``read`` key a write. A section the file
-leaves out, or a field it leaves out, has the default of the model.
+Permissions only narrow. The effective right is the key's scope *and* its
+permission, so none gives a ``read`` key a write. A section the file leaves
+out, or a field it leaves out, has the default of the model.
 """
 
 from __future__ import annotations
@@ -14,18 +16,15 @@ from __future__ import annotations
 import contextlib
 from collections import defaultdict
 from collections.abc import Mapping
-from typing import Any, Literal
+from typing import Any
 
-from boneio.core.auth.api_keys import ApiKey, KeyScope
+from boneio.core.auth.api_keys import ApiKey
 
-Kind = Literal["home_assistant", "mcp", "boneio_black"]
 SECTION = "client_permissions"
 _LAST_ATTR = "_last_client_permissions"
 
-#: Every field of the table with its default; models/misc.py holds the same, and a test holds them equal.
+#: The CAN section with its defaults; models/misc.py holds the same, and a test holds them equal.
 DEFAULTS: dict[str, dict[str, bool]] = {
-    "home_assistant": {"control": True, "system": True, "areas": True, "area_names": True, "names": False},
-    "mcp": {"control": True, "config": True, "areas": True, "names": True},
     "boneio_black": {"control": True, "names": False, "areas": False},
 }
 
@@ -34,9 +33,9 @@ _ENTRY_ID_SECTIONS = frozenset({"output", "output_group", "cover", "event", "bin
 
 
 def table_of(helper: Any) -> dict[str, dict[str, bool]]:
-    """The table as configured, every field filled in.
+    """The CAN table as configured, every field filled in.
 
-    Runs for every native API command and CAN frame, so it reads only what
+    Runs for every CAN frame, so it reads only what
     the helper holds already and never loads the file. While the configuration
     is not in memory (a reload failed) the last table read from a populated
     configuration stays in force, so a failure never re-allows what the
@@ -68,26 +67,18 @@ def table_of(helper: Any) -> dict[str, dict[str, bool]]:
     return out
 
 
-def allowed(helper: Any, kind: Kind, action: str) -> bool:
-    """Whether ``kind`` may do ``action``; False for an action that kind has no field for."""
+def allowed(helper: Any, kind: str, action: str) -> bool:
+    """Whether ``kind`` (``boneio_black``) may do ``action``; False for an action it has no field for."""
     return table_of(helper).get(kind, {}).get(action, False)
 
 
-def kind_of(key: ApiKey) -> Kind:
-    """Which column a key answers to: an integration key is Home Assistant, any other an agent."""
-    return "home_assistant" if key.scope is KeyScope.INTEGRATION else "mcp"
+def missing(key: ApiKey, actions: set[str]) -> str | None:
+    """The first of ``actions`` the key's permissions turn off, or None when it may do all.
 
-
-def home_assistant_permissions(helper: Any) -> dict[str, bool]:
-    """The Home Assistant column, as the native API announces it."""
-    return table_of(helper)["home_assistant"]
-
-
-def missing(helper: Any, key: ApiKey, actions: set[str]) -> str | None:
-    """The first of ``actions`` the key's kind may not do, as ``kind.action``, or None when it may do all."""
-    kind = kind_of(key)
-    column = table_of(helper)[kind]
-    return next((f"{kind}.{action}" for action in sorted(actions) if not column.get(action, False)), None)
+    An action the key's scope has no field for is off.
+    """
+    granted = key.effective_permissions()
+    return next((action for action in sorted(actions) if not granted.get(action, False)), None)
 
 
 def command_action(platform: str) -> str:
@@ -170,13 +161,13 @@ def changed_actions(section: str, old: Any, new: Any) -> set[str]:
 
 
 def write_requirements(section: str, old: Any, new: Any) -> set[str]:
-    """Every MCP field a save of ``section`` needs: ``config`` and what ``changed_actions`` finds."""
+    """Every permission a save of ``section`` needs: ``config`` and what ``changed_actions`` finds."""
     return {"config"} | changed_actions(section, old, new)
 
 
-def refusal_text(field: str) -> str:
-    """What a key is told when the table turns ``field`` (``kind.action``) off."""
+def refusal_text(key: ApiKey, action: str) -> str:
+    """What a key is told when its permissions turn ``action`` off."""
     return (
-        f"The administrator turned off '{field}' in Settings > Access > Client permissions, "
-        "so this key may not do that. Nothing was changed."
+        f"The administrator turned off '{action}' for the key '{key.name}' "
+        "(Settings > Access > API keys > Permissions), so this key may not do that. Nothing was changed."
     )

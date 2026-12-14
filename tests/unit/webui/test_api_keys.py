@@ -89,6 +89,50 @@ class TestStore:
         users.set_role("pawel", Role.VIEWER)
         assert keys.authenticate(secret) is None
 
+    def test_a_key_is_made_with_the_defaults_of_its_scope_and_they_are_stored(self, keys):
+        wide, _ = keys.create("HA", "pawel", KeyScope.INTEGRATION, 30)
+        agent, _ = keys.create("Agent", "pawel", KeyScope.WRITE, 30)
+        reader, _ = keys.create("Reader", "pawel", KeyScope.READ, 30)
+        assert wide.public()["permissions"] == {
+            "control": True, "system": True, "areas": True, "area_names": True, "names": False}
+        assert agent.public()["permissions"] == {"control": True, "config": True, "areas": True, "names": True}
+        assert reader.public()["permissions"] == {}
+        stored = json.loads(keys._path.read_text(encoding="utf-8"))["keys"]
+        assert {k["id"]: k["permissions"] for k in stored}[agent.id] == agent.public()["permissions"]
+
+    def test_a_key_file_without_the_field_reads_as_the_defaults(self, keys):
+        key, secret = keys.create("Old", "pawel", KeyScope.INTEGRATION, 30)
+        raw = json.loads(keys._path.read_text(encoding="utf-8"))
+        del raw["keys"][0]["permissions"]
+        keys._path.write_text(json.dumps(raw), encoding="utf-8")
+        assert keys.authenticate(secret).effective_permissions()["control"] is True
+        assert keys.authenticate(secret).effective_permissions()["names"] is False
+
+    def test_a_permission_set_survives_a_restart_and_a_rotation(self, keys, users):
+        key, _ = keys.create("Agent", "pawel", KeyScope.WRITE, 30)
+        keys.set_permissions(key.id, {"names": False, "config": False})
+        again = ApiKeyStore.beside(users)
+        assert again.list_keys()[0].effective_permissions() == {
+            "control": True, "config": False, "areas": True, "names": False}
+        successor, _ = again.rotate(key.id)
+        assert successor.effective_permissions() == again.list_keys()[0].effective_permissions()
+        # A change made while the successor waits reaches it too, and the other way round.
+        again.set_permissions(key.id, {"names": True})
+        assert again._keys[successor.id].effective_permissions()["names"] is True
+        again.set_permissions(successor.id, {"names": False})
+        assert again._keys[key.id].effective_permissions()["names"] is False
+
+    @pytest.mark.parametrize(("scope", "changes"), [
+        (KeyScope.READ, {"control": True}), (KeyScope.PROPOSE, {}), (KeyScope.WRITE, {"area_names": True}),
+        (KeyScope.INTEGRATION, {"config": True}), (KeyScope.WRITE, {"names": "no"}),
+    ])
+    def test_a_permission_outside_the_scope_or_not_a_boolean_is_refused(self, keys, scope, changes):
+        key, _ = keys.create("K", "pawel", scope, 30)
+        before = key.effective_permissions()
+        with pytest.raises(ApiKeyError):
+            keys.set_permissions(key.id, changes)
+        assert key.effective_permissions() == before
+
     def test_a_key_made_elsewhere_is_seen_without_a_restart(self, keys, users):
         _, secret = ApiKeyStore.beside(users).create("CLI", "pawel", KeyScope.READ, 30)
         assert keys.authenticate(secret) is not None
@@ -546,6 +590,73 @@ def test_an_admin_makes_an_integration_key_for_a_year(panel, keys):
                    json={"name": "Home Assistant", "scope": "integration", "days": 365})
     assert r.status_code == 200 and r.json()["key"]["scope"] == "integration"
     assert keys.authenticate(r.json()["secret"]).scope is KeyScope.INTEGRATION
+
+
+def _fresh(users):
+    from boneio.webui.middleware.auth import issue_token
+
+    return {"Authorization": f"Bearer {issue_token(users.get_user('pawel'))}"}
+
+
+def _stale():
+    import time
+
+    from boneio.webui.middleware.auth import REAUTH_WINDOW, create_token
+
+    old = int(time.time() - REAUTH_WINDOW.total_seconds() - 60)
+    return {"Authorization": f"Bearer {create_token({'sub': 'pawel', 'role': 'admin', 'auth_time': old})}"}
+
+
+def test_an_admin_sets_a_keys_permissions_with_a_fresh_password(panel, keys):
+    key, _ = keys.create("HA", "pawel", KeyScope.INTEGRATION, 30)
+    url = f"/api/api-keys/{key.id}/permissions"
+
+    refused = panel.put(url, headers=_stale(), json={"permissions": {"names": True}})
+    assert refused.status_code == 403 and refused.json()["code"] == "reauth_required"
+    assert keys.list_keys()[0].effective_permissions()["names"] is False
+
+    done = panel.put(url, headers=panel.admin, json={"permissions": {"names": True, "control": False}})
+    assert done.status_code == 200
+    assert done.json()["key"]["permissions"] == {
+        "control": False, "system": True, "areas": True, "area_names": True, "names": True}
+    assert panel.get("/api/api-keys", headers=panel.admin).json()["keys"][0]["permissions"]["control"] is False
+    kind, event = panel.events[-1]
+    assert kind == "api_key_permissions_changed" and "control off" in event["where"]
+
+
+@pytest.mark.parametrize(("scope", "body", "status"), [
+    (KeyScope.INTEGRATION, {"permissions": {"config": True}}, 422),
+    (KeyScope.WRITE, {"permissions": {"area_names": True}}, 422),
+    (KeyScope.READ, {"permissions": {"control": True}}, 422),
+    (KeyScope.PROPOSE, {"permissions": {}}, 422),
+    (KeyScope.WRITE, {"permissions": {"names": "yes"}}, 422),
+    (KeyScope.WRITE, {"names": False}, 422),
+])
+def test_permissions_the_key_cannot_have_are_refused(panel, keys, scope, body, status):
+    key, _ = keys.create("K", "pawel", scope, 30)
+    before = key.effective_permissions()
+    assert panel.put(f"/api/api-keys/{key.id}/permissions", headers=panel.admin, json=body).status_code == status
+    assert key.effective_permissions() == before
+
+
+def test_permissions_of_an_unknown_key_are_404(panel):
+    assert panel.put("/api/api-keys/nope/permissions", headers=panel.admin,
+                     json={"permissions": {"names": True}}).status_code == 404
+
+
+def test_a_viewer_cannot_set_permissions(panel, keys):
+    key, _ = keys.create("HA", "pawel", KeyScope.INTEGRATION, 30)
+    assert panel.put(f"/api/api-keys/{key.id}/permissions", headers=panel.viewer,
+                     json={"permissions": {"names": True}}).status_code == 403
+
+
+@pytest.mark.parametrize("scope", list(KeyScope))
+def test_no_key_changes_permissions_its_own_or_another(panel, keys, scope):
+    key, secret = keys.create("Agent", "pawel", scope, 30)
+    response = panel.put(f"/api/api-keys/{key.id}/permissions", headers=_bearer(secret),
+                         json={"permissions": {"names": True}})
+    assert response.status_code == 403
+    assert not policy.key_allows(scope, "PUT", f"/api/api-keys/{key.id}/permissions")
 
 
 def test_a_viewer_cannot_see_or_make_keys(panel):
