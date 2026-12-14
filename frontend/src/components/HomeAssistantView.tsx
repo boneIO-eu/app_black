@@ -6,6 +6,7 @@ import { apiErrorMessage } from '@/api/errorMessage';
 import { updateSection, type Section } from '@/api/webSection';
 import { useTranslation } from '@/hooks/useTranslation';
 import { LoadingState } from '@/components/ui/LoadingState';
+import { copyToClipboard } from '@/utils/clipboard';
 import { NoticeCallout, SettingsCard, SettingsPage, ToggleRow } from './UISettings/ui';
 import type { StandaloneSectionProps } from './UISettings/constants/standaloneSections';
 
@@ -63,6 +64,17 @@ function readPairing(result: PromiseSettledResult<{ data: unknown }>): Pairing {
   }
 }
 
+/** A pairing code as POST /api/native/pairing-code gave it, and when the controller stops taking it. */
+interface IssuedCode {
+  code: string;
+  expiresAt: number;
+}
+
+/** Seconds as m:ss. */
+function clock(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
 /** An address on the controller's own network: an IP address or an mDNS name. */
 function isLocalAddress(name: string): boolean {
   return name.endsWith('.local') || /^\d{1,3}(\.\d{1,3}){3}$/.test(name) || name.includes(':');
@@ -73,7 +85,10 @@ function isLocalAddress(name: string): boolean {
  * controller, the native API and MQTT discovery, and the clients paired with
  * the native API.
  *
- * The comparison code is shown exactly as the controller sends it: a person
+ * Pairing is one code: the button asks the controller for it and shows it for
+ * its ten minutes, to be pasted into Home Assistant. It is never kept beyond
+ * this page's state and never reformatted. The comparison code is for clients
+ * that ask for a pasted key instead; it is shown exactly as the controller sends it: a person
  * compares it character by character with what Home Assistant shows, so the
  * page never builds or reformats it. The page never sees a key's secret
  * either; pairing makes keys, this page only lists and revokes them.
@@ -329,23 +344,25 @@ function PairingDetails({ pairing, addresses }: { pairing: Pairing | null; addre
     case 'error':
       return <NoticeCallout variant="error" message={pairing.message ?? t('home_assistant.pairing_unreadable')} />;
   }
-  if (pairing.trust === 'hostname') {
-    return <p className="text-sm">{t('home_assistant.trust_hostname')}</p>;
-  }
   return (
     <div className="space-y-4">
-      <p className="text-sm">{t('home_assistant.trust_pinned')}</p>
-      {pairing.code && (
-        // Never wrapped: a group cut in two is misread. A narrow screen scrolls it.
-        <div className="stg-inset p-4 text-center space-y-1 overflow-x-auto">
-          <div className="text-xs font-medium text-base-content/60">{t('home_assistant.code_label')}</div>
-          <p className="font-mono text-xl sm:text-3xl font-semibold tracking-wider whitespace-nowrap select-all text-base-content">
-            {pairing.code}
-          </p>
-        </div>
+      <PairWithCode />
+      {pairing.trust === 'hostname' ? (
+        <p className="text-sm">{t('home_assistant.trust_hostname')}</p>
+      ) : (
+        pairing.code && (
+          <div className="space-y-1.5 border-t border-base-content/10 pt-4">
+            <div className="text-[13px] font-medium">{t('home_assistant.other_clients')}</div>
+            <p className="text-xs text-base-content/60">{t('home_assistant.code_help')}</p>
+            {/* Never wrapped: a group cut in two is misread. A narrow screen scrolls it. */}
+            <div className="overflow-x-auto">
+              <span className="text-xs text-base-content/60">{t('home_assistant.code_label')}: </span>
+              <code className="font-mono text-sm font-semibold tracking-wider whitespace-nowrap select-all">{pairing.code}</code>
+            </div>
+          </div>
+        )
       )}
-      <NoticeCallout variant="info" message={t('home_assistant.code_help')} />
-      {addresses.length > 0 && (
+      {pairing.trust === 'pinned' && addresses.length > 0 && (
         <div className="space-y-1.5">
           <div className="text-[13px] font-medium">{t('home_assistant.addresses')}</div>
           <ul className="flex flex-wrap gap-2">
@@ -357,7 +374,70 @@ function PairingDetails({ pairing, addresses }: { pairing: Pairing | null; addre
           </ul>
         </div>
       )}
-      <p className="text-xs text-base-content/60">{t('home_assistant.no_cloud_name')}</p>
+      {pairing.trust === 'pinned' && <p className="text-xs text-base-content/60">{t('home_assistant.no_cloud_name')}</p>}
+    </div>
+  );
+}
+
+/** "Pair Home Assistant": asks for a code, shows it large with the time it has left. */
+function PairWithCode() {
+  const { t } = useTranslation();
+  const [issued, setIssued] = useState<IssuedCode | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (issued === null) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [issued]);
+
+  const issue = async () => {
+    setBusy(true);
+    setError(null);
+    setCopied(false);
+    try {
+      const { data } = await axios.post('/api/native/pairing-code');
+      const expiresAt = Date.parse(String(data?.expires_at));
+      if (typeof data?.code !== 'string' || Number.isNaN(expiresAt)) throw new Error(t('home_assistant.pairing_unreadable'));
+      setNow(Date.now());
+      setIssued({ code: data.code, expiresAt });
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const left = issued === null ? 0 : Math.max(0, Math.ceil((issued.expiresAt - now) / 1000));
+  const live = issued !== null && left > 0;
+
+  return (
+    <div className="space-y-3">
+      {error && <NoticeCallout variant="error" message={error} />}
+      {live ? (
+        <div className="stg-inset p-4 text-center space-y-2 overflow-x-auto">
+          <div className="text-xs font-medium text-base-content/60">{t('home_assistant.pair_code_label')}</div>
+          {/* Never wrapped: a group cut in two is misread. A narrow screen scrolls it. */}
+          <p className="font-mono text-xl sm:text-3xl font-semibold tracking-wider whitespace-nowrap select-all text-base-content">
+            {issued.code}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button type="button" className="btn btn-sm" onClick={async () => setCopied(await copyToClipboard(issued.code))}>
+              {copied ? t('api_keys.copied') : t('api_keys.copy')}
+            </button>
+            <span className="text-xs text-base-content/60">{t('home_assistant.pair_expires', { time: clock(left) })}</span>
+          </div>
+        </div>
+      ) : (
+        issued !== null && <NoticeCallout variant="warning" message={t('home_assistant.pair_expired')} />
+      )}
+      <p className="text-sm">{t('home_assistant.pair_help')}</p>
+      <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void issue()}>
+        {issued === null ? t('home_assistant.pair_button') : t('home_assistant.pair_new')}
+      </button>
     </div>
   );
 }

@@ -345,4 +345,75 @@ describe('HomeAssistantView', () => {
     expect(await screen.findByText('home_assistant.trust_hostname')).toBeTruthy();
     expect(screen.queryByText('home_assistant.code_help')).toBeNull();
   });
+
+  describe('pairing code', () => {
+    const issued = (seconds = 600) => ({
+      data: { code: 'HA-04106-1050r-3gg28a', expires_at: new Date(Date.now() + seconds * 1000).toISOString() },
+    });
+
+    it('asks for a code only when the button is pressed, then shows it large with a countdown', async () => {
+      serve();
+      post.mockResolvedValue(issued());
+      show();
+      const button = await screen.findByRole('button', { name: 'home_assistant.pair_button' });
+      expect(post).not.toHaveBeenCalled();
+      await userEvent.click(button);
+      expect((await screen.findByText('HA-04106-1050r-3gg28a')).textContent).toBe('HA-04106-1050r-3gg28a');
+      expect(post).toHaveBeenCalledWith('/api/native/pairing-code');
+      expect(screen.getByText('home_assistant.pair_expires')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'home_assistant.pair_new' })).toBeTruthy();
+      // The comparison code stays, below, for clients that ask for a pasted key.
+      expect(screen.getByText(CODE)).toBeTruthy();
+      expect(screen.getByText('home_assistant.other_clients')).toBeTruthy();
+    });
+
+    it('copies the code and gives a new one on request', async () => {
+      serve();
+      post.mockResolvedValueOnce(issued()).mockResolvedValueOnce({
+        data: { code: 'HA-22222-33333-444444', expires_at: new Date(Date.now() + 600000).toISOString() },
+      });
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
+      show();
+      await userEvent.click(await screen.findByRole('button', { name: 'home_assistant.pair_button' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'api_keys.copy' }));
+      expect(writeText).toHaveBeenCalledWith('HA-04106-1050r-3gg28a');
+      await userEvent.click(screen.getByRole('button', { name: 'home_assistant.pair_new' }));
+      expect(await screen.findByText('HA-22222-33333-444444')).toBeTruthy();
+      expect(screen.queryByText('HA-04106-1050r-3gg28a')).toBeNull();
+    });
+
+    it('says the code expired once its time is up', async () => {
+      serve();
+      post.mockResolvedValue(issued(2));
+      show();
+      await userEvent.click(await screen.findByRole('button', { name: 'home_assistant.pair_button' }));
+      await screen.findByText('HA-04106-1050r-3gg28a');
+      expect(await screen.findByText('home_assistant.pair_expired', undefined, { timeout: 4000 })).toBeTruthy();
+      expect(screen.queryByText('HA-04106-1050r-3gg28a')).toBeNull();
+    });
+
+    it('shows a refusal instead of a code', async () => {
+      serve();
+      post.mockImplementation(() => reject(403, { detail: 'Administrator only' }));
+      show();
+      await userEvent.click(await screen.findByRole('button', { name: 'home_assistant.pair_button' }));
+      await waitFor(() => expect(document.body.textContent).toContain('Administrator only'));
+      expect(screen.queryByText(/^HA-/)).toBeNull();
+    });
+
+    it('offers no button while the native API is off, and works with a certificate of the owner', async () => {
+      serve({ pairing: { status: 404, data: { detail: 'Not Found' } } });
+      show();
+      await screen.findByText('home_assistant.pairing_off');
+      expect(screen.queryByRole('button', { name: 'home_assistant.pair_button' })).toBeNull();
+
+      cleanup();
+      serve({ pairing: { status: 200, data: { trust: 'hostname', ca: null, code: null } } });
+      show();
+      expect(await screen.findByRole('button', { name: 'home_assistant.pair_button' })).toBeTruthy();
+      expect(screen.queryByText('home_assistant.other_clients')).toBeNull();
+    });
+  });
 });
