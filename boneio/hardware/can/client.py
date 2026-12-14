@@ -14,6 +14,8 @@ from collections.abc import Callable
 from types import ModuleType
 from typing import TYPE_CHECKING
 
+from boneio.hardware.can.node_id import UNCONFIGURED_NODE_ID
+
 if TYPE_CHECKING:
     try:
         from canopen import LocalNode, Network
@@ -716,6 +718,11 @@ class CANopenClient:
         callback for every download, before the value is stored, and turns an
         ``SdoAbortedError`` raised there into an SDO abort for the sender.
 
+        A node id write (0x2000) is taken only while this controller is still
+        unconfigured (node id 127): that is how a master commissions a new
+        slave. A configured controller refuses it, since any node on the bus
+        could otherwise renumber it and nothing authenticates the sender.
+
         Configuration push (0x2001 payload, 0x2002 trigger) is refused. Any node
         on the bus could otherwise replace this controller's configuration, and
         nothing authenticates the sender yet — see
@@ -727,6 +734,12 @@ class CANopenClient:
 
         def _on_sdo_write(index: int, subindex: int, od, data: bytes) -> None:
             if index == SDO_NODE_ID_INDEX:
+                if self._node_id != UNCONFIGURED_NODE_ID:
+                    _LOGGER.warning(
+                        "Refused node id change over CAN: this controller already has node id %d; change it in its own panel",
+                        self._node_id,
+                    )
+                    raise canopen.SdoAbortedError(SDO_ABORT_CANNOT_STORE)
                 if data and self._sdo_node_id_callback:
                     new_id = int.from_bytes(data, byteorder="little")
                     _LOGGER.info("SDO Write to Node ID: %d", new_id)

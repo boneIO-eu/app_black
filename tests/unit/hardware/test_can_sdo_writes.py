@@ -25,22 +25,34 @@ from boneio.hardware.can.client import (  # noqa: E402
 )
 
 
-def _client_with_local_node() -> CANopenClient:
-    client = CANopenClient(channel="vcan_test", node_id=5)
-    client._local_node = canopen.LocalNode(5, client._create_object_dictionary())
+def _client_with_local_node(node_id: int = 5) -> CANopenClient:
+    client = CANopenClient(channel="vcan_test", node_id=node_id)
+    client._local_node = canopen.LocalNode(node_id, client._create_object_dictionary())
     client._setup_sdo_callbacks()
     return client
 
 
 class TestSdoWrites:
-    def test_node_id_write_reaches_the_callback(self):
-        client = _client_with_local_node()
+    def test_an_unconfigured_node_takes_a_node_id(self):
+        """How a master commissions a new slave: it still has node id 127."""
+        client = _client_with_local_node(127)
         on_node_id = MagicMock()
         client.add_sdo_node_id_callback(on_node_id)
 
         client._local_node.set_data(SDO_NODE_ID_INDEX, 0, (42).to_bytes(1, "little"))
 
         on_node_id.assert_called_once_with(42)
+
+    def test_a_configured_node_refuses_a_node_id(self):
+        """Any node on the bus could otherwise renumber a working slave."""
+        client = _client_with_local_node(5)
+        on_node_id = MagicMock()
+        client.add_sdo_node_id_callback(on_node_id)
+
+        with pytest.raises(canopen.SdoAbortedError):
+            client._local_node.set_data(SDO_NODE_ID_INDEX, 0, (42).to_bytes(1, "little"))
+
+        on_node_id.assert_not_called()
 
     @pytest.mark.parametrize("index", [SDO_CONFIG_PAYLOAD_INDEX, SDO_CONFIG_TRIGGER_INDEX])
     def test_config_push_is_refused_with_an_sdo_abort(self, index):
