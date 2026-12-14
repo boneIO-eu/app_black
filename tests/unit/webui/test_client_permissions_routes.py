@@ -106,9 +106,24 @@ def test_an_entry_without_an_id_in_the_file_pairs_with_the_one_the_agent_sends_b
     # The file leaves the id out; the API serves it filled in, and the agent returns it so.
     bare = {"name": "Salon Lamp", "boneio_output": "OUT_01", "output_type": "switch"}
     config_core._config_cache["data"]["output"] = [bare]
+    lamp.config_file.write_text(yaml.safe_dump({"areas": [KITCHEN], "output": [bare]}), encoding="utf-8")
     _table(lamp, mcp={"names": False, "areas": False})
     served = {**bare, "id": "OUT_01", "pin": 4}
     assert _save(lamp, "output", [served])["result"]["isError"] is False
+
+
+def test_a_name_only_output_echoed_back_by_an_agent_is_no_rename(lamp):
+    # Served with an id the file does not have; with names off, returning it is not a rename.
+    bare = {"name": "Salon Lampa", "output_type": "switch"}
+    lamp.config_file.write_text(yaml.safe_dump({**yaml.safe_load(lamp.config_file.read_text(encoding="utf-8")),
+                                                "output": [bare]}), encoding="utf-8")
+    config_core._config_cache["data"]["output"] = config_core.api_shape({"output": [bare]})["output"]
+    _table(lamp, mcp={"names": False, "areas": False})
+    served = config_core._config_cache["data"]["output"][0]
+    assert served["id"] == "salon_lampa"
+    reply = _save(lamp, "output", [{**served, "pin": 4}])
+    assert reply["result"]["isError"] is False, _text(reply)
+    assert "id:" not in lamp.config_file.read_text(encoding="utf-8").split("output:")[1]
 
 
 def test_the_table_is_read_by_an_agent_and_saved_only_by_a_person(lamp):
@@ -299,9 +314,11 @@ def test_a_name_only_output_echoed_back_keeps_its_entity_id(panel):
     fresh, _ = _tokens()
     bare = {"name": "Salon Lampa", "output_type": "switch"}
     panel.device.config_file.write_text(yaml.safe_dump({"output": [bare]}), encoding="utf-8")
-    config_core._config_cache["data"] = {"boneio": {"config_version": 7, "name": "test", "version": 1.1,
-                                                   "device_type": "24x16A"}, "output": [bare]}
-    served = config_core.api_shape({"output": [bare]})["output"][0]
+    # The cache holds the served shape, with the made-up id, as at run time.
+    config_core._config_cache["data"] = config_core.api_shape(
+        {"boneio": {"config_version": 7, "name": "test", "version": 1.1, "device_type": "24x16A"}, "output": [bare]}
+    )
+    served = config_core._config_cache["data"]["output"][0]
     assert served["id"] == "salon_lampa"  # what the panel shows
 
     saved = panel.http.put("/api/config/output", json=[{**served, "pin": 4}], headers=fresh)

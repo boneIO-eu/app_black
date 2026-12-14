@@ -957,8 +957,15 @@ def _refuse_unless_permitted(key, section: str, stored: object, data: object) ->
 
     ``stored`` is shaped as the API serves it, so an entry without an ``id``
     in the file pairs with the one an agent sends back with its id filled in.
+    Outputs are the exception: their served ids are taken off ``data`` before
+    this (see :func:`_without_served_ids`), so they are compared as stored.
     """
-    old = api_shape({section: stored}).get(section) if stored is not None else None
+    if stored is None:
+        old = None
+    elif section == "output":
+        old = stored
+    else:
+        old = api_shape({section: stored}).get(section)
     wanted = client_permissions.write_requirements(section, old, data)
     gap = client_permissions.missing(_get_app_state().manager.config_helper, key, wanted)
     if gap:
@@ -989,12 +996,17 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
     # its string; the dict would stop config.yaml from loading.
     data = plain_time_periods(data)
 
+    # Outputs are compared with the file, not the cache: the cache is in the
+    # served shape, which gives an output with no id one the file never had.
+    stored = current.get(section)
     if section == "output":
-        data = _without_served_ids(current.get(section), data)
+        raw = await asyncio.to_thread(load_yaml_file, _get_app_state().yaml_config_file) or {}
+        stored = raw.get(section)
+        data = _without_served_ids(stored, data)
 
     key = getattr(getattr(request, "state", None), "api_key", None)
     if key is not None:
-        _refuse_unless_permitted(key, section, current.get(section), data)
+        _refuse_unless_permitted(key, section, stored, data)
 
     errors = await _section_errors(section, data)
     if section in config_models.SECTIONS:
