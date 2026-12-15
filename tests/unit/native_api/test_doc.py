@@ -17,7 +17,7 @@ from .conftest import DOC, load_client_script, load_doc_examples, load_labelled_
 
 SERVER = {"hello", "snapshot", "state", "event", "entity_added", "entity_updated", "entity_removed",
           "device_updated", "areas", "permissions", "ready", "result"}
-CLIENT = {"subscribe", "command", "rotate_key", "set_area", "rename_area", "rename"}
+CLIENT = {"subscribe", "command", "rotate_key", "set_area", "rename_area", "rename", "client_areas"}
 
 
 def test_every_message_has_one_example_that_parses():

@@ -36,6 +36,8 @@ from boneio.core.utils.util import sanitize_string, strip_accents
 
 #: The longest area name a client may send, in characters.
 MAX_AREA_NAME = 100
+#: The most area names of one ``client_areas`` message the controller keeps.
+MAX_CLIENT_AREAS = 1000
 #: The section of each source whose devices' area a client may set; an input's follows its platform.
 SUPPORTED = {"output": "output", "group": "output_group", "cover": "cover"}
 _INPUT_SECTIONS = {"event": "event", "binary_sensor": "binary_sensor"}
@@ -59,6 +61,18 @@ def clean_name(raw: object) -> str | None:
     if any(unicodedata.category(char) in _REFUSED for char in name):
         return None
     return name
+
+
+def client_areas(raw: list[str]) -> list[str]:
+    """The area names of a ``client_areas`` message as kept: cleaned, the first of names that compare equal, at most MAX_CLIENT_AREAS."""
+    kept: dict[str, str] = {}
+    for item in raw:
+        name = clean_name(item)
+        if name is not None:
+            kept.setdefault(normalize(name), name)
+        if len(kept) == MAX_CLIENT_AREAS:
+            break
+    return list(kept.values())
 
 
 def find_area(areas: list[dict[str, Any]], name: str) -> dict[str, Any] | None:

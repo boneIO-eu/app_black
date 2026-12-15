@@ -57,6 +57,10 @@ _NOT_STREAM = ('{"type":"result"', '{"type":"ready"', '{"type":"permissions"')
 _EMPTY = (None, "", b"")
 
 
+#: The client messages, beyond those every version-1 server takes, that this one takes.
+ACCEPTS = ("client_areas",)
+
+
 def serialize(message: Mapping[str, Any]) -> str:
     """A protocol message as the text of one frame."""
     return json.dumps(message, separators=(",", ":"))
@@ -82,6 +86,7 @@ class Client:
         self.wake = asyncio.Event()
         self.overflowed = False                      # the socket closes 4008
         self.closing = False                         # the controller is stopping: the socket closes 1001
+        self.areas: list[str] | None = None          # the client's own area names, from ``client_areas``
 
     def wants(self, entity_id: str) -> bool:
         return self.subscribed and (self.filter is None or entity_id in self.filter)
@@ -241,6 +246,7 @@ class NativeApiBus(MessageBus):
             "app_version": __version__,
             "ready": self.ready,
             "permissions": key.effective_permissions(),
+            "accepts": list(ACCEPTS),
         }
 
     def announce_permissions(self, key: ApiKey) -> None:

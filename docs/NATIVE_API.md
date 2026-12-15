@@ -420,6 +420,12 @@ oldest it still serves. The client says which version it speaks in
 `subscribe.version`. A version outside `[min_version, version]`, or none,
 closes the socket with 4010.
 
+`hello.accepts` lists the client messages this server takes beyond those
+every server of version 1 takes: today only `client_areas`. A server that
+sends no `accepts` takes none of them, and closes the socket with 1003 on one,
+as on any type it does not know; so a client sends such a message only when
+its name is in `accepts`.
+
 Adding a field or a message does not change the version. Removing one, or
 changing what one means, raises it. The server serves the current version and
 the one before it.
@@ -432,7 +438,8 @@ The first message on every connection, sent unasked. `serial` is the
 controller's effective serial, the one every id below is made from (see
 Identity). `ready` is false while the controller is still starting.
 `permissions` is what the administrator lets the key this connection was opened
-with do: see Permissions. A controller from before permissions sends no
+with do: see Permissions. `accepts` names the client messages this server
+takes that not every server does: see Versioning. A controller from before permissions sends no
 `permissions`; a client then takes it
 as `control`, `alarm`, `system`, `areas` and `area_names` allowed and `names` not.
 
@@ -454,7 +461,8 @@ as `control`, `alarm`, `system`, `areas` and `area_names` allowed and `names` no
     "areas": true,
     "area_names": true,
     "names": false
-  }
+  },
+  "accepts": ["client_areas"]
 }
 ```
 
@@ -947,6 +955,31 @@ the entities' and devices', stays. Asking for the name the device has saves
 nothing and answers `ok: true`. Saving works as for `set_area`, with its backup
 and its `!include` handling.
 
+### `client_areas`
+
+The client's own areas, by name: for Home Assistant, every area of its area
+registry. The controller does not take them on its own; it offers the ones it
+does not have yet in its panel, where an administrator may add them to the
+configuration. Sent only to a server whose `hello.accepts` names it.
+
+```json
+{
+  "type": "client_areas",
+  "areas": ["Salon", "Kuchnia", "Pokój dziecka"]
+}
+```
+
+Always the whole list, in the client's order; it replaces the one sent before
+on this connection, and it is forgotten when the connection closes. A client
+sends it after connecting, before or after `subscribe`, and again whenever its
+areas change. There is no `id` and no `result`: nothing is written. Names are
+taken as `set_area` takes them: one that cannot name an area is left out, and
+of names that compare equal only the first is kept, up to 1000 names. An
+`areas` that is not a list of strings closes the socket with 1003.
+
+The panel offers these areas only while the key the connection was opened
+with has `areas` on, by its permissions at that moment.
+
 ## Permissions
 
 Permissions are per key. The administrator sets them for each key in the panel
@@ -962,7 +995,7 @@ there is no message for it.
 | `control` | on | `command` on every platform but `alarm_control_panel`, `update` and `button`: switches, lights, covers, numbers, selections (Modbus's too) |
 | `alarm` | on | `command` on an `alarm_control_panel`: arming, disarming, triggering |
 | `system` | on | `command` on an `update` or a `button` entity, so an irrigation or Modbus button too |
-| `areas` | on | `set_area` |
+| `areas` | on | `set_area`; and the panel offering the areas of `client_areas` for import |
 | `area_names` | on | `rename_area` |
 | `names` | off | `rename` |
 
@@ -1106,7 +1139,7 @@ Close codes:
 | Code | |
 |---|---|
 | 1001 | the controller is restarting or stopping |
-| 1003 | a binary frame, or a message that is not JSON, not an object, or of an unknown `type`; a `command`, `rotate_key`, `set_area`, `rename_area` or `rename` whose `id` is missing or neither an integer nor a string, a `command` whose `entity` or `command` is not a string, or a `set_area` or `rename` whose `device` is not a string; a `subscribe` whose `entities` is not a list of strings |
+| 1003 | a binary frame, or a message that is not JSON, not an object, or of an unknown `type`; a `command`, `rotate_key`, `set_area`, `rename_area` or `rename` whose `id` is missing or neither an integer nor a string, a `command` whose `entity` or `command` is not a string, or a `set_area` or `rename` whose `device` is not a string; a `subscribe` whose `entities` is not a list of strings; a `client_areas` whose `areas` is not a list of strings |
 | 1009 | a message larger than 64 KiB |
 | 1011 | the controller failed on its side; its log says why |
 | 4001 | the key was revoked or expired, or its owner is no longer an administrator: the client needs a new key |

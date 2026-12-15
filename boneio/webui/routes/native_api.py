@@ -30,6 +30,9 @@ person pastes into the client. ``POST /api/native/pair`` is the other route
 without a login: the client proves it knows that code and gets a key, and
 proves the controller knew it too.
 ``GET /api/native/clients`` lists who is connected, for an administrator.
+``GET /api/native/areas`` lists the areas the connected clients told of with
+``client_areas``, for an administrator to import in the panel: only those of a
+key whose ``areas`` permission is on as the list is read.
 
 A client costs the controller at most its outbox (``Client``, bounded by
 ``bus.MAX_QUEUE``) and one message being read (MAX_MESSAGE; the server
@@ -61,7 +64,15 @@ from boneio.core.auth.api_keys import ApiKey, ApiKeyError
 from boneio.core.auth.models import Role
 from boneio.core.config.models.misc import Area
 from boneio.core.config.yaml_util import edit_config_section, load_yaml_file
-from boneio.core.native_api.areas import clean_name, entry_id, find_area, new_area_id, target_of
+from boneio.core.native_api.areas import (
+    clean_name,
+    client_areas,
+    entry_id,
+    find_area,
+    new_area_id,
+    normalize,
+    target_of,
+)
 from boneio.core.native_api.bus import MIN_VERSION, VERSION, Client, NativeApiBus, serialize
 from boneio.core.native_api.commands import CommandError
 from boneio.core.native_api.pairing_code import b64, codes, controller_proof, unb64
@@ -85,6 +96,7 @@ SEND_TIMEOUT = 5.0
 RECHECK_SECONDS = 5.0
 PAIRING_PATH = "/api/native/pairing"
 CLIENTS_PATH = "/api/native/clients"
+AREAS_PATH = "/api/native/areas"
 PAIRING_CODE_PATH = "/api/native/pairing-code"
 PAIR_PATH = "/api/native/pair"
 #: The longest name a client may give its key, as a key's own limit.
@@ -290,6 +302,38 @@ async def native_api_clients() -> Any:
         }
         for client in sorted(_bus.clients, key=lambda c: c.since)
     ]}
+
+
+def listed_client_areas() -> list[dict[str, Any]] | None:
+    """The areas the connected clients have, merged by name, each with the names of the keys that told of it.
+
+    Only clients whose key lets them set areas count, by the key's
+    permissions now. In the order the clients told them, the oldest
+    connection first. None while the native API is not served.
+
+    On the event loop, where the set of clients changes.
+    """
+    if _bus is None:
+        return None
+    store = get_key_store()
+    keys = {key.id: key for key in store.list_keys()} if store else {}
+    merged: dict[str, dict[str, Any]] = {}
+    for client in sorted(_bus.clients, key=lambda c: c.since):
+        key = keys.get(client.key_id)
+        if client.areas is None or key is None or not key.effective_permissions().get("areas"):
+            continue
+        for name in client.areas:
+            area = merged.setdefault(normalize(name), {"name": name, "clients": []})
+            if key.name not in area["clients"]:
+                area["clients"].append(key.name)
+    return list(merged.values())
+
+
+@router.get(AREAS_PATH)
+async def native_api_areas() -> Any:
+    """``listed_client_areas`` for the panel's import. An administrator's only."""
+    areas = listed_client_areas()
+    return _not_served() if areas is None else {"areas": areas}
 
 
 async def pairing_answer(helper: Any) -> tuple[int, dict[str, Any]]:
@@ -499,6 +543,11 @@ async def _reader(websocket: WebSocket, bus: NativeApiBus, client: Client, secre
             await _rename_area(websocket, client, secret, data)
         elif kind == "rename":
             await _set_name(websocket, bus, client, secret, data)
+        elif kind == "client_areas":
+            names = data.get("areas")
+            if not (isinstance(names, list) and all(isinstance(name, str) for name in names)):
+                raise _Close(1003)
+            client.areas = client_areas(names)
         else:
             raise _Close(1003)
 
