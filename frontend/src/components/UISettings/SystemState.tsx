@@ -11,6 +11,7 @@ import {
   FaPowerOff,
 } from 'react-icons/fa';
 import SelfTest from './SelfTest';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import HardwareErrors from './HardwareErrors';
 import { UpdateSafetyNotice } from './SystemStateComponents/UpdateSafetyNotice';
 import { OsUpdateCard } from './SystemStateComponents/OsUpdateCard';
@@ -118,6 +119,8 @@ const SystemState: React.FC<SystemStateProps> = ({ section = 'tools' }) => {
     null
   );
   const [selectedVersion, setSelectedVersion] = useState<string | null>(null);
+  // The version about to be installed, and the oldest format it would have to read when it cannot.
+  const [rollbackAsk, setRollbackAsk] = useState<{ version: string; incompatibleBelow: string | null } | null>(null);
   const { data: initData } = useAppInit();
   const newVersionPoll = useRef<ReturnType<typeof setInterval> | null>(null);
   useEffect(() => () => {
@@ -295,37 +298,25 @@ const SystemState: React.FC<SystemStateProps> = ({ section = 'tools' }) => {
     }
   };
 
-  // Rollback to specific version
-  const performRollback = async (version: string) => {
-    // Check config compatibility before rollback
+  // Rollback to specific version: ask first, in the panel's own dialog.
+  const askRollback = async (version: string) => {
+    let incompatibleBelow: string | null = null;
     try {
       const { data: compat } = await axios.get('/api/update/check_config_compat', {
         params: { target_version: version },
       });
-
       if (compat.compatible === false) {
         // "1.7.0dev1" -> "1.7.0": the format came with that release line.
-        const min = String(compat.min_required_app_version ?? '').replace(/\.?dev\d+$/, '');
-        const forceRollback = confirm(
-          `⚠️ ${t('software_update.config_incompatible')}\n\n` +
-          `${t('software_update.config_incompatible_detail', { min, version })}\n\n` +
-          `${t('software_update.force_rollback_prompt')}`
-        );
-        if (!forceRollback) {
-          return;
-        }
-      } else {
-        if (!confirm(t('software_update.confirm_rollback') + ` (${version})`)) {
-          return;
-        }
+        incompatibleBelow = String(compat.min_required_app_version ?? '').replace(/\.?dev\d+$/, '');
       }
     } catch {
-      // If compat check fails, fall back to simple confirm
-      if (!confirm(t('software_update.confirm_rollback') + ` (${version})`)) {
-        return;
-      }
+      // The check failing is no reason to refuse: the plain question is asked.
     }
+    setRollbackAsk({ version, incompatibleBelow });
+  };
 
+  const performRollback = async (version: string) => {
+    setRollbackAsk(null);
     setIsUpdating(true);
     try {
       const { data } = await axios.post('/api/update/rollback', { version });
@@ -744,7 +735,7 @@ const SystemState: React.FC<SystemStateProps> = ({ section = 'tools' }) => {
                           {!ver.is_current && (
                             <button
                               className="btn btn-warning btn-xs gap-1.5"
-                              onClick={() => performRollback(ver.version)}
+                              onClick={() => void askRollback(ver.version)}
                               disabled={isUpdating}
                             >
                               <FaUndo />
@@ -931,6 +922,40 @@ const SystemState: React.FC<SystemStateProps> = ({ section = 'tools' }) => {
 
       {/* Self Test Modal */}
       <SelfTest isOpen={showSelfTest} onClose={() => setShowSelfTest(false)} />
+
+      <Dialog open={rollbackAsk !== null} onOpenChange={(open) => !open && setRollbackAsk(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="pr-8">
+              {t('software_update.rollback_title', { version: rollbackAsk?.version ?? '' })}
+            </DialogTitle>
+            <DialogDescription>
+              {rollbackAsk?.incompatibleBelow ? t('software_update.config_incompatible') : t('software_update.confirm_rollback')}
+            </DialogDescription>
+          </DialogHeader>
+          {rollbackAsk?.incompatibleBelow && (
+            <NoticeCallout
+              variant="warning"
+              message={t('software_update.config_incompatible_detail', {
+                min: rollbackAsk.incompatibleBelow,
+                version: rollbackAsk.version,
+              })}
+            />
+          )}
+          <DialogFooter>
+            <button type="button" className="btn btn-outline btn-sm max-sm:btn-lg" onClick={() => setRollbackAsk(null)}>
+              {t('common.cancel')}
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm max-sm:btn-lg ${rollbackAsk?.incompatibleBelow ? 'btn-outline btn-error' : 'btn-primary'}`}
+              onClick={() => rollbackAsk && void performRollback(rollbackAsk.version)}
+            >
+              {t('software_update.rollback_install', { version: rollbackAsk?.version ?? '' })}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </SettingsPage>
   );
 };
