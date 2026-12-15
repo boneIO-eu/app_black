@@ -632,16 +632,17 @@
     "type": "Type",
     "current": "Current",
     "install": "Install",
-    "version_info": "Select a version to install. You can rollback to any previous version.",
+    "version_info": "Select a version to install. A version before 1.7 cannot read a configuration that 1.7 converted: to go back to 1.6, restore a backup made on 1.6 afterwards.",
     "rollback": "Rollback",
     "rollback_message": "{message}\n\nClick OK to restart the application.",
     "rollback_failed": "Rollback failed",
-    "config_incompatible": "Configuration may be incompatible!",
-    "force_rollback_prompt": "Do you want to force the rollback anyway? This may cause configuration errors.",
+    "config_incompatible": "This version may not read the configuration!",
+    "force_rollback_prompt": "Install this version anyway?",
     "confirm_rollback": "Are you sure you want to rollback to this version?",
     "version": "Version",
     "date": "Date",
-    "actions": "Actions"
+    "actions": "Actions",
+    "config_incompatible_detail": "This controller's configuration is in the format of version {{min}} and newer. Version {{version}} knows only the older format and checks the configuration with an older validator, so it may refuse it and the app may not start. Go back only if you restore a backup made on that version right after."
   },
   "backup": {
     "title": "Backup",
@@ -736,7 +737,8 @@
     "restart_app_confirm": "Are you sure you want to restart the application? All connections will be briefly interrupted.",
     "restart_app_warning": "MQTT and Home Assistant connections will be temporarily lost during restart.",
     "hardware_errors_title": "Hardware errors",
-    "no_hardware_errors": "No hardware problems detected."
+    "no_hardware_errors": "No hardware problems detected.",
+    "restore_info_versions": "A backup made on 1.6 or earlier is converted to the 1.7 format when restored. Not the other way: a backup from 1.7 cannot be restored on 1.6, because 1.6 checks the configuration with an older validator."
   },
   "system_update": {
     "title": "System Update",

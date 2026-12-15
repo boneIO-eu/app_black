@@ -410,6 +410,7 @@ export default function BackupSection() {
                 <span className="block font-semibold mt-1">
                   {t('device_management.restore_info')}
                 </span>
+                <span className="block mt-1">{t('device_management.restore_info_versions')}</span>
               </>
             }
           />

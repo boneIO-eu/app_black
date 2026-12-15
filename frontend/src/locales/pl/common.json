@@ -575,16 +575,17 @@
     "type": "Typ",
     "current": "Aktualna",
     "install": "Zainstaluj",
-    "version_info": "Wybierz wersję do zainstalowania. Możesz cofnąć się do dowolnej poprzedniej wersji.",
+    "version_info": "Wybierz wersję do zainstalowania. Wersja sprzed 1.7 nie odczyta konfiguracji przerobionej przez 1.7: żeby wrócić na 1.6, przywróć potem kopię zapasową zrobioną na 1.6.",
     "rollback": "Cofnij",
     "rollback_message": "{message}\n\nKliknij OK aby zrestartować aplikację.",
     "rollback_failed": "Cofanie nie powiodło się",
-    "config_incompatible": "Konfiguracja może być niekompatybilna!",
-    "force_rollback_prompt": "Czy mimo to chcesz wymusić cofnięcie? Może to spowodować błędy konfiguracji.",
+    "config_incompatible": "Ta wersja może nie odczytać konfiguracji!",
+    "force_rollback_prompt": "Czy mimo to zainstalować tę wersję?",
     "confirm_rollback": "Czy na pewno chcesz cofnąć do tej wersji?",
     "version": "Wersja",
     "date": "Data",
-    "actions": "Akcje"
+    "actions": "Akcje",
+    "config_incompatible_detail": "Konfiguracja tego sterownika jest w formacie wersji {{min}} i nowszych. Wersja {{version}} zna tylko starszy format i sprawdza konfigurację starszym walidatorem, więc może jej nie przyjąć, a aplikacja może nie wystartować. Wróć tylko wtedy, gdy zaraz potem przywrócisz kopię zapasową zrobioną na tej wersji."
   },
   "backup": {
     "title": "Kopia Zapasowa",
@@ -679,7 +680,8 @@
     "restart_app_confirm": "Czy na pewno chcesz zrestartować aplikację? Wszystkie połączenia zostaną na chwilę przerwane.",
     "restart_app_warning": "Połączenia MQTT i Home Assistant zostaną tymczasowo utracone podczas restartu.",
     "hardware_errors_title": "Błędy sprzętowe",
-    "no_hardware_errors": "Nie wykryto żadnych problemów ze sprzętem."
+    "no_hardware_errors": "Nie wykryto żadnych problemów ze sprzętem.",
+    "restore_info_versions": "Kopia zrobiona na 1.6 lub starszej zostanie przy przywracaniu przerobiona do formatu 1.7. W drugą stronę się nie da: kopii z 1.7 nie przywrócisz na 1.6, bo 1.6 sprawdza konfigurację starszym walidatorem."
   },
   "system_update": {
     "title": "Aktualizacja Systemu",

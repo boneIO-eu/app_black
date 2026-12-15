@@ -304,10 +304,12 @@ const SystemState: React.FC<SystemStateProps> = ({ section = 'tools' }) => {
       });
 
       if (compat.compatible === false) {
+        // "1.7.0dev1" -> "1.7.0": the format came with that release line.
+        const min = String(compat.min_required_app_version ?? '').replace(/\.?dev\d+$/, '');
         const forceRollback = confirm(
-          `⚠️ ${t('software_update.config_incompatible') || 'Configuration may be incompatible!'}\n\n` +
-          `${compat.message}\n\n` +
-          `${t('software_update.force_rollback_prompt') || 'Do you want to force the rollback anyway? This may cause configuration errors.'}`
+          `⚠️ ${t('software_update.config_incompatible')}\n\n` +
+          `${t('software_update.config_incompatible_detail', { min, version })}\n\n` +
+          `${t('software_update.force_rollback_prompt')}`
         );
         if (!forceRollback) {
           return;
@@ -696,10 +698,7 @@ const SystemState: React.FC<SystemStateProps> = ({ section = 'tools' }) => {
         <SettingsCard
           icon={<FaHistory />}
           title={t('software_update.available_versions') || 'Available Versions'}
-          description={
-            t('software_update.version_info') ||
-            'Select a version to install. You can rollback to any previous version.'
-          }
+          description={t('software_update.version_info')}
           collapsible
           open={showVersions}
           onOpenChange={setShowVersions}
