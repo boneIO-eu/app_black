@@ -5,7 +5,7 @@
  * MCP connection snippet.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ApiKeysCard from './ApiKeysCard';
 
@@ -103,7 +103,30 @@ describe('ApiKeysCard', () => {
     });
     render(<ApiKeysCard />);
     await screen.findByText('Home Assistant');
-    expect(screen.getByText('key_permissions.fields.names: key_permissions.off')).toBeTruthy();
+    // Every permission in view as a chip, the one turned off marked so.
+    expect(screen.getByLabelText('key_permissions.fields.names: key_permissions.off')).toBeTruthy();
+    expect(screen.getByLabelText('key_permissions.fields.control: key_permissions.on')).toBeTruthy();
     expect(screen.getAllByText('key_permissions.button')).toHaveLength(1);
+  });
+
+  it('groups agents apart from integrations, shows who is connected and says when MCP is off', async () => {
+    get.mockImplementation((url: string) =>
+      Promise.resolve(
+        url === '/api/native/clients'
+          ? { data: { clients: [{ key_id: integrationKey.id, address: '192.168.1.20' }] } }
+          : { data: { keys: [integrationKey, { ...integrationKey, id: 'w1', name: 'Agent', scope: 'write', permissions: {} }] } },
+      ),
+    );
+    const onEnableMcp = vi.fn();
+    render(<ApiKeysCard mcpEnabled={false} onEnableMcp={onEnableMcp} />);
+    await screen.findByText('Agent');
+    const agents = screen.getByText('api_keys.group_agents').closest('section')!;
+    const integrations = screen.getByText('api_keys.group_integrations').closest('section')!;
+    expect(agents.textContent).toContain('Agent');
+    expect(integrations.textContent).toContain('Home Assistant');
+    expect(integrations.textContent).toContain('api_keys.connected_from');
+    expect(integrations.textContent).not.toContain('api_keys.mcp_off_notice');
+    await userEvent.click(within(agents as HTMLElement).getByRole('button', { name: 'api_keys.mcp_turn_on' }));
+    expect(onEnableMcp).toHaveBeenCalled();
   });
 });

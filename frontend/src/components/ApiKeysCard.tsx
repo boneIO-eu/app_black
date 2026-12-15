@@ -7,7 +7,7 @@ import { useTranslation } from '../hooks/useTranslation';
 import { SettingsCard, FormField, FormActions, NoticeCallout } from './UISettings/ui';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { MCP_CLIENTS } from './mcpClients';
-import KeyPermissionsButton, { permissionSummary, type KeyPermissions } from './KeyPermissions';
+import KeyPermissionsButton, { PermissionChips, type KeyPermissions } from './KeyPermissions';
 
 type Scope = 'read' | 'propose' | 'write' | 'integration';
 
@@ -34,21 +34,40 @@ function errorMessage(err: unknown, fallback: string): string {
   return (err as AxiosError<{ detail?: string }>)?.response?.data?.detail || fallback;
 }
 
+/** A client connected over the native API now, as /api/native/clients lists it. */
+interface Connection {
+  key_id: string;
+  address?: string;
+}
+
+/** The scopes an AI agent uses over MCP; the rest are integrations. */
+const AGENT_SCOPES: Scope[] = ['read', 'propose', 'write'];
+
+interface Props {
+  /** Whether the MCP server answers; null while not known. Agent keys do nothing while it is off. */
+  mcpEnabled?: boolean | null;
+  /** Turns the MCP server on, from the notice over the agent keys. */
+  onEnableMcp?: () => void;
+}
+
 function day(iso: string): string {
   return new Date(iso).toLocaleDateString();
 }
 
 /**
- * API keys: the credentials an AI agent or a script uses instead of a login.
+ * API keys: the credentials an AI agent, Home Assistant or a script uses
+ * instead of a login, in one list grouped by who uses them, each with what it
+ * may do in view.
  *
  * The secret is in the response that makes a key and nowhere else, so it is
  * shown here once, until the card is left. Making a key asks for the password
  * again (the axios interceptor handles that); revoking one does not — taking
  * access away is never the risky direction.
  */
-export default function ApiKeysCard() {
+export default function ApiKeysCard({ mcpEnabled = null, onEnableMcp }: Props = {}) {
   const { t } = useTranslation();
   const [keys, setKeys] = useState<ApiKey[]>([]);
+  const [connections, setConnections] = useState<Connection[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -69,8 +88,14 @@ export default function ApiKeysCard() {
 
   const load = useCallback(async () => {
     try {
-      const { data } = await axios.get('/api/api-keys');
-      setKeys(data.keys ?? []);
+      const [listed, live] = await Promise.allSettled([
+        axios.get('/api/api-keys', { timeout: 30000 }),
+        axios.get('/api/native/clients', { timeout: 30000 }),
+      ]);
+      if (listed.status === 'rejected') throw listed.reason;
+      setKeys(listed.value.data.keys ?? []);
+      // 404 while the native API is off: nobody can be connected.
+      setConnections(live.status === 'fulfilled' ? (live.value.data?.clients ?? []) : []);
       setError(null);
     } catch (err: unknown) {
       setError(errorMessage(err, t('api_keys.load_failed')));
@@ -173,58 +198,86 @@ export default function ApiKeysCard() {
         ) : keys.length === 0 ? (
           <p className="text-sm text-base-content/60">{t('api_keys.empty')}</p>
         ) : (
-          <ul className="stg-inset divide-y divide-base-content/10">
-            {keys.map((key) => (
-              <li key={key.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium truncate">{key.name}</span>
-                    <span className="badge badge-ghost badge-sm shrink-0">
-                      {t(`api_keys.scope_${key.scope}`)}
-                    </span>
-                  </div>
-                  <div className="text-xs text-base-content/60">
-                    {t('api_keys.owner', { owner: key.owner })}
-                    {' · '}
-                    {t('api_keys.expires', { date: day(key.expires_at) })}
-                    {' · '}
-                    {key.last_used ? t('api_keys.last_used', { date: day(key.last_used) }) : t('api_keys.never_used')}
-                    {key.last_ip && (
-                      <span title={key.last_agent || undefined}>
-                        {' · '}
-                        {t('api_keys.last_from', { ip: key.last_ip })}
-                      </span>
-                    )}
-                  </div>
-                  {permissionSummary(t, key.scope, key.permissions) && (
-                    <div className="text-xs text-base-content/60">{permissionSummary(t, key.scope, key.permissions)}</div>
-                  )}
-                </div>
-                <KeyPermissionsButton
-                  keyId={key.id}
-                  keyName={key.name}
-                  scope={key.scope}
-                  permissions={key.permissions}
-                  onSaved={() => void load()}
-                />
-                {revoking === key.id ? (
-                  <div className="flex items-center gap-1">
-                    <span className="text-xs">{t('api_keys.revoke_confirm')}</span>
-                    <button className="btn btn-error btn-sm" onClick={() => handleRevoke(key)}>
-                      {t('api_keys.revoke')}
-                    </button>
-                    <button className="btn btn-outline btn-sm" onClick={() => setRevoking(null)}>
-                      {t('common.cancel')}
-                    </button>
-                  </div>
-                ) : (
-                  <button className="btn btn-outline btn-error btn-sm" onClick={() => setRevoking(key.id)}>
-                    {t('api_keys.revoke')}
-                  </button>
+          (['agents', 'integrations'] as const).map((group) => {
+            const members = keys.filter((key) => AGENT_SCOPES.includes(key.scope) === (group === 'agents'));
+            if (members.length === 0) return null;
+            return (
+              <section key={group} className="space-y-2">
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-base-content/60">
+                  {t(`api_keys.group_${group}`)}
+                </h4>
+                {group === 'agents' && mcpEnabled === false && (
+                  <NoticeCallout
+                    variant="warning"
+                    message={t('api_keys.mcp_off_notice')}
+                    action={
+                      onEnableMcp && (
+                        <button type="button" className="btn btn-outline btn-sm" onClick={onEnableMcp}>
+                          {t('api_keys.mcp_turn_on')}
+                        </button>
+                      )
+                    }
+                  />
                 )}
-              </li>
-            ))}
-          </ul>
+                <ul className="stg-inset divide-y divide-base-content/10">
+                  {members.map((key) => {
+                    const live = connections.filter((c) => c.key_id === key.id);
+                    return (
+                      <li key={key.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3">
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium truncate">{key.name}</span>
+                            <span className="badge badge-ghost badge-sm shrink-0">{t(`api_keys.scope_${key.scope}`)}</span>
+                          </div>
+                          {live.length > 0 && (
+                            <div className="text-xs text-success">
+                              {t('api_keys.connected_from', { address: live.map((c) => c.address).filter(Boolean).join(', ') })}
+                            </div>
+                          )}
+                          <PermissionChips scope={key.scope} permissions={key.permissions} />
+                          <div className="text-xs text-base-content/60">
+                            {t('api_keys.owner', { owner: key.owner })}
+                            {' · '}
+                            {t('api_keys.expires', { date: day(key.expires_at) })}
+                            {' · '}
+                            {key.last_used ? t('api_keys.last_used', { date: day(key.last_used) }) : t('api_keys.never_used')}
+                            {key.last_ip && (
+                              <span title={key.last_agent || undefined}>
+                                {' · '}
+                                {t('api_keys.last_from', { ip: key.last_ip })}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <KeyPermissionsButton
+                          keyId={key.id}
+                          keyName={key.name}
+                          scope={key.scope}
+                          permissions={key.permissions}
+                          onSaved={() => void load()}
+                        />
+                        {revoking === key.id ? (
+                          <div className="flex items-center gap-1">
+                            <span className="text-xs">{t('api_keys.revoke_confirm')}</span>
+                            <button className="btn btn-error btn-sm" onClick={() => handleRevoke(key)}>
+                              {t('api_keys.revoke')}
+                            </button>
+                            <button className="btn btn-outline btn-sm" onClick={() => setRevoking(null)}>
+                              {t('common.cancel')}
+                            </button>
+                          </div>
+                        ) : (
+                          <button className="btn btn-outline btn-error btn-sm" onClick={() => setRevoking(key.id)}>
+                            {t('api_keys.revoke')}
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            );
+          })
         )}
       </SettingsCard>
 
@@ -280,7 +333,10 @@ export default function ApiKeysCard() {
               </select>
             </FormField>
           </div>
-          <p className="text-xs text-base-content/70">{t(`api_keys.scope_${scope}_hint`)}</p>
+          <p className="mt-3 text-xs text-base-content/70">{t(`api_keys.scope_${scope}_hint`)}</p>
+          {AGENT_SCOPES.includes(scope) && mcpEnabled === false && (
+            <NoticeCallout className="mt-3" variant="warning" message={t('api_keys.mcp_off_create')} />
+          )}
         </SettingsCard>
       </form>
     </>

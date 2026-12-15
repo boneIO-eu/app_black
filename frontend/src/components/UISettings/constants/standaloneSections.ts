@@ -52,6 +52,7 @@ export const STANDALONE_SECTIONS: Record<string, StandaloneSection> = {
   security: { component: lazySection(() => import('../../SecurityView') as Promise<{ default: ComponentType<StandaloneSectionProps> }>) },
   accounts: { component: lazySection(() => import('../../AccountsView') as Promise<{ default: ComponentType<StandaloneSectionProps> }>) },
   proposals: { component: lazySection(() => import('../../ProposalsView')) },
+  api_access: { component: lazySection(() => import('../../ApiAccessView')) },
 
   ha_dashboard: {
     component: lazySection(() => import('../../HaDashboardWizard') as Promise<{ default: ComponentType<StandaloneSectionProps> }>),

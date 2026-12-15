@@ -4,7 +4,7 @@
  * MQTT discovery — and the order in which turning discovery off does things.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import en from '@/locales/en/common.json';
@@ -276,7 +276,7 @@ describe('HomeAssistantView', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it('lists integration keys with their live connection and revokes one', async () => {
+  it('lists paired clients with their live connection and sends their keys to API access', async () => {
     serve({
       keys: [
         { id: 'k1', name: 'Home Assistant', scope: 'integration', last_used: '2026-12-10T10:00:00+00:00' },
@@ -292,32 +292,10 @@ describe('HomeAssistantView', () => {
     expect(screen.queryByText('agent')).toBeNull();
     expect(screen.getByText('home_assistant.connected')).toBeTruthy();
     expect(screen.getByText(/home_assistant\.not_connected · api_keys\.never_used/)).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'home_assistant.make_key' }).getAttribute('href')).toBe('/settings/accounts');
-
-    const old = within(screen.getByText('Old HA').closest('li') as HTMLElement);
-    await userEvent.click(old.getByRole('button', { name: 'api_keys.revoke' }));
-    expect(del).not.toHaveBeenCalled();
-    expect(old.getByText('home_assistant.revoke_confirm')).toBeTruthy();
-    await userEvent.click(old.getByRole('button', { name: 'api_keys.revoke' }));
-    await waitFor(() => expect(del).toHaveBeenCalledWith('/api/api-keys/k2'));
-    expect(document.body.textContent).not.toContain('boneio_pat_');
-  });
-
-  it('opens the permissions of a paired client and saves them for that key', async () => {
-    serve({
-      keys: [{ id: 'k1', name: 'Home Assistant', scope: 'integration', last_used: '', permissions: { control: true, alarm: true, system: true, areas: true, area_names: true, names: false } }],
-    });
-    show();
-    const row = within((await screen.findByText('Home Assistant')).closest('li') as HTMLElement);
-    expect(row.getByText('key_permissions.fields.names: key_permissions.off')).toBeTruthy();
-    await userEvent.click(row.getByRole('button', { name: 'key_permissions.button' }));
-    await userEvent.click(screen.getByText('key_permissions.fields.names').closest('label')!.querySelector('input')!);
-    await userEvent.click(screen.getByText('common.save'));
-    await waitFor(() =>
-      expect(put).toHaveBeenCalledWith('/api/api-keys/k1/permissions', {
-        permissions: { control: true, alarm: true, system: true, areas: true, area_names: true, names: true },
-      }),
-    );
+    // Permissions and revoking live with every other key, under API access.
+    expect(screen.getByRole('link', { name: 'home_assistant.manage_keys' }).getAttribute('href')).toBe('/settings/api_access');
+    expect(screen.queryByRole('button', { name: 'api_keys.revoke' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'key_permissions.button' })).toBeNull();
   });
 
   it('shows the comparison code, or says the API is off, needs HTTPS or waits for the certificate', async () => {

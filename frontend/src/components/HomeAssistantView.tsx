@@ -8,7 +8,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { copyToClipboard } from '@/utils/clipboard';
 import { NoticeCallout, SettingsCard, SettingsPage, ToggleRow } from './UISettings/ui';
-import KeyPermissionsButton, { permissionSummary, type KeyPermissions } from './KeyPermissions';
+import type { KeyPermissions } from './KeyPermissions';
 import type { StandaloneSectionProps } from './UISettings/constants/standaloneSections';
 
 /** What GET /api/native/pairing told, in the words the page uses. */
@@ -115,7 +115,6 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<'native' | 'discovery' | null>(null);
-  const [revoking, setRevoking] = useState<string | null>(null);
 
   const loadClients = useCallback(async () => {
     const [listed, live] = await Promise.allSettled([
@@ -221,20 +220,6 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
     [t, loadClients],
   );
 
-  const revoke = async (key: IntegrationKey) => {
-    setError(null);
-    setNotice(null);
-    try {
-      await axios.delete(`/api/api-keys/${encodeURIComponent(key.id)}`);
-      setNotice(t('api_keys.revoked', { name: key.name }));
-      await loadClients();
-    } catch (err) {
-      setError(`${t('api_keys.revoke_failed')} ${apiErrorMessage(err)}`);
-    } finally {
-      setRevoking(null);
-    }
-  };
-
   if (config === null && error === null) {
     return (
       <SettingsPage>
@@ -285,7 +270,7 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
               {keys.map((key) => {
                 const live = connections.find((c) => c.key_id === key.id);
                 return (
-                  <li key={key.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5">
+                  <li key={key.id} className="px-3 py-2.5">
                     <div className="min-w-0 flex-1">
                       <span className="block font-medium truncate">{key.name}</span>
                       <span className="block text-xs text-base-content/60">
@@ -306,45 +291,16 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
                           </>
                         )}
                       </span>
-                      <span className="block text-xs text-base-content/60">
-                        {permissionSummary(t, key.scope, key.permissions)}
-                      </span>
                     </div>
-                    <KeyPermissionsButton
-                      keyId={key.id}
-                      keyName={key.name}
-                      scope={key.scope}
-                      permissions={key.permissions}
-                      onSaved={() => void loadClients()}
-                    />
-                    {revoking === key.id ? (
-                      <div className="flex flex-wrap items-center gap-1">
-                        <span className="text-xs">{t('home_assistant.revoke_confirm')}</span>
-                        <button type="button" className="btn btn-error btn-sm" onClick={() => void revoke(key)}>
-                          {t('api_keys.revoke')}
-                        </button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => setRevoking(null)}>
-                          {t('common.cancel')}
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-error btn-sm"
-                        onClick={() => setRevoking(key.id)}
-                      >
-                        {t('api_keys.revoke')}
-                      </button>
-                    )}
                   </li>
                 );
               })}
             </ul>
           )}
           <p className="text-xs text-base-content/60">
-            {t('home_assistant.make_key_hint')}{' '}
-            <Link to="/settings/accounts" className="link link-primary">
-              {t('home_assistant.make_key')}
+            {t('home_assistant.manage_keys_hint')}{' '}
+            <Link to="/settings/api_access" className="link link-primary">
+              {t('home_assistant.manage_keys')}
             </Link>
           </p>
         </div>

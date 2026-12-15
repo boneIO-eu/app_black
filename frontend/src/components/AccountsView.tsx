@@ -12,7 +12,7 @@ import { FaUsers, FaUserPlus } from 'react-icons/fa';
 import AccountPasswordDialog from './AccountPasswordDialog';
 import AccountDeleteDialog from './AccountDeleteDialog';
 import SshPasswordCard from './SshPasswordCard';
-import ApiKeysCard from './ApiKeysCard';
+import { Link } from 'react-router-dom';
 import {
   SettingsPage,
   SettingsCard,
@@ -284,8 +284,13 @@ export default function AccountsView() {
         </SettingsCard>
       </form>
 
-      {/* What an AI agent or a script signs in with instead of a password. */}
-      <ApiKeysCard />
+      {/* Keys for agents and integrations are not accounts: they live under API access. */}
+      <p className="px-1 text-sm text-base-content/70">
+        {t('accounts.api_keys_moved')}{' '}
+        <Link to="/settings/api_access" className="link link-primary">
+          {t('accounts.api_keys_link')}
+        </Link>
+      </p>
 
       {/* Not a panel account: the Linux login behind SSH and sudo. */}
       <SshPasswordCard />

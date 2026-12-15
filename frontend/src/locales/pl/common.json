@@ -762,7 +762,8 @@
       "usage_history": "Godzinowe zestawienia, jak używane są wyjścia, rolety i przyciski — trzymane na sterowniku, żeby asystent AI mógł na ich podstawie proponować automatyzacje. Wyłączone, dopóki tego nie włączysz; wyłączenie kasuje zebrane dane. To, co czyta AI, trafia do jego dostawcy: historia pokazuje, kiedy ktoś jest w domu.",
       "client_permissions": "Co inny sterownik boneIO Black może robić z tym sterownikiem po CAN. Zmiana wymaga hasła.",
       "threshold": "Próg zamienia dowolny czujnik liczbowy — temperaturę, moc, pomiar z Modbus czy Zigbee — w wejście binarne: akcje ruszają, gdy wartość przekroczy granicę, i drugi raz, gdy wróci. Działa też jako warunek w innych akcjach.",
-      "home_assistant": "Połączenie z Home Assistant przez natywne API albo discovery MQTT i lista sparowanych klientów."
+      "home_assistant": "Połączenie z Home Assistant przez natywne API albo discovery MQTT i parowanie kodem.",
+      "api_access": "Kto poza ludźmi w panelu łączy się ze sterownikiem: natywne API, serwer MCP dla agentów AI, wszystkie klucze API z ich uprawnieniami i uprawnienia innych sterowników boneIO Black po CAN."
     },
     "logger": "Logger",
     "boneio": "boneIO",
@@ -796,7 +797,8 @@
     "usage_history": "Historia użycia dla AI",
     "client_permissions": "Uprawnienia klientów",
     "threshold": "Progi",
-    "home_assistant": "Home Assistant"
+    "home_assistant": "Home Assistant",
+    "api_access": "Dostęp API"
   },
   "mcp": {
     "info_title": "Konfiguracja MCP23017",
@@ -2938,7 +2940,9 @@
     "ssh_unknown": "Nie udało się sprawdzić stanu logowania SSH, więc teraz nie da się go tu zmienić.",
     "ssh_dialog_title": "Zmień hasło SSH",
     "ssh_dialog_intro": "Wpisz obecne hasło SSH użytkownika boneio, a potem dwa razy nowe. Hasła do panelu zostają bez zmian.",
-    "ssh_dialog_intro_shipped": "Obecne hasło to to, z którym wychodzi każde urządzenie. Wpisz je, a potem dwa razy nowe. Hasła do panelu zostają bez zmian."
+    "ssh_dialog_intro_shipped": "Obecne hasło to to, z którym wychodzi każde urządzenie. Wpisz je, a potem dwa razy nowe. Hasła do panelu zostają bez zmian.",
+    "api_keys_moved": "Klucze API dla agentów AI i integracji są teraz w osobnej sekcji:",
+    "api_keys_link": "Dostęp API"
   },
   "api_keys": {
     "title": "Klucze API",
@@ -2983,7 +2987,13 @@
     "mcp_ca_codex": "Certyfikat self-signed? Pobierz urząd certyfikacji tego sterownika w Dostęp → Bezpieczeństwo i uruchamiaj Codex z CODEX_CA_CERTIFICATE=/ścieżka/do/tego/pliku.",
     "mcp_ca_system": "Certyfikat self-signed? Pobierz urząd certyfikacji tego sterownika w Dostęp → Bezpieczeństwo i dodaj go do zaufanych certyfikatów systemu.",
     "mcp_web_apps": "ChatGPT, claude.ai i aplikacja Gemini łączą się z chmury producenta i wymagają publicznego adresu oraz OAuth, których ten sterownik nie oferuje. Zamiast nich użyj Codex, Claude Code albo Gemini CLI (lub Antigravity).",
-    "last_from": "z {{ip}}"
+    "last_from": "z {{ip}}",
+    "group_agents": "Agenci AI (MCP)",
+    "group_integrations": "Integracje",
+    "mcp_off_notice": "Serwer MCP jest wyłączony, więc te klucze teraz nic nie mogą.",
+    "mcp_turn_on": "Włącz serwer MCP",
+    "mcp_off_create": "Serwer MCP jest wyłączony. Klucz zadziała dopiero po jego włączeniu w karcie Kanały.",
+    "connected_from": "połączony z {{address}}"
   },
   "key_permissions": {
     "button": "Uprawnienia",
@@ -3015,7 +3025,17 @@
       "control": "Sterowanie",
       "organise": "Porządkowanie"
     },
-    "new_note": "Uprawnienie dodane w nowszej wersji jest dla tego klucza wyłączone, dopóki go nie włączysz."
+    "new_note": "Uprawnienie dodane w nowszej wersji jest dla tego klucza wyłączone, dopóki go nie włączysz.",
+    "chips": {
+      "control": "Sterowanie",
+      "alarm": "Alarm",
+      "system": "System",
+      "config": "Konfiguracja",
+      "areas": "Obszary",
+      "area_names": "Nazwy obszarów",
+      "names": "Zmiana nazw"
+    },
+    "on": "wł."
   },
   "home_assistant": {
     "retry": "Spróbuj ponownie",
@@ -3050,8 +3070,6 @@
     "connected": "połączony z {{address}} od {{since}}",
     "not_connected": "niepołączony",
     "revoke_confirm": "Odwołać? Ten klient zostanie rozłączony.",
-    "make_key_hint": "Parowanie samo tworzy klucz. Dla klienta, który prosi o wklejenie klucza,",
-    "make_key": "utwórz klucz integracji w Kontach użytkowników",
     "discovery_title": "Discovery MQTT",
     "discovery_description": "Tak Home Assistant znajduje urządzenia tego sterownika przez broker MQTT.",
     "discovery_toggle": "Ogłaszaj urządzenia w Home Assistant przez MQTT",
@@ -3062,7 +3080,9 @@
     "failed_remove": "Nie udało się usunąć urządzeń z Home Assistant: {{error}}. Nic nie zostało zapisane.",
     "failed_save": "Nie udało się zapisać ustawienia: {{error}}. Aplikacja nie została zrestartowana.",
     "failed_save_after_remove": "Urządzenia zniknęły z Home Assistant, ale ustawienia nie udało się zapisać: {{error}}. Aplikacja nie została zrestartowana, a urządzenia wrócą przy najbliższym ogłoszeniu.",
-    "failed_restart": "Ustawienie jest zapisane, ale aplikacja się nie zrestartowała: {{error}}. Zrestartuj ją, żeby dokończyć."
+    "failed_restart": "Ustawienie jest zapisane, ale aplikacja się nie zrestartowała: {{error}}. Zrestartuj ją, żeby dokończyć.",
+    "manage_keys_hint": "Uprawnienia i odwoływanie kluczy:",
+    "manage_keys": "Dostęp API"
   },
   "security": {
     "title": "Bezpieczeństwo",
@@ -3999,5 +4019,22 @@
     "error_band": "Przy obu granicach próg działa między nimi, więc „poniżej” musi być większe niż „powyżej”.",
     "error_hysteresis": "Histereza nie może być ujemna.",
     "sensor_id": "albo wpisz ID czujnika"
+  },
+  "api_access": {
+    "channels_title": "Kanały",
+    "channels_description": "Którędy klienci inni niż przeglądarka mogą się łączyć. Włączenie kanału wymaga hasła.",
+    "panel_label": "Panel WWW",
+    "panel_help": "Zawsze włączony. Wymaga zalogowania na konto, klucz API go nie otworzy.",
+    "native_label": "Natywne API",
+    "native_help": "Home Assistant i inny sterownik boneIO Black, przez HTTPS i tylko z kluczem integracji. Działa po restarcie.",
+    "native_saved": "Zapisano. Zrestartuj aplikację, żeby zmiana zadziałała.",
+    "mcp_label": "Serwer MCP dla agentów AI",
+    "mcp_help": "Agenci AI (Claude Code, Codex, Cursor i inni) z kluczem odczytu, propozycji albo zapisu. Wyłączony odmawia każdemu, nawet z ważnym kluczem. Działa od razu.",
+    "mcp_on_saved": "Serwer MCP włączony. Agenci z kluczem mogą się łączyć.",
+    "mcp_off_saved": "Serwer MCP wyłączony. Klucze agentów zostają, ale nic nie mogą.",
+    "can_title": "Inne sterowniki boneIO Black (CAN)",
+    "can_description": "Co inny sterownik boneIO Black może robić z tym sterownikiem po magistrali CAN. Zapis wymaga hasła.",
+    "can_saved": "Zapisano uprawnienia dla sterowników po CAN.",
+    "retry": "Spróbuj ponownie"
   }
 }

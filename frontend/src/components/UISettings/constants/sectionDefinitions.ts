@@ -95,7 +95,10 @@ export const RELOAD_SECTIONS: SectionDefinition[] = [
   { name: 'security', icon: '🛡️', translationKey: 'sections.security', group: 'access' },
   { name: 'accounts', icon: '👥', translationKey: 'sections.accounts', group: 'access' },
   { name: 'proposals', icon: '🤖', translationKey: 'sections.proposals', group: 'access' },
-  { name: 'client_permissions', icon: '🔐', translationKey: 'sections.client_permissions', group: 'access' },
+  // Channels, every API key and the CAN table on one page. The CAN table is
+  // edited there; its schema section stays out of the menu.
+  { name: 'api_access', icon: '🔑', translationKey: 'sections.api_access', group: 'access' },
+  { name: 'client_permissions', icon: '🔐', translationKey: 'sections.client_permissions', group: 'access', menu: false },
   { name: 'usage_history', icon: '📈', translationKey: 'sections.usage_history', group: 'access' },
 
   { name: 'logger', icon: '📝', translationKey: 'sections.logger', group: 'advanced' },

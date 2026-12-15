@@ -26,6 +26,37 @@ export function hasPermissions(scope: string): boolean {
   return scope in FIELDS;
 }
 
+/**
+ * What a key may do, in a list of keys: one chip per permission of its scope,
+ * coloured when on and struck through when off, so nobody has to open the
+ * dialog to see it. Nothing for a scope without permissions.
+ */
+export function PermissionChips({ scope, permissions }: { scope: string; permissions: KeyPermissions | undefined }) {
+  const { t } = useTranslation();
+  const fields = FIELDS[scope];
+  if (!fields) return null;
+  return (
+    <ul className="flex flex-wrap gap-1" aria-label={t('key_permissions.button')}>
+      {fields.map((field) => {
+        const on = permissions?.[field] === true;
+        return (
+          <li
+            key={field}
+            className={
+              on
+                ? 'badge badge-sm badge-success badge-soft'
+                : 'badge badge-sm badge-ghost line-through text-base-content/50'
+            }
+            aria-label={`${t(`key_permissions.fields.${field}`)}: ${t(on ? 'key_permissions.on' : 'key_permissions.off')}`}
+          >
+            {t(`key_permissions.chips.${field}`)}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /** A short line for a list of keys: what is turned off, or that nothing is. */
 export function permissionSummary(
   t: (key: string, options?: Record<string, string | number>) => string,
