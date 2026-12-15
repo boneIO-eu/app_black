@@ -12,10 +12,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import yaml
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from boneio.core.auth.api_keys import ApiKey, KeyScope
+from boneio.core.auth.api_keys import KeyScope
 from boneio.webui.app import _reauth_required
 from boneio.webui.middleware.auth import REAUTH_WINDOW, AuthMiddleware, ReauthRequired, create_token, issue_token
 from boneio.webui.routes import config_core
@@ -61,24 +61,12 @@ def _refused(device, reply, field):
     assert not (device.config_file.parent / "backups").exists()
 
 
-def test_a_save_is_refused_without_config_and_nothing_is_changed(lamp):
-    _perms(lamp, config=False)
+def test_a_rename_needs_names_and_a_refusal_changes_nothing(lamp):
+    _perms(lamp, names=False)
     before = lamp.config_file.read_text(encoding="utf-8")
-
-    _refused(lamp, _save(lamp, "output", [{**LAMP, "pin": 4}]), "config")
-
+    _refused(lamp, _save(lamp, "output", [{**LAMP, "name": "Lampa"}]), "names")
     assert lamp.config_file.read_text(encoding="utf-8") == before
     lamp.state.manager.reload_config.assert_not_awaited()
-
-
-def test_config_off_beats_names_and_areas_on(lamp):
-    _perms(lamp, config=False, names=True, areas=True)
-    _refused(lamp, _save(lamp, "output", [{**LAMP, "name": "Lampa"}]), "config")
-
-
-def test_a_rename_needs_names(lamp):
-    _perms(lamp, names=False)
-    _refused(lamp, _save(lamp, "output", [{**LAMP, "name": "Lampa"}]), "names")
     # Another field is configuration only.
     assert _save(lamp, "output", [{**LAMP, "pin": 4}])["result"]["isError"] is False
 
@@ -104,7 +92,7 @@ def test_removing_and_adding_in_one_save_needs_names_and_areas(lamp):
     _refused(lamp, _save(lamp, "output", swapped), "areas")
 
 
-def test_adding_an_entry_needs_config_only(lamp):
+def test_adding_an_entry_needs_the_write_scope_only(lamp):
     _perms(lamp, names=False, areas=False)
     more = [LAMP, {"name": "OUT 02", "boneio_output": "OUT_02", "output_type": "switch", "area": "kitchen"}]
     assert _save(lamp, "output", more)["result"]["isError"] is False
@@ -167,15 +155,8 @@ def test_two_write_keys_with_different_permissions_behave_differently(lamp):
     assert _call(lamp, wide_secret, "boneio_save", section="output", data=rename)["result"]["isError"] is False
 
 
-def test_a_proposal_is_filed_although_config_is_off(lamp):
-    _perms(lamp, config=False)
-    reply = _call(lamp, _key(lamp, KeyScope.PROPOSE), "boneio_propose", section="output",
-                  data=[{**LAMP, "name": "Lampa"}], rationale="x")
-    assert reply["result"]["isError"] is False, _text(reply)
-
-
-def test_a_discovered_device_is_saved_by_a_write_key_only_with_config(lamp, monkeypatch):
-    _perms(lamp, config=False)
+def test_a_discovered_device_is_saved_by_a_write_key_and_proposed_by_a_propose_key(lamp, monkeypatch):
+    _perms(lamp, names=False, areas=False)
     lamp.state.manager.remote_devices.get_autodiscovered_device.side_effect = lambda i: None
     from boneio.webui.routes import remote_devices
 
@@ -184,32 +165,13 @@ def test_a_discovered_device_is_saved_by_a_write_key_only_with_config(lamp, monk
 
     monkeypatch.setattr(remote_devices, "discover_wled", wled)
     reply = _call(lamp, _key(lamp, KeyScope.WRITE), "boneio_add_discovered_device", kind="wled", host="192.168.1.9")
-    _refused(lamp, reply, "config")
+    assert "Settings > Access > API keys > Permissions" not in _text(reply), _text(reply)
     # A propose key files a proposal for a person: not blocked.
     filed = _call(lamp, _key(lamp, KeyScope.PROPOSE), "boneio_add_discovered_device", kind="wled", host="192.168.1.9")
     assert filed["result"]["isError"] is False, _text(filed)
 
 
-# ---------------------------------------------------------- reload, identify, mute
-
-
-def _as(scope_key=None):
-    return SimpleNamespace(state=SimpleNamespace(api_key=scope_key))
-
-
-async def test_reload_is_a_configuration_change(lamp):
-    key = ApiKey("k", "agent", "pawel", KeyScope.WRITE, "", "", "")
-    await config_core.reload_configuration(["output"], _as(key))
-    lamp.state.manager.reload_config.assert_awaited_once()
-    lamp.state.manager.reload_config.reset_mock()
-    key.permissions = {"config": False}
-    with pytest.raises(HTTPException) as refused:
-        await config_core.reload_configuration(["output"], _as(key))
-    assert refused.value.status_code == 403 and "config" in refused.value.detail
-    lamp.state.manager.reload_config.assert_not_awaited()
-    # The panel is not a key.
-    await config_core.reload_configuration(["output"], _as())
-    lamp.state.manager.reload_config.assert_awaited_once()
+# ---------------------------------------------------------- identify, mute
 
 
 def _light():

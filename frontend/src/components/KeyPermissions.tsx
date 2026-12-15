@@ -7,11 +7,19 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 
 export type KeyPermissions = Record<string, boolean>;
 
-/** Which permissions a key of this scope has; read and propose keys have none (the server agrees). */
-const FIELDS: Record<string, string[]> = {
-  integration: ['control', 'alarm', 'system', 'areas', 'area_names', 'names'],
-  write: ['control', 'config', 'areas', 'names'],
+/** Which permissions a key of this scope has, with the default of each; read and propose keys have none (the server agrees). */
+const DEFAULTS: Record<string, KeyPermissions> = {
+  integration: { control: true, alarm: true, system: true, areas: true, area_names: true, names: false },
+  write: { control: true, areas: true, names: true },
 };
+const FIELDS: Record<string, string[]> = Object.fromEntries(
+  Object.entries(DEFAULTS).map(([scope, fields]) => [scope, Object.keys(fields)]),
+);
+
+/** The permissions a new key of this scope starts with. */
+export function defaultPermissions(scope: string): KeyPermissions {
+  return { ...(DEFAULTS[scope] ?? {}) };
+}
 
 /**
  * The dialog's groups, by kind of action rather than kind of device: a device
@@ -19,8 +27,47 @@ const FIELDS: Record<string, string[]> = {
  */
 const GROUPS: { id: string; fields: string[] }[] = [
   { id: 'control', fields: ['control', 'alarm', 'system'] },
-  { id: 'organise', fields: ['config', 'areas', 'area_names', 'names'] },
+  { id: 'organise', fields: ['areas', 'area_names', 'names'] },
 ];
+
+/** One checkbox per permission of ``scope``, grouped; for a new key's form and for the dialog. */
+export function PermissionFields({ scope, value, onChange }: {
+  scope: string;
+  value: KeyPermissions;
+  onChange: (next: KeyPermissions) => void;
+}) {
+  const { t } = useTranslation();
+  const fields = FIELDS[scope] ?? [];
+  return (
+    <>
+      {GROUPS.filter((group) => group.fields.some((field) => fields.includes(field))).map((group) => (
+        <section key={group.id} className="space-y-2">
+          <h4 className="text-xs font-semibold uppercase tracking-wide text-base-content/60">
+            {t(`key_permissions.groups.${group.id}`)}
+          </h4>
+          <ul className="space-y-2">
+            {group.fields.filter((field) => fields.includes(field)).map((field) => (
+              <li key={field}>
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="checkbox checkbox-sm mt-0.5"
+                    checked={value[field] === true}
+                    onChange={(e) => onChange({ ...value, [field]: e.target.checked })}
+                  />
+                  <span>
+                    <span className="block text-sm font-medium">{t(`key_permissions.fields.${field}`)}</span>
+                    <span className="block text-xs text-base-content/60">{t(`key_permissions.hints.${field}`)}</span>
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </>
+  );
+}
 
 /** A key has permissions to set when its scope has fields. */
 export function hasPermissions(scope: string): boolean {
@@ -135,34 +182,7 @@ export default function KeyPermissionsButton({ keyId, keyName, scope, permission
           </DialogHeader>
           <div className="space-y-3">
             {error && <NoticeCallout variant="error" message={error} />}
-            {GROUPS.filter((group) => group.fields.some((field) => fields.includes(field))).map((group) => (
-              <section key={group.id} className="space-y-2">
-                <h4 className="text-xs font-semibold uppercase tracking-wide text-base-content/60">
-                  {t(`key_permissions.groups.${group.id}`)}
-                </h4>
-                <ul className="space-y-2">
-                      {group.fields.filter((field) => fields.includes(field)).map((field) => (
-                    <li key={field}>
-                      <label className="flex items-start gap-3 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          className="checkbox checkbox-sm mt-0.5"
-                          checked={draft[field] === true}
-                          disabled={(field === 'names' || field === 'areas') && draft.config === false}
-                          onChange={(e) => setDraft({ ...draft, [field]: e.target.checked })}
-                        />
-                        <span>
-                          <span className="block text-sm font-medium">{t(`key_permissions.fields.${field}`)}</span>
-                          <span className="block text-xs text-base-content/60">
-                            {t(`key_permissions.hints.${field}`)}
-                          </span>
-                        </span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
+            <PermissionFields scope={scope} value={draft} onChange={setDraft} />
             <p className="text-xs text-base-content/60">{t('key_permissions.new_note')}</p>
             <p className="text-xs text-base-content/60">{t('key_permissions.mqtt_note')}</p>
           </div>

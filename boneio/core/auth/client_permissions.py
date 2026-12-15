@@ -120,7 +120,7 @@ def _nested(value: Any, key: str) -> list[Any]:
 
 
 def changed_actions(section: str, old: Any, new: Any) -> set[str]:
-    """Which of ``names`` and ``areas`` a save of ``section`` changes; a save as such needs ``config`` besides.
+    """Which of ``names`` and ``areas`` a save of ``section`` changes; a save as such needs only the ``write`` scope.
 
     Entries are paired by the id their manager gives them (``entry_id``) or by
     ``id``; those without one pair by position among themselves. A paired
@@ -160,11 +160,6 @@ def changed_actions(section: str, old: Any, new: Any) -> set[str]:
     if removed and added:
         changed |= {"names", "areas"}
     return changed
-
-
-def write_requirements(section: str, old: Any, new: Any) -> set[str]:
-    """Every permission a save of ``section`` needs: ``config`` and what ``changed_actions`` finds."""
-    return {"config"} | changed_actions(section, old, new)
 
 
 def refusal_text(key: ApiKey, action: str) -> str:

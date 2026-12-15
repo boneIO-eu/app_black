@@ -53,11 +53,12 @@ class KeyScope(StrEnum):
 #: What a key may be allowed to do beyond its scope, with the default of each. A
 #: ``read`` key changes nothing and a ``propose`` key only files proposals a
 #: person approves, so neither has a field. Permissions only narrow: the scope
-#: still decides which routes a key reaches at all.
+#: still decides which routes a key reaches at all, and whether a ``write`` key
+#: saves is its scope's to say, not a field's.
 PERMISSION_DEFAULTS: dict[KeyScope, dict[str, bool]] = {
     KeyScope.INTEGRATION: {"control": True, "alarm": True, "system": True, "areas": True, "area_names": True,
                            "names": False},
-    KeyScope.WRITE: {"control": True, "config": True, "areas": True, "names": True},
+    KeyScope.WRITE: {"control": True, "areas": True, "names": True},
     KeyScope.READ: {},
     KeyScope.PROPOSE: {},
 }
@@ -69,7 +70,7 @@ PERMISSION_DEFAULTS: dict[KeyScope, dict[str, bool]] = {
 PERMISSIONS_OF_EARLIER_KEYS: dict[KeyScope, dict[str, bool]] = {
     KeyScope.INTEGRATION: {"control": True, "alarm": True, "system": True, "areas": True, "area_names": True,
                            "names": False},
-    KeyScope.WRITE: {"control": True, "config": True, "areas": True, "names": True},
+    KeyScope.WRITE: {"control": True, "areas": True, "names": True},
     KeyScope.READ: {},
     KeyScope.PROPOSE: {},
 }
@@ -77,6 +78,25 @@ PERMISSIONS_OF_EARLIER_KEYS: dict[KeyScope, dict[str, bool]] = {
 
 class ApiKeyError(Exception):
     """A key could not be made, found or stored."""
+
+
+def _checked(scope: KeyScope, changes: dict) -> dict:
+    """``changes``, if every name is a permission of ``scope`` and every value a boolean.
+
+    Raises:
+        ApiKeyError: Otherwise.
+    """
+    unknown = sorted(set(changes) - set(PERMISSION_DEFAULTS[scope]))
+    if unknown:
+        raise ApiKeyError(f"A {scope} key has no permission {', '.join(unknown)}.")
+    if any(type(value) is not bool for value in changes.values()):
+        raise ApiKeyError("A permission is on or off.")
+    return changes
+
+
+def _saves_nothing(key: "ApiKey") -> bool:
+    """Whether ``key`` is a write key stored with saving turned off, as an earlier field allowed."""
+    return key.scope is KeyScope.WRITE and isinstance(key.permissions, dict) and key.permissions.get("config") is False
 
 
 @dataclass(slots=True)
@@ -175,6 +195,7 @@ class ApiKeyStore:
         keys: dict[str, ApiKey] = {}
         foreign: list[dict] = []
         extras: dict[str, dict] = {}
+        narrowed: list[ApiKey] = []
         if stamp is not None:
             try:
                 raw = json.loads(self._path.read_text(encoding="utf-8"))
@@ -185,16 +206,28 @@ class ApiKeyStore:
                         foreign.append(entry)
                         continue
                     known = {k: v for k, v in entry.items() if k in _KEY_FIELDS}
-                    keys[entry["id"]] = ApiKey(**{**known, "scope": KeyScope(entry["scope"])})
+                    key = ApiKey(**{**known, "scope": KeyScope(entry["scope"])})
+                    if _saves_nothing(key):
+                        # Saving was a field of write keys before it was the
+                        # scope alone; one an administrator kept from saving
+                        # only proposes, and never gains a save.
+                        key.scope, key.permissions = KeyScope.PROPOSE, {}
+                        narrowed.append(key)
+                    keys[entry["id"]] = key
                     if extra := {k: v for k, v in entry.items() if k not in _KEY_FIELDS}:
                         extras[entry["id"]] = extra
             except (OSError, ValueError, TypeError, KeyError) as err:
                 # A key file that cannot be read grants nothing; keys must be
                 # made again, but no request is let through on a guess.
                 _LOGGER.error("Cannot read %s, no API key is accepted: %s", self._path, err)
-                keys, foreign, extras = {}, [], {}
+                keys, foreign, extras, narrowed = {}, [], {}, []
         self._keys, self._foreign, self._stamp, self._loaded = keys, foreign, stamp, True
         self._extras = extras
+        for key in narrowed:
+            _LOGGER.warning("API key '%s' (%s) was kept from saving the configuration; it now only proposes",
+                            key.name, key.id)
+        if narrowed:
+            self._save_quietly("store the keys that now only propose")
 
     def _save(self) -> None:
         # Fields a newer version wrote are kept with their key.
@@ -213,12 +246,19 @@ class ApiKeyStore:
             self._ensure_loaded()
             return sorted(self._keys.values(), key=lambda k: k.created_at)
 
-    def create(self, name: str, owner: str, scope: KeyScope, days: int) -> tuple[ApiKey, str]:
+    def create(
+        self, name: str, owner: str, scope: KeyScope, days: int, permissions: dict | None = None
+    ) -> tuple[ApiKey, str]:
         """Make a key and return it with its secret, which is never stored.
 
+        Args:
+            permissions: Fields of the scope to set otherwise than their
+                default, chosen with the key; the others keep the default.
+
         Raises:
-            ApiKeyError: For a missing name, an unknown lifetime, or an owner
-                who is not an administrator.
+            ApiKeyError: For a missing name, an unknown lifetime, an owner
+                who is not an administrator, or a permission the scope has
+                not or that is not a boolean.
         """
         name = (name or "").strip()
         if not name or len(name) > 64:
@@ -238,7 +278,7 @@ class ApiKeyStore:
             digest=_digest(secret),
             created_at=now.isoformat(timespec="seconds"),
             expires_at=(now + timedelta(days=days)).isoformat(timespec="seconds"),
-            permissions=dict(PERMISSION_DEFAULTS[KeyScope(scope)]),
+            permissions={**PERMISSION_DEFAULTS[KeyScope(scope)], **_checked(KeyScope(scope), permissions or {})},
         )
         with self._lock:
             self._ensure_loaded()
@@ -301,14 +341,9 @@ class ApiKeyStore:
             key = self._keys.get(key_id)
             if key is None:
                 raise ApiKeyError("There is no such API key.")
-            allowed = PERMISSION_DEFAULTS[key.scope]
-            if not allowed:
+            if not PERMISSION_DEFAULTS[key.scope]:
                 raise ApiKeyError(f"A {key.scope} key has no permissions to set.")
-            unknown = sorted(set(changes) - set(allowed))
-            if unknown:
-                raise ApiKeyError(f"A {key.scope} key has no permission {', '.join(unknown)}.")
-            if any(type(value) is not bool for value in changes.values()):
-                raise ApiKeyError("A permission is on or off.")
+            _checked(key.scope, changes)
             affected = [key] + [k for k in self._keys.values() if k.renews == key_id]
             if key.renews in self._keys:
                 affected.append(self._keys[key.renews])

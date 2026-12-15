@@ -26,6 +26,8 @@ class NewKey(BaseModel):
     name: str
     scope: KeyScope
     days: int = DEFAULT_LIFETIME_DAYS
+    #: Permissions of the scope set otherwise than their default, chosen with the key.
+    permissions: dict[str, StrictBool] | None = None
 
 
 class Permissions(BaseModel):
@@ -51,7 +53,7 @@ async def create_api_key(body: NewKey, request: Request):
     """Make a key for the caller. The secret is shown this once."""
     owner = getattr(request.state, "user", None) or ""
     try:
-        key, secret = await asyncio.to_thread(_store().create, body.name, owner, body.scope, body.days)
+        key, secret = await asyncio.to_thread(_store().create, body.name, owner, body.scope, body.days, body.permissions)
     except ApiKeyError as err:
         raise HTTPException(status_code=422, detail=str(err)) from err
     security_events.emit(

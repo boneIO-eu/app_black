@@ -958,7 +958,7 @@ def _refuse_unless_permitted(key, section: str, stored: object, data: object) ->
         old = stored
     else:
         old = api_shape({section: stored}).get(section)
-    wanted = client_permissions.write_requirements(section, old, data)
+    wanted = client_permissions.changed_actions(section, old, data)
     gap = client_permissions.missing(key, wanted)
     if gap:
         raise HTTPException(status_code=403, detail=client_permissions.refusal_text(key, gap))
@@ -1249,14 +1249,9 @@ async def tell_panels(sections: list[str]) -> None:
 @router.post("/config/reload")
 async def reload_configuration(
     sections: list[str] | None = Body(None, description="Optional list of sections to reload"),
-    request: Request = None,  # type: ignore[assignment]
 ):
     """Reload configuration from file."""
     manager: Manager = _get_app_state().manager
-    key = getattr(getattr(request, "state", None), "api_key", None)
-    if key is not None and (gap := client_permissions.missing(key, {"config"})):
-        raise HTTPException(status_code=403, detail=client_permissions.refusal_text(key, gap))
-
     try:
         await _announce_reload(sections or ["all"])
 

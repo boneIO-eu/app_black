@@ -37,9 +37,11 @@ describe('KeyPermissionsButton', () => {
   });
 
   it('shows the fields of a write key', async () => {
-    render(<KeyPermissionsButton keyId="k2" keyName="Agent" scope="write" permissions={{ control: true, config: true, areas: true, names: true }} onSaved={vi.fn()} />);
+    render(<KeyPermissionsButton keyId="k2" keyName="Agent" scope="write" permissions={{ control: true, areas: true, names: true }} onSaved={vi.fn()} />);
     await userEvent.click(screen.getByText('key_permissions.button'));
-    expect(box('config').checked).toBe(true);
+    expect(box('names').checked).toBe(true);
+    // Whether it saves is its scope's to say: no field for that.
+    expect(screen.queryByText('key_permissions.fields.config')).toBeNull();
     expect(screen.queryByText('key_permissions.fields.system')).toBeNull();
   });
 
@@ -100,7 +102,7 @@ describe('KeyPermissionsButton', () => {
   it('summarises what is off, or that nothing is', () => {
     const t = (key: string) => key;
     expect(permissionSummary(t, 'integration', HA)).toBe('key_permissions.fields.names: key_permissions.off');
-    expect(permissionSummary(t, 'write', { control: true, config: true, areas: true, names: true })).toBe('key_permissions.summary_all');
+    expect(permissionSummary(t, 'write', { control: true, areas: true, names: true })).toBe('key_permissions.summary_all');
     expect(permissionSummary(t, 'read', {})).toBeNull();
   });
 });

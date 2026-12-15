@@ -62,7 +62,26 @@ describe('ApiKeysCard', () => {
     expect(daysSelect().value).toBe('365');
     expect(screen.getByText('api_keys.scope_integration_hint')).toBeTruthy();
     await make('Home Assistant');
-    expect(post).toHaveBeenCalledWith('/api/api-keys', { name: 'Home Assistant', scope: 'integration', days: 365 });
+    expect(post).toHaveBeenCalledWith('/api/api-keys', {
+      name: 'Home Assistant',
+      scope: 'integration',
+      days: 365,
+      permissions: { control: true, alarm: true, system: true, areas: true, area_names: true, names: false },
+    });
+  });
+
+  it('sets a write key\'s permissions in the same form, all on at first', async () => {
+    render(<ApiKeysCard />);
+    await screen.findByText('api_keys.empty');
+    expect(screen.queryByText('key_permissions.fields.names')).toBeNull();
+    await userEvent.selectOptions(scopeSelect(), 'write');
+    const names = screen.getByText('key_permissions.fields.names').closest('label')!.querySelector('input')!;
+    expect(names.checked).toBe(true);
+    await userEvent.click(names);
+    await make('Agent');
+    expect(post).toHaveBeenCalledWith('/api/api-keys', {
+      name: 'Agent', scope: 'write', days: 30, permissions: { control: true, areas: true, names: false },
+    });
   });
 
   it('keeps the lifetime the person picks for an integration key', async () => {
@@ -71,7 +90,7 @@ describe('ApiKeysCard', () => {
     await userEvent.selectOptions(scopeSelect(), 'integration');
     await userEvent.selectOptions(daysSelect(), '90');
     await make('Home Assistant');
-    expect(post).toHaveBeenCalledWith('/api/api-keys', { name: 'Home Assistant', scope: 'integration', days: 90 });
+    expect(post).toHaveBeenCalledWith('/api/api-keys', expect.objectContaining({ scope: 'integration', days: 90 }));
   });
 
   it('offers no MCP snippet for an integration key, as it cannot reach MCP', async () => {

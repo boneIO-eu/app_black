@@ -3017,7 +3017,6 @@
     "fields": {
       "control": "Sterowanie",
       "system": "System: aktualizacje i przyciski",
-      "config": "Zapis konfiguracji",
       "areas": "Przypisanie do obszaru",
       "area_names": "Zmiana nazwy obszaru",
       "names": "Zmiana nazw",
@@ -3026,7 +3025,6 @@
     "hints": {
       "control": "Włączanie wyjść, ruch rolet, ustawianie liczb i wyborów Modbus, nawadnianie. Dla agenta: pokazanie wyjścia i wyciszenie wejścia.",
       "system": "Instalacja aktualizacji i naciśnięcie przycisku, na przykład restartu sterownika albo akcji Modbus.",
-      "config": "Zapis sekcji, dodanie znalezionego urządzenia, przeładowanie konfiguracji. Propozycje nadal trafiają do Ciebie do zatwierdzenia. Bez tego agent nie zmieni też nazw ani obszarów.",
       "areas": "Przeniesienie urządzenia do obszaru, nowy obszar. Dla agenta także sekcja obszarów.",
       "area_names": "Nadanie obszarowi innej nazwy.",
       "names": "Wyjścia, rolety, grupy i wejścia. Nazwa trafia też do MQTT discovery i do szablonów Loxone.",

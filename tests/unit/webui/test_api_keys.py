@@ -95,10 +95,38 @@ class TestStore:
         reader, _ = keys.create("Reader", "pawel", KeyScope.READ, 30)
         assert wide.public()["permissions"] == {
             "control": True, "alarm": True, "system": True, "areas": True, "area_names": True, "names": False}
-        assert agent.public()["permissions"] == {"control": True, "config": True, "areas": True, "names": True}
+        assert agent.public()["permissions"] == {"control": True, "areas": True, "names": True}
         assert reader.public()["permissions"] == {}
         stored = json.loads(keys._path.read_text(encoding="utf-8"))["keys"]
         assert {k["id"]: k["permissions"] for k in stored}[agent.id] == agent.public()["permissions"]
+
+    def test_permissions_chosen_with_the_key_are_stored_and_the_rest_keep_the_default(self, keys):
+        agent, _ = keys.create("Agent", "pawel", KeyScope.WRITE, 30, {"names": False})
+        assert agent.effective_permissions() == {"control": True, "areas": True, "names": False}
+        assert json.loads(keys._path.read_text(encoding="utf-8"))["keys"][0]["permissions"]["names"] is False
+
+    @pytest.mark.parametrize(("scope", "permissions"), [
+        (KeyScope.WRITE, {"config": True}), (KeyScope.WRITE, {"names": 0}), (KeyScope.READ, {"control": True}),
+    ])
+    def test_a_key_is_not_made_with_a_permission_its_scope_has_not(self, keys, scope, permissions):
+        with pytest.raises(ApiKeyError):
+            keys.create("K", "pawel", scope, 30, permissions)
+        assert keys.list_keys() == []
+
+    def test_a_write_key_kept_from_saving_before_now_only_proposes(self, keys, users, caplog):
+        key, secret = keys.create("Agent", "pawel", KeyScope.WRITE, 30)
+        raw = json.loads(keys._path.read_text(encoding="utf-8"))
+        raw["keys"][0]["permissions"] = {"control": True, "config": False, "areas": True, "names": True}
+        keys._path.write_text(json.dumps(raw), encoding="utf-8")
+        again = ApiKeyStore.beside(users)
+        assert again.authenticate(secret).scope is KeyScope.PROPOSE
+        assert again.authenticate(secret).effective_permissions() == {}
+        assert json.loads(keys._path.read_text(encoding="utf-8"))["keys"][0]["scope"] == "propose"
+        assert "now only proposes" in caplog.text
+        # One that was allowed to save keeps its scope.
+        raw["keys"][0].update(scope="write", permissions={"control": True, "config": True, "areas": True, "names": True})
+        keys._path.write_text(json.dumps(raw), encoding="utf-8")
+        assert ApiKeyStore.beside(users).authenticate(secret).scope is KeyScope.WRITE
 
     def test_a_key_file_without_the_field_reads_as_the_defaults(self, keys):
         key, secret = keys.create("Old", "pawel", KeyScope.INTEGRATION, 30)
@@ -110,10 +138,9 @@ class TestStore:
 
     def test_a_permission_set_survives_a_restart_and_a_rotation(self, keys, users):
         key, _ = keys.create("Agent", "pawel", KeyScope.WRITE, 30)
-        keys.set_permissions(key.id, {"names": False, "config": False})
+        keys.set_permissions(key.id, {"names": False, "control": False})
         again = ApiKeyStore.beside(users)
-        assert again.list_keys()[0].effective_permissions() == {
-            "control": True, "config": False, "areas": True, "names": False}
+        assert again.list_keys()[0].effective_permissions() == {"control": False, "areas": True, "names": False}
         successor, _ = again.rotate(key.id)
         assert successor.effective_permissions() == again.list_keys()[0].effective_permissions()
         # A change made while the successor waits reaches it too, and the other way round.
@@ -124,9 +151,10 @@ class TestStore:
 
     @pytest.mark.parametrize(("scope", "changes"), [
         (KeyScope.READ, {"control": True}), (KeyScope.PROPOSE, {}), (KeyScope.WRITE, {"area_names": True}),
-        (KeyScope.INTEGRATION, {"config": True}), (KeyScope.WRITE, {"names": "no"}),
+        (KeyScope.INTEGRATION, {"config": True}), (KeyScope.WRITE, {"names": "no"}), (KeyScope.WRITE, {"config": False}),
     ])
     def test_a_permission_outside_the_scope_or_not_a_boolean_is_refused(self, keys, scope, changes):
+        # "config" is no permission of any scope: a write key saves by its scope.
         key, _ = keys.create("K", "pawel", scope, 30)
         before = key.effective_permissions()
         with pytest.raises(ApiKeyError):
@@ -590,6 +618,15 @@ def test_an_admin_makes_an_integration_key_for_a_year(panel, keys):
                    json={"name": "Home Assistant", "scope": "integration", "days": 365})
     assert r.status_code == 200 and r.json()["key"]["scope"] == "integration"
     assert keys.authenticate(r.json()["secret"]).scope is KeyScope.INTEGRATION
+
+
+def test_a_key_is_made_with_its_permissions_in_one_go(panel, keys):
+    r = panel.post("/api/api-keys", headers=panel.admin,
+                   json={"name": "Agent", "scope": "write", "permissions": {"names": False}})
+    assert r.status_code == 200 and r.json()["key"]["permissions"] == {"control": True, "areas": True, "names": False}
+    bad = panel.post("/api/api-keys", headers=panel.admin,
+                     json={"name": "Agent", "scope": "write", "permissions": {"config": False}})
+    assert bad.status_code == 422 and len(keys.list_keys()) == 1
 
 
 def _fresh(users):

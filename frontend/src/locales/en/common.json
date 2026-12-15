@@ -3018,7 +3018,6 @@
     "fields": {
       "control": "Control",
       "system": "System: updates and buttons",
-      "config": "Save configuration",
       "areas": "Assign to areas",
       "area_names": "Rename areas",
       "names": "Renaming",
@@ -3027,7 +3026,6 @@
     "hints": {
       "control": "Switching outputs, moving covers, setting Modbus numbers and selections, irrigation. For an agent: showing an output and muting an input.",
       "system": "Install an update and press a button, such as the controller's restart or a Modbus action.",
-      "config": "Save a section, add a discovered device, reload the configuration. Proposals still come to you for approval. Without it an agent cannot rename or assign either.",
       "areas": "Move a device to an area, a new area. For an agent also the areas section.",
       "area_names": "Give an area another name.",
       "names": "Outputs, covers, groups and inputs. The name also reaches MQTT discovery and the Loxone templates.",

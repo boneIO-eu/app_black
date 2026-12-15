@@ -7,7 +7,13 @@ import { useTranslation } from '../hooks/useTranslation';
 import { SettingsCard, FormField, FormActions, NoticeCallout } from './UISettings/ui';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { MCP_CLIENTS } from './mcpClients';
-import KeyPermissionsButton, { PermissionChips, type KeyPermissions } from './KeyPermissions';
+import KeyPermissionsButton, {
+  PermissionChips,
+  PermissionFields,
+  defaultPermissions,
+  hasPermissions,
+  type KeyPermissions,
+} from './KeyPermissions';
 
 type Scope = 'read' | 'propose' | 'write' | 'integration';
 
@@ -75,6 +81,7 @@ export default function ApiKeysCard({ mcpEnabled = null, onEnableMcp }: Props = 
   const [name, setName] = useState('');
   const [scope, setScope] = useState<Scope>('read');
   const [days, setDays] = useState(30);
+  const [permissions, setPermissions] = useState<KeyPermissions>({});
   const [isCreating, setIsCreating] = useState(false);
   const [secret, setSecret] = useState<string | null>(null);
   // The kind of the key just made: an integration key cannot reach MCP, so it gets no MCP snippet.
@@ -114,7 +121,12 @@ export default function ApiKeysCard({ mcpEnabled = null, onEnableMcp }: Props = 
     setNotice(null);
     setIsCreating(true);
     try {
-      const { data } = await axios.post('/api/api-keys', { name, scope, days });
+      const { data } = await axios.post('/api/api-keys', {
+        name,
+        scope,
+        days,
+        ...(hasPermissions(scope) && { permissions }),
+      });
       setSecret(data.secret);
       setSecretScope(scope);
       setCopied(false);
@@ -316,6 +328,7 @@ export default function ApiKeysCard({ mcpEnabled = null, onEnableMcp }: Props = 
                 onChange={(e) => {
                   const next = e.target.value as Scope;
                   setScope(next);
+                  setPermissions(defaultPermissions(next));
                   if (next === 'integration') setDays(INTEGRATION_DAYS);
                 }}
               >
@@ -337,6 +350,11 @@ export default function ApiKeysCard({ mcpEnabled = null, onEnableMcp }: Props = 
             </FormField>
           </div>
           <p className="mt-3 text-xs text-base-content/70">{t(`api_keys.scope_${scope}_hint`)}</p>
+          {hasPermissions(scope) && (
+            <div className="mt-3 space-y-3">
+              <PermissionFields scope={scope} value={permissions} onChange={setPermissions} />
+            </div>
+          )}
           {AGENT_SCOPES.includes(scope) && mcpEnabled === false && (
             <NoticeCallout className="mt-3" variant="warning" message={t('api_keys.mcp_off_create')} />
           )}

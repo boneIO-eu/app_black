@@ -27,31 +27,30 @@ def test_the_defaults_here_are_the_models():
 def test_a_key_that_predates_permissions_has_what_earlier_keys_had():
     assert _key(KeyScope.INTEGRATION).effective_permissions() == {
         "control": True, "alarm": True, "system": True, "areas": True, "area_names": True, "names": False}
-    assert _key(KeyScope.WRITE).effective_permissions() == {
-        "control": True, "config": True, "areas": True, "names": True}
+    assert _key(KeyScope.WRITE).effective_permissions() == {"control": True, "areas": True, "names": True}
     assert _key(KeyScope.READ).effective_permissions() == {}
     assert _key(KeyScope.PROPOSE).effective_permissions() == {}
 
 
 def test_a_field_with_no_stored_value_is_off_so_a_later_permission_is_never_granted_silently():
     key = _key(KeyScope.WRITE, names=True, control="yes", areas=1, unknown=True)
-    assert key.effective_permissions() == {"control": False, "config": False, "areas": False, "names": True}
+    assert key.effective_permissions() == {"control": False, "areas": False, "names": True}
     key.permissions = "garbage"
     assert not any(key.effective_permissions().values())
 
 
 def test_two_keys_of_one_scope_are_judged_apart():
-    narrow, wide = _key(KeyScope.WRITE, **{**{"control": True, "config": True, "areas": True, "names": True}, "names": False}), _key(KeyScope.WRITE)
-    assert cp.missing(narrow, {"config", "names"}) == "names"
-    assert cp.missing(wide, {"config", "names"}) is None
+    narrow, wide = _key(KeyScope.WRITE, control=True, areas=True, names=False), _key(KeyScope.WRITE)
+    assert cp.missing(narrow, {"control", "names"}) == "names"
+    assert cp.missing(wide, {"control", "names"}) is None
 
 
 def test_missing_names_the_first_that_is_off_and_an_action_without_a_field_is_off():
-    key = _key(KeyScope.WRITE, **{**{"control": True, "config": True, "areas": True, "names": True}, "names": False, "areas": False})
-    assert cp.missing(key, {"config", "names", "areas"}) == "areas"
-    assert cp.missing(key, {"config"}) is None
+    key = _key(KeyScope.WRITE, control=True, names=False, areas=False)
+    assert cp.missing(key, {"control", "names", "areas"}) == "areas"
+    assert cp.missing(key, {"control"}) is None
     assert cp.missing(_key(KeyScope.WRITE), {"system"}) == "system"
-    assert cp.missing(_key(KeyScope.READ), {"config"}) == "config"
+    assert cp.missing(_key(KeyScope.READ), {"control"}) == "control"
 
 
 def test_the_refusal_names_the_key_and_where_to_change_it():
@@ -155,11 +154,6 @@ OUT = {"id": "out1", "name": "Lamp", "area": "salon", "pin": 0}
 ])
 def test_what_a_save_changes(section, old, new, expected):
     assert cp.changed_actions(section, old, new) == expected
-
-
-def test_every_save_needs_config_besides():
-    assert cp.write_requirements("output", [OUT], [{**OUT, "name": "x"}]) == {"config", "names"}
-    assert cp.write_requirements("output", [OUT], [dict(OUT)]) == {"config"}
 
 
 def _held(section, in_memory=True):
