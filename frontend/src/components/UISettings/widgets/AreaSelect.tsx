@@ -3,8 +3,8 @@
  *
  * Provides a dropdown with all configured areas and a "None" option
  * to deselect. Works with the Radix Select primitive and i18n translations.
- * Inside the section editor it also lists, in a group of their own, the areas
- * of a connected Home Assistant the controller does not have: picking one adds
+ * Inside the section editor the areas of a connected Home Assistant the
+ * controller does not have join the list, marked "from HA": picking one adds
  * it to the areas, which the section's save writes first.
  *
  * Usage:
@@ -19,9 +19,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
@@ -79,10 +77,16 @@ const AreaSelect: React.FC<AreaSelectProps> = ({
   compact = false,
   extraOptions = [],
 }) => {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const ha = useHaAreas();
   const fromHa = ha ? missingHaAreas(ha.areas, areas) : [];
   const empty = areas.length === 0 && extraOptions.length === 0 && fromHa.length === 0;
+  // One list: with Home Assistant's areas in it, sorted by name.
+  const listed = [
+    ...areas.map((a) => ({ value: a.id, name: a.name || a.id, ha: false })),
+    ...fromHa.map((a) => ({ value: `${HA_AREA}${a.name}`, name: a.name, ha: true })),
+  ];
+  if (fromHa.length > 0) listed.sort((a, b) => a.name.localeCompare(b.name, language));
 
   const pick = (v: string) => {
     if (v === NO_AREA) onChange(undefined);
@@ -123,21 +127,12 @@ const AreaSelect: React.FC<AreaSelectProps> = ({
               {opt.label}
             </SelectItem>
           ))}
-          {areas.map((a) => (
-            <SelectItem key={a.id} value={a.id}>
-              {a.name || a.id}
+          {listed.map((a) => (
+            <SelectItem key={a.value} value={a.value}>
+              {a.name}
+              {a.ha && <span className="ml-2 text-xs text-base-content/50">{t('outputs.area_from_ha')}</span>}
             </SelectItem>
           ))}
-          {fromHa.length > 0 && (
-            <SelectGroup>
-              <SelectLabel>{t('outputs.area_from_ha')}</SelectLabel>
-              {fromHa.map((a) => (
-                <SelectItem key={a.name} value={`${HA_AREA}${a.name}`}>
-                  {a.name}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          )}
           {/* An area removed from the list still shows what the item points at. */}
           {value && !areas.some((a) => a.id === value) && !extraOptions.some((o) => o.value === value) && (
             <SelectItem value={value}>{value}</SelectItem>

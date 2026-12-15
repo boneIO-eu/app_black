@@ -28,7 +28,7 @@
     "logged_in_as_label": "Signed in as"
   },
   "outputs": {
-    "area_from_ha": "From Home Assistant",
+    "area_from_ha": "from HA",
     "new_area_save_failed": "The new area could not be saved, so nothing was saved.",
     "title": "Outputs",
     "output_group": "Output Group",

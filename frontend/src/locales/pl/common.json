@@ -28,7 +28,7 @@
     "logged_in_as_label": "Zalogowany jako"
   },
   "outputs": {
-    "area_from_ha": "Z Home Assistant",
+    "area_from_ha": "z HA",
     "new_area_save_failed": "Nie udało się zapisać nowego pomieszczenia, więc nic nie zostało zapisane.",
     "title": "Wyjścia",
     "output_group": "Grupa Wyjść",

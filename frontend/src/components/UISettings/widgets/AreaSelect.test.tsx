@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import AreaSelect from './AreaSelect';
 import { HaAreasContext } from '../helpers/haAreas';
 
-vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key, language: 'pl' }) }));
 
 // The select as plain markup: each item a button that picks its value.
 vi.mock('@/components/ui/select', async () => {
@@ -18,8 +18,6 @@ vi.mock('@/components/ui/select', async () => {
     SelectTrigger: () => null,
     SelectValue: () => null,
     SelectContent: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-    SelectGroup: ({ children }: { children: React.ReactNode }) => <div role="group">{children}</div>,
-    SelectLabel: ({ children }: { children: React.ReactNode }) => <div role="heading">{children}</div>,
     SelectItem: ({ children, value }: { children: React.ReactNode; value: string }) => {
       const { pick } = React.useContext(Pick);
       return <button role="option" onClick={() => pick(value)}>{children}</button>;
@@ -34,21 +32,21 @@ describe('AreaSelect', () => {
 
   it('lists only the areas the controller has without a Home Assistant', () => {
     render(<AreaSelect value={undefined} onChange={vi.fn()} areas={[{ id: 'salon', name: 'Salon' }]} />);
-    expect(screen.queryByRole('group')).toBeNull();
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['outputs.no_area', 'Salon']);
   });
 
-  it('offers the Home Assistant areas it lacks in a group, and picking one adds it', () => {
+  it('lists the Home Assistant areas it lacks among its own by name, and picking one adds it', () => {
     const addArea = vi.fn(() => 'gabinet');
     const onChange = vi.fn();
     render(
-      <HaAreasContext.Provider value={{ areas: ha('salon', 'Gabinet'), addArea }}>
-        <AreaSelect value={undefined} onChange={onChange} areas={[{ id: 'salon', name: 'Salon' }]} />
+      <HaAreasContext.Provider value={{ areas: ha('salon', 'Gabinet', 'Łazienka'), addArea }}>
+        <AreaSelect value={undefined} onChange={onChange} areas={[{ id: 'salon', name: 'Salon' }, { id: 'kuchnia', name: 'Kuchnia' }]} />
       </HaAreasContext.Provider>,
     );
-    const group = screen.getByRole('group');
-    expect(group.textContent).toBe('outputs.area_from_haGabinet');
-    fireEvent.click(screen.getByRole('option', { name: 'Gabinet' }));
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'outputs.no_area', 'Gabinetoutputs.area_from_ha', 'Kuchnia', 'Łazienkaoutputs.area_from_ha', 'Salon',
+    ]);
+    fireEvent.click(screen.getByRole('option', { name: /^Gabinet/ }));
     expect(addArea).toHaveBeenCalledWith('Gabinet');
     expect(onChange).toHaveBeenCalledWith('gabinet');
   });
@@ -60,6 +58,6 @@ describe('AreaSelect', () => {
       </HaAreasContext.Provider>,
     );
     expect(container.querySelector('[data-disabled]')?.getAttribute('data-disabled')).toBe('no');
-    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['outputs.no_area', 'Kuchnia']);
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['outputs.no_area', 'Kuchniaoutputs.area_from_ha']);
   });
 });
