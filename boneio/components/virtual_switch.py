@@ -55,6 +55,8 @@ class VirtualSwitch(BasicMqtt):
             restart. None disables persistence.
         action_runner: Awaitable called with a list of parsed actions when the
             state changes. None means this switch runs nothing.
+        cancel_pending: Called on every real state change, before the new
+            state's actions run, to drop the delayed actions of the state left.
     """
 
     def __init__(
@@ -69,6 +71,7 @@ class VirtualSwitch(BasicMqtt):
         show_in_ha: bool = True,
         state_save=None,
         action_runner=None,
+        cancel_pending=None,
         **kwargs,
     ) -> None:
         super().__init__(
@@ -84,6 +87,7 @@ class VirtualSwitch(BasicMqtt):
         self._show_in_ha = show_in_ha
         self._state_save = state_save
         self._action_runner = action_runner
+        self._cancel_pending = cancel_pending
         self._actions: dict[str, list] = {}
         # Guards a cycle: a switch whose actions set another switch whose
         # actions set this one back. Blocking the second entry breaks the ring
@@ -219,6 +223,10 @@ class VirtualSwitch(BasicMqtt):
         _LOGGER.debug("Virtual switch '%s' is now %s", self.id, state)
 
         if changed and run_actions:
+            # Even when the new state has no actions: turning off before the
+            # delay is up must not let the ON state's later step run.
+            if self._cancel_pending is not None:
+                self._cancel_pending()
             await self._run_actions(state)
 
     async def _run_actions(self, state: str) -> None:

@@ -1041,17 +1041,15 @@ class Manager:
             # Handle delayed actions
             delay_seconds = action_definition.get("delay")
             if delay_seconds and delay_seconds > 0 and not input_id:
-                # Delayed actions are tracked per input, for the cancel-on
-                # rules; a schedule has no input, so the delay is dropped. It
-                # has always been dropped — silently, which is the part worth
-                # fixing here. A durable delay is a separate piece of work: an
-                # asyncio task does not survive the restart that a schedule's
-                # own plan does.
+                # Delayed actions are tracked per source (an input, a virtual
+                # switch) so a later event can cancel them. A schedule and the
+                # panel's test button have none, and an asyncio task would not
+                # survive the restart a schedule's plan does, so they run now.
                 _LOGGER.warning(
-                    "Action %d has a delay of %.1fs but was fired by something "
-                    "with no input (a schedule or a virtual switch), where "
-                    "delays are not supported. Running it immediately. Use a "
-                    "second schedule for the later step instead.",
+                    "Action %d has a delay of %.1fs but was fired by a schedule "
+                    "or the action test, where delays are not supported. "
+                    "Running it immediately. Use a second schedule for the "
+                    "later step instead.",
                     idx,
                     delay_seconds,
                 )
