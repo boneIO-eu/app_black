@@ -3856,9 +3856,9 @@
     "hints": {
       "control": "Włączanie wyjść i ruch rolet tego sterownika przez master."
     },
-    "needs_signing": "Wymaga podpisu konfiguracji po CAN.",
-    "scope_note": "Home Assistant i agenci AI mają uprawnienia ustawiane osobno dla każdego klucza API (Dostęp → Klucze API → Uprawnienia). MQTT w ogóle nie przechodzi przez uprawnienia: Home Assistant przez MQTT discovery i sterownik dodany jako urządzenie MQTT działają jak dotąd, a rządzą nimi konta i ACL brokera. Wyłączenie sterowania dla klucza nie wyłącza sterowania przez MQTT.",
-    "can_note": "Nadawcę ramki CAN może podrobić wszystko, co jest na magistrali (zob. docs/CAN.md). Ten przełącznik to zgoda między sterownikami, a nie uwierzytelnienie."
+    "needs_signing": "Niedostępne w tej wersji. Sterownik po CAN dostanie to dopiero wtedy, gdy konfiguracja wysyłana po CAN będzie podpisana, żeby nie mógł jej podrobić dowolny węzeł na magistrali.",
+    "scope_note": "Home Assistant i agenci AI mają uprawnienia ustawiane osobno dla każdego klucza API, wyżej na tej stronie. MQTT w ogóle nie przechodzi przez uprawnienia: Home Assistant przez MQTT discovery i sterownik dodany jako urządzenie MQTT działają jak dotąd, a rządzą nimi konta i ACL brokera. Wyłączenie sterowania dla klucza nie wyłącza sterowania przez MQTT.",
+    "can_note": "Nadawcę ramki CAN może podrobić każde urządzenie podłączone do magistrali. Ten przełącznik to zgoda między sterownikami, a nie uwierzytelnienie."
   },
   "can": {
     "title": "Magistrala CAN",

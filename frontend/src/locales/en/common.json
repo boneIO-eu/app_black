@@ -3857,9 +3857,9 @@
     "hints": {
       "control": "Switch this controller's outputs and covers as a master."
     },
-    "needs_signing": "Requires a signed configuration over CAN.",
-    "scope_note": "Home Assistant and AI agents are set per API key (Access → API keys → Permissions). MQTT does not pass through permissions at all: Home Assistant over MQTT discovery and a controller added as an MQTT device act as before, and the broker's accounts and ACL govern them. Turning off control for a key does not stop control over MQTT.",
-    "can_note": "The sender of a CAN frame can be forged by anything on the bus (see docs/CAN.md). This switch is consent between controllers, not authentication."
+    "needs_signing": "Not available in this version. A controller over CAN gets this only once the configuration sent over CAN is signed, so that no node on the bus can forge it.",
+    "scope_note": "Home Assistant and AI agents have permissions set per API key, further up this page. MQTT does not pass through permissions at all: Home Assistant over MQTT discovery and a controller added as an MQTT device act as before, and the broker's accounts and ACL govern them. Turning off control for a key does not stop control over MQTT.",
+    "can_note": "Any device connected to the bus can forge the sender of a CAN frame. This switch is consent between controllers, not authentication."
   },
   "can": {
     "title": "CAN bus",
