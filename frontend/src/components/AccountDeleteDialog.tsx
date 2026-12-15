@@ -46,10 +46,10 @@ export default function AccountDeleteDialog({ username, onClose, onConfirm }: Ac
           <DialogDescription>{t('accounts.confirm_delete_intro')}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <button type="button" className="btn btn-ghost max-sm:btn-lg" onClick={onClose} disabled={deleting}>
+          <button type="button" className="btn btn-outline btn-sm max-sm:btn-lg" onClick={onClose} disabled={deleting}>
             {t('common.cancel')}
           </button>
-          <button type="button" className="btn btn-error max-sm:btn-lg" onClick={confirm} disabled={deleting}>
+          <button type="button" className="btn btn-error btn-sm max-sm:btn-lg" onClick={confirm} disabled={deleting}>
             {deleting && <span className="loading loading-spinner loading-sm" />}
             {t('accounts.delete')}
           </button>

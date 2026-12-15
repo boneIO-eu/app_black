@@ -658,7 +658,7 @@ export default function BackupSection() {
                 </button>
               )}
               <button
-                className="btn btn-ghost btn-sm"
+                className="btn btn-outline btn-sm"
                 onClick={mismatchData.onCancel}
               >
                 {t('common.cancel') || 'Cancel'}

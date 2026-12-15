@@ -215,10 +215,10 @@ const InputTypeSwitcher: React.FC<InputTypeSwitcherProps> = ({ currentType, data
             </div>
           </div>
           <DialogFooter>
-            <button type="button" onClick={cancelSwitch} className="btn btn-ghost">
+            <button type="button" onClick={cancelSwitch} className="btn btn-outline btn-sm">
               {t('common.cancel')}
             </button>
-            <button type="button" onClick={confirmSwitch} className="btn btn-warning">
+            <button type="button" onClick={confirmSwitch} className="btn btn-warning btn-sm">
               {t('inputs.switch_type_confirm')}
             </button>
           </DialogFooter>

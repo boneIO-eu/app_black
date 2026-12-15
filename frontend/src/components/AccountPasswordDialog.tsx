@@ -233,7 +233,7 @@ export default function AccountPasswordDialog({
           <DialogFooter>
             <button
               type="button"
-              className="btn btn-ghost max-sm:btn-lg"
+              className="btn btn-outline btn-sm max-sm:btn-lg"
               onClick={onClose}
               disabled={submitting}
             >
@@ -241,7 +241,7 @@ export default function AccountPasswordDialog({
             </button>
             <button
               type="submit"
-              className="btn btn-primary max-sm:btn-lg"
+              className="btn btn-primary btn-sm max-sm:btn-lg"
               disabled={submitting || !!problem || (isSelf && !current)}
             >
               {submitting && <span className="loading loading-spinner loading-sm" />}

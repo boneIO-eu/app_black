@@ -434,7 +434,7 @@ const PresenceSimulationWizard: React.FC<PresenceSimulationWizardProps> = ({
         <DialogFooter className="px-6 py-3.5 border-t border-base-content/8 bg-base-content/[0.02] sm:justify-between">
           <button
             type="button"
-            className="btn btn-ghost btn-sm"
+            className="btn btn-outline btn-sm"
             onClick={() => (index === 0 ? onOpenChange(false) : setStep(STEPS[index - 1]))}
             disabled={saving}
           >

@@ -234,12 +234,12 @@ const EditItemDialog: React.FC<EditItemDialogProps> = ({
           </div>
 
           <DialogFooter className="shrink-0 mt-2">
-            <button type="button" onClick={onCancel} className="btn btn-ghost">
+            <button type="button" onClick={onCancel} className="btn btn-outline btn-sm">
               {t('common.cancel')}
             </button>
             <button
               type="submit"
-              className="btn btn-primary"
+              className="btn btn-primary btn-sm"
               disabled={saveDisabled || isSaving}
               title={saveDisabled ? (saveDisabledTitle ?? t('settings.fix_validation_errors')) : ''}
             >

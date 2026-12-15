@@ -198,13 +198,13 @@ const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
 
         <DialogFooter className="px-5 pb-5 gap-2">
           <button
-            className="btn btn-ghost"
+            className="btn btn-outline btn-sm"
             onClick={() => onOpenChange(false)}
           >
             {t('common.cancel')}
           </button>
           <button
-            className="btn btn-primary"
+            className="btn btn-primary btn-sm"
             disabled={!canSave}
             onClick={handleSave}
           >

@@ -734,7 +734,7 @@ export const AddModbusDeviceWizard: React.FC<AddModbusDeviceWizardProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenChange(false)}
-                  className="btn btn-ghost btn-sm"
+                  className="btn btn-outline btn-sm"
                 >
                   {t('common.cancel') || 'Cancel'}
                 </button>

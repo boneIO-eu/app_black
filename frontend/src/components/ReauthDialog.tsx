@@ -158,12 +158,12 @@ export default function ReauthDialog() {
           </div>
 
           <DialogFooter>
-            <button type="button" className="btn btn-ghost max-sm:btn-lg" onClick={cancel}>
+            <button type="button" className="btn btn-outline btn-sm max-sm:btn-lg" onClick={cancel}>
               {t('common.cancel')}
             </button>
             <button
               type="submit"
-              className="btn btn-primary max-sm:btn-lg"
+              className="btn btn-primary btn-sm max-sm:btn-lg"
               disabled={submitting || !password}
             >
               {submitting && <span className="loading loading-spinner loading-sm" />}

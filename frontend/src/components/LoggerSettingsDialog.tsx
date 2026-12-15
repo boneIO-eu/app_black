@@ -120,7 +120,7 @@ export default function LoggerSettingsDialog({ open, onOpenChange }: LoggerSetti
         </div>
 
         <DialogFooter>
-          <button className="btn btn-ghost btn-sm" onClick={() => onOpenChange(false)}>
+          <button className="btn btn-outline btn-sm" onClick={() => onOpenChange(false)}>
             {t('common.cancel')}
           </button>
           <button

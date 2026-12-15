@@ -85,7 +85,7 @@ function DialogContent({
         data-dialog-popup
         className={cn(
           // Base styles
-          "bg-base-100 text-base-content fixed z-50 w-full border border-base-300 shadow-xl outline-none",
+          "settings-scope bg-base-100 text-base-content fixed z-50 w-full border border-base-300 shadow-xl outline-none",
           // Layout
           "grid gap-4",
           // Mobile: bottom sheet

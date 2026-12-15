@@ -117,14 +117,14 @@ export default function SudoPasswordDialog({
 
         <DialogFooter>
           <button
-            className="btn btn-ghost"
+            className="btn btn-outline btn-sm"
             onClick={() => onOpenChange(false)}
             disabled={isSubmitting}
           >
             {t('common.cancel')}
           </button>
           <button
-            className="btn btn-primary"
+            className="btn btn-primary btn-sm"
             onClick={handleSubmit}
             disabled={!password || isSubmitting}
           >

@@ -69,10 +69,10 @@ const DeleteConfirmDialog: React.FC<DeleteConfirmDialogProps> = ({
           </div>
         </div>
         <DialogFooter>
-          <button type="button" onClick={onCancel} className="btn btn-ghost">
+          <button type="button" onClick={onCancel} className="btn btn-outline btn-sm">
             {t('common.cancel')}
           </button>
-          <button type="button" onClick={onConfirm} className="btn btn-error">
+          <button type="button" onClick={onConfirm} className="btn btn-error btn-sm">
             {isArea || isDevice ? t('settings.delete_anyway') : t('settings.delete_and_remove_actions')}
           </button>
         </DialogFooter>

@@ -88,14 +88,14 @@ const ImportDialog: React.FC<ImportDialogProps> = ({
           )}
         </div>
         <DialogFooter>
-          <button type="button" onClick={onCancel} className="btn btn-ghost">
+          <button type="button" onClick={onCancel} className="btn btn-outline btn-sm">
             {t('common.cancel')}
           </button>
           {!importError && (
             <button
               type="button"
               onClick={onConfirm}
-              className={`btn ${importMode === 'replace' ? 'btn-warning' : 'btn-primary'}`}
+              className={`btn btn-sm ${importMode === 'replace' ? 'btn-warning' : 'btn-primary'}`}
             >
               {t('import_export.confirm_import')}
             </button>

@@ -137,12 +137,12 @@ export default function Navigation() {
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter>
-                <button type="button" className="btn btn-ghost max-sm:btn-lg" onClick={() => setLogoutOpen(false)}>
+                <button type="button" className="btn btn-outline btn-sm max-sm:btn-lg" onClick={() => setLogoutOpen(false)}>
                   {t('common.cancel')}
                 </button>
                 <button
                   type="button"
-                  className="btn btn-primary max-sm:btn-lg"
+                  className="btn btn-primary btn-sm max-sm:btn-lg"
                   onClick={() => { setLogoutOpen(false); logout(); }}
                 >
                   <FaSignOutAlt className="w-4 h-4" />

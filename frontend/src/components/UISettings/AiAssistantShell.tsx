@@ -180,7 +180,7 @@ export default function AiAssistantShell({
           <DialogFooter className="gap-2">
             <button
               type="button"
-              className="btn btn-ghost"
+              className="btn btn-outline btn-sm"
               onClick={() => {
                 setErrors([]);
                 setIsDialogOpen(false);
@@ -188,7 +188,7 @@ export default function AiAssistantShell({
             >
               {t('common.cancel')}
             </button>
-            <button type="button" className="btn btn-primary" onClick={handleApplyResponse} disabled={applying}>
+            <button type="button" className="btn btn-primary btn-sm" onClick={handleApplyResponse} disabled={applying}>
               {t('event_form.ai_apply_response')}
             </button>
           </DialogFooter>
