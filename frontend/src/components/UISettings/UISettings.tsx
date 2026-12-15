@@ -920,16 +920,25 @@ export default function UISettings() {
   /**
    * Save a specific section
    */
-  // The areas of a connected Home Assistant, read again on every section: a
-  // form offers the ones the controller lacks, the Areas page imports them.
+  // The areas of a connected Home Assistant, read again on every section and
+  // on coming back to this tab (an area is added in Home Assistant's): a form
+  // offers the ones the controller lacks, the Areas page imports them.
   const [haAreas, setHaAreas] = useState<HaArea[]>([]);
   useEffect(() => {
     let cancelled = false;
-    axios.get('/api/native/areas', { timeout: 30000 })
-      .then(({ data }) => { if (!cancelled) setHaAreas(Array.isArray(data?.areas) ? data.areas : []); })
-      // Not an administrator, or the native API off: nothing to offer.
-      .catch(() => { if (!cancelled) setHaAreas([]); });
-    return () => { cancelled = true; };
+    const read = () => {
+      axios.get('/api/native/areas', { timeout: 30000 })
+        .then(({ data }) => { if (!cancelled) setHaAreas(Array.isArray(data?.areas) ? data.areas : []); })
+        // Not an administrator, or the native API off: nothing to offer.
+        .catch(() => { if (!cancelled) setHaAreas([]); });
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') read(); };
+    read();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [activeSection]);
   const haAreasContext: HaAreasContextValue = {
     areas: haAreas,
