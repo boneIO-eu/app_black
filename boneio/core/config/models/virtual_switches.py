@@ -37,18 +37,23 @@ class VirtualSwitch(Model):
     @model_validator(mode="after")
     def _does_not_set_itself(self) -> VirtualSwitch:
         # The runtime guard stops the recursion by refusing to act, so such a
-        # switch would load, look right, and do half of what it says.
+        # switch would load, look right, and do half of what it says. A delayed
+        # step back to the other state runs after the change's own actions have
+        # finished, so "on, then off after 2h" works; a toggle would flip for ever.
         switch_id = resolve_id({"id": self.id, "name": self.name})
         if not switch_id or self.actions is None:
             return self
-        for key in ("on_turn_on", "on_turn_off"):
+        for key, back in (("on_turn_on", "OFF"), ("on_turn_off", "ON")):
             for action in getattr(self.actions, key) or []:
-                if action.action == "virtual_switch" and action.boneio_virtual_switch == switch_id:
-                    raise ValueError(
-                        f"Virtual switch '{switch_id}' sets itself in '{key}', which cannot "
-                        "work: the change that would run the actions is the one they are "
-                        "trying to make."
-                    )
+                if action.action != "virtual_switch" or action.boneio_virtual_switch != switch_id:
+                    continue
+                if action.action_output == back and action.delay and action.delay.total_in_seconds > 0:
+                    continue
+                raise ValueError(
+                    f"Virtual switch '{switch_id}' sets itself in '{key}', which cannot "
+                    "work: the change that would run the actions is the one they are "
+                    f"trying to make. Only a delayed {back} is allowed there."
+                )
         return self
 
 

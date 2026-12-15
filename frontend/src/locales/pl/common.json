@@ -3519,7 +3519,7 @@
     "column_restore": "Po restarcie",
     "error_id_duplicate": "Inny przełącznik wirtualny daje już ten sam identyfikator.",
     "error_name_required": "Przełącznik wirtualny potrzebuje nazwy zawierającej litery lub cyfry — z niej powstaje identyfikator.",
-    "error_sets_itself": "Ten przełącznik ustawia sam siebie — zmiana, która uruchomiłaby te akcje, to ta, którą próbują wykonać.",
+    "error_sets_itself": "Ten przełącznik ustawia sam siebie — zmiana, która uruchomiłaby te akcje, to ta, którą próbują wykonać. Wolno tylko z opóźnieniem i w drugą stronę: przy włączeniu wyłącz po czasie, przy wyłączeniu włącz po czasie.",
     "flag_only": "sama flaga",
     "hidden_in_ha": "ukryty w Home Assistant",
     "icon": "Ikona",

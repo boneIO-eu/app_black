@@ -120,7 +120,9 @@ fields:
     "A now, B after 2s, C after 4s" give three actions with no delay, 2s and 4s.
     Works for input actions (clicks, sequences, binary sensors) and for virtual
     switch actions. A virtual switch that changes state again cancels the
-    pending actions of the state it left. Schedules ignore the delay and run
+    pending actions of the state it left. A switch may set itself only with a
+    delay and to the other state: on_turn_on turns it OFF later, on_turn_off
+    turns it ON later (an auto-off). Schedules ignore the delay and run
     the action at once.
     Useful for motion sensors: turn OFF after 2 minutes of no motion,
     but cancel if motion is re-detected (see delay_cancel_on).

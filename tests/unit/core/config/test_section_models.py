@@ -459,6 +459,23 @@ def test_the_schema_tells_an_agent_how_a_delay_behaves():
     assert "from the event" in delay["markdownDescription"]
 
 
+@pytest.mark.parametrize("edge,output,delay,ok", [
+    ("on_turn_on", "OFF", "2h", True),
+    ("on_turn_off", "ON", "10s", True),
+    ("on_turn_on", "OFF", None, False),
+    ("on_turn_on", "OFF", "0s", False),
+    ("on_turn_on", "TOGGLE", "2h", False),
+    ("on_turn_on", "ON", "2h", False),
+    ("on_turn_off", "OFF", "2h", False),
+])
+def test_a_switch_may_only_turn_itself_back_later(edge, output, delay, ok):
+    action = {"action": "virtual_switch", "boneio_virtual_switch": "guests", "action_output": output}
+    if delay:
+        action["delay"] = delay
+    errors = validate_section("virtual_switch", [{"name": "Guests", "actions": {edge: [action]}}], BONEIO)
+    assert (errors == []) is ok, errors
+
+
 def test_virtual_switches_resolving_to_one_id_are_refused():
     assert validate_section("virtual_switch", [{"name": "Salon"}, {"name": "salon!"}], BONEIO)
 
