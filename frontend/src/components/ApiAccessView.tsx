@@ -174,6 +174,14 @@ export default function ApiAccessView({ onRestartRequired, onSectionSaved }: Sta
             }}
           />
         )}
+        <a
+          className="link link-primary mt-3 inline-block text-sm"
+          href={t('api_access.can_help_url')}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {t('api_access.can_help')}
+        </a>
       </SettingsCard>
     </SettingsPage>
   );

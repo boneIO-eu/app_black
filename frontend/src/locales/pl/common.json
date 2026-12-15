@@ -4035,6 +4035,8 @@
     "can_title": "Inne sterowniki boneIO Black (CAN)",
     "can_description": "Co inny sterownik boneIO Black może robić z tym sterownikiem po magistrali CAN. Zapis wymaga hasła.",
     "can_saved": "Zapisano uprawnienia dla sterowników po CAN.",
-    "retry": "Spróbuj ponownie"
+    "retry": "Spróbuj ponownie",
+    "can_help": "Jak to działa",
+    "can_help_url": "https://boneio.eu/pl/docs/black/current/configuration/canbus#permissions"
   }
 }

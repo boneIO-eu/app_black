@@ -52,6 +52,8 @@ describe('ApiAccessView', () => {
     await waitFor(() => expect(toggle('api_access.native_label').checked).toBe(true));
     expect(toggle('api_access.mcp_label').checked).toBe(false);
     expect(screen.getByText('api_access.panel_help')).toBeTruthy();
+    // The CAN card points to the help page about it.
+    expect(screen.getByRole('link', { name: 'api_access.can_help' }).getAttribute('href')).toBe('api_access.can_help_url');
     // Agent keys say they do nothing while the server is off.
     expect(await screen.findByText('api_keys.mcp_off_notice')).toBeTruthy();
   });
