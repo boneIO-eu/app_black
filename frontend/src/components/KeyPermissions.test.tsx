@@ -84,7 +84,7 @@ describe('KeyPermissionsButton', () => {
     // Back to how it was stored: nothing to save again.
     await userEvent.click(box('names'));
     expect(save.disabled).toBe(true);
-    await userEvent.click(screen.getByRole('button', { name: 'common.close' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 

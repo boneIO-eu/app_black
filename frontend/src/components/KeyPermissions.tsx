@@ -3,6 +3,7 @@ import type { AxiosError } from 'axios';
 import axios from '@/api/axios';
 import { useTranslation } from '@/hooks/useTranslation';
 import { NoticeCallout } from './UISettings/ui';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 
 export type KeyPermissions = Record<string, boolean>;
 
@@ -126,20 +127,13 @@ export default function KeyPermissionsButton({ keyId, keyName, scope, permission
       <button type="button" className="btn btn-outline btn-sm" onClick={show}>
         {t('key_permissions.button')}
       </button>
-      {open && (
-        <div className="modal modal-open" role="dialog" aria-label={t('key_permissions.title', { name: keyName })}>
-          <div className="modal-box relative space-y-3">
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm btn-circle absolute right-2 top-2"
-              aria-label={t('common.close')}
-              disabled={saving}
-              onClick={() => setOpen(false)}
-            >
-              ✕
-            </button>
-            <h3 className="font-semibold text-base pr-8">{t('key_permissions.title', { name: keyName })}</h3>
-            <p className="text-sm text-base-content/70">{t('key_permissions.intro')}</p>
+      <Dialog open={open} onOpenChange={(next) => !next && !saving && setOpen(false)}>
+        <DialogContent className="sm:max-w-lg overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="pr-8">{t('key_permissions.title', { name: keyName })}</DialogTitle>
+            <DialogDescription>{t('key_permissions.intro')}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
             {error && <NoticeCallout variant="error" message={error} />}
             {GROUPS.filter((group) => group.fields.some((field) => fields.includes(field))).map((group) => (
               <section key={group.id} className="space-y-2">
@@ -171,18 +165,23 @@ export default function KeyPermissionsButton({ keyId, keyName, scope, permission
             ))}
             <p className="text-xs text-base-content/60">{t('key_permissions.new_note')}</p>
             <p className="text-xs text-base-content/60">{t('key_permissions.mqtt_note')}</p>
-            <div className="modal-action">
-              <button type="button" className="btn btn-outline btn-sm" disabled={saving} onClick={() => setOpen(false)}>
-                {t('common.cancel')}
-              </button>
-              <button type="button" className="btn btn-primary btn-sm gap-2" disabled={saving || !changed} onClick={() => void save()}>
-                {saving && <span className="loading loading-spinner loading-xs" />}
-                {t('common.save')}
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+          <DialogFooter>
+            <button type="button" className="btn btn-outline btn-sm max-sm:btn-lg" disabled={saving} onClick={() => setOpen(false)}>
+              {t('common.cancel')}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm max-sm:btn-lg gap-2"
+              disabled={saving || !changed}
+              onClick={() => void save()}
+            >
+              {saving && <span className="loading loading-spinner loading-xs" />}
+              {t('common.save')}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

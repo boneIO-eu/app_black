@@ -223,7 +223,7 @@ export default function ApiKeysCard({ mcpEnabled = null, onEnableMcp }: Props = 
                   {members.map((key) => {
                     const live = connections.filter((c) => c.key_id === key.id);
                     return (
-                      <li key={key.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3">
+                      <li key={key.id} className="flex flex-col gap-3 px-3 py-3 sm:flex-row sm:items-center">
                         <div className="min-w-0 flex-1 space-y-1.5">
                           <div className="flex items-center gap-2">
                             <span className="font-medium truncate">{key.name}</span>
@@ -249,28 +249,31 @@ export default function ApiKeysCard({ mcpEnabled = null, onEnableMcp }: Props = 
                             )}
                           </div>
                         </div>
-                        <KeyPermissionsButton
-                          keyId={key.id}
-                          keyName={key.name}
-                          scope={key.scope}
-                          permissions={key.permissions}
-                          onSaved={() => void load()}
-                        />
-                        {revoking === key.id ? (
-                          <div className="flex items-center gap-1">
-                            <span className="text-xs">{t('api_keys.revoke_confirm')}</span>
-                            <button className="btn btn-error btn-sm" onClick={() => handleRevoke(key)}>
+                        {/* Under the text on a phone, beside it from sm up. */}
+                        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                          <KeyPermissionsButton
+                            keyId={key.id}
+                            keyName={key.name}
+                            scope={key.scope}
+                            permissions={key.permissions}
+                            onSaved={() => void load()}
+                          />
+                          {revoking === key.id ? (
+                            <div className="flex items-center gap-1">
+                              <span className="text-xs">{t('api_keys.revoke_confirm')}</span>
+                              <button className="btn btn-error btn-sm" onClick={() => handleRevoke(key)}>
+                                {t('api_keys.revoke')}
+                              </button>
+                              <button className="btn btn-outline btn-sm" onClick={() => setRevoking(null)}>
+                                {t('common.cancel')}
+                              </button>
+                            </div>
+                          ) : (
+                            <button className="btn btn-outline btn-error btn-sm" onClick={() => setRevoking(key.id)}>
                               {t('api_keys.revoke')}
                             </button>
-                            <button className="btn btn-outline btn-sm" onClick={() => setRevoking(null)}>
-                              {t('common.cancel')}
-                            </button>
-                          </div>
-                        ) : (
-                          <button className="btn btn-outline btn-error btn-sm" onClick={() => setRevoking(key.id)}>
-                            {t('api_keys.revoke')}
-                          </button>
-                        )}
+                          )}
+                        </div>
                       </li>
                     );
                   })}
