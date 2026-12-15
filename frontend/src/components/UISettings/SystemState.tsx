@@ -751,6 +751,39 @@ const SystemState: React.FC<SystemStateProps> = ({ section = 'tools' }) => {
             )
           ) : null}
         </SettingsCard>
+        <Dialog open={rollbackAsk !== null} onOpenChange={(open) => !open && setRollbackAsk(null)}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle className="pr-8">
+                {t('software_update.rollback_title', { version: rollbackAsk?.version ?? '' })}
+              </DialogTitle>
+              <DialogDescription>
+                {rollbackAsk?.incompatibleBelow ? t('software_update.config_incompatible') : t('software_update.confirm_rollback')}
+              </DialogDescription>
+            </DialogHeader>
+            {rollbackAsk?.incompatibleBelow && (
+              <NoticeCallout
+                variant="warning"
+                message={t('software_update.config_incompatible_detail', {
+                  min: rollbackAsk.incompatibleBelow,
+                  version: rollbackAsk.version,
+                })}
+              />
+            )}
+            <DialogFooter>
+              <button type="button" className="btn btn-outline btn-sm max-sm:btn-lg" onClick={() => setRollbackAsk(null)}>
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm max-sm:btn-lg ${rollbackAsk?.incompatibleBelow ? 'btn-outline btn-error' : 'btn-primary'}`}
+                onClick={() => rollbackAsk && void performRollback(rollbackAsk.version)}
+              >
+                {t('software_update.rollback_install', { version: rollbackAsk?.version ?? '' })}
+              </button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </SettingsPage>
     );
   }
@@ -923,39 +956,6 @@ const SystemState: React.FC<SystemStateProps> = ({ section = 'tools' }) => {
       {/* Self Test Modal */}
       <SelfTest isOpen={showSelfTest} onClose={() => setShowSelfTest(false)} />
 
-      <Dialog open={rollbackAsk !== null} onOpenChange={(open) => !open && setRollbackAsk(null)}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="pr-8">
-              {t('software_update.rollback_title', { version: rollbackAsk?.version ?? '' })}
-            </DialogTitle>
-            <DialogDescription>
-              {rollbackAsk?.incompatibleBelow ? t('software_update.config_incompatible') : t('software_update.confirm_rollback')}
-            </DialogDescription>
-          </DialogHeader>
-          {rollbackAsk?.incompatibleBelow && (
-            <NoticeCallout
-              variant="warning"
-              message={t('software_update.config_incompatible_detail', {
-                min: rollbackAsk.incompatibleBelow,
-                version: rollbackAsk.version,
-              })}
-            />
-          )}
-          <DialogFooter>
-            <button type="button" className="btn btn-outline btn-sm max-sm:btn-lg" onClick={() => setRollbackAsk(null)}>
-              {t('common.cancel')}
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm max-sm:btn-lg ${rollbackAsk?.incompatibleBelow ? 'btn-outline btn-error' : 'btn-primary'}`}
-              onClick={() => rollbackAsk && void performRollback(rollbackAsk.version)}
-            >
-              {t('software_update.rollback_install', { version: rollbackAsk?.version ?? '' })}
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </SettingsPage>
   );
 };
