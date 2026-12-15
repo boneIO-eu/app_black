@@ -118,6 +118,32 @@ _pairing_read: asyncio.Task[tuple[int, dict[str, Any]]] | None = None
 _pairing_generation = 0
 
 
+#: The panel's websockets, told when the clients' areas change (``set_websocket_manager``).
+_websocket_manager: Any = None
+#: Signals still being sent, kept so they are not collected half way.
+_signals: set[asyncio.Task[None]] = set()
+
+
+def set_websocket_manager(manager: Any) -> None:
+    """Where ``areas_changed`` tells the panel."""
+    global _websocket_manager
+    _websocket_manager = manager
+
+
+def areas_changed() -> None:
+    """Tell the open panels that the clients' areas changed, so they read ``listed_client_areas`` again.
+
+    Only that they changed: a viewer's panel gets the signal too, and the
+    names are an administrator's. Sent beside, so a slow panel does not hold
+    up the client that told them.
+    """
+    if _websocket_manager is None:
+        return
+    task = asyncio.get_running_loop().create_task(_websocket_manager.broadcast({"event_type": "client_areas"}))
+    _signals.add(task)
+    task.add_done_callback(_signals.discard)
+
+
 def set_native_bus(bus: NativeApiBus | None) -> None:
     """The bus the routes serve; without one none of them is there. Pairing is read afresh."""
     global _bus
@@ -462,6 +488,8 @@ async def native_api_socket(websocket: WebSocket) -> None:
         code = 1011
     finally:
         bus.clients.discard(client)
+        if client.areas:
+            areas_changed()
     if code is not None:
         # A client too slow to take a message may not take the close either.
         with contextlib.suppress(Exception):
@@ -547,7 +575,10 @@ async def _reader(websocket: WebSocket, bus: NativeApiBus, client: Client, secre
             names = data.get("areas")
             if not (isinstance(names, list) and all(isinstance(name, str) for name in names)):
                 raise _Close(1003)
-            client.areas = client_areas(names)
+            areas = client_areas(names)
+            if areas != client.areas:
+                client.areas = areas
+                areas_changed()
         else:
             raise _Close(1003)
 

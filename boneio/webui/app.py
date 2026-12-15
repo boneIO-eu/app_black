@@ -977,6 +977,7 @@ def init_app(
         native_api_module.set_native_bus(next(
             (bus for bus in getattr(getattr(manager, "message_bus", None), "buses", ()) if isinstance(bus, NativeApiBus)), None
         ))
+        native_api_module.set_websocket_manager(app.state.websocket_manager)
 
     # Pre-populate config cache if initial_config provided
     if initial_config is not None:

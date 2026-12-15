@@ -920,9 +920,10 @@ export default function UISettings() {
   /**
    * Save a specific section
    */
-  // The areas of a connected Home Assistant, read again on every section and
-  // on coming back to this tab (an area is added in Home Assistant's): a form
-  // offers the ones the controller lacks, the Areas page imports them.
+  // The areas of a connected Home Assistant, read again on every section, when
+  // the controller says they changed, and on coming back to this tab (in case
+  // the websocket was down meanwhile): a form offers the ones the controller
+  // lacks, the Areas page imports them.
   const [haAreas, setHaAreas] = useState<HaArea[]>([]);
   useEffect(() => {
     let cancelled = false;
@@ -935,9 +936,13 @@ export default function UISettings() {
     const onVisible = () => { if (document.visibilityState === 'visible') read(); };
     read();
     document.addEventListener('visibilitychange', onVisible);
+    const stopListening = addGlobalMessageListener((message) => {
+      if (message.event_type === 'client_areas') read();
+    });
     return () => {
       cancelled = true;
       document.removeEventListener('visibilitychange', onVisible);
+      stopListening();
     };
   }, [activeSection]);
   const haAreasContext: HaAreasContextValue = {

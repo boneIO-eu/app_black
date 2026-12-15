@@ -183,7 +183,12 @@ export interface StartupStatusEvent {
   complete: boolean;
 }
 
-export type StateUpdate = InputEvent | OutputEvent | SensorEvent | CoverEvent | ModbusDeviceEvent | ModbusStatusEvent | GroupEvent | ScheduleEvent | ConfigReloadEvent | StartupStatusEvent;
+/** The areas of a connected Home Assistant changed: read GET /api/native/areas again. */
+export interface ClientAreasEvent {
+  event_type: 'client_areas';
+}
+
+export type StateUpdate = InputEvent | OutputEvent | SensorEvent | CoverEvent | ModbusDeviceEvent | ModbusStatusEvent | GroupEvent | ScheduleEvent | ConfigReloadEvent | StartupStatusEvent | ClientAreasEvent;
 
 // Type guards
 

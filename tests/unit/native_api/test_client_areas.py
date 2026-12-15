@@ -96,3 +96,26 @@ def test_only_an_admin_lists_areas(native_client):
 def test_without_a_bus_no_areas_are_served(native_client):
     route.set_native_bus(None)
     assert native_client.tc.get(route.AREAS_PATH, headers=native_client.panel.admin).status_code == 404
+
+
+def test_the_panel_is_told_when_the_areas_change_or_go(native_client, monkeypatch):
+    """Only that they changed, not the names: a viewer's panel gets it too."""
+    nc = native_client
+    told: list[dict] = []
+
+    class Panel:
+        async def broadcast(self, data):
+            told.append(data)
+
+    monkeypatch.setattr(route, "_websocket_manager", Panel())
+    signal = {"event_type": "client_areas"}
+    with _open(nc) as ws:
+        ws.receive_json()
+        _send(ws, ["Salon"])
+        _wait(nc, lambda: told == [signal])
+        # The same list again (Home Assistant sends it on every registry change): nothing to tell.
+        _send(ws, ["Salon"])
+        _send(ws, ["Salon", "Strych"])
+        _wait(nc, lambda: len(told) == 2)
+    _wait(nc, lambda: len(told) == 3)
+    assert told == [signal] * 3
