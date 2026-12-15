@@ -166,6 +166,7 @@ export default function ApiAccessView({ onRestartRequired, onSectionSaved }: Sta
       >
         {config !== null && (
           <ClientPermissionsForm
+            showHeading={false}
             data={can}
             onChange={(next) => {
               setCan(next);

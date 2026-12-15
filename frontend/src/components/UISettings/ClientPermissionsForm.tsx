@@ -5,6 +5,8 @@ import type { ConfigRecord } from '@/types/jsonSchema';
 interface Props {
   data: ConfigRecord | undefined;
   onChange: (data: ConfigRecord) => void;
+  /** False inside a card that already carries the title and description. */
+  showHeading?: boolean;
 }
 
 /** The controller's own defaults; the file may leave any out. */
@@ -27,7 +29,7 @@ function valueOf(data: ConfigRecord | undefined, field: keyof typeof DEFAULTS): 
  * instead of leaning on defaults. Saving asks for the password: that is the
  * server's rule, and the panel's usual prompt answers it.
  */
-export default function ClientPermissionsForm({ data, onChange }: Props) {
+export default function ClientPermissionsForm({ data, onChange, showHeading = true }: Props) {
   const { t } = useTranslation();
 
   const toggle = (field: keyof typeof DEFAULTS, checked: boolean) => {
@@ -43,8 +45,12 @@ export default function ClientPermissionsForm({ data, onChange }: Props) {
   return (
     <div className="space-y-4">
       <div className="rounded-[var(--radius-field)] border border-base-300 bg-base-100 p-4 space-y-3">
-        <h3 className="text-sm font-semibold">{t('client_permissions.can_title')}</h3>
-        <p className="text-xs text-base-content/60">{t('client_permissions.can_description')}</p>
+        {showHeading && (
+          <>
+            <h3 className="text-sm font-semibold">{t('client_permissions.can_title')}</h3>
+            <p className="text-xs text-base-content/60">{t('client_permissions.can_description')}</p>
+          </>
+        )}
         {(['control', 'names', 'areas'] as const).map((field) => {
           const signing = (NEEDS_SIGNING as readonly string[]).includes(field);
           return (
