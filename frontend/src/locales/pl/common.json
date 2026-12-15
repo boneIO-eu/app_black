@@ -4063,7 +4063,7 @@
     "mcp_label": "Serwer MCP dla agentów AI",
     "mcp_help": "Agenci AI (Claude Code, Codex, Cursor i inni) z kluczem odczytu, propozycji albo zapisu. Wyłączony odmawia każdemu, nawet z ważnym kluczem. Działa od razu.",
     "mcp_on_saved": "Serwer MCP włączony. Agenci z kluczem mogą się łączyć.",
-    "mcp_off_saved": "Serwer MCP wyłączony. Klucze agentów zostają, ale nic nie mogą.",
+    "mcp_off_saved": "Zapisano: serwer MCP wyłączony.",
     "can_title": "Inne sterowniki boneIO Black (CAN)",
     "can_description": "Co inny sterownik boneIO Black może robić z tym sterownikiem po magistrali CAN. Zapis wymaga hasła.",
     "can_saved": "Zapisano uprawnienia dla sterowników po CAN.",

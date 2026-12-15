@@ -4064,7 +4064,7 @@
     "mcp_label": "MCP server for AI agents",
     "mcp_help": "AI agents (Claude Code, Codex, Cursor and others) with a read, propose or write key. While off it refuses everyone, even with a valid key. Takes effect at once.",
     "mcp_on_saved": "MCP server on. Agents with a key can connect.",
-    "mcp_off_saved": "MCP server off. Agent keys stay, but can do nothing.",
+    "mcp_off_saved": "Saved: MCP server off.",
     "can_title": "Other boneIO Black controllers (CAN)",
     "can_description": "What another boneIO Black may do with this controller over the CAN bus. Saving asks for the password.",
     "can_saved": "Saved the permissions for controllers over CAN.",
