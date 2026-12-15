@@ -1066,7 +1066,10 @@ class Manager:
                     self._run_delayed_action(input_id, action_definition, delay_seconds)
                 )
                 self._pending_delayed_actions.setdefault(input_id, []).append(task)
-                # Don't mark as executed — will be executed after delay
+                # Counted as executed once scheduled: a held button sends a
+                # long event every tick, and each must not schedule it again.
+                if not is_repeat:
+                    executed_actions.add(idx)
                 continue
 
             await self._execute_single_action(action_definition, idx)
@@ -1350,9 +1353,12 @@ class Manager:
             Number of cancelled tasks
         """
         tasks = self._pending_delayed_actions.pop(input_id, [])
+        # A delayed action that itself causes the cancel (a switch's delayed
+        # step turning that switch off) finishes its own run.
+        current = asyncio.current_task()
         cancelled = 0
         for task in tasks:
-            if not task.done():
+            if task is not current and not task.done():
                 task.cancel()
                 cancelled += 1
         if cancelled:

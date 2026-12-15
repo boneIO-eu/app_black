@@ -440,6 +440,25 @@ def test_a_virtual_switch_setting_itself_is_refused():
     assert validate_section("virtual_switch", [entry], BONEIO)
 
 
+def test_delays_are_accepted_where_an_agent_writes_them():
+    """boneio_validate and boneio_save run this check: a delayed step in a
+    virtual switch and in a click sequence, cancelled by a triple click."""
+    step = {"action": "output", "boneio_output": "lamp", "action_output": "ON", "delay": "2s"}
+    switch = {"name": "Scene", "actions": {"on_turn_on": [step]}}
+    assert validate_section("virtual_switch", [switch], BONEIO) == []
+    click = {"id": "btn", "pin": "P8_7", "actions": {"double_then_long": [
+        {**step, "delay_cancel_on": ["triple"]}]}}
+    assert validate_section("event", [click], BONEIO) == []
+
+
+def test_the_schema_tells_an_agent_how_a_delay_behaves():
+    """boneio_describe_schema serves the published file, so it is read here."""
+    published = Path(models.__file__).parents[3] / "webui" / "schema" / "virtual_switch.schema.json"
+    delay = json.loads(published.read_text())["$defs"]["OutputAction"]["properties"]["delay"]
+    assert "virtual switch" in delay["markdownDescription"]
+    assert "from the event" in delay["markdownDescription"]
+
+
 def test_virtual_switches_resolving_to_one_id_are_refused():
     assert validate_section("virtual_switch", [{"name": "Salon"}, {"name": "salon!"}], BONEIO)
 

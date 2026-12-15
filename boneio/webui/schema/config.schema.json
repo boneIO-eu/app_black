@@ -1162,7 +1162,7 @@
                         ],
                         "x-timeperiod": true,
                         "description": "Delay Before Execution",
-                        "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nIf the same input triggers a cancel event (see delay_cancel_on)\nduring the wait, the action is cancelled.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected.\nExample: 30s, 2min, 1h",
+                        "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nThe delay counts from the event, not from the previous action: for\n\"A now, B after 2s, C after 4s\" give three actions with no delay, 2s and 4s.\nWorks for input actions (clicks, sequences, binary sensors) and for virtual\nswitch actions. A virtual switch that changes state again cancels the\npending actions of the state it left. Schedules ignore the delay and run\nthe action at once.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected (see delay_cancel_on).\nExample: 2s, 30s, 2min, 1h",
                         "title": "Delay"
                       },
                       "delay_cancel_on": {
@@ -1172,6 +1172,7 @@
                             "released",
                             "single",
                             "double",
+                            "triple",
                             "long"
                           ],
                           "type": "string"
@@ -1181,7 +1182,7 @@
                           "string"
                         ],
                         "description": "Cancel Delay On Events",
-                        "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed action.\nWhen any of these events occur on the same input, the delayed\naction timer is cancelled and the action is not executed.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
+                        "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed actions of the same\ninput. When any of these events occur, the delayed action timer is\ncancelled and the action is not executed. Optional for clicks; not used by\nvirtual switches, which cancel on a state change by themselves.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
                         "title": "Delay cancel on"
                       },
                       "condition": {
@@ -1459,7 +1460,7 @@
                         ],
                         "x-timeperiod": true,
                         "description": "Delay Before Execution",
-                        "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nIf the same input triggers a cancel event (see delay_cancel_on)\nduring the wait, the action is cancelled.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected.\nExample: 30s, 2min, 1h",
+                        "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nThe delay counts from the event, not from the previous action: for\n\"A now, B after 2s, C after 4s\" give three actions with no delay, 2s and 4s.\nWorks for input actions (clicks, sequences, binary sensors) and for virtual\nswitch actions. A virtual switch that changes state again cancels the\npending actions of the state it left. Schedules ignore the delay and run\nthe action at once.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected (see delay_cancel_on).\nExample: 2s, 30s, 2min, 1h",
                         "title": "Delay"
                       },
                       "delay_cancel_on": {
@@ -1469,6 +1470,7 @@
                             "released",
                             "single",
                             "double",
+                            "triple",
                             "long"
                           ],
                           "type": "string"
@@ -1478,7 +1480,7 @@
                           "string"
                         ],
                         "description": "Cancel Delay On Events",
-                        "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed action.\nWhen any of these events occur on the same input, the delayed\naction timer is cancelled and the action is not executed.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
+                        "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed actions of the same\ninput. When any of these events occur, the delayed action timer is\ncancelled and the action is not executed. Optional for clicks; not used by\nvirtual switches, which cancel on a state change by themselves.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
                         "title": "Delay cancel on"
                       },
                       "condition": {
@@ -1719,7 +1721,7 @@
                         ],
                         "x-timeperiod": true,
                         "description": "Delay Before Execution",
-                        "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nIf the same input triggers a cancel event (see delay_cancel_on)\nduring the wait, the action is cancelled.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected.\nExample: 30s, 2min, 1h",
+                        "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nThe delay counts from the event, not from the previous action: for\n\"A now, B after 2s, C after 4s\" give three actions with no delay, 2s and 4s.\nWorks for input actions (clicks, sequences, binary sensors) and for virtual\nswitch actions. A virtual switch that changes state again cancels the\npending actions of the state it left. Schedules ignore the delay and run\nthe action at once.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected (see delay_cancel_on).\nExample: 2s, 30s, 2min, 1h",
                         "title": "Delay"
                       },
                       "delay_cancel_on": {
@@ -1729,6 +1731,7 @@
                             "released",
                             "single",
                             "double",
+                            "triple",
                             "long"
                           ],
                           "type": "string"
@@ -1738,7 +1741,7 @@
                           "string"
                         ],
                         "description": "Cancel Delay On Events",
-                        "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed action.\nWhen any of these events occur on the same input, the delayed\naction timer is cancelled and the action is not executed.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
+                        "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed actions of the same\ninput. When any of these events occur, the delayed action timer is\ncancelled and the action is not executed. Optional for clicks; not used by\nvirtual switches, which cancel on a state change by themselves.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
                         "title": "Delay cancel on"
                       },
                       "condition": {
@@ -2075,7 +2078,7 @@
                         ],
                         "x-timeperiod": true,
                         "description": "Delay Before Execution",
-                        "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nIf the same input triggers a cancel event (see delay_cancel_on)\nduring the wait, the action is cancelled.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected.\nExample: 30s, 2min, 1h",
+                        "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nThe delay counts from the event, not from the previous action: for\n\"A now, B after 2s, C after 4s\" give three actions with no delay, 2s and 4s.\nWorks for input actions (clicks, sequences, binary sensors) and for virtual\nswitch actions. A virtual switch that changes state again cancels the\npending actions of the state it left. Schedules ignore the delay and run\nthe action at once.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected (see delay_cancel_on).\nExample: 2s, 30s, 2min, 1h",
                         "title": "Delay"
                       },
                       "delay_cancel_on": {
@@ -2085,6 +2088,7 @@
                             "released",
                             "single",
                             "double",
+                            "triple",
                             "long"
                           ],
                           "type": "string"
@@ -2094,7 +2098,7 @@
                           "string"
                         ],
                         "description": "Cancel Delay On Events",
-                        "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed action.\nWhen any of these events occur on the same input, the delayed\naction timer is cancelled and the action is not executed.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
+                        "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed actions of the same\ninput. When any of these events occur, the delayed action timer is\ncancelled and the action is not executed. Optional for clicks; not used by\nvirtual switches, which cancel on a state change by themselves.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
                         "title": "Delay cancel on"
                       },
                       "condition": {
@@ -7103,7 +7107,7 @@
                       ],
                       "x-timeperiod": true,
                       "description": "Delay Before Execution",
-                      "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nIf the same input triggers a cancel event (see delay_cancel_on)\nduring the wait, the action is cancelled.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected.\nExample: 30s, 2min, 1h",
+                      "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nThe delay counts from the event, not from the previous action: for\n\"A now, B after 2s, C after 4s\" give three actions with no delay, 2s and 4s.\nWorks for input actions (clicks, sequences, binary sensors) and for virtual\nswitch actions. A virtual switch that changes state again cancels the\npending actions of the state it left. Schedules ignore the delay and run\nthe action at once.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected (see delay_cancel_on).\nExample: 2s, 30s, 2min, 1h",
                       "title": "Delay"
                     },
                     "delay_cancel_on": {
@@ -7113,6 +7117,7 @@
                           "released",
                           "single",
                           "double",
+                          "triple",
                           "long"
                         ],
                         "type": "string"
@@ -7122,7 +7127,7 @@
                         "string"
                       ],
                       "description": "Cancel Delay On Events",
-                      "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed action.\nWhen any of these events occur on the same input, the delayed\naction timer is cancelled and the action is not executed.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
+                      "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed actions of the same\ninput. When any of these events occur, the delayed action timer is\ncancelled and the action is not executed. Optional for clicks; not used by\nvirtual switches, which cancel on a state change by themselves.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
                       "title": "Delay cancel on"
                     },
                     "condition": {
@@ -7400,7 +7405,7 @@
                       ],
                       "x-timeperiod": true,
                       "description": "Delay Before Execution",
-                      "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nIf the same input triggers a cancel event (see delay_cancel_on)\nduring the wait, the action is cancelled.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected.\nExample: 30s, 2min, 1h",
+                      "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nThe delay counts from the event, not from the previous action: for\n\"A now, B after 2s, C after 4s\" give three actions with no delay, 2s and 4s.\nWorks for input actions (clicks, sequences, binary sensors) and for virtual\nswitch actions. A virtual switch that changes state again cancels the\npending actions of the state it left. Schedules ignore the delay and run\nthe action at once.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected (see delay_cancel_on).\nExample: 2s, 30s, 2min, 1h",
                       "title": "Delay"
                     },
                     "delay_cancel_on": {
@@ -7410,6 +7415,7 @@
                           "released",
                           "single",
                           "double",
+                          "triple",
                           "long"
                         ],
                         "type": "string"
@@ -7419,7 +7425,7 @@
                         "string"
                       ],
                       "description": "Cancel Delay On Events",
-                      "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed action.\nWhen any of these events occur on the same input, the delayed\naction timer is cancelled and the action is not executed.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
+                      "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed actions of the same\ninput. When any of these events occur, the delayed action timer is\ncancelled and the action is not executed. Optional for clicks; not used by\nvirtual switches, which cancel on a state change by themselves.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
                       "title": "Delay cancel on"
                     },
                     "condition": {
@@ -7660,7 +7666,7 @@
                       ],
                       "x-timeperiod": true,
                       "description": "Delay Before Execution",
-                      "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nIf the same input triggers a cancel event (see delay_cancel_on)\nduring the wait, the action is cancelled.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected.\nExample: 30s, 2min, 1h",
+                      "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nThe delay counts from the event, not from the previous action: for\n\"A now, B after 2s, C after 4s\" give three actions with no delay, 2s and 4s.\nWorks for input actions (clicks, sequences, binary sensors) and for virtual\nswitch actions. A virtual switch that changes state again cancels the\npending actions of the state it left. Schedules ignore the delay and run\nthe action at once.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected (see delay_cancel_on).\nExample: 2s, 30s, 2min, 1h",
                       "title": "Delay"
                     },
                     "delay_cancel_on": {
@@ -7670,6 +7676,7 @@
                           "released",
                           "single",
                           "double",
+                          "triple",
                           "long"
                         ],
                         "type": "string"
@@ -7679,7 +7686,7 @@
                         "string"
                       ],
                       "description": "Cancel Delay On Events",
-                      "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed action.\nWhen any of these events occur on the same input, the delayed\naction timer is cancelled and the action is not executed.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
+                      "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed actions of the same\ninput. When any of these events occur, the delayed action timer is\ncancelled and the action is not executed. Optional for clicks; not used by\nvirtual switches, which cancel on a state change by themselves.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
                       "title": "Delay cancel on"
                     },
                     "condition": {
@@ -8016,7 +8023,7 @@
                       ],
                       "x-timeperiod": true,
                       "description": "Delay Before Execution",
-                      "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nIf the same input triggers a cancel event (see delay_cancel_on)\nduring the wait, the action is cancelled.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected.\nExample: 30s, 2min, 1h",
+                      "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nThe delay counts from the event, not from the previous action: for\n\"A now, B after 2s, C after 4s\" give three actions with no delay, 2s and 4s.\nWorks for input actions (clicks, sequences, binary sensors) and for virtual\nswitch actions. A virtual switch that changes state again cancels the\npending actions of the state it left. Schedules ignore the delay and run\nthe action at once.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected (see delay_cancel_on).\nExample: 2s, 30s, 2min, 1h",
                       "title": "Delay"
                     },
                     "delay_cancel_on": {
@@ -8026,6 +8033,7 @@
                           "released",
                           "single",
                           "double",
+                          "triple",
                           "long"
                         ],
                         "type": "string"
@@ -8035,7 +8043,7 @@
                         "string"
                       ],
                       "description": "Cancel Delay On Events",
-                      "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed action.\nWhen any of these events occur on the same input, the delayed\naction timer is cancelled and the action is not executed.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
+                      "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed actions of the same\ninput. When any of these events occur, the delayed action timer is\ncancelled and the action is not executed. Optional for clicks; not used by\nvirtual switches, which cancel on a state change by themselves.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
                       "title": "Delay cancel on"
                     },
                     "condition": {
@@ -9308,7 +9316,7 @@
           ],
           "x-timeperiod": true,
           "description": "Delay Before Execution",
-          "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nIf the same input triggers a cancel event (see delay_cancel_on)\nduring the wait, the action is cancelled.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected.\nExample: 30s, 2min, 1h",
+          "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nThe delay counts from the event, not from the previous action: for\n\"A now, B after 2s, C after 4s\" give three actions with no delay, 2s and 4s.\nWorks for input actions (clicks, sequences, binary sensors) and for virtual\nswitch actions. A virtual switch that changes state again cancels the\npending actions of the state it left. Schedules ignore the delay and run\nthe action at once.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected (see delay_cancel_on).\nExample: 2s, 30s, 2min, 1h",
           "title": "Delay"
         },
         "delay_cancel_on": {
@@ -9318,6 +9326,7 @@
               "released",
               "single",
               "double",
+              "triple",
               "long"
             ],
             "type": "string"
@@ -9327,7 +9336,7 @@
             "string"
           ],
           "description": "Cancel Delay On Events",
-          "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed action.\nWhen any of these events occur on the same input, the delayed\naction timer is cancelled and the action is not executed.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
+          "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed actions of the same\ninput. When any of these events occur, the delayed action timer is\ncancelled and the action is not executed. Optional for clicks; not used by\nvirtual switches, which cancel on a state change by themselves.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
           "title": "Delay cancel on"
         },
         "condition": {
@@ -9568,7 +9577,7 @@
           ],
           "x-timeperiod": true,
           "description": "Delay Before Execution",
-          "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nIf the same input triggers a cancel event (see delay_cancel_on)\nduring the wait, the action is cancelled.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected.\nExample: 30s, 2min, 1h",
+          "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nThe delay counts from the event, not from the previous action: for\n\"A now, B after 2s, C after 4s\" give three actions with no delay, 2s and 4s.\nWorks for input actions (clicks, sequences, binary sensors) and for virtual\nswitch actions. A virtual switch that changes state again cancels the\npending actions of the state it left. Schedules ignore the delay and run\nthe action at once.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected (see delay_cancel_on).\nExample: 2s, 30s, 2min, 1h",
           "title": "Delay"
         },
         "delay_cancel_on": {
@@ -9578,6 +9587,7 @@
               "released",
               "single",
               "double",
+              "triple",
               "long"
             ],
             "type": "string"
@@ -9587,7 +9597,7 @@
             "string"
           ],
           "description": "Cancel Delay On Events",
-          "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed action.\nWhen any of these events occur on the same input, the delayed\naction timer is cancelled and the action is not executed.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
+          "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed actions of the same\ninput. When any of these events occur, the delayed action timer is\ncancelled and the action is not executed. Optional for clicks; not used by\nvirtual switches, which cancel on a state change by themselves.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
           "title": "Delay cancel on"
         },
         "condition": {
@@ -9866,7 +9876,7 @@
           ],
           "x-timeperiod": true,
           "description": "Delay Before Execution",
-          "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nIf the same input triggers a cancel event (see delay_cancel_on)\nduring the wait, the action is cancelled.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected.\nExample: 30s, 2min, 1h",
+          "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nThe delay counts from the event, not from the previous action: for\n\"A now, B after 2s, C after 4s\" give three actions with no delay, 2s and 4s.\nWorks for input actions (clicks, sequences, binary sensors) and for virtual\nswitch actions. A virtual switch that changes state again cancels the\npending actions of the state it left. Schedules ignore the delay and run\nthe action at once.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected (see delay_cancel_on).\nExample: 2s, 30s, 2min, 1h",
           "title": "Delay"
         },
         "delay_cancel_on": {
@@ -9876,6 +9886,7 @@
               "released",
               "single",
               "double",
+              "triple",
               "long"
             ],
             "type": "string"
@@ -9885,7 +9896,7 @@
             "string"
           ],
           "description": "Cancel Delay On Events",
-          "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed action.\nWhen any of these events occur on the same input, the delayed\naction timer is cancelled and the action is not executed.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
+          "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed actions of the same\ninput. When any of these events occur, the delayed action timer is\ncancelled and the action is not executed. Optional for clicks; not used by\nvirtual switches, which cancel on a state change by themselves.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
           "title": "Delay cancel on"
         },
         "condition": {
@@ -10222,7 +10233,7 @@
           ],
           "x-timeperiod": true,
           "description": "Delay Before Execution",
-          "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nIf the same input triggers a cancel event (see delay_cancel_on)\nduring the wait, the action is cancelled.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected.\nExample: 30s, 2min, 1h",
+          "markdownDescription": "Delay Before Execution\n\nWait this amount of time before executing the action.\nThe delay counts from the event, not from the previous action: for\n\"A now, B after 2s, C after 4s\" give three actions with no delay, 2s and 4s.\nWorks for input actions (clicks, sequences, binary sensors) and for virtual\nswitch actions. A virtual switch that changes state again cancels the\npending actions of the state it left. Schedules ignore the delay and run\nthe action at once.\nUseful for motion sensors: turn OFF after 2 minutes of no motion,\nbut cancel if motion is re-detected (see delay_cancel_on).\nExample: 2s, 30s, 2min, 1h",
           "title": "Delay"
         },
         "delay_cancel_on": {
@@ -10232,6 +10243,7 @@
               "released",
               "single",
               "double",
+              "triple",
               "long"
             ],
             "type": "string"
@@ -10241,7 +10253,7 @@
             "string"
           ],
           "description": "Cancel Delay On Events",
-          "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed action.\nWhen any of these events occur on the same input, the delayed\naction timer is cancelled and the action is not executed.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
+          "markdownDescription": "Cancel Delay On Events\n\nList of input events that cancel the pending delayed actions of the same\ninput. When any of these events occur, the delayed action timer is\ncancelled and the action is not executed. Optional for clicks; not used by\nvirtual switches, which cancel on a state change by themselves.\nExample: ['pressed'] \u2014 cancel OFF delay when motion re-detected.",
           "title": "Delay cancel on"
         },
         "condition": {

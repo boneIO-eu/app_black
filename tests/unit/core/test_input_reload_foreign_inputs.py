@@ -36,6 +36,7 @@ async def test_remote_inputs_and_the_oled_button_survive_an_input_reload(monkeyp
     im = InputManager.__new__(InputManager)
     im._manager = SimpleNamespace(
         _config_helper=MagicMock(get_config=MagicMock(return_value={"event": [{"id": "in_01", "pin": "P8_7"}]})),
+        cancel_delayed_actions=MagicMock(),
     )
     im._inputs = {"in_01": local, "in_02": gone, "abc": remote, "oled_button": oled}
     im._remove_input_ha_discovery = MagicMock()
@@ -48,3 +49,6 @@ async def test_remote_inputs_and_the_oled_button_survive_an_input_reload(monkeyp
     assert im._inputs == {"in_01": local, "abc": remote, "oled_button": oled}
     removed = [c.args[0] for c in im._remove_input_ha_discovery.call_args_list]
     assert removed == ["in_02"]
+    # The removed input's delayed actions go with it; the kept one keeps its.
+    cancelled = [c.args[0] for c in im._manager.cancel_delayed_actions.call_args_list]
+    assert cancelled == ["in_02"]

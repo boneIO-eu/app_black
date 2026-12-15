@@ -145,8 +145,9 @@ class TestExecuteActionsDelay:
 
         executed = await manager.execute_actions(actions=actions, input_id="motion_01")
 
-        # Action should NOT be in executed set (it's pending)
-        assert 0 not in executed
+        # Counted as executed once scheduled, so a held button does not
+        # schedule it again on its next long event
+        assert 0 in executed
         # Should NOT have been called yet
         mock_output.turn_off.assert_not_awaited()
         # Should have a pending task
@@ -211,6 +212,59 @@ class TestExecuteActionsDelay:
         assert "motion_01" not in manager._pending_delayed_actions
 
 
+    @pytest.mark.asyncio
+    async def test_one_click_runs_a_sequence(self, manager):
+        """A now, B after a delay, C after a longer one — each counted from
+        the click, not from the action before it."""
+        ran: list[str] = []
+
+        def output(pin):
+            out = MagicMock()
+            out.name = pin
+
+            async def turn_on(*args, **kwargs):
+                ran.append(pin)
+
+            out.turn_on = turn_on
+            return out
+
+        manager.outputs.get_output.side_effect = output
+        manager.outputs.get_output_group.return_value = None
+        actions = [
+            {"action": "output", "pin": "A", "action_to_execute": "turn_on"},
+            {"action": "output", "pin": "C", "action_to_execute": "turn_on", "delay": 0.1},
+            {"action": "output", "pin": "B", "action_to_execute": "turn_on", "delay": 0.05},
+        ]
+
+        await manager.execute_actions(actions=actions, input_id="button_01")
+        assert ran == ["A"]
+        await asyncio.sleep(0.075)
+        assert ran == ["A", "B"]
+        await asyncio.sleep(0.075)
+        assert ran == ["A", "B", "C"]
+        assert "button_01" not in manager._pending_delayed_actions
+
+    @pytest.mark.asyncio
+    async def test_a_held_button_schedules_its_delayed_action_once(self, manager):
+        """A long press sends a long event every tick of the hold."""
+        mock_output = MagicMock()
+        mock_output.name = "OUT_01"
+        mock_output.turn_on = AsyncMock()
+        manager.outputs.get_output.return_value = mock_output
+        manager.outputs.get_output_group.return_value = None
+        actions = [{"action": "output", "pin": "OUT_01", "action_to_execute": "turn_on", "delay": 0.05}]
+
+        executed: set[int] = set()
+        for duration in (0.8, 1.0, 1.2):
+            executed = await manager.execute_actions(
+                actions=actions, duration=duration, executed_actions=executed, input_id="button_01"
+            )
+
+        assert len(manager._pending_delayed_actions["button_01"]) == 1
+        await asyncio.sleep(0.1)
+        mock_output.turn_on.assert_awaited_once()
+
+
 # ---------------------------------------------------------------------------
 # Manager.cancel_delayed_actions
 # ---------------------------------------------------------------------------
@@ -228,12 +282,12 @@ class TestCancelDelayedActions:
         mgr.cancel_delayed_actions = Manager.cancel_delayed_actions.__get__(mgr, Manager)
         return mgr
 
-    def test_cancel_with_no_pending_returns_zero(self, manager):
+    async def test_cancel_with_no_pending_returns_zero(self, manager):
         """Cancelling with no pending tasks should return 0."""
         result = manager.cancel_delayed_actions("unknown_input")
         assert result == 0
 
-    def test_cancel_pending_tasks(self, manager):
+    async def test_cancel_pending_tasks(self, manager):
         """Should cancel all pending tasks for the input and return count."""
         task1 = MagicMock()
         task1.done.return_value = False
@@ -248,7 +302,7 @@ class TestCancelDelayedActions:
         task2.cancel.assert_called_once()
         assert "in_01" not in manager._pending_delayed_actions
 
-    def test_cancel_skips_done_tasks(self, manager):
+    async def test_cancel_skips_done_tasks(self, manager):
         """Tasks that are already done should not be cancelled."""
         done_task = MagicMock()
         done_task.done.return_value = True

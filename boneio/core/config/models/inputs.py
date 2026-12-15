@@ -195,7 +195,7 @@ class _Action(Model):
     repeat_interval: Period = Field("800ms", validate_default=True, description="Repeat Interval")
     probability: Annotated[Union[float, int], Field(ge=0, le=1)] | None = Field(None, description="Chance of running")
     delay: Period | None = Field(None, description="Delay Before Execution")
-    delay_cancel_on: list[Literal["pressed", "released", "single", "double", "long"]] | None = Field(
+    delay_cancel_on: list[Literal["pressed", "released", "single", "double", "triple", "long"]] | None = Field(
         None, description="Cancel Delay On Events",
     )
     condition: ShapedCondition | None = None

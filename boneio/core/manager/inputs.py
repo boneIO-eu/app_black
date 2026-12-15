@@ -644,6 +644,8 @@ class InputManager:
 
                 # Remove from internal state (GPIO detector will be replaced by new input class)
                 del self._inputs[input_id]
+                # Its delayed actions belong to the config that is gone.
+                self._manager.cancel_delayed_actions(input_id)
                 _LOGGER.info("Removed input %s (type_changed=%s)", input_id, input_id in inputs_type_changed)
 
         # Check for area changes on remaining inputs
