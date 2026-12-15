@@ -5,6 +5,7 @@ import axios from '@/api/axios';
 import { fetchConfig, invalidateConfigCache } from '@/api/configCache';
 import { describeSaveError, flushPendingRemoteOutputs } from '@/components/UISettings/helpers/pendingRemoteOutputs';
 import { namesUnsavedArea } from '@/components/UISettings/helpers/unsavedAreas';
+import { HaAreasContext, withAreas, type HaArea, type HaAreasContextValue } from '@/components/UISettings/helpers/haAreas';
 import { addGlobalMessageListener, isConfigReloadEvent } from '@/hooks/useWebSocket';
 import { enrichRemoteDevicesWithCan, enrichRemoteDevicesWithWled } from '@/hooks/useActionEditorData';
 import { fetchSchema } from '@/api/schemaCache';
@@ -919,6 +920,27 @@ export default function UISettings() {
   /**
    * Save a specific section
    */
+  // The areas of a connected Home Assistant, read again on every section: a
+  // form offers the ones the controller lacks, the Areas page imports them.
+  const [haAreas, setHaAreas] = useState<HaArea[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    axios.get('/api/native/areas', { timeout: 30000 })
+      .then(({ data }) => { if (!cancelled) setHaAreas(Array.isArray(data?.areas) ? data.areas : []); })
+      // Not an administrator, or the native API off: nothing to offer.
+      .catch(() => { if (!cancelled) setHaAreas([]); });
+    return () => { cancelled = true; };
+  }, [activeSection]);
+  const haAreasContext: HaAreasContextValue = {
+    areas: haAreas,
+    addArea: (name) => {
+      const current = formData.areas ?? [];
+      const { areas, ids } = withAreas(current, [name]);
+      if (areas.length !== current.length) handleSectionChange('areas', areas);
+      return ids[0];
+    },
+  };
+
   const saveSection = async (sectionName: string, dataOverride?: unknown) => {
     if (!formReady) return;
     // With more than one bus every saved device names its bus. The ids are
@@ -1680,7 +1702,7 @@ export default function UISettings() {
                   </button>
                 </div>
               )}
-              {formReady ? <SectionContent
+              {formReady ? <HaAreasContext.Provider value={haAreasContext}><SectionContent
                 activeSection={activeSection}
                 activeSectionData={activeSection_data}
                 formData={formData}
@@ -1694,7 +1716,7 @@ export default function UISettings() {
                 onSectionChange={handleSectionChange}
                 onSaveSection={saveSection}
                 onLoxValidationChange={setLoxFormValid}
-              /> : (
+              /></HaAreasContext.Provider> : (
                 <div className="flex justify-center py-16">
                   <span className="loading loading-spinner loading-lg text-primary" />
                 </div>

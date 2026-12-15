@@ -3,6 +3,9 @@
  *
  * Provides a dropdown with all configured areas and a "None" option
  * to deselect. Works with the Radix Select primitive and i18n translations.
+ * Inside the section editor it also lists, in a group of their own, the areas
+ * of a connected Home Assistant the controller does not have: picking one adds
+ * it to the areas, which the section's save writes first.
  *
  * Usage:
  *   <AreaSelect
@@ -16,13 +19,18 @@ import { useTranslation } from '@/hooks/useTranslation';
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { missingHaAreas, useHaAreas } from '../helpers/haAreas';
 
 /** Radix Select can't hold an empty value, so "no area" needs a stand-in. */
 const NO_AREA = '__no_area__';
+/** A Home Assistant area not on the controller yet, by name. */
+const HA_AREA = '__ha_area__:';
 
 export interface AreaOption {
   id: string;
@@ -72,6 +80,15 @@ const AreaSelect: React.FC<AreaSelectProps> = ({
   extraOptions = [],
 }) => {
   const { t } = useTranslation();
+  const ha = useHaAreas();
+  const fromHa = ha ? missingHaAreas(ha.areas, areas) : [];
+  const empty = areas.length === 0 && extraOptions.length === 0 && fromHa.length === 0;
+
+  const pick = (v: string) => {
+    if (v === NO_AREA) onChange(undefined);
+    else if (v.startsWith(HA_AREA) && ha) onChange(ha.addArea(v.slice(HA_AREA.length)));
+    else onChange(v);
+  };
 
   const displayLabel = label ?? t('outputs.area');
   const displayHint =
@@ -89,15 +106,15 @@ const AreaSelect: React.FC<AreaSelectProps> = ({
       )}
       <Select
         value={value || NO_AREA}
-        onValueChange={(v) => onChange(v === NO_AREA ? undefined : v)}
-        disabled={areas.length === 0 && extraOptions.length === 0}
+        onValueChange={pick}
+        disabled={empty}
       >
         <SelectTrigger className="w-full" size={compact ? 'sm' : 'default'}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
           <SelectItem value={NO_AREA}>
-            {areas.length === 0 && extraOptions.length === 0
+            {empty
               ? t('modbus_wizard.no_areas_defined') || 'No areas defined'
               : t('outputs.no_area') || 'Brak obszaru'}
           </SelectItem>
@@ -111,6 +128,16 @@ const AreaSelect: React.FC<AreaSelectProps> = ({
               {a.name || a.id}
             </SelectItem>
           ))}
+          {fromHa.length > 0 && (
+            <SelectGroup>
+              <SelectLabel>{t('outputs.area_from_ha')}</SelectLabel>
+              {fromHa.map((a) => (
+                <SelectItem key={a.name} value={`${HA_AREA}${a.name}`}>
+                  {a.name}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          )}
           {/* An area removed from the list still shows what the item points at. */}
           {value && !areas.some((a) => a.id === value) && !extraOptions.some((o) => o.value === value) && (
             <SelectItem value={value}>{value}</SelectItem>

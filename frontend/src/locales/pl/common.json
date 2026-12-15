@@ -28,6 +28,7 @@
     "logged_in_as_label": "Zalogowany jako"
   },
   "outputs": {
+    "area_from_ha": "Z Home Assistant",
     "new_area_save_failed": "Nie udało się zapisać nowego pomieszczenia, więc nic nie zostało zapisane.",
     "title": "Wyjścia",
     "output_group": "Grupa Wyjść",
@@ -689,6 +690,13 @@
     "hardware_errors_hint": "Nie udało się zainicjalizować expanderów sprzętowych. Sprawdź adresy I2C w konfiguracji MCP23017/PCF8575/PCA9685 i zweryfikuj połączenia sprzętowe."
   },
   "areas": {
+    "import_button": "Importuj obszary z Home Assistant",
+    "import_title": "Import obszarów z Home Assistant",
+    "import_intro": "Obszary z Home Assistant połączonego ze sterownikiem. Zaznaczone zostaną dodane do obszarów boneIO Black i zapisane.",
+    "import_exists": "już jest",
+    "import_from": "z: {{clients}}",
+    "import_confirm": "Dodaj zaznaczone",
+    "import_nothing": "Sterownik ma już wszystkie obszary z Home Assistant.",
     "title": "Obszary",
     "id": "ID",
     "name": "Nazwa",

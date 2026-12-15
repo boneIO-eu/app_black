@@ -25,6 +25,7 @@ import type { AutodiscoveredDevice } from '../tables/RemoteDeviceTable';
 import ClientPermissionsForm from '../ClientPermissionsForm';
 import UsageHistoryForm from '../UsageHistoryForm';
 import RemoteDevicesScreen from '../RemoteDevicesScreen';
+import HaAreasImport from '../HaAreasImport';
 
 interface SectionContentProps {
   activeSection: string;
@@ -99,6 +100,15 @@ function ArraySectionContent({
   // A presence simulation is a handful of ordinary schedules, so the way in is
   // here rather than as a section of its own: a page for it would have nothing
   // to show once it had run.
+  const areasImport = activeSection === 'areas' ? (
+    <HaAreasImport
+      value={formData.areas || []}
+      onImport={async (areas) => {
+        onSectionChange('areas', areas);
+        await onSaveSection('areas', areas);
+      }}
+    />
+  ) : undefined;
   const extraActions = activeSection === 'schedule' ? (
     <>
       <button
@@ -153,7 +163,7 @@ function ArraySectionContent({
          draft: it runs what the controller has loaded, not what is on screen.
          The bar's own flag, so the two never disagree about a draft. */
       isDirty={isDirty}
-      extraActions={extraActions}
+      extraActions={extraActions ?? areasImport}
       savedOutputs={[...(originalData.output || []), ...(originalData.remote_outputs || [])]}
       savedOutputGroups={originalData.output_group || []}
       savedCovers={normalizeCovers(originalData.cover || [])}

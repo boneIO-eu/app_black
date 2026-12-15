@@ -28,6 +28,7 @@
     "logged_in_as_label": "Signed in as"
   },
   "outputs": {
+    "area_from_ha": "From Home Assistant",
     "new_area_save_failed": "The new area could not be saved, so nothing was saved.",
     "title": "Outputs",
     "output_group": "Output Group",
@@ -746,6 +747,13 @@
     "hardware_errors_hint": "Failed to initialize hardware expanders. Check I2C addresses in MCP23017/PCF8575/PCA9685 configuration and verify hardware connections."
   },
   "areas": {
+    "import_button": "Import areas from Home Assistant",
+    "import_title": "Import areas from Home Assistant",
+    "import_intro": "The areas of the Home Assistant connected to the controller. The ones ticked are added to the boneIO Black areas and saved.",
+    "import_exists": "already here",
+    "import_from": "from: {{clients}}",
+    "import_confirm": "Add ticked",
+    "import_nothing": "The controller has every area of Home Assistant already.",
     "title": "Areas",
     "id": "ID",
     "name": "Name",
