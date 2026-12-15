@@ -61,6 +61,8 @@ interface AvailableBackup {
   version: string;
   timestamp: string;
   file_count: number;
+  /** Taken by the controller before an API key changed the configuration. */
+  before_key?: boolean;
 }
 
 interface MismatchData {
@@ -502,7 +504,12 @@ export default function BackupSection() {
                 <tbody>
                   {availableBackups.map((backup) => (
                     <tr key={backup.path}>
-                      <td className="font-mono">{backup.version}</td>
+                      <td>
+                        <span className="font-mono">{backup.version}</span>
+                        {backup.before_key && (
+                          <span className="badge badge-ghost badge-sm ml-2">{t('device_management.before_key_backup')}</span>
+                        )}
+                      </td>
                       <td className="text-xs font-mono">{backup.timestamp}</td>
                       <td>{backup.file_count} {t('device_management.yaml_files')}</td>
                       <td>

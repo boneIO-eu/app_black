@@ -30,6 +30,11 @@ from boneio.webui.routes.config_core import (
 _LOGGER = logging.getLogger(__name__)
 
 MAX_BACKUPS = 10
+#: Backups taken before an API key's change are kept apart, under their own
+#: limit: an agent at work for hours must not push out the backups a person
+#: made, the one from before an update to 1.7 among them.
+MAX_KEY_BACKUPS = 5
+_KEY_PREFIX = "config_backup_key_"
 
 
 def _add_backup_metadata_to_tar(tar: tarfile.TarFile, config_helper):
@@ -254,9 +259,11 @@ async def list_config_backups():
         return {"backups": []}
 
     backups = []
-    for backup_file in sorted(backup_dir.glob("config_backup_*.tar.gz"), reverse=True):
+    for backup_file in backup_dir.glob("config_backup_*.tar.gz"):
         try:
-            filename_parts = backup_file.stem.replace("config_backup_", "")
+            before_key = backup_file.name.startswith(_KEY_PREFIX)
+            prefix = _KEY_PREFIX if before_key else "config_backup_"
+            filename_parts = backup_file.name.removeprefix(prefix).removesuffix(".tar.gz")
 
             version = None
             timestamp_str = filename_parts
@@ -288,12 +295,14 @@ async def list_config_backups():
                     "timestamp_raw": timestamp_str,
                     "size": backup_file.stat().st_size,
                     "file_count": file_count,
+                    "before_key": before_key,
                 }
             )
         except Exception as e:
             _LOGGER.warning(f"Error processing backup {backup_file}: {e}")
             continue
 
+    backups.sort(key=lambda b: b["timestamp_raw"], reverse=True)
     return {"backups": backups}
 
 
@@ -425,7 +434,7 @@ async def restore_point(reason: str) -> bool:
     global _last_restore_point
     if time.monotonic() - _last_restore_point < _RESTORE_POINT_EVERY_S:
         return True
-    result = await asyncio.to_thread(_create_backup)
+    result = await asyncio.to_thread(_create_backup, before_key=True)
     if result.get("status") != "success":
         return False
     _last_restore_point = time.monotonic()
@@ -433,7 +442,7 @@ async def restore_point(reason: str) -> bool:
     return True
 
 
-def _create_backup() -> dict:
+def _create_backup(before_key: bool = False) -> dict:
     config_file = _get_app_state().yaml_config_file
     config_dir = Path(config_file).parent
 
@@ -441,12 +450,19 @@ def _create_backup() -> dict:
         backup_dir = config_dir / "backups"
         backup_dir.mkdir(exist_ok=True)
 
-        all_backups = sorted(backup_dir.glob("config_backup_*.tar.gz"), reverse=True)
-        _LOGGER.debug(f"Found {len(all_backups)} existing backups, max allowed: {MAX_BACKUPS}")
+        limit = MAX_KEY_BACKUPS if before_key else MAX_BACKUPS
+        # Only backups of the same kind count, newest first by time: by name a
+        # 1.6.9 backup would sort after a 1.6.10 one.
+        all_backups = sorted(
+            (p for p in backup_dir.glob("config_backup_*.tar.gz") if p.name.startswith(_KEY_PREFIX) == before_key),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        _LOGGER.debug(f"Found {len(all_backups)} existing backups, max allowed: {limit}")
 
-        if len(all_backups) >= MAX_BACKUPS:
-            backups_to_remove = all_backups[MAX_BACKUPS - 1 :]
-            _LOGGER.info(f"Removing {len(backups_to_remove)} old backups to maintain limit of {MAX_BACKUPS}")
+        if len(all_backups) >= limit:
+            backups_to_remove = all_backups[limit - 1 :]
+            _LOGGER.info(f"Removing {len(backups_to_remove)} old backups to maintain limit of {limit}")
             for old_backup in backups_to_remove:
                 try:
                     old_backup.unlink()
@@ -455,7 +471,8 @@ def _create_backup() -> dict:
                     _LOGGER.warning(f"Failed to remove old backup {old_backup.name}: {e}")
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        backup_path = backup_dir / f"config_backup_v{__version__}_{timestamp}.tar.gz"
+        prefix = _KEY_PREFIX if before_key else "config_backup_"
+        backup_path = backup_dir / f"{prefix}v{__version__}_{timestamp}.tar.gz"
 
         with tarfile.open(backup_path, mode="w:gz") as tar:
             for pattern in ["*.yaml", "*.yml"]:

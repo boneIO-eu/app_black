@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -377,8 +378,52 @@ def test_a_save_by_key_leaves_one_restore_point_per_session(device):
     assert len(_backups(device)) == 1
 
 
+def _seed_backups(device, prefix: str, count: int, since: int):
+    backups = device.config_file.parent / "backups"
+    backups.mkdir(exist_ok=True)
+    for i in range(count):
+        seeded = backups / f"{prefix}20261101_0000{i:02d}.tar.gz"
+        seeded.write_bytes(b"")
+        os.utime(seeded, (since + i, since + i))
+
+
+def _kinds(device) -> tuple[int, int]:
+    names = [p.name for p in _backups(device)]
+    keys = sum(n.startswith("config_backup_key_") for n in names)
+    return len(names) - keys, keys
+
+
+def test_backups_before_a_key_change_do_not_push_out_a_persons(device):
+    _seed_backups(device, "config_backup_v1.6.9_", 10, since=1_000)
+    _seed_backups(device, "config_backup_key_v1.7.0_", 6, since=2_000)
+    _call(device, _key(device, KeyScope.WRITE), "boneio_save", section="output", data=OUTPUTS)
+    assert _kinds(device) == (10, 5)
+    names = [p.name for p in _backups(device)]
+    # The oldest of the key's went, every one a person made stayed.
+    assert "config_backup_key_v1.7.0_20261101_000000.tar.gz" not in names
+    assert "config_backup_v1.6.9_20261101_000000.tar.gz" in names
+
+
+def test_a_persons_backup_leaves_the_ones_before_a_key_change_alone(device):
+    _seed_backups(device, "config_backup_v1.6.9_", 10, since=1_000)
+    _seed_backups(device, "config_backup_key_v1.7.0_", 5, since=2_000)
+    assert config_backups._create_backup()["status"] == "success"
+    assert _kinds(device) == (10, 5)
+    assert not (device.config_file.parent / "backups" / "config_backup_v1.6.9_20261101_000000.tar.gz").exists()
+
+
+def test_the_backup_list_marks_the_ones_before_a_key_change(device):
+    _seed_backups(device, "config_backup_v1.6.9_", 1, since=1_000)
+    _seed_backups(device, "config_backup_key_v1.7.0_", 1, since=2_000)
+    listed = asyncio.run(config_backups.list_config_backups())["backups"]
+    assert {(b["version"], b["timestamp"], b["before_key"]) for b in listed} == {
+        ("1.6.9", "2026-11-01 00:00:00", False),
+        ("1.7.0", "2026-11-01 00:00:00", True),
+    }
+
+
 def test_without_a_restore_point_a_key_saves_nothing(device, monkeypatch):
-    monkeypatch.setattr(config_backups, "_create_backup", lambda: {"status": "error", "message": "disk full"})
+    monkeypatch.setattr(config_backups, "_create_backup", lambda **_: {"status": "error", "message": "disk full"})
     reply = _call(device, _key(device, KeyScope.WRITE), "boneio_save", section="output", data=OUTPUTS)
     assert reply["result"]["isError"] is True and "back up" in _text(reply)
     assert device.config_file.read_text(encoding="utf-8") == "output: []\n"
