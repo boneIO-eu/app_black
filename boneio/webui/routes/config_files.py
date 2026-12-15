@@ -11,7 +11,7 @@ import yaml
 from fastapi import Body, HTTPException, Request
 
 from boneio.core.atomic_file import write_atomically
-from boneio.core.auth import client_permissions
+from boneio.core.config.sections import ACCESS_SECTIONS
 from boneio.core.config.yaml_compat import FastSafeLoader
 from boneio.webui.middleware.auth import require_fresh_password
 from boneio.webui.routes.config_core import _get_app_state, router
@@ -144,10 +144,12 @@ def _load_tagged(text: str) -> object:
         return None
 
 
-def _client_permissions_in(text: str) -> object:
-    """The ``client_permissions`` value a file's text holds as written, or None when it holds none or is no YAML."""
+def _access_in(text: str) -> dict[str, object]:
+    """The access sections a file's text holds as written, by name; empty when it holds none or is no YAML."""
     document = _load_tagged(text)
-    return document.get(client_permissions.SECTION) if isinstance(document, dict) else None
+    if not isinstance(document, dict):
+        return {}
+    return {name: document[name] for name in ACCESS_SECTIONS if name in document}
 
 
 def _include_targets(value: object, base: Path) -> list[Path]:
@@ -176,29 +178,29 @@ def _reaches(value: object, base: Path, edited: Path, seen: frozenset[Path] = fr
     return False
 
 
-def _feeds_client_permissions(config_file: Path, edited: Path) -> bool:
-    """Whether the main file builds ``client_permissions`` from ``edited``, by an include anywhere under it."""
+def _feeds_access(config_file: Path, edited: Path) -> bool:
+    """Whether the main file builds an access section from ``edited``, by an include anywhere under it."""
     try:
-        value = _client_permissions_in(config_file.read_text(encoding="utf-8"))
+        value = list(_access_in(config_file.read_text(encoding="utf-8")).values())
     except OSError:
         return False
     return _reaches(value, config_file.parent, edited.resolve())
 
 
-def _changes_client_permissions(config_file: Path, edited: Path, old: str, new: str) -> bool:
-    """Whether writing ``new`` over ``old`` in ``edited`` changes what clients may do.
+def _changes_access(config_file: Path, edited: Path, old: str, new: str) -> bool:
+    """Whether writing ``new`` over ``old`` in ``edited`` changes who may reach or change the controller.
 
-    True when the file holds a different ``client_permissions`` than before,
-    or is the file the main one includes it from and changes at all.
+    True when the file holds different access sections than before, or is a
+    file the main one includes one of them from and changes at all.
     """
-    if _client_permissions_in(old) != _client_permissions_in(new):
+    if _access_in(old) != _access_in(new):
         return True
-    return old != new and _feeds_client_permissions(config_file, edited)
+    return old != new and _feeds_access(config_file, edited)
 
 
 @router.put("/files/{file_path:path}")
 async def update_file_content(file_path: str, content: dict = Body(...), request: Request = None):  # type: ignore[assignment]
-    """Update content of a file; a change of the CAN permissions wants the password again."""
+    """Update content of a file; a change of an access section wants the password again."""
     config_dir = Path(_get_app_state().yaml_config_file).parent
     full_path = _resolve_safe_path(config_dir, file_path)
 
@@ -215,7 +217,7 @@ async def update_file_content(file_path: str, content: dict = Body(...), request
     if not isinstance(new_text, str):
         raise HTTPException(status_code=400, detail="'content' must be the file's text")
     old_text = await asyncio.to_thread(full_path.read_text, "utf-8")
-    if _changes_client_permissions(Path(_get_app_state().yaml_config_file), full_path, old_text, new_text):
+    if _changes_access(Path(_get_app_state().yaml_config_file), full_path, old_text, new_text):
         require_fresh_password(request)
 
     try:

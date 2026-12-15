@@ -152,7 +152,7 @@ def test_the_can_table_is_read_by_an_agent_and_saved_only_by_a_person(lamp):
 def test_the_can_table_is_not_proposed(lamp, scope):
     reply = _call(lamp, _key(lamp, scope), "boneio_propose", section=SECTION,
                   data={"boneio_black": {"names": True}}, rationale="x")
-    assert reply["result"]["isError"] is True and "over CAN" in _text(reply)
+    assert reply["result"]["isError"] is True and "API access" in _text(reply)
 
 
 def test_two_write_keys_with_different_permissions_behave_differently(lamp):
@@ -363,3 +363,23 @@ def test_a_file_included_deeper_under_the_table_is_guarded_too(panel):
     assert _put_file(panel, "names: false\n", stale, "ha.yaml").status_code == 403  # nested mapping value
     assert _put_file(panel, "names: true\n", stale, "chain.yaml").status_code == 403  # chained include
     assert _put_file(panel, "names: true\n", fresh, "chain.yaml").status_code == 200
+
+
+def test_turning_the_mcp_server_on_wants_the_password_in_the_form_and_the_file_editor(panel):
+    fresh, stale = _tokens()
+    refused = panel.http.put("/api/config/mcp", json={"enabled": True}, headers=stale)
+    assert refused.status_code == 403 and refused.json()["code"] == "reauth_required"
+    assert panel.http.put("/api/config/mcp", json={"enabled": True}, headers=fresh).status_code == 200
+
+    path = panel.device.config_file
+    before = path.read_text(encoding="utf-8")
+    off = before.replace("enabled: true", "enabled: false")
+    assert off != before
+    assert _put_file(panel, off, stale).status_code == 403
+    assert _put_file(panel, off, fresh).status_code == 200
+
+
+@pytest.mark.parametrize("scope", [KeyScope.PROPOSE, KeyScope.WRITE])
+def test_turning_the_mcp_server_on_is_not_proposed(lamp, scope):
+    reply = _call(lamp, _key(lamp, scope), "boneio_propose", section="mcp", data={"enabled": True}, rationale="x")
+    assert reply["result"]["isError"] is True and "API access" in _text(reply)

@@ -24,3 +24,14 @@ def _fresh_system_state():
     forget()
     yield
     forget()
+
+
+@pytest.fixture(autouse=True)
+def _mcp_turned_on(monkeypatch):
+    """The MCP server is off by default; route tests that reach it run with it turned on.
+
+    test_mcp_switch.py checks the switch itself, with the real ``mcp_enabled``.
+    """
+    from boneio.webui.routes import mcp
+
+    monkeypatch.setattr(mcp, "mcp_enabled", lambda helper: True)

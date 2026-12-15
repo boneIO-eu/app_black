@@ -29,7 +29,7 @@ from pydantic import BaseModel
 
 from boneio.core.auth import client_permissions
 from boneio.core.config.proposals import PROPOSALS_FILENAME, ProposalError, ProposalStore
-from boneio.core.config.sections import RESTART_REQUIRED_SECTIONS, secret_sections
+from boneio.core.config.sections import ACCESS_SECTIONS, RESTART_REQUIRED_SECTIONS, secret_sections
 from boneio.core.config.yaml_util import _strip_empty_strings_deep, validate_section
 from boneio.core.utils.timeperiod import plain_time_periods
 from boneio.webui import security_events
@@ -106,11 +106,11 @@ async def propose_section(section: str, body: NewProposal, request: Request):
     """File a change for an administrator to approve; refused if a save would be."""
     if not config_core._SECTION_NAME.match(section):
         raise HTTPException(status_code=404, detail=f"Not a configuration section: '{section}'")
-    if section == client_permissions.SECTION:
+    if section in ACCESS_SECTIONS:
         raise HTTPException(
             status_code=403,
-            detail="What another boneIO Black may do over CAN is decided in the panel, with the password: "
-            "Settings > Access. It is not proposed.",
+            detail="Who may reach or change the controller is decided in the panel, with the password: "
+            "Settings > Access > API access. It is not proposed.",
         )
     if section in secret_sections():
         raise HTTPException(
@@ -159,11 +159,11 @@ async def approve_proposal(proposal_id: str, request: Request, body: Approval | 
         proposal = await asyncio.to_thread(store.get, proposal_id)
     except ProposalError as err:
         raise HTTPException(status_code=404, detail=str(err)) from err
-    if proposal.section == client_permissions.SECTION:
+    if proposal.section in ACCESS_SECTIONS:
         raise HTTPException(
             status_code=400,
-            detail="What another boneIO Black may do over CAN is not approved from a proposal: set it in "
-            "Settings > Access, with the password. Reject this proposal.",
+            detail="Who may reach or change the controller is not approved from a proposal: set it in "
+            "Settings > Access > API access, with the password. Reject this proposal.",
         )
     if not (body and body.force) and _digest(await _current(proposal.section)) != proposal.base:
         raise HTTPException(

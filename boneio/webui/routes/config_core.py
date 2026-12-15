@@ -27,7 +27,7 @@ from boneio.core.config.area_references import AREA_SECTIONS, dangling_area_erro
 from boneio.core.config.modbus_buses import bus_change_errors, bus_reference_errors
 from boneio.core.config.models.remote_devices import zigbee2mqtt_topic_errors
 from boneio.core.config.secret_masking import mask_secrets, restore_secrets
-from boneio.core.config.sections import AGENT_SECRET_KEYS, RESTART_REQUIRED_SECTIONS
+from boneio.core.config.sections import ACCESS_SECTIONS, AGENT_SECRET_KEYS, RESTART_REQUIRED_SECTIONS
 from boneio.core.config.yaml_util import (
     _strip_empty_strings_deep,
     clear_config_cache,
@@ -44,8 +44,8 @@ from boneio.webui import security_events
 from boneio.webui.action_validation import target_check, unknown_targets
 from boneio.webui.action_validation import validate_section_actions as _validate_section_actions
 from boneio.webui.bind import DEFAULT_PROXY_PORT, proxy_is_serving_cached
-from boneio.webui.middleware.auth import require_fresh_password
 from boneio.webui.input_validation import has_long_bounce_time, validate_bounce_times
+from boneio.webui.middleware.auth import require_fresh_password
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -969,8 +969,8 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
     """Update content of a configuration section."""
     if not _SECTION_NAME.match(section):
         raise HTTPException(status_code=404, detail=f"Not a configuration section: '{section}'")
-    if section == client_permissions.SECTION:
-        # Whoever holds a session for weeks must not widen what clients may do.
+    if section in ACCESS_SECTIONS:
+        # Whoever holds a session for weeks must not widen who may reach the controller.
         require_fresh_password(request)
     # The client was shown a placeholder instead of each configured secret, and
     # posts the whole section back. Anything still carrying the placeholder is

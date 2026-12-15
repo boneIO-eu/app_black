@@ -28,6 +28,7 @@ _MODULES = {
     "mqtt": "system",
     "web": "system",
     "native_api": "system",
+    "mcp": "system",
     "logger": "misc",
     "oled": "misc",
     "modbus": "sensors",

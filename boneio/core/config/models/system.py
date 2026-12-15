@@ -70,6 +70,12 @@ class NativeApi(Model):
     )
 
 
+class Mcp(Model):
+    enabled: bool = Field(
+        False, description="Let AI agents with an API key reach the controller over MCP (/api/mcp)."
+    )
+
+
 class HaDiscovery(Model):
     enabled: bool = Field(True, description="Enable HA discovery.")
     topic_prefix: str = Field("homeassistant", description="Prefix topic of HA discovery.")
@@ -153,6 +159,10 @@ SECTION_ADAPTERS = {
     "native_api": section(
         NativeApi,
         "Let clients — Home Assistant or another boneIO Black — connect over the controller's own API.",
+    ),
+    "mcp": section(
+        Mcp,
+        "Let AI agents with an API key reach the controller over MCP (/api/mcp). Off by default.",
     ),
     "mqtt": section(
         Mqtt,

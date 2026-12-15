@@ -772,6 +772,30 @@ async def _legacy(request: Request, method: str, params: dict) -> dict:
     raise _RpcError(-32601, f"Method not found: {method}")
 
 
+#: The last value of ``mcp.enabled`` read from a configuration in memory.
+_last_enabled: bool = False
+
+
+def mcp_enabled(helper: Any) -> bool:
+    """Whether a person turned the MCP server on (``mcp.enabled`` is true).
+
+    Read on every request from what the helper holds, so turning it off
+    takes effect at once. While the configuration is not in memory (a reload
+    failed) the last value read stays in force, and before any was read it
+    is off: a failure never turns the server on.
+    """
+    global _last_enabled
+    try:
+        populated = getattr(helper, "config_in_memory", True)
+        section = helper.cached_section("mcp") if populated else None
+    except Exception:  # noqa: BLE001 - an unreadable configuration turns nothing on
+        return _last_enabled
+    if not populated:
+        return _last_enabled
+    _last_enabled = isinstance(section, dict) and section.get("enabled") is True
+    return _last_enabled
+
+
 @router.post("/mcp")
 async def mcp_endpoint(request: Request):
     """One JSON-RPC message in, one JSON reply out (202 for a notification)."""
@@ -779,6 +803,14 @@ async def mcp_endpoint(request: Request):
         # Not a signed-in person, and never an anonymous caller on a device
         # without authentication: the tools act in an API key's scope only.
         return _reply(None, error=_RpcError(-32600, "The MCP endpoint takes an API key.", status=403))
+    state = config_core._app_state  # None while the controller has not started: then the last value read decides
+    if not mcp_enabled(getattr(getattr(state, "manager", None), "config_helper", None)):
+        return _reply(None, error=_RpcError(
+            -32600,
+            "mcp_disabled: the MCP server is turned off on this controller. A person turns it on in the panel: "
+            "Settings > Access > API access.",
+            status=403,
+        ))
     try:
         msg = json.loads(await request.body())
     except (ValueError, UnicodeDecodeError):

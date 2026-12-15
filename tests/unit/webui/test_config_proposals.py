@@ -197,6 +197,6 @@ async def test_a_client_permissions_proposal_is_not_approved(device):
     stored = routes._store().add("client_permissions", {"boneio_black": {"names": True}}, "", "key:x", "abc")
     with pytest.raises(HTTPException) as err:
         await routes.approve_proposal(stored.id, AGENT, routes.Approval(force=True))
-    assert err.value.status_code == 400 and "over CAN" in err.value.detail
+    assert err.value.status_code == 400 and "API access" in err.value.detail
     assert "client_permissions" not in _stored(device)
     routes._store().get(stored.id)  # still there, to be rejected

@@ -19,10 +19,16 @@ RESTART_REQUIRED_SECTIONS = frozenset({
 AGENT_SECRET_KEYS = frozenset({"encryption_key", "code"})
 
 
+#: Sections that decide who may reach or change the controller: what another
+#: boneIO Black may do over CAN, and whether the MCP server answers at all.
+#: Saving one, in the form or in the file editor, wants the password again,
+#: and none is proposed or approved from a proposal.
+ACCESS_SECTIONS = frozenset({"client_permissions", "mcp"})
+
 #: Sections an API key may read but never save: collecting how the house is
-#: used, and what a client may change, are a person's decisions, not an
-#: agent's. Proposing is refused for client_permissions only (proposals.py).
-PERSON_ONLY_SECTIONS = frozenset({"usage_history", "client_permissions"})
+#: used, and who may reach or change the controller, are a person's
+#: decisions, not an agent's.
+PERSON_ONLY_SECTIONS = frozenset({"usage_history"}) | ACCESS_SECTIONS
 
 
 @cache
