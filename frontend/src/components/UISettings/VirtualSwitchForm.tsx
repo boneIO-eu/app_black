@@ -182,6 +182,7 @@ const VirtualSwitchForm: React.FC<VirtualSwitchFormProps> = ({
             attemptedSubmit={attemptedSubmit}
             excludeEntityId={derivedId}
             preferredArea={data.area}
+            delayFor="virtual_switch"
           />
         </CardSection>
       ))}

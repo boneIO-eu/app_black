@@ -2315,9 +2315,11 @@
   "actions": {
     "delay_execution": "Opóźnione wykonanie",
     "delay_execution_hint": "Odczekaj przed wykonaniem akcji. Timer resetuje się przy zdarzeniu anulującym.",
+    "delay_click_hint": "Liczone od zdarzenia, nie od poprzedniej akcji: „A od razu, B po 2 s, C po 4 s” to trzy akcje z opóźnieniem 0, 2 s i 4 s.",
+    "delay_switch_hint": "Liczone od zmiany stanu, nie od poprzedniej akcji. Gdy przełącznik zmieni stan przed czasem, oczekujące akcje poprzedniego stanu są anulowane.",
     "delay_time": "Czas opóźnienia",
     "delay_cancel_on": "Anuluj opóźnienie przy zdarzeniach",
-    "delay_cancel_on_hint": "Anuluj oczekującą opóźnioną akcję, gdy te zdarzenia wystąpią na tym wejściu.",
+    "delay_cancel_on_hint": "Gdy na tym wejściu wystąpi któreś z tych zdarzeń, anulowane są wszystkie oczekujące opóźnione akcje tego wejścia, nie tylko ta.",
     "event_pressed": "Wciśnięte (ON)",
     "event_released": "Zwolnione (OFF)",
     "toggle": "Przełącz",
