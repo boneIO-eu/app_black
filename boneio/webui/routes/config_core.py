@@ -1099,11 +1099,15 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
             needs_restart = _mqtt_changed_apart_from_credentials(
                 previous_section, data
             )
-        if needs_restart:
-            manager: Manager = app_state.manager
-            manager.config_helper.set_restart_required(section)
+        helper = app_state.manager.config_helper
+        if needs_restart and helper.back_as_running(section, data) is True:
+            needs_restart = False  # put back as it was: what runs is what is stored
+        elif needs_restart:
+            helper.set_restart_required(section, running=previous_section)
             result["restart_required"] = True
-            result["restart_required_sections"] = manager.config_helper.restart_required_sections
+            result["restart_required_sections"] = helper.restart_required_sections
+        # Whether any section still waits for a restart, so the panel can take its notice down.
+        result["restart_pending"] = helper.restart_required is True
 
         if section == "modbus_devices" and isinstance(data, list):
             try:

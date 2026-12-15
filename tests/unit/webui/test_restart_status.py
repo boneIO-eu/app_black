@@ -38,3 +38,24 @@ async def test_a_failing_getter_reports_no_restart(monkeypatch):
     monkeypatch.setattr(system, "_config_helper_getter", getter)
 
     assert await system.get_restart_status() == {"restart_required": False}
+
+
+def test_a_section_put_back_as_it_runs_needs_no_restart():
+    helper = ConfigHelper()
+    # Left out of the file, so it runs with its defaults: native API off.
+    helper.set_restart_required("native_api", running=None)
+    helper.set_restart_required("native_api", running={"enabled": True})  # a second change keeps the first
+    assert not helper.back_as_running("native_api", {"enabled": True})
+    assert helper.restart_required
+    # Off spelled out is the default left out.
+    assert helper.back_as_running("native_api", {"enabled": False})
+    assert not helper.restart_required and helper.restart_required_sections == []
+
+
+def test_another_section_still_waiting_keeps_the_restart():
+    helper = ConfigHelper()
+    helper.set_restart_required("native_api", running={"enabled": False})
+    helper.set_restart_required("mqtt")  # not told how it runs: only a restart undoes it
+    assert helper.back_as_running("native_api", {"enabled": False})
+    assert helper.restart_required and helper.restart_required_sections == ["mqtt"]
+    assert not helper.back_as_running("mqtt", None)

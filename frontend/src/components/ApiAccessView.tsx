@@ -67,12 +67,13 @@ export default function ApiAccessView({ onRestartRequired, onSectionSaved }: Sta
     setError(null);
     setNotice(null);
     try {
-      await updateSection(section, (stored) => ({ ...stored, enabled }), SLOW);
+      const saved = await updateSection<{ restart_pending?: boolean }>(section, (stored) => ({ ...stored, enabled }), SLOW);
       setConfig((current) => ({ ...current, [section]: { ...asSection(current?.[section]), enabled } }));
       onSectionSaved?.(section);
       if (channel === 'native') {
-        setNotice(t('api_access.native_saved'));
-        onRestartRequired?.();
+        const pending = saved?.restart_pending ?? true;
+        setNotice(t(pending ? 'api_access.native_saved' : 'api_access.native_back'));
+        onRestartRequired?.(pending);
       } else {
         setNotice(t(enabled ? 'api_access.mcp_on_saved' : 'api_access.mcp_off_saved'));
       }

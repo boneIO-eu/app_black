@@ -25,8 +25,11 @@ export interface StandaloneSection {
 }
 
 export interface StandaloneSectionProps {
-  /** Lets a section ask the editor to show the restart banner. */
-  onRestartRequired?: () => void;
+  /**
+   * Lets a section show the restart banner, or take it down when the
+   * controller says nothing waits for a restart any more (``false``).
+   */
+  onRestartRequired?: (needed?: boolean) => void;
   /**
    * Lets a section that saved a config section itself have the editor take
    * the stored value: the editor's form still holds what it loaded, and

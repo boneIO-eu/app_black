@@ -45,6 +45,20 @@ from boneio.exceptions import ConfigurationException
 
 _LOGGER = logging.getLogger(__name__)
 
+
+#: ``set_restart_required`` was not told how the section runs; None is a section left out of the file.
+_UNKNOWN: Any = object()
+
+
+def _same_section(section: str, one: Any, other: Any) -> bool:
+    """Whether two values of ``section`` configure the same thing, defaults filled in."""
+    from boneio.core.config import models
+
+    try:
+        return models.load(section, one or {}) == models.load(section, other or {})
+    except Exception:  # noqa: BLE001 - a section without a model, or an invalid value: compare as stored
+        return one == other
+
 # Sections merge_board_config fills in from the board (pins, expanders).
 _BOARD_SECTIONS = (EVENT_ENTITY, BINARY_SENSOR, OUTPUT)
 
@@ -151,6 +165,8 @@ class ConfigHelper:
         # Restart required flag - set when config sections requiring restart are modified
         self._restart_required: bool = False
         self._restart_required_sections: set[str] = set()
+        # Each such section as the application runs it, taken before its first change.
+        self._as_running: dict[str, Any] = {}
         
         # Cloud registration instance (set from runner.py after creation)
         self._cloud_reg: Any = None
@@ -170,8 +186,15 @@ class ConfigHelper:
         """Get list of sections that were modified and require restart."""
         return list(self._restart_required_sections)
 
-    def set_restart_required(self, section: str) -> None:
-        """Mark that a restart is required due to changes in given section."""
+    def set_restart_required(self, section: str, running: Any = _UNKNOWN) -> None:
+        """Mark that a restart is required due to changes in given section.
+
+        Args:
+            running: The section as the application runs it, before this
+                change; given, a later save that puts it back undoes the mark.
+        """
+        if section not in self._restart_required_sections and running is not _UNKNOWN:
+            self._as_running[section] = copy.deepcopy(running)
         self._restart_required = True
         self._restart_required_sections.add(section)
         _LOGGER.warning(
@@ -184,6 +207,23 @@ class ConfigHelper:
         """Clear restart required flag (called after restart)."""
         self._restart_required = False
         self._restart_required_sections.clear()
+        self._as_running.clear()
+
+    def back_as_running(self, section: str, value: Any) -> bool:
+        """Drop ``section`` from those needing a restart if ``value`` is what the application runs; whether it did.
+
+        Compared as the section's model reads them, so a default spelled out
+        and one left out are the same.
+        """
+        if section not in self._restart_required_sections or section not in self._as_running:
+            return False
+        if not _same_section(section, self._as_running[section], value):
+            return False
+        self._restart_required_sections.discard(section)
+        del self._as_running[section]
+        self._restart_required = bool(self._restart_required_sections)
+        _LOGGER.info("Section '%s' is back as the application runs it; no restart needed for it", section)
+        return True
 
     @property
     def network_info(self) -> dict:

@@ -1204,7 +1204,7 @@ export default function UISettings() {
       const bodyData = JSON.stringify(minimalConfig);
       console.log('📤 Sending to backend:', bodyData);
 
-      const response = await axios.put<{ restart_required?: boolean }>(`/api/config/${sectionName}`, minimalConfig, {
+      const response = await axios.put<{ restart_required?: boolean; restart_pending?: boolean }>(`/api/config/${sectionName}`, minimalConfig, {
         timeout: 30000, // Large configs (e.g. WLED effects/palettes) take seconds on ARM; the web section reloads Caddy
       });
       const result = response.data;
@@ -1224,8 +1224,11 @@ export default function UISettings() {
           setFormData(prev => ({ ...prev, [sectionName]: JSON.parse(JSON.stringify(dataToUse)) }));
         }
 
-        // Check if backend says restart is required
-        if (result.restart_required) {
+        // The controller says whether anything still waits for a restart: a
+        // section put back as it runs takes the banner down again.
+        if (typeof result.restart_pending === 'boolean') {
+          setRestartRequired(result.restart_pending);
+        } else if (result.restart_required) {
           setRestartRequired(true);
         }
 
@@ -1632,7 +1635,7 @@ export default function UISettings() {
         ) : activeSection === 'yaml_editor' ? (
           <Suspense fallback={<div className="flex justify-center py-12"><span className="loading loading-ring loading-lg text-primary" /></div>}>
             <div className="flex-1 overflow-hidden h-full">
-              {StandaloneComponent && <StandaloneComponent onRestartRequired={() => setRestartRequired(true)} onSectionSaved={(section) => void takeStoredSection(section)} />}
+              {StandaloneComponent && <StandaloneComponent onRestartRequired={(needed = true) => setRestartRequired(needed)} onSectionSaved={(section) => void takeStoredSection(section)} />}
             </div>
           </Suspense>
         ) : StandaloneComponent ? (
@@ -1651,7 +1654,7 @@ export default function UISettings() {
                 {/* The page decides its own column width through SettingsPage —
                     the shell only supplies the canvas and the outer padding. */}
                 <div className={cn('flex-1', standaloneSave && 'pb-5')}>
-                  <StandaloneComponent onRestartRequired={() => setRestartRequired(true)} onSectionSaved={(section) => void takeStoredSection(section)} />
+                  <StandaloneComponent onRestartRequired={(needed = true) => setRestartRequired(needed)} onSectionSaved={(section) => void takeStoredSection(section)} />
                 </div>
 
                 {standaloneSave && (

@@ -166,11 +166,12 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
     setError(null);
     setNotice(null);
     try {
-      await updateSection('native_api', (section) => ({ ...section, enabled }), SLOW);
+      const saved = await updateSection<{ restart_pending?: boolean }>('native_api', (section) => ({ ...section, enabled }), SLOW);
       setConfig((current) => ({ ...current, native_api: { ...asSection(current?.native_api), enabled } }));
       onSectionSaved?.('native_api');
-      setNotice(t('home_assistant.native_saved'));
-      onRestartRequired?.();
+      const pending = saved?.restart_pending ?? true;
+      setNotice(t(pending ? 'home_assistant.native_saved' : 'home_assistant.native_back'));
+      onRestartRequired?.(pending);
     } catch (err) {
       setError(apiErrorMessage(err));
     } finally {

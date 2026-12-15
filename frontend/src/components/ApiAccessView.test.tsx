@@ -70,6 +70,20 @@ describe('ApiAccessView', () => {
     expect(await screen.findByText('api_access.mcp_on_saved')).toBeTruthy();
   });
 
+  it('asks for a restart when the native API changes, and takes it back when put back', async () => {
+    const onRestartRequired = vi.fn();
+    show({ onRestartRequired });
+    await waitFor(() => expect(toggle('api_access.native_label').checked).toBe(true));
+    put.mockResolvedValueOnce({ data: { restart_required: true, restart_pending: true } });
+    await userEvent.click(toggle('api_access.native_label'));
+    await waitFor(() => expect(onRestartRequired).toHaveBeenLastCalledWith(true));
+    expect(await screen.findByText('api_access.native_saved')).toBeTruthy();
+    put.mockResolvedValueOnce({ data: { restart_pending: false } });
+    await userEvent.click(toggle('api_access.native_label'));
+    await waitFor(() => expect(onRestartRequired).toHaveBeenLastCalledWith(false));
+    expect(await screen.findByText('api_access.native_back')).toBeTruthy();
+  });
+
   it('saves the CAN table from its card only once something changed', async () => {
     show();
     const save = await screen.findByRole('button', { name: 'common.save' });
