@@ -30,7 +30,6 @@ interface ApiKey {
   permissions?: KeyPermissions;
 }
 
-const SCOPES: Scope[] = ['read', 'propose', 'write', 'integration'];
 // An integration key lives in another system's settings, so it lasts a year unless the person picks otherwise.
 const INTEGRATION_DAYS = 365;
 // What the server accepts (boneio/core/auth/api_keys.py LIFETIMES_DAYS).
@@ -332,9 +331,15 @@ export default function ApiKeysCard({ mcpEnabled = null, onEnableMcp }: Props = 
                   if (next === 'integration') setDays(INTEGRATION_DAYS);
                 }}
               >
-                {SCOPES.map((s) => (
-                  <option key={s} value={s}>{t(`api_keys.scope_${s}`)}</option>
-                ))}
+                {/* Grouped as the key list is, so "write" and "integration" are not read as two strengths of one thing. */}
+                <optgroup label={t('api_keys.group_agents')}>
+                  {AGENT_SCOPES.map((s) => (
+                    <option key={s} value={s}>{t(`api_keys.scope_${s}`)}</option>
+                  ))}
+                </optgroup>
+                <optgroup label={t('api_keys.group_integrations')}>
+                  <option value="integration">{t('api_keys.scope_integration')}</option>
+                </optgroup>
               </select>
             </FormField>
             <FormField label={t('api_keys.days')} className="sm:w-32">

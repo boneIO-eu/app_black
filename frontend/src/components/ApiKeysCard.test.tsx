@@ -93,6 +93,18 @@ describe('ApiKeysCard', () => {
     expect(post).toHaveBeenCalledWith('/api/api-keys', expect.objectContaining({ scope: 'integration', days: 90 }));
   });
 
+  it('offers the scopes grouped as agents and integrations', async () => {
+    render(<ApiKeysCard />);
+    await screen.findByText('api_keys.empty');
+    const groups = [...scopeSelect().querySelectorAll('optgroup')].map((g) => [
+      g.label, [...g.querySelectorAll('option')].map((o) => o.value),
+    ]);
+    expect(groups).toEqual([
+      ['api_keys.group_agents', ['read', 'propose', 'write']],
+      ['api_keys.group_integrations', ['integration']],
+    ]);
+  });
+
   it('offers no MCP snippet for an integration key, as it cannot reach MCP', async () => {
     render(<ApiKeysCard />);
     await screen.findByText('api_keys.empty');
