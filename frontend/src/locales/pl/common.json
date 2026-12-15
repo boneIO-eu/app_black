@@ -3004,7 +3004,28 @@
     "mcp_off_notice": "Serwer MCP jest wyłączony, więc te klucze teraz nic nie mogą.",
     "mcp_turn_on": "Włącz serwer MCP",
     "mcp_off_create": "Serwer MCP jest wyłączony. Klucz zadziała dopiero po jego włączeniu w karcie Kanały.",
-    "connected_from": "połączony z {{address}}"
+    "connected_from": "połączony z {{address}}",
+    "new": {
+      "intro": "Najpierw wybierz, dla kogo jest klucz i co może. Nazwa i ważność wypełnią się same.",
+      "who": "Dla kogo",
+      "kind_agent": "Agent AI",
+      "kind_agent_hint": "Claude, Codex, Gemini i inni, przez serwer MCP.",
+      "kind_integration": "Integracja",
+      "kind_integration_hint": "Home Assistant albo inny boneIO Black, przez API sterownika.",
+      "what": "Co może",
+      "scope_read": "Tylko czyta",
+      "scope_propose": "Proponuje zmiany",
+      "scope_write": "Zmienia sam",
+      "for_what": "Do czego",
+      "target_home_assistant": "Home Assistant",
+      "target_home_assistant_hint": "Integracja boneIO w Home Assistant: stany na żywo i sterowanie.",
+      "target_boneio": "Inny boneIO Black",
+      "target_boneio_hint": "Drugi sterownik, który steruje tym jako urządzeniem zdalnym.",
+      "default_agent": "Agent AI",
+      "default_home_assistant": "Home Assistant",
+      "default_boneio": "boneIO Black",
+      "done": "Gotowe"
+    }
   },
   "key_permissions": {
     "button": "Uprawnienia",

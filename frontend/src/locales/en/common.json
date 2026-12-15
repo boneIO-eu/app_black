@@ -3005,7 +3005,28 @@
     "mcp_off_notice": "The MCP server is off, so these keys can do nothing now.",
     "mcp_turn_on": "Turn the MCP server on",
     "mcp_off_create": "The MCP server is off. The key works once it is turned on under Channels.",
-    "connected_from": "connected from {{address}}"
+    "connected_from": "connected from {{address}}",
+    "new": {
+      "intro": "First choose who the key is for and what it may do. The name and lifetime fill in by themselves.",
+      "who": "Who it is for",
+      "kind_agent": "AI agent",
+      "kind_agent_hint": "Claude, Codex, Gemini and others, over the MCP server.",
+      "kind_integration": "Integration",
+      "kind_integration_hint": "Home Assistant or another boneIO Black, over the controller's API.",
+      "what": "What it may do",
+      "scope_read": "Only reads",
+      "scope_propose": "Proposes changes",
+      "scope_write": "Changes by itself",
+      "for_what": "What for",
+      "target_home_assistant": "Home Assistant",
+      "target_home_assistant_hint": "The boneIO integration in Home Assistant: live states and control.",
+      "target_boneio": "Another boneIO Black",
+      "target_boneio_hint": "A second controller that drives this one as a remote device.",
+      "default_agent": "AI agent",
+      "default_home_assistant": "Home Assistant",
+      "default_boneio": "boneIO Black",
+      "done": "Done"
+    }
   },
   "key_permissions": {
     "button": "Permissions",
