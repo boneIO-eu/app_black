@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import axios, { UNAUTHORIZED_EVENT } from '@/api/axios';
 import { closeWebSocket } from './useWebSocket';
 import { useAppInit } from '@/contexts/AppInitContext';
@@ -40,6 +40,15 @@ interface AuthProviderProps {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
+/** Asking again after an unanswered /api/account/me: from 1 s, doubling, at most every 10 s. */
+const IDENTITY_RETRY_MS = [1000, 2000, 4000, 8000, 10_000];
+
+/** Whether a failed request may succeed when asked again: no answer at all, or the server not ready. */
+function worthAskingAgain(err: unknown): boolean {
+  const status = (err as { response?: { status?: number } })?.response?.status;
+  return status === undefined || status >= 500;
+}
+
 export function useAuth() {
   const context = useContext(AuthContext);
   if (!context) {
@@ -59,16 +68,34 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // Ask the backend who we are. The token carries a role claim, but decoding it
   // client-side would mean trusting a value the client can rewrite; asking is
   // both simpler and authoritative.
-  const refreshIdentity = useCallback(async () => {
-    try {
-      const { data } = await axios.get('/api/account/me');
-      setUsername(data.username ?? null);
-      setRole((data.role as Role) ?? null);
-    } catch {
-      setUsername(null);
-      setRole(null);
-    }
+  //
+  // While the controller restarts the question goes unanswered; it is asked
+  // again until it is, or every page for an administrator would wait for a
+  // role that never comes. A 401 ends the session instead (axios interceptor).
+  const identityRetry = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopIdentityRetry = useCallback(() => {
+    if (identityRetry.current) clearTimeout(identityRetry.current);
+    identityRetry.current = null;
   }, []);
+  const refreshIdentity = useCallback(async () => {
+    stopIdentityRetry();
+    const ask = async (attempt: number): Promise<void> => {
+      try {
+        const { data } = await axios.get('/api/account/me');
+        setUsername(data.username ?? null);
+        setRole((data.role as Role) ?? null);
+      } catch (err) {
+        setUsername(null);
+        setRole(null);
+        if (worthAskingAgain(err)) {
+          const delay = IDENTITY_RETRY_MS[Math.min(attempt, IDENTITY_RETRY_MS.length - 1)];
+          identityRetry.current = setTimeout(() => void ask(attempt + 1), delay);
+        }
+      }
+    };
+    await ask(0);
+  }, [stopIdentityRetry]);
+  useEffect(() => stopIdentityRetry, [stopIdentityRetry]);
 
   // Read auth_required from /api/init data instead of making a separate call
   useEffect(() => {
@@ -125,6 +152,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // state: no token on the wire, every view empty, and no login prompt.
   useEffect(() => {
     const onUnauthorized = () => {
+      stopIdentityRetry();
       closeWebSocket();
       setIsAuthenticated(false);
       setUsername(null);
@@ -132,16 +160,17 @@ export function AuthProvider({ children }: AuthProviderProps) {
     };
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-  }, []);
+  }, [stopIdentityRetry]);
 
   const logout = useCallback(() => {
     localStorage.removeItem('token');
+    stopIdentityRetry();
     // Token removal from localStorage is enough - interceptor reads from localStorage
     closeWebSocket(); // Close WebSocket connection
     setIsAuthenticated(false);
     setUsername(null);
     setRole(null);
-  }, []);
+  }, [stopIdentityRetry]);
 
   return (
     <AuthContext.Provider value={{
