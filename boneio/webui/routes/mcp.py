@@ -34,7 +34,12 @@ from fastapi.responses import JSONResponse, Response
 from boneio.core.auth import client_permissions
 from boneio.core.cause import caused
 from boneio.core.config.secret_masking import mask_secrets
-from boneio.core.config.sections import AGENT_SECRET_KEYS, RESTART_REQUIRED_SECTIONS, secret_sections
+from boneio.core.config.sections import (
+    AGENT_SECRET_KEYS,
+    PERSON_ONLY_SECTIONS,
+    RESTART_REQUIRED_SECTIONS,
+    secret_sections,
+)
 from boneio.core.config import models as config_models
 from boneio.core.remote.base import RemoteDeviceProtocol
 from boneio.core.config.yaml_util import _get_modbus_device_models
@@ -678,9 +683,15 @@ async def _call(request: Request, params: dict) -> dict:
                     "What another boneIO Black may do over CAN is decided only by a person in the panel "
                     "(Settings > Access), not by a key. Nothing was changed."
                 )
+            if section in secret_sections() or section in PERSON_ONLY_SECTIONS:
+                # Not proposed either: pointing the agent at boneio_propose only sends it round again.
+                raise _ToolError(
+                    f"'{section}' holds secrets or decides access, so only a person changes it, in the panel; "
+                    "boneio_propose does not take it either. Tell the person what to set there. Nothing was changed."
+                )
             raise _ToolError(
-                f"This key may not do that with '{section}': sections holding secrets, or applied "
-                "at a restart, are changed by a person. boneio_propose files it for approval."
+                f"This key may not do that with '{section}': a section applied at a restart is changed "
+                "by a person. boneio_propose files it for approval."
             )
         if tool.name in _UNLOCKED:
             result = await tool.run(request, args)

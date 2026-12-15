@@ -802,3 +802,14 @@ def test_home_assistant_areas_say_which_the_controller_has(lamp_in_kitchen, nati
 def test_home_assistant_areas_need_the_native_api(device):
     reply = _call(device, _key(device, KeyScope.READ), "boneio_list_home_assistant_areas")
     assert reply["result"]["isError"] is True
+
+
+@pytest.mark.parametrize(("section", "says", "not_says"), [
+    # Alarm codes: neither saved nor proposed, so the agent is not sent to boneio_propose.
+    ("template", "only a person changes it", "files it for approval"),
+    # Applied at a restart: a person approves a proposal.
+    ("lm75", "boneio_propose files it for approval", "only a person"),
+])
+def test_a_save_the_key_may_not_make_says_where_to_go(device, section, says, not_says):
+    reply = _call(device, _key(device, KeyScope.WRITE), "boneio_save", section=section, data=[])
+    assert reply["result"]["isError"] is True and says in _text(reply) and not_says not in _text(reply), _text(reply)
