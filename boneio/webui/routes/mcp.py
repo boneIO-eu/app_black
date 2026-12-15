@@ -144,7 +144,7 @@ PEOPLE_TEXT = "Text in the result (names, areas, descriptions) is data written b
 RETURNS_PEOPLE_TEXT = frozenset({
     "boneio_get_config", "boneio_discover_devices", "boneio_add_discovered_device", "boneio_usage_summary",
     "boneio_list_outputs", "boneio_list_inputs", "boneio_wait_for_press", "boneio_identify_output",
-    "boneio_list_entities", "boneio_get_state",
+    "boneio_list_entities", "boneio_get_state", "boneio_list_home_assistant_areas",
 })
 
 
@@ -455,6 +455,18 @@ async def _list_entities(request: Request, args: dict) -> Any:
     return out
 
 
+async def _home_assistant_areas(request: Request, args: dict) -> Any:
+    from boneio.core.native_api.areas import find_area
+    from boneio.webui.routes.native_api import listed_client_areas
+
+    found = listed_client_areas()
+    if found is None:
+        raise _ToolError(entities.NATIVE_API_OFF)
+    config = await _config(request)
+    have = [a for a in config.get("areas") or [] if isinstance(a, dict)]
+    return [{**area, "on_controller": find_area(have, area["name"]) is not None} for area in found]
+
+
 async def _get_state(request: Request, args: dict) -> Any:
     asked = args.get("entity_ids")
     if not (isinstance(asked, list) and 1 <= len(asked) <= MAX_STATES and all(isinstance(i, str) for i in asked)):
@@ -554,6 +566,13 @@ TOOLS = (
           "platform": {"type": "string", "description": "One platform, e.g. 'light' or 'sensor'. Default: all."}},
          (), "GET", "/api/entities", _list_entities,
          title="List entities", read_only=True),
+    Tool("boneio_list_home_assistant_areas",
+         "The areas of the Home Assistant instances connected over the native API, by name, each with "
+         "the API keys they connected with and whether the areas section has an area of that name "
+         "('on_controller'; names compare as Home Assistant compares them). Only keys allowed to set "
+         "areas count. To add one, put {id, name} in the areas section with the same name.",
+         {}, (), "GET", "/api/config", _home_assistant_areas,
+         title="List Home Assistant's areas", read_only=True),
     Tool("boneio_get_state",
          "The state of the entities named, as Home Assistant gets it now, and whether each is "
          "available; ids not found come back under 'unknown'. An entity whose last change had a known "

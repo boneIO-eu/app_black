@@ -247,12 +247,13 @@ def test_nothing_reaches_the_tools_without_a_key(device):
     [
         (KeyScope.READ, {"boneio_list_sections", "boneio_get_config", "boneio_describe_schema",
                          "boneio_discover_devices", "boneio_list_outputs", "boneio_list_inputs",
-                         "boneio_list_entities", "boneio_get_state"}),
+                         "boneio_list_entities", "boneio_get_state", "boneio_list_home_assistant_areas"}),
         (KeyScope.PROPOSE, {"boneio_list_sections", "boneio_get_config", "boneio_describe_schema",
                             "boneio_discover_devices", "boneio_validate", "boneio_propose",
                             "boneio_proposal_status", "boneio_add_discovered_device",
                             "boneio_usage_summary", "boneio_list_outputs", "boneio_list_inputs",
-                            "boneio_wait_for_press", "boneio_list_entities", "boneio_get_state"}),
+                            "boneio_wait_for_press", "boneio_list_entities", "boneio_get_state",
+                            "boneio_list_home_assistant_areas"}),
         (KeyScope.WRITE, {t.name for t in mcp_routes.TOOLS}),
     ],
 )
@@ -731,3 +732,28 @@ def test_areas_that_keep_every_used_one_and_outputs_in_them_are_saved(lamp_in_ki
     moved = [{**LAMP, "area": "hall"}]
     assert _call(lamp_in_kitchen, token, "boneio_save", section="output", data=moved)["result"]["isError"] is False
     assert "area: hall" in lamp_in_kitchen.config_file.read_text(encoding="utf-8")
+
+
+def test_home_assistant_areas_say_which_the_controller_has(lamp_in_kitchen, native, monkeypatch):
+    from boneio.core.native_api.bus import Client
+
+    monkeypatch.setitem(config_core._config_cache, "data", {"boneio": BONEIO, "areas": [KITCHEN]})
+    monkeypatch.setitem(config_core._config_cache, "mtime", float("inf"))
+
+    token = _key(lamp_in_kitchen, KeyScope.READ)
+    key, _ = lamp_in_kitchen.keys.create("HA dom", "pawel", KeyScope.INTEGRATION, 365)
+    client = Client(key_id=key.id)
+    client.areas = ["kitchen", "Garaż"]
+    native.native.clients.add(client)
+    reply = _call(lamp_in_kitchen, token, "boneio_list_home_assistant_areas")
+    assert json.loads(_text(reply)) == [
+        {"name": "kitchen", "clients": ["HA dom"], "on_controller": True},
+        {"name": "Garaż", "clients": ["HA dom"], "on_controller": False},
+    ]
+    lamp_in_kitchen.keys.set_permissions(key.id, {"areas": False})
+    assert json.loads(_text(_call(lamp_in_kitchen, token, "boneio_list_home_assistant_areas"))) == []
+
+
+def test_home_assistant_areas_need_the_native_api(device):
+    reply = _call(device, _key(device, KeyScope.READ), "boneio_list_home_assistant_areas")
+    assert reply["result"]["isError"] is True
