@@ -89,13 +89,16 @@ export default function KeyPermissionsButton({ keyId, keyName, scope, permission
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<KeyPermissions>({});
+  const [initial, setInitial] = useState<KeyPermissions>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fields = FIELDS[scope];
   if (!fields) return null;
 
   const show = () => {
-    setDraft(Object.fromEntries(fields.map((field) => [field, permissions?.[field] === true])));
+    const stored = Object.fromEntries(fields.map((field) => [field, permissions?.[field] === true]));
+    setDraft(stored);
+    setInitial(stored);
     setError(null);
     setOpen(true);
   };
@@ -116,6 +119,8 @@ export default function KeyPermissionsButton({ keyId, keyName, scope, permission
     }
   };
 
+  const changed = fields.some((field) => draft[field] !== initial[field]);
+
   return (
     <>
       <button type="button" className="btn btn-outline btn-sm" onClick={show}>
@@ -123,8 +128,17 @@ export default function KeyPermissionsButton({ keyId, keyName, scope, permission
       </button>
       {open && (
         <div className="modal modal-open" role="dialog" aria-label={t('key_permissions.title', { name: keyName })}>
-          <div className="modal-box space-y-3">
-            <h3 className="font-semibold text-base">{t('key_permissions.title', { name: keyName })}</h3>
+          <div className="modal-box relative space-y-3">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm btn-circle absolute right-2 top-2"
+              aria-label={t('common.close')}
+              disabled={saving}
+              onClick={() => setOpen(false)}
+            >
+              ✕
+            </button>
+            <h3 className="font-semibold text-base pr-8">{t('key_permissions.title', { name: keyName })}</h3>
             <p className="text-sm text-base-content/70">{t('key_permissions.intro')}</p>
             {error && <NoticeCallout variant="error" message={error} />}
             {GROUPS.filter((group) => group.fields.some((field) => fields.includes(field))).map((group) => (
@@ -161,7 +175,7 @@ export default function KeyPermissionsButton({ keyId, keyName, scope, permission
               <button type="button" className="btn btn-outline btn-sm" disabled={saving} onClick={() => setOpen(false)}>
                 {t('common.cancel')}
               </button>
-              <button type="button" className="btn btn-primary btn-sm gap-2" disabled={saving} onClick={() => void save()}>
+              <button type="button" className="btn btn-primary btn-sm gap-2" disabled={saving || !changed} onClick={() => void save()}>
                 {saving && <span className="loading loading-spinner loading-xs" />}
                 {t('common.save')}
               </button>

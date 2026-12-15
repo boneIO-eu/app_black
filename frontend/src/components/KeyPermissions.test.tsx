@@ -67,10 +67,25 @@ describe('KeyPermissionsButton', () => {
     const onSaved = vi.fn();
     render(<KeyPermissionsButton keyId="k1" keyName="HA" scope="integration" permissions={HA} onSaved={onSaved} />);
     await userEvent.click(screen.getByText('key_permissions.button'));
+    await userEvent.click(box('names'));
     await userEvent.click(screen.getByText('common.save'));
     await screen.findByText('nope');
     expect(onSaved).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('offers Save only once something changed, and closes with the X', async () => {
+    render(<KeyPermissionsButton keyId="k1" keyName="HA" scope="integration" permissions={HA} onSaved={vi.fn()} />);
+    await userEvent.click(screen.getByText('key_permissions.button'));
+    const save = screen.getByText('common.save').closest('button')!;
+    expect(save.disabled).toBe(true);
+    await userEvent.click(box('names'));
+    expect(save.disabled).toBe(false);
+    // Back to how it was stored: nothing to save again.
+    await userEvent.click(box('names'));
+    expect(save.disabled).toBe(true);
+    await userEvent.click(screen.getByRole('button', { name: 'common.close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('shows the alarm as a field of its own under control', async () => {
