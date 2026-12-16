@@ -366,12 +366,15 @@ const SystemState: React.FC<SystemStateProps> = ({ section = 'tools' }) => {
     setIsTurningOffAll(false);
   };
 
-  // Initial load
+  // Initial load: only what the section on screen shows. The update check is
+  // a GitHub fetch on the controller, and the tools section shows none of it.
   useEffect(() => {
-    checkForUpdates();
-    fetchAvailableVersions();
-    fetchHardwareErrors();
-  }, [checkForUpdates, fetchAvailableVersions, fetchHardwareErrors]);
+    if (section === 'update') {
+      checkForUpdates();
+      fetchAvailableVersions();
+    }
+    if (section === 'hardware_errors') fetchHardwareErrors();
+  }, [section, checkForUpdates, fetchAvailableVersions, fetchHardwareErrors]);
 
   // Format date
   const formatDate = (dateStr: string) => {
