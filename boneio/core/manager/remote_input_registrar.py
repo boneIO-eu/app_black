@@ -70,6 +70,8 @@ class RemoteInputRegistrar:
         # synchronous and subscribing is not, and the subscription has to be
         # remade after a broker restart anyway — so it is deferred to start().
         self._mqtt_inputs: list[MqttBinarySensorInput] = []
+        # The MQTT inputs a reload replaced, by id, until their successors take their state over.
+        self._previous: dict[str, MqttBinarySensorInput] = {}
         # (bridge, input_id, owner) of each Zigbee2MQTT input, to unregister on reload.
         self._zigbee_callbacks: list[tuple[Any, str, str]] = []
 
@@ -99,6 +101,7 @@ class RemoteInputRegistrar:
                 ``config['remote_inputs']``.
         """
         if not remote_inputs_config:
+            self._previous = {}
             return
 
         count = 0
@@ -108,6 +111,8 @@ class RemoteInputRegistrar:
             )
             if registered:
                 count += 1
+        # What a removed entry knew is not kept for a later reload.
+        self._previous = {}
 
         if count:
             _LOGGER.info("Registered %d remote input(s)", count)
@@ -231,6 +236,9 @@ class RemoteInputRegistrar:
                 payload_off=ri_cfg.get("payload_off"),
                 **common,
             )
+            previous = self._previous.pop(custom_id, None)
+            if previous is not None:
+                remote_input.take_over(previous)
             self._mqtt_inputs.append(remote_input)
         elif remote_source == "can":
             from boneio.core.manager.can_slave_ha import slave_device
@@ -412,6 +420,8 @@ class RemoteInputRegistrar:
                 _LOGGER.debug(
                     "Could not unsubscribe remote input '%s': %s", remote_input.id, err
                 )
+        # A reload registers the entries again next; each new input takes over its predecessor's state.
+        self._previous = {remote_input.id: remote_input for remote_input in self._mqtt_inputs}
         self._mqtt_inputs = []
 
     def unregister_all(self, inputs_dict: dict[str, Any]) -> None:

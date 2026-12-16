@@ -121,6 +121,24 @@ class MqttBinarySensorInput(RemoteInputBase):
             return False
         return None
 
+    def _reading(self) -> tuple:
+        """Everything that decides which state a message on the topic means."""
+        return (self._topic, self._value_key, self._payload_on, self._payload_off, self._inverted, self._mode)
+
+    def take_over(self, previous: MqttBinarySensorInput) -> None:
+        """Start from the state the entry's previous object had, if it read the topic the same way.
+
+        A reload rebuilds every input; without this, the next unchanged frame
+        of a device that publishes on a timer would run the actions again.
+        Publishes and runs nothing: the state is learnt, not seen changing.
+        """
+        if previous._level is None or previous._reading() != self._reading():
+            return
+        self._level = previous._level
+        self._state = previous._state
+        self._last_state = previous._last_state
+        self._last_timestamp = previous._last_timestamp
+
     def read_state(self, payload: str) -> bool | None:
         """The state a message carries under this entry's settings, or None.
 

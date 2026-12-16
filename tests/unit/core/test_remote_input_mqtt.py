@@ -510,3 +510,99 @@ async def test_registering_after_the_broker_connected_still_subscribes():
     await Manager.register_remote_inputs(manager)
 
     assert subscribed == ["blk_peer/input/in_01"]
+
+
+# ── a reload of the section ──────────────────────────────────────────────
+#
+# Saving remote_inputs rebuilds every input. A device that publishes on a timer
+# and not retained would otherwise see its next unchanged frame as a change and
+# run the actions again: "I saved the config and the lights came on".
+
+ZONE = {
+    "id": "zone", "remote_source": "mqtt", "device_id": "ropam", "input_id": "part1",
+    "topic": "n64/c9/part1", "payload_off": "disarmed",
+}
+
+
+async def reload(registrar, inputs, config):
+    """As Manager._reload_remote_inputs does it."""
+    from unittest.mock import AsyncMock
+
+    registrar._manager.message_bus.unsubscribe_and_stop_listen = AsyncMock()
+    await registrar.stop()
+    registrar.unregister_all(inputs)
+    devices = MagicMock()
+    devices.get_device.return_value = MagicMock(spec=[])
+    registrar.register_all(inputs, devices, config)
+
+
+def record(remote) -> list:
+    seen: list = []
+    remote.press_callback = lambda click_type, duration=None, start_time=None, publish_only=False: seen.append(click_type)
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_a_reload_keeps_the_state_and_an_unchanged_frame_runs_nothing():
+    registrar, inputs = make_registrar([ZONE])
+    await inputs["zone"].on_mqtt_message("n64/c9/part1", "armed_away")
+    await asyncio.sleep(0)
+    assert inputs["zone"].last_state == "pressed"
+
+    await reload(registrar, inputs, [ZONE])
+    rebuilt = inputs["zone"]
+    assert rebuilt.is_active is True  # conditions read the right state at once
+    assert rebuilt.last_state == "pressed"  # and so does the panel
+    seen = record(rebuilt)
+
+    await rebuilt.on_mqtt_message("n64/c9/part1", "armed_away")
+    assert seen == []
+    await rebuilt.on_mqtt_message("n64/c9/part1", "disarmed")
+    assert seen == ["released"]
+
+
+@pytest.mark.asyncio
+async def test_taking_over_the_state_publishes_and_runs_nothing():
+    registrar, inputs = make_registrar([ZONE])
+    record(inputs["zone"])
+    await inputs["zone"].on_mqtt_message("n64/c9/part1", "armed_away")
+    bus = registrar._manager._event_bus
+    bus.reset_mock()
+
+    await reload(registrar, inputs, [ZONE])
+    await asyncio.sleep(0)
+    bus.trigger_event.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [{"payload_off": "armed_night"}, {"inverted": True}, {"mode": "event"},
+                                    {"topic": "n64/c9/part2"}])
+async def test_a_reload_that_reads_the_topic_differently_starts_afresh(change):
+    registrar, inputs = make_registrar([ZONE])
+    record(inputs["zone"])
+    await inputs["zone"].on_mqtt_message("n64/c9/part1", "armed_away")
+
+    await reload(registrar, inputs, [{**ZONE, **change}])
+    rebuilt = inputs["zone"]
+    assert rebuilt.is_active is False
+    assert rebuilt._level is None
+
+
+@pytest.mark.asyncio
+async def test_an_entry_removed_and_added_back_starts_afresh():
+    """What a removed entry knew is not kept for a later reload."""
+    registrar, inputs = make_registrar([ZONE])
+    record(inputs["zone"])
+    await inputs["zone"].on_mqtt_message("n64/c9/part1", "armed_away")
+
+    await reload(registrar, inputs, [])
+    await reload(registrar, inputs, [ZONE])
+    assert inputs["zone"]._level is None
+
+
+@pytest.mark.asyncio
+async def test_after_a_start_the_first_frame_still_counts_as_a_change():
+    _, inputs = make_registrar([ZONE])
+    seen = record(inputs["zone"])
+    await inputs["zone"].on_mqtt_message("n64/c9/part1", "armed_away")
+    assert seen == ["pressed"]
