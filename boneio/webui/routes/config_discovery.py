@@ -108,6 +108,9 @@ async def resend_ha_discovery():
     }
 
 
+_load_lock = asyncio.Lock()
+
+
 @router.get("/interlock-groups")
 async def get_interlock_groups():
     """Get list of all registered interlock group names."""
@@ -122,9 +125,11 @@ async def get_interlock_groups():
 
     # The file rather than the configuration in memory: a group typed into the
     # YAML editor is offered before the next reload. Off the loop, because
-    # after a save that is a full validation, seconds on a BeagleBone.
+    # after a save that is a full validation, seconds on a BeagleBone. One at
+    # a time, as on the loop: two panels open must not validate twice at once.
     try:
-        config = await asyncio.to_thread(load_config_from_file, config_file=_get_app_state().yaml_config_file)
+        async with _load_lock:
+            config = await asyncio.to_thread(load_config_from_file, config_file=_get_app_state().yaml_config_file)
         for section_key in ("output", "remote_outputs"):
             for item in (config or {}).get(section_key, []):
                 ig = item.get("interlock_group")
