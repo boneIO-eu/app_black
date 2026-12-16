@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import React, { useState, useEffect } from 'react';
 import axios from '@/api/axios';
 import { useTranslation } from '@/hooks/useTranslation';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import { FaExclamationTriangle, FaInfoCircle, FaCheck, FaSpinner } from 'react-icons/fa';
 import { FormInputNumber, FormInputText } from './widgets';
 import HelpLabel from './components/HelpLabel';
@@ -50,6 +51,7 @@ interface WebServerFormProps {
  */
 const WebServerForm: React.FC<WebServerFormProps> = ({ data, onChange }) => {
   const { t } = useTranslation();
+  const [ask, confirmDialog] = useConfirm();
 
   // PWA name state
   const [currentPwaName, setCurrentPwaName] = useState<string>('');
@@ -115,6 +117,7 @@ const WebServerForm: React.FC<WebServerFormProps> = ({ data, onChange }) => {
 
   return (
     <div className="stg-cols">
+      {confirmDialog}
       {/* Port */}
       <FormInputNumber
         label={t('webserver.port')}
@@ -190,10 +193,12 @@ const WebServerForm: React.FC<WebServerFormProps> = ({ data, onChange }) => {
             onChange={async (e) => {
               const enabled = e.target.checked;
               if (!enabled && cloudActive) {
-                if (!confirm(t('boneio_config.cloud_disable_confirm') || 'Are you sure? This will restore Caddy to default settings with local IP access and self-signed certificates. The PWA subdomain will stop working.')) {
-                  e.preventDefault();
-                  return;
-                }
+                const asked = await ask({
+                  title: t('boneio_config.cloud_disable_title'),
+                  description: t('boneio_config.cloud_disable_confirm') || 'Are you sure? This will restore Caddy to default settings with local IP access and self-signed certificates. The PWA subdomain will stop working.',
+                });
+                // The toggle follows the config, so it stays on.
+                if (!asked) return;
                 setIsDisablingCloud(true);
                 try {
                   await axios.post('/api/cloud/disable');

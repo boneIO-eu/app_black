@@ -4,6 +4,7 @@ import { FaRedo } from 'react-icons/fa';
 import axios from '@/api/axios';
 import { updateWebSection } from '@/api/webSection';
 import { useTranslation } from '../hooks/useTranslation';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import {
   useSecurityPosture,
   type SecurityCheck,
@@ -20,6 +21,7 @@ const SELF_ROUTE = '/settings/security';
 
 export default function SecurityView() {
   const { t } = useTranslation();
+  const [ask, confirmDialog] = useConfirm();
   const navigate = useNavigate();
   const { posture, loading, error, refresh } = useSecurityPosture();
 
@@ -48,7 +50,7 @@ export default function SecurityView() {
    * password wherever else they used it.
    */
   const removeLegacyAuth = async () => {
-    if (!window.confirm(t('security.remove_legacy_auth_confirm'))) return;
+    if (!(await ask({ title: t('security.remove_legacy_auth'), description: t('security.remove_legacy_auth_confirm'), danger: true }))) return;
     setRemovingLegacyAuth(true);
     try {
       const { data } = await axios.delete<{ removed: boolean; backup: string | null }>(
@@ -82,7 +84,7 @@ export default function SecurityView() {
    * instead.
    */
   const moveBehindProxy = async () => {
-    if (!window.confirm(t('security.move_behind_proxy_confirm'))) return;
+    if (!(await ask({ title: t('security.move_behind_proxy'), description: t('security.move_behind_proxy_confirm') }))) return;
     setMovingBehindProxy(true);
     try {
       // Longer than the default: the backend checks the proxy is really
@@ -153,6 +155,7 @@ export default function SecurityView() {
 
   return (
     <SettingsPage width="wide">
+      {confirmDialog}
       {/* Top summary and refresh toolbar */}
       <div className="stg-card flex flex-wrap items-center justify-between gap-3 p-3.5">
         <div className="flex items-center gap-2 flex-wrap text-sm">

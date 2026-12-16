@@ -3,6 +3,7 @@ import { FaLock } from 'react-icons/fa';
 import axios from '../api/axios';
 import { apiErrorMessage } from '../api/errorMessage';
 import { useTranslation } from '../hooks/useTranslation';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import { SettingsCard, FormField, FormActions } from './UISettings/ui';
 
 interface CertificateDetails {
@@ -77,6 +78,7 @@ function normalizeDetails(raw: unknown): CertificateDetails | null {
  */
 export default function CertificateCard() {
   const { t } = useTranslation();
+  const [ask, confirmDialog] = useConfirm();
   const [state, setState] = useState<CertificateState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -132,7 +134,7 @@ export default function CertificateCard() {
   };
 
   const remove = async () => {
-    if (!window.confirm(t('security.cert.remove_confirm'))) return;
+    if (!(await ask({ title: t('security.cert.remove'), description: t('security.cert.remove_confirm'), danger: true }))) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -167,6 +169,7 @@ export default function CertificateCard() {
 
   return (
     <SettingsCard title={t('security.cert.title')} icon={<FaLock />}>
+      {confirmDialog}
       <p className="text-sm text-base-content/70">
         {state.custom ? t('security.cert.using_custom') : t('security.cert.using_internal')}
       </p>

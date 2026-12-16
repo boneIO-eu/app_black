@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FaLock, FaSpinner, FaSync } from 'react-icons/fa';
 import axios from '@/api/axios';
 import { useTranslation } from '@/hooks/useTranslation';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import { SettingsCard, FormActions, NoticeCallout, StatGrid } from '../ui';
 
 interface CaddyTask {
@@ -40,6 +41,7 @@ function version(image?: string | null): string {
  */
 export const CaddyUpdateCard: React.FC = () => {
   const { t } = useTranslation();
+  const [ask, confirmDialog] = useConfirm();
   const [state, setState] = useState<CaddyState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -72,7 +74,7 @@ export const CaddyUpdateCard: React.FC = () => {
   }, [refresh, kick]);
 
   const apply = async () => {
-    if (!confirm(t('caddy_update.confirm'))) return;
+    if (!(await ask({ title: t('caddy_update.apply', { version: version(state?.pinned) }), description: t('caddy_update.confirm') }))) return;
     setError(null);
     try {
       await axios.post('/api/os-update/caddy/apply', null, { timeout: 30_000 });
@@ -141,6 +143,7 @@ export const CaddyUpdateCard: React.FC = () => {
         ) : undefined
       }
     >
+      {confirmDialog}
       <div className="space-y-4">
         {error && <NoticeCallout variant="error" message={error} />}
         {running && <NoticeCallout variant="info" message={t('caddy_update.running_hint')} />}

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FaExchangeAlt, FaSpinner, FaSync } from 'react-icons/fa';
 import axios from '@/api/axios';
 import { useTranslation } from '@/hooks/useTranslation';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import { keepPolling } from './proxySwitchPolling';
 import { SettingsCard, FormActions, NoticeCallout, StatGrid } from '../ui';
 
@@ -33,6 +34,7 @@ const POLL_MS = 5000;
  */
 export const ProxySwitchCard: React.FC = () => {
   const { t } = useTranslation();
+  const [ask, confirmDialog] = useConfirm();
   const [state, setState] = useState<ProxyState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showLog, setShowLog] = useState(false);
@@ -67,7 +69,7 @@ export const ProxySwitchCard: React.FC = () => {
   }, [refresh, kick]);
 
   const start = async () => {
-    if (!confirm(t('proxy_switch.confirm'))) return;
+    if (!(await ask({ title: t('proxy_switch.title'), description: t('proxy_switch.confirm'), confirmLabel: t('proxy_switch.start') }))) return;
     setError(null);
     try {
       await axios.post('/api/proxy/switch', null, { timeout: 30_000 });
@@ -108,6 +110,7 @@ export const ProxySwitchCard: React.FC = () => {
         ) : undefined
       }
     >
+      {confirmDialog}
       <div className="space-y-4">
         {error && <NoticeCallout variant="error" message={error} />}
         {running && <NoticeCallout variant="info" message={t('proxy_switch.running_hint')} />}
