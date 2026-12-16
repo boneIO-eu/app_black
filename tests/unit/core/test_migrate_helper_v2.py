@@ -1157,3 +1157,25 @@ def test_only_the_listed_options_may_be_added(helper, fstab, mountpoint, options
 
 def test_the_fstab_vocabulary_is_closed(helper):
     assert helper.FSTAB_ADDABLE_OPTIONS == {"/boot/firmware": frozenset({"nofail"})}
+
+
+# ------------------------------------------------------- running as the account
+
+
+def test_a_command_run_as_the_account_does_not_keep_roots_groups(helper, monkeypatch):
+    """Dropping the user and the group is not all of it: without the
+    supplementary groups set, the child keeps the ones root has."""
+    import pwd
+
+    me = pwd.getpwuid(os.getuid())
+    if me.pw_uid == 0:
+        pytest.skip("needs an account that is not root")
+    seen: dict = {}
+    monkeypatch.setattr(
+        helper.subprocess, "run", lambda cmd, **kwargs: seen.update(kwargs, cmd=cmd)
+    )
+    helper._run_as_user(me.pw_name, ["true"], timeout=5)
+
+    assert (seen["user"], seen["group"]) == (me.pw_uid, me.pw_gid)
+    assert seen["extra_groups"] == os.getgrouplist(me.pw_name, me.pw_gid)
+    assert 0 not in seen["extra_groups"] or me.pw_gid == 0

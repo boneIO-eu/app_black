@@ -989,8 +989,10 @@ def _run_as_user(user: str, cmd: list[str], timeout: int) -> subprocess.Complete
         "LANG": os.environ.get("LANG", "C.UTF-8"),
     }
     return subprocess.run(
-        cmd, user=pw.pw_uid, group=pw.pw_gid, env=env, cwd=pw.pw_dir,
-        capture_output=True, text=True, timeout=timeout,
+        # The account's own groups: left out, the child would keep root's.
+        cmd, user=pw.pw_uid, group=pw.pw_gid,
+        extra_groups=os.getgrouplist(pw.pw_name, pw.pw_gid),
+        env=env, cwd=pw.pw_dir, capture_output=True, text=True, timeout=timeout,
     )
 
 
