@@ -9,6 +9,7 @@ import os
 import signal
 import time
 import warnings
+from collections.abc import Awaitable
 from typing import TYPE_CHECKING, Any
 
 from boneio.const import (
@@ -170,6 +171,36 @@ async def start_automations_if_offline(manager: Manager, mqtt_bus: MQTTClient) -
     await manager.resend_states()
     await manager.start_automations()
     return True
+
+
+async def _start_cloud_registration(
+    config_helper: ConfigHelper, serial: str, local_ip: str, after: Awaitable[None]
+) -> None:
+    """Start cloud registration without holding up inputs or the broker connection.
+
+    Its import alone is two seconds of CPU on a controller. Run on the event
+    loop, right after the inputs come up, it left every click made in those
+    two seconds waiting and put the broker connection as far away. So it
+    waits for ``after`` - the first discovery - and then imports in a worker
+    thread, which shares the CPU instead of taking it. Opt-in, so a
+    controller without the cloud pays nothing.
+    """
+    try:
+        import importlib
+
+        await after
+        cloud = await asyncio.to_thread(importlib.import_module, "boneio.core.cloud")
+        # The panel may have switched registration on or off meanwhile.
+        if config_helper._cloud_reg is not None or not config_helper.cloud_registration:
+            return
+        cloud_reg = cloud.CloudRegistration(serial_number=serial, local_ip=local_ip)
+        await cloud_reg.start()
+        config_helper._cloud_reg = cloud_reg
+        _LOGGER.info("Cloud registration started for %s (IP: %s)", serial, local_ip)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        _LOGGER.exception("Cloud registration failed to start; continuing without it")
 
 
 def _warn_if_setup_required(
@@ -776,22 +807,14 @@ async def async_run(
         offline_task.add_done_callback(tasks.discard)
 
     # Start cloud registration if enabled
-    cloud_reg = None
+    cloud_task = None
     if _config_helper.cloud_registration:
         local_ip = network_state.get("ip", "")
         serial = _config_helper.serial_number
         if local_ip and serial:
-            # Imported here: cloud registration is opt-in, so users with it
-            # disabled should not pay for the import at all.
-            from boneio.core.cloud import CloudRegistration
-
-            cloud_reg = CloudRegistration(
-                serial_number=serial,
-                local_ip=local_ip,
+            cloud_task = asyncio.create_task(
+                _start_cloud_registration(_config_helper, serial, local_ip, _after_first_discovery())
             )
-            await cloud_reg.start()
-            _config_helper._cloud_reg = cloud_reg
-            _LOGGER.info("Cloud registration started for %s (IP: %s)", serial, local_ip)
         else:
             _LOGGER.warning("Cloud registration enabled but missing serial or IP")
 
@@ -907,7 +930,11 @@ async def async_run(
             except Exception as e:
                 _LOGGER.error(f"Error triggering web server shutdown: {e}")
 
-        # Stop cloud registration
+        # Stop cloud registration: whichever is running now, the one started
+        # above or one the panel switched on since.
+        if cloud_task is not None:
+            cloud_task.cancel()
+        cloud_reg = _config_helper._cloud_reg
         if cloud_reg:
             try:
                 _LOGGER.info("Stopping cloud registration...")
