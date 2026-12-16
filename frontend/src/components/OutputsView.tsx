@@ -26,6 +26,7 @@ import { getIconAndOnColor } from './EntityCard';
 import { historyKey } from '@/utils/entityHistory';
 
 import type { OutputCategory, SortMode } from '@/types/outputs';
+import { remoteTarget } from '@/utils/remoteTarget';
 
 /** One entry of `/api/remote-devices/all`, as far as this view reads it. */
 interface RemoteDeviceStatus {
@@ -163,7 +164,7 @@ export default function OutputsView({error}: {error: string | null}) {
       if (device.protocol === 'can' && device.outputs) {
         device.outputs.filter((out) => !entries.has(`${device.id}/${out.id}`)).forEach((out) => {
           allOutputs.push({
-            id: `remote_${device.id}_${out.id}`,
+            id: `remote_${device.id}/${out.id}`,
             name: `${device.name} - ${out.name}`,
             state: out.state,
             type: out.type || 'switch',
@@ -223,7 +224,7 @@ export default function OutputsView({error}: {error: string | null}) {
       if (device.protocol === 'can' && device.covers) {
         device.covers.filter((cov) => !coverEntries.has(`${device.id}/${cov.id}`)).forEach((cov) => {
           allCovers.push({
-            id: `remote_${device.id}_${cov.id}`,
+            id: `remote_${device.id}/${cov.id}`,
             name: `${device.name} - ${cov.name}`,
             state: cov.state,
             position: cov.position || 0,
@@ -354,10 +355,7 @@ export default function OutputsView({error}: {error: string | null}) {
   const toggleOutput = async (id: string, name: string, type: string) => {
     try {
       if (id.startsWith('remote_')) {
-        // remote_{device_id}_{output_id}
-        const parts = id.split('_');
-        const deviceId = parts.slice(1, -1).join('_');
-        const outputId = parts[parts.length - 1];
+        const [deviceId, outputId] = remoteTarget(id);
         await axios.post(`/api/remote-devices/${deviceId}/output/${outputId}/action`, {
           action: 'TOGGLE'
         });
@@ -388,9 +386,7 @@ export default function OutputsView({error}: {error: string | null}) {
   const actionCover = async (id: string, name: string, action: string) => {
     try {
       if (id.startsWith('remote_')) {
-        const parts = id.split('_');
-        const deviceId = parts.slice(1, -1).join('_');
-        const coverId = parts[parts.length - 1];
+        const [deviceId, coverId] = remoteTarget(id);
         await axios.post(`/api/remote-devices/${deviceId}/cover/${coverId}/action`, {
           action: action
         });
