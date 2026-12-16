@@ -251,6 +251,60 @@ def test_a_yaml_file_nothing_includes_is_still_scrubbed(tmp_path):
     assert MASK in body
 
 
+ESPHOME_KEY = "c2VrcmV0LWtsdWN6LWVzcGhvbWUtMzItYmFqdHk="
+
+
+def test_encryption_keys_and_alarm_codes_are_masked_by_key(tmp_path):
+    """Values only an administrator reads are masked where they stand in the files.
+
+    By key, not as text: a four-digit code scrubbed everywhere it appears
+    would mangle every timestamp and address in the log.
+    """
+    (tmp_path / "config.yaml").write_text("boneio:\n  name: Dom\n", encoding="utf-8")
+    (tmp_path / "secrets.yaml").write_text("esp2_key: tajny-klucz-z-sekretow\n", encoding="utf-8")
+    (tmp_path / "devices.yaml").write_text(
+        "alarm:\n"
+        "  - id: house\n"
+        '    code: "1234"\n'
+        "  - code: '5678'  # garage\n"
+        "    name: Garage\n"
+        "  - Code: 4321\n"
+        "remote_devices:\n"
+        "  - id: esp1\n"
+        "    esphome_api:\n"
+        f'      encryption_key: "{ESPHOME_KEY}"\n'
+        "  - id: esp2\n"
+        "    esphome_api:\n"
+        "      encryption_key: !secret esp2_key\n"
+        "address:\n"
+        '  postcode: "60-123"\n'
+        "  code_length: 4\n"
+        '  zip_code: "99"\n'
+        "  barcode: 1234\n",
+        encoding="utf-8",
+    )
+    from boneio.core.config.yaml_util import load_yaml_file
+    from boneio.core.diagnostics.collect import gather_secrets
+
+    config = load_yaml_file(str(tmp_path / "config.yaml"))
+    body = members(build(config, tmp_path / "config.yaml")[0])["config/devices.yaml"]
+
+    assert ESPHOME_KEY not in body
+    assert "5678" not in body and "4321" not in body
+    assert f'    code: {MASK}\n' in body
+    assert f"  - code: {MASK}\n" in body
+    assert f"      encryption_key: {MASK}\n" in body
+    # A reference names the secret, it does not hold it.
+    assert "      encryption_key: !secret esp2_key\n" in body
+    # Keys that merely contain the word are left as they are.
+    assert '  postcode: "60-123"\n' in body
+    assert "  code_length: 4\n" in body
+    assert '  zip_code: "99"\n' in body
+    assert "  barcode: 1234\n" in body
+    # Not added to the text scrub, which would replace "1234" everywhere.
+    assert "1234" not in gather_secrets(config, tmp_path)
+
+
 def test_a_file_that_will_not_parse_is_shipped_but_not_trusted(tmp_path, caplog):
     """It still goes in — broken YAML is often the fault — with a warning."""
     (tmp_path / "config.yaml").write_text("mqtt:\n  password: main-secret\n", encoding="utf-8")

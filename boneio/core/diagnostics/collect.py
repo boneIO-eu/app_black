@@ -29,6 +29,7 @@ from __future__ import annotations
 import io
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -37,7 +38,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timezone
 from pathlib import Path
 
-from boneio.core.config.secret_masking import collect_secrets, scrub_text
+from boneio.core.config.sections import AGENT_SECRET_KEYS
+from boneio.core.config.secret_masking import MASK, collect_secrets, scrub_text
 from boneio.version import __version__
 
 from boneio.core import containers
@@ -275,8 +277,29 @@ def _config_sections(config_dir: Path, secrets: set[str]) -> list[Section]:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError as err:
             text = f"[could not read: {err}]"
-        sections.append(Section(f"config/{path.name}", scrub_text(text, secrets)))
+        sections.append(Section(f"config/{path.name}", scrub_text(_mask_admin_only_values(text), secrets)))
     return sections
+
+
+#: A line that sets one of AGENT_SECRET_KEYS inline: indentation, an optional
+#: list dash, the key (quoted or not, any case), a colon and a value that is
+#: not a !secret reference. The whole key has to match, so "postcode" or
+#: "code_length" never does.
+_ADMIN_ONLY_LINE = re.compile(
+    r"^([ \t]*(?:-[ \t]+)?([\"']?)(?:%s)\2[ \t]*:)[ \t]+(?!!secret\b)\S.*$"
+    % "|".join(re.escape(key) for key in sorted(AGENT_SECRET_KEYS)),
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _mask_admin_only_values(text: str) -> str:
+    """Mask encryption keys and alarm codes by key, keeping the key.
+
+    By key rather than by value: these values are not in the set the text
+    scrubber removes, because a four-digit code replaced everywhere it occurs
+    would mangle the rest of the bundle.
+    """
+    return _ADMIN_ONLY_LINE.sub(lambda match: f"{match.group(1)} {MASK}", text)
 
 
 def _log_section(capture_started: float | None) -> Section:
