@@ -2,7 +2,7 @@
 
 **This is a beta. Please do not use this version.**
 
-`1.7.0.dev1` is the first build of the 1.7 line. It exists so that we can
+`1.7.0.dev2` is the second build of the 1.7 line. It exists so that we can
 test the native Home Assistant API, per-key permissions, the Pydantic-checked
 configuration and the new Modbus, CAN and Zigbee2MQTT work on development
 controllers. It has not been run for long on any controller, and several
@@ -26,6 +26,38 @@ been tried on real hardware at all.
 
 Stay on the latest stable release. A version of this work that is meant for you
 will be announced as such, and it will not look like this notice.
+
+---
+
+# v1.7.0.dev2 — internal test build
+
+## Since dev1
+
+This build changes four things; everything else is as in dev1 (below).
+
+**Renaming devices from Home Assistant.** A new integration key could already
+move a device between areas and rename an area, but not rename the device
+itself. Now it can, for a key paired with a code and for one made in the
+panel; an administrator can still switch it off per key. Keys made before
+this build, including the ones paired in dev1, keep renaming switched off,
+because an update never widens what an existing key may do. **If you want
+Home Assistant to rename devices with a key paired in dev1, turn "Rename
+devices" on in that key's permissions** (Settings → API keys, with your
+password).
+
+**A second boneIO Black on CAN.** Its outputs did not switch from the panel
+at all when the output name contained an underscore (`OUT_18` and the like):
+the controller answered "Remote device not found". They switch now. The new
+state also shows within about half a second instead of after the next 10 s
+poll.
+
+**Fewer redraws.** A rename, or saving a configuration section, used to make
+the Outputs page go blank and refill card by card, with every card flashing.
+The panel now replaces each card in place and highlights only what really
+changed.
+
+There is no system migration in this build and no plan changed; only the
+manifest, which names the release, is re-signed.
 
 ---
 

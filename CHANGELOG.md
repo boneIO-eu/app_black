@@ -6,6 +6,39 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+## v1.7.0.dev2 (2026-12-16) — 1.7 development line
+
+Second build of the 1.7 line, cut from `dev-1.7`: one permission fix for new
+Home Assistant keys and three panel fixes. Still a beta. See RELEASE_NOTES.md
+before installing anything.
+
+### 🔑 Permissions per API key
+
+- **A new Home Assistant key may rename devices, as it may move them.** Until
+  now a new integration key could put a device in an area and rename an area,
+  but not rename the device. Renaming is on by default too, for a key paired
+  with a code and one made in the panel alike; an administrator can still turn
+  it off per key. Keys made before this build keep names off, so an update
+  never widens what an existing key may do: for the keys paired in dev1, turn
+  "Rename devices" on by hand in the key's permissions.
+
+### 🛠️ Panel
+
+- **A CAN controller's outputs switch from the panel again.** The panel built
+  the id of a remote output and split it at the last underscore, so an output
+  such as `OUT_18` on a controller named `black_22fda742` was looked up under
+  the wrong name and the controller answered "Remote device not found". The
+  id now joins device and output with a slash.
+- **A CAN controller's output shows its new state right after a switch.** The
+  panel polls the CAN devices every 10 s, so the old state could stay for up to
+  10 s. A command now asks for the list again half a second later.
+- **A rename or a saved section no longer redraws the whole page.** A config
+  reload made Outputs go blank and refill card by card, and every card flashed
+  as changed. The panel now keeps what it shows and replaces each card in place
+  as its state comes in; only what the controller did not send again is
+  dropped, once it says it has sent everything. An output is highlighted only
+  when its state changes.
+
 ## v1.7.0.dev1 (2026-12-16) — 1.7 development line
 
 The first build of the 1.7 line, cut from `dev-1.7`. It carries everything
