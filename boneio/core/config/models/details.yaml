@@ -476,6 +476,18 @@ fields:
   RemoteInput.mode: |
     - binary_sensor: pressed/released events
     - event: single/double/long click detection
+  RemoteInput.payload_off: |
+    The device's own word for off, e.g. `disarmed` (compared in any case,
+    after `value_key` picks the field). Set alone, every other value is on;
+    set with `payload_on`, any value that is neither leaves the state as it
+    is. With neither, on/off, true/false, 1/0 and pressed/released are read.
+    Quote a number or a yes/no word, which YAML would otherwise read as
+    something else: `payload_off: "0"`, `payload_on: "on"`.
+  RemoteInput.payload_on: |
+    The device's own word for on, e.g. `triggered` (compared in any case,
+    after `value_key` picks the field). Set alone, every other value is off;
+    set with `payload_off`, any value that is neither leaves the state as it
+    is. With neither, on/off, true/false, 1/0 and pressed/released are read.
   RemoteInput.remote_source: |
     Protocol used to receive input state:
     - esphome_api: ESPHome native API binary sensor
@@ -494,9 +506,19 @@ fields:
 
     Set it for anything else — an ESPHome device in MQTT mode, a Zigbee
     bridge, a script. Payloads understood: on/off, true/false, 1/0,
-    pressed/released, open/closed. A boneIO event input publishes JSON
+    pressed/released, open/closed; `value_key`, `payload_on` and
+    `payload_off` read anything else. A boneIO event input publishes JSON
     with `event_type`, which is passed through as the click type when
-    `mode: event`.
+    `mode: event` and `value_key` is not set.
+
+    A state equal to the last one runs no actions again: a device that
+    publishes on a timer runs them only when the state changes.
+  RemoteInput.value_key: |
+    For a device that publishes JSON: the field holding the state, e.g.
+    `val` for `{"val":1,"tmp":0}`. Dots go deeper and a number picks a list
+    item counted from 0, so `zones.0` is the first of `{"zones":[3,0]}`.
+    A message without the field, or not JSON, leaves the state as it is.
+    true/false come out as the words, 1.0 as 1.
   RemoteOutput.adjustable_duration: |
     Enable an HA number entity (slider) to dynamically set the on-timer.
     When ON is pressed, auto-OFF after this duration.

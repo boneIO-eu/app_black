@@ -44,8 +44,26 @@
           "topic": {
             "type": "string",
             "description": "MQTT topic (mqtt source only)",
-            "markdownDescription": "MQTT topic (mqtt source only)\n\nWhere the state arrives. Leave it out for another boneIO: the default\nis `<device_id>/input/<input_id>`, which is exactly where a boneIO\npublishes its own inputs, so `device_id` is the peer's topic prefix\n(its serial).\n\nSet it for anything else \u2014 an ESPHome device in MQTT mode, a Zigbee\nbridge, a script. Payloads understood: on/off, true/false, 1/0,\npressed/released, open/closed. A boneIO event input publishes JSON\nwith `event_type`, which is passed through as the click type when\n`mode: event`.",
+            "markdownDescription": "MQTT topic (mqtt source only)\n\nWhere the state arrives. Leave it out for another boneIO: the default\nis `<device_id>/input/<input_id>`, which is exactly where a boneIO\npublishes its own inputs, so `device_id` is the peer's topic prefix\n(its serial).\n\nSet it for anything else \u2014 an ESPHome device in MQTT mode, a Zigbee\nbridge, a script. Payloads understood: on/off, true/false, 1/0,\npressed/released, open/closed; `value_key`, `payload_on` and\n`payload_off` read anything else. A boneIO event input publishes JSON\nwith `event_type`, which is passed through as the click type when\n`mode: event` and `value_key` is not set.\n\nA state equal to the last one runs no actions again: a device that\npublishes on a timer runs them only when the state changes.",
             "title": "Topic"
+          },
+          "value_key": {
+            "type": "string",
+            "description": "JSON field holding the state (mqtt source only)",
+            "markdownDescription": "JSON field holding the state (mqtt source only)\n\nFor a device that publishes JSON: the field holding the state, e.g.\n`val` for `{\"val\":1,\"tmp\":0}`. Dots go deeper and a number picks a list\nitem counted from 0, so `zones.0` is the first of `{\"zones\":[3,0]}`.\nA message without the field, or not JSON, leaves the state as it is.\ntrue/false come out as the words, 1.0 as 1.",
+            "title": "Value key"
+          },
+          "payload_on": {
+            "type": "string",
+            "description": "Payload meaning on (mqtt source only)",
+            "markdownDescription": "Payload meaning on (mqtt source only)\n\nThe device's own word for on, e.g. `triggered` (compared in any case,\nafter `value_key` picks the field). Set alone, every other value is off;\nset with `payload_off`, any value that is neither leaves the state as it\nis. With neither, on/off, true/false, 1/0 and pressed/released are read.",
+            "title": "Payload on"
+          },
+          "payload_off": {
+            "type": "string",
+            "description": "Payload meaning off (mqtt source only)",
+            "markdownDescription": "Payload meaning off (mqtt source only)\n\nThe device's own word for off, e.g. `disarmed` (compared in any case,\nafter `value_key` picks the field). Set alone, every other value is on;\nset with `payload_on`, any value that is neither leaves the state as it\nis. With neither, on/off, true/false, 1/0 and pressed/released are read.\nQuote a number or a yes/no word, which YAML would otherwise read as\nsomething else: `payload_off: \"0\"`, `payload_on: \"on\"`.",
+            "title": "Payload off"
           },
           "mode": {
             "default": "binary_sensor",

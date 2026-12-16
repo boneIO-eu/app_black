@@ -224,7 +224,13 @@ class RemoteInputRegistrar:
             # mirroring a peer needs no topic at all; `topic` overrides it for
             # anything that is not a boneIO.
             topic = ri_cfg.get("topic") or f"{device_id}/input/{input_id}"
-            remote_input = MqttBinarySensorInput(topic=topic, **common)
+            remote_input = MqttBinarySensorInput(
+                topic=topic,
+                value_key=ri_cfg.get("value_key"),
+                payload_on=ri_cfg.get("payload_on"),
+                payload_off=ri_cfg.get("payload_off"),
+                **common,
+            )
             self._mqtt_inputs.append(remote_input)
         elif remote_source == "can":
             from boneio.core.manager.can_slave_ha import slave_device

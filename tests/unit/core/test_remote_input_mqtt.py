@@ -17,7 +17,7 @@ import pytest
 from boneio.components.input.remote.mqtt import MqttBinarySensorInput
 
 
-def make_input(mode: str = "binary_sensor", inverted: bool = False, topic: str = "peer/input/in_01"):
+def make_input(mode: str = "binary_sensor", inverted: bool = False, topic: str = "peer/input/in_01", **fields):
     return MqttBinarySensorInput(
         device_id="peer",
         sensor_id="in_01",
@@ -28,6 +28,7 @@ def make_input(mode: str = "binary_sensor", inverted: bool = False, topic: str =
         actions={},
         mode=mode,
         inverted=inverted,
+        **fields,
     )
 
 
@@ -248,6 +249,119 @@ async def test_malformed_json_falls_through_to_the_state_parser(caplog):
     assert any("cannot read" in record.message for record in caplog.records)
 
 
+# ── a JSON field and the device's own on/off words ───────────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fields", "payload", "expected"),
+    [
+        # value_key: a field of a JSON object; dots go deeper, a number indexes a list.
+        ({"value_key": "val"}, '{"val":1,"tmp":0}', True),
+        ({"value_key": "val"}, '{"val":0,"tmp":0}', False),
+        ({"value_key": "tmp"}, '{"val":0,"tmp":1}', True),
+        ({"value_key": "status.zones.1"}, '{"status":{"zones":[0,1]}}', True),
+        ({"value_key": "zones.0"}, '{"zones":[0,3]}', False),
+        ({"value_key": "a.0"}, '{"a":{"0":"on"}}', True),  # a dict keeps "0" as a key
+        # Missing field, index out of range, not JSON: the state stays.
+        ({"value_key": "val"}, '{"tmp":1}', None),
+        ({"value_key": "zones.5"}, '{"zones":[0,1]}', None),
+        ({"value_key": "zones.x"}, '{"zones":[0,1]}', None),
+        ({"value_key": "val"}, "1", None),
+        ({"value_key": "val"}, "{not json", None),
+        # The value as text: bools as true/false, a whole float without .0.
+        ({"value_key": "ok"}, '{"ok":true}', True),
+        ({"value_key": "ok"}, '{"ok":false}', False),
+        ({"value_key": "val", "payload_on": "1"}, '{"val":1.0}', True),
+        ({"value_key": "val", "payload_on": "true"}, '{"val":true}', True),
+        ({"value_key": "val", "payload_on": "2.5"}, '{"val":2.5}', True),
+        # Only payload_on: equal is on, anything else off.
+        ({"payload_on": "triggered"}, "triggered", True),
+        ({"payload_on": "triggered"}, " TRIGGERED ", True),
+        ({"payload_on": "triggered"}, "armed_away", False),
+        # Only payload_off: equal is off, anything else on.
+        ({"payload_off": "disarmed"}, "disarmed", False),
+        ({"payload_off": "disarmed"}, "armed_night", True),
+        ({"payload_off": "Disarmed"}, "pending", True),
+        # Both: one of them, or the state stays.
+        ({"payload_on": "armed_away", "payload_off": "disarmed"}, "armed_away", True),
+        ({"payload_on": "armed_away", "payload_off": "disarmed"}, "disarmed", False),
+        ({"payload_on": "armed_away", "payload_off": "disarmed"}, "pending", None),
+        # An empty word is no word: the usual vocabulary applies.
+        ({"payload_on": "", "payload_off": ""}, "ON", True),
+        ({"payload_on": ""}, "off", False),
+        # Words with a field.
+        ({"value_key": "val", "payload_off": "0"}, '{"val":2}', True),
+    ],
+)
+async def test_reading_a_field_and_custom_words(fields, payload, expected):
+    remote = make_input(**fields)
+    seen: list = []
+    remote.press_callback = lambda click_type, duration=None, start_time=None, publish_only=False: seen.append(click_type)
+
+    await remote.on_mqtt_message("n64/c9/in1", payload)
+    assert seen == ({True: ["pressed"], False: ["released"], None: []}[expected])
+
+
+@pytest.mark.asyncio
+async def test_a_frame_without_the_field_logs_on_debug_only(caplog):
+    """Devices publish such frames on a timer; a warning each time floods the log."""
+    remote = make_input(value_key="val")
+    with caplog.at_level("DEBUG"):
+        await remote.on_mqtt_message("n64/c9/in1", '{"tmp":1}')
+        await remote.on_mqtt_message("n64/c9/in1", "online")
+    assert remote.is_active is False
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+@pytest.mark.asyncio
+async def test_a_json_field_is_not_taken_for_a_click_event():
+    """With value_key the message is the device's, not a boneIO click."""
+    remote = make_input(mode="event", value_key="state")
+    remote._detector = MagicMock()
+    seen: list = []
+    remote.press_callback = lambda click_type, duration=None, start_time=None, publish_only=False: seen.append(click_type)
+
+    await remote.on_mqtt_message("x/y", '{"event_type":"single","state":"ON"}')
+    assert seen == []
+    remote._detector.handle_raw_state.assert_called_once_with(is_pressed=True)
+
+
+@pytest.mark.asyncio
+async def test_inversion_applies_after_reading_the_field():
+    remote = make_input(inverted=True, value_key="val")
+    seen: list = []
+    remote.press_callback = lambda click_type, duration=None, start_time=None, publish_only=False: seen.append(click_type)
+
+    await remote.on_mqtt_message("n64/c9/in1", '{"val":1,"tmp":0}')
+    assert seen == ["released"]
+
+
+@pytest.mark.asyncio
+async def test_a_cyclic_zone_state_runs_its_actions_once():
+    """Ropam publishes part<X> on a timer: the alarm word repeats until it ends."""
+    remote = make_input(payload_on="triggered")
+    seen: list = []
+    remote.press_callback = lambda click_type, duration=None, start_time=None, publish_only=False: seen.append(
+        (click_type, publish_only)
+    )
+
+    await remote.on_mqtt_message("n64/c9/part1", "armed_away", retained=True)
+    for payload in ("armed_away", "triggered", "triggered", "disarmed", "armed_night"):
+        await remote.on_mqtt_message("n64/c9/part1", payload)
+    assert seen == [("released", True), ("pressed", False), ("released", False)]
+
+
+def test_the_model_takes_the_fields_and_reads_numbers_as_text():
+    from boneio.core.config.models.remote_inputs import SECTION_ADAPTERS
+
+    [entry] = SECTION_ADAPTERS["remote_inputs"].validate_python([{
+        "id": "zone", "remote_source": "mqtt", "device_id": "ropam", "input_id": "in1",
+        "topic": "n64/c9/in1", "value_key": "val", "payload_on": 1, "payload_off": 0,
+    }])
+    assert (entry.value_key, entry.payload_on, entry.payload_off) == ("val", "1", "0")
+
+
 # ── the registrar ────────────────────────────────────────────────────────
 
 
@@ -284,6 +398,20 @@ async def test_an_explicit_topic_wins():
         }]
     )
     assert inputs["door"].topic == "esphome/door/state"
+
+
+@pytest.mark.asyncio
+async def test_the_registrar_passes_the_json_field_and_words():
+    _, inputs = make_registrar(
+        [{
+            "id": "zone", "remote_source": "mqtt", "device_id": "ropam", "input_id": "in1",
+            "topic": "n64/c9/in1", "value_key": "val", "payload_off": "0",
+        }]
+    )
+    seen: list = []
+    inputs["zone"].press_callback = lambda click_type, duration=None, start_time=None, publish_only=False: seen.append(click_type)
+    await inputs["zone"].on_mqtt_message("n64/c9/in1", '{"val":1,"tmp":0}')
+    assert seen == ["pressed"]
 
 
 @pytest.mark.asyncio

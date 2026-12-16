@@ -600,6 +600,15 @@ def test_modbus_schema_names_the_device_models():
     assert "sdm120" in model["enum"]
 
 
+def test_the_agent_reads_how_an_mqtt_input_takes_a_json_field():
+    from boneio.webui.routes.mcp import _schema
+
+    fields = _schema("remote_inputs")["properties"]["remote_inputs"]["items"]["properties"]
+    for name in ("value_key", "payload_on", "payload_off"):
+        assert fields[name]["markdownDescription"]
+    assert "zones.0" in fields["value_key"]["markdownDescription"]
+
+
 def test_an_output_that_may_not_be_switched_is_refused_with_the_reason(device):
     cover = MagicMock(output_type="cover", _interlock_groups=[], _momentary_turn_on=None,
                       _adjustable_duration_enabled=False)

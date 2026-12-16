@@ -7,7 +7,9 @@ between but the broker.
 
 It is not limited to boneIO. Anything that publishes an on/off payload on a
 topic works — an ESPHome device in MQTT mode, a Zigbee bridge, a script — by
-giving the entry an explicit ``topic``.
+giving the entry an explicit ``topic``. A device that wraps its state in JSON
+or uses its own words for it (an alarm panel's ``{"val":1}``, ``disarmed``) is
+read with ``value_key``, ``payload_on`` and ``payload_off``.
 
 What it is *not* for: a flag you flip by hand from Home Assistant. That is a
 `virtual_switch`, which boneIO owns and persists. This is for mirroring
@@ -31,6 +33,15 @@ _TRUTHY = frozenset({"on", "true", "1", "pressed", "open", "opening", "active"})
 _FALSY = frozenset({"off", "false", "0", "released", "closed", "closing", "inactive"})
 
 
+def _word(value: object) -> str:
+    """A payload or a JSON value as the word compared: true/false, 1 for 1.0, any case."""
+    if isinstance(value, bool):
+        value = "true" if value else "false"
+    elif isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return str(value).strip().strip('"').lower()
+
+
 class MqttBinarySensorInput(RemoteInputBase):
     """A remote input whose state arrives on an MQTT topic.
 
@@ -38,6 +49,10 @@ class MqttBinarySensorInput(RemoteInputBase):
         device_id: ID of the remote device, from ``remote_devices``.
         sensor_id: The input's id on that device.
         topic: Topic to subscribe to.
+        value_key: Field of a JSON payload holding the state; dots go deeper,
+            a number indexes a list. None reads the whole payload.
+        payload_on: The device's word for on. Alone, anything else is off.
+        payload_off: The device's word for off. Alone, anything else is on.
         id: Local input id.
         name: Display name.
         event_bus: EventBus.
@@ -55,11 +70,17 @@ class MqttBinarySensorInput(RemoteInputBase):
         name: str,
         event_bus: EventBus,
         actions: dict,
+        value_key: str | None = None,
+        payload_on: str | None = None,
+        payload_off: str | None = None,
         **kwargs,
     ) -> None:
         self._device_id = device_id
         self._sensor_id = sensor_id
         self._topic = topic
+        self._value_key = str(value_key) if value_key not in (None, "") else None
+        self._payload_on = _word(payload_on) if payload_on not in (None, "") else None
+        self._payload_off = _word(payload_off) if payload_off not in (None, "") else None
         # The last state taken, after inversion; None until the first message.
         self._level: bool | None = None
 
@@ -100,14 +121,48 @@ class MqttBinarySensorInput(RemoteInputBase):
             return False
         return None
 
+    def read_state(self, payload: str) -> bool | None:
+        """The state a message carries under this entry's settings, or None.
+
+        With ``value_key`` the payload must be JSON holding that field. With
+        neither ``payload_on`` nor ``payload_off`` the word is read as
+        :meth:`parse_state` reads it; with one, that word or anything else;
+        with both, one of the two or None.
+        """
+        value: object = payload or ""
+        if self._value_key:
+            try:
+                value = json.loads(value)
+            except ValueError:
+                return None
+            for part in self._value_key.split("."):
+                if isinstance(value, dict) and part in value:
+                    value = value[part]
+                elif isinstance(value, list) and part.isdigit() and int(part) < len(value):
+                    value = value[int(part)]
+                else:
+                    return None
+        word = _word(value)
+        if self._payload_on is None and self._payload_off is None:
+            return self.parse_state(word)
+        if word == self._payload_on:
+            return True
+        if word == self._payload_off:
+            return False
+        if self._payload_on is None:
+            return True
+        if self._payload_off is None:
+            return False
+        return None
+
     async def on_mqtt_message(self, _topic: str, payload: str, retained: bool = False) -> None:
         """Handle a message on the subscribed topic.
 
-        Two payload shapes are understood. A plain on/off state is the usual
-        one. A JSON object with ``event_type`` is what a boneIO *event* input
-        publishes — a click that has already been classified — and in event
-        mode it is passed through as-is rather than re-derived from a state
-        this side never saw.
+        Without ``value_key`` two payload shapes are understood. A plain
+        on/off state is the usual one. A JSON object with ``event_type`` is
+        what a boneIO *event* input publishes — a click that has already been
+        classified — and in event mode it is passed through as-is rather than
+        re-derived from a state this side never saw.
 
         A retained message is the broker replaying what it stored, on every
         subscribe — so on every reconnect. It says what the state *is*, not
@@ -130,7 +185,7 @@ class MqttBinarySensorInput(RemoteInputBase):
             _LOGGER.debug("Input %s: ignoring retained message in event mode", self.id)
             return
 
-        if text.startswith("{"):
+        if not self._value_key and text.startswith("{"):
             try:
                 event_type = json.loads(text).get("event_type")
             except ValueError:
@@ -146,7 +201,11 @@ class MqttBinarySensorInput(RemoteInputBase):
                     )
                 return
 
-        state = self.parse_state(text)
+        state = self.read_state(text)
+        if state is None and (self._value_key or self._payload_on is not None or self._payload_off is not None):
+            # Devices read this way often publish on a timer: one warning per frame floods the log.
+            _LOGGER.debug("Input %s: no state in %r, keeping the last one", self.id, payload)
+            return
         if state is None:
             _LOGGER.warning(
                 "Input %s: cannot read %r as a state. Expected on/off, "
