@@ -27,7 +27,7 @@ _RETRY_CHECK_SECONDS = 15
 
 #: How long a controller that cannot serve the panel waits before systemd gets
 #: to try a normal start again. Exiting at once would restart every
-#: RestartSec (3 s), and with no panel to wait for there is nobody to give
+#: RestartSec (1 s), and with no panel to wait for there is nobody to give
 #: the ten minutes above to. A minute keeps a transient cause - a bus udev
 #: had not handed over yet on the first boot - down to one more attempt, and
 #: a persistent one to a start and a traceback in the journal per cycle

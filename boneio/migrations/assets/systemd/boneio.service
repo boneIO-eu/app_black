@@ -16,6 +16,12 @@ Description=boneIO
 # before we start. Only the ordering against the *rest* of multi-user.target is
 # dropped.
 After=network.target mosquitto.service boneio-oled-boot.service
+# No start limit. The default, five starts in ten seconds, is what a one-second
+# RestartSec reaches when boneIO dies before it has got anywhere (a venv that
+# is not there, an interpreter that will not start), and a unit that has hit
+# it stays down until somebody logs in: a controller with no panel and no
+# outputs. Trying again every second costs nothing next to that.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -35,7 +41,10 @@ ExecStart=${BONEIO_HOME}/boneio/venv/bin/boneio run -c ${BONEIO_HOME}/boneio/con
 ExecStopPost=-/bin/sh -c 'if ! systemctl is-system-running --quiet 2>/dev/null; then /usr/sbin/oled_msg.sh "boneIO Black" "Shutting down..."; fi'
 User=${BONEIO_USER}
 Restart=always
-RestartSec=3
+# One second, not three: this delay is part of every restart, the ones the
+# panel asks for after a configuration change or an update included, and for
+# those two of the three seconds were outputs and inputs not being served.
+RestartSec=1
 
 # The BeagleBone Black is a single-core AM335x. Once boneIO starts in parallel
 # with dockerd/containerd instead of after them, it has to compete for that one

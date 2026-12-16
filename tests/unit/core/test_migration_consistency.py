@@ -187,6 +187,48 @@ class TestTheSecurityMigrations:
             )
 
 
+class TestServiceRestart:
+    """boneio.service comes back quickly, and never gives up coming back."""
+
+    @staticmethod
+    def _sections() -> dict[str, list[str]]:
+        from boneio.migrations.runner import ASSETS_DIR
+
+        sections: dict[str, list[str]] = {}
+        current = None
+        for line in (ASSETS_DIR / "systemd" / "boneio.service").read_text().splitlines():
+            line = line.strip()
+            if line.startswith("[") and line.endswith("]"):
+                current = sections.setdefault(line[1:-1], [])
+            elif current is not None and line and not line.startswith("#"):
+                current.append(line)
+        return sections
+
+    def test_it_restarts_after_one_second(self):
+        service = self._sections()["Service"]
+        assert "Restart=always" in service
+        assert [line for line in service if line.startswith("RestartSec=")] == ["RestartSec=1"]
+
+    def test_a_crash_loop_cannot_reach_a_start_limit(self):
+        """With a one-second delay the default limit, five starts in ten
+        seconds, is reachable, and a unit that reached it stays down."""
+        assert "StartLimitIntervalSec=0" in self._sections()["Unit"]
+
+    def test_the_start_limit_is_not_set_where_systemd_ignores_it(self):
+        assert not any(line.startswith("StartLimit") for line in self._sections()["Service"])
+
+    def test_the_unit_is_reloaded_and_boneio_is_not_restarted(self):
+        """A restart in the middle of applying migrations would cut the run short."""
+        from boneio.migrations.versions import v1_6_47_helpers_close_root_paths as migration
+
+        actions = [a.to_dict() for a in migration.plan()]
+        unit = [a for a in actions if a.get("dst") == "/etc/systemd/system/boneio.service"]
+        assert len(unit) == 1 and unit[0] is actions[-1]
+        assert unit[0]["on_change"] == {"action": "systemctl_daemon_reload"}
+        assert unit[0]["template_vars"] == {"BONEIO_USER": "boneio", "BONEIO_HOME": "/home/boneio"}
+        assert not any(a["action"] == "systemctl_restart" for a in actions)
+
+
 class TestConsoleIssue:
     """The serial console banner added by 1.6.12.
 
@@ -897,7 +939,9 @@ class TestHelpersCloseRootPaths:
         for action in self._actions():
             assert action["action"] == "install_file"
             assert (action["owner"], action["group"]) == ("root", "root")
-            assert action["dst"].startswith(("/usr/lib/boneio/trusted/", "/usr/sbin/"))
+            assert action["dst"].startswith(
+                ("/usr/lib/boneio/trusted/", "/usr/sbin/", "/etc/systemd/system/")
+            )
 
     def test_what_caddys_container_is_given_goes_in_before_the_helper(self):
         """boneio-containers refuses to start the container without its

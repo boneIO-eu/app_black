@@ -36,19 +36,27 @@ Also in these helpers: the compose file and its backup are written by
 descriptor, ``ntp-set`` refuses an IPv6 zone that is not an interface name,
 and pip is run with the account's own groups.
 
+``boneio.service`` restarts after one second instead of three, with no start
+limit: with that delay the default limit, five starts in ten seconds, is
+within reach of a boneIO that dies at once, and a unit that reached it stays
+down. The unit is only reloaded; the running boneIO is left alone and the new
+delay applies from its next restart.
+
 To retry on a device, delete ``/var/lib/boneio/migrations.d/1.6.47.applied``
 and restart boneIO.
 """
 
 from __future__ import annotations
 
-from boneio.migrations.actions import InstallFile, MigrationAction
+from boneio.migrations.actions import InstallFile, MigrationAction, SystemctlDaemonReload
 
 VERSION = "1.6.47"
 DESCRIPTION = "Helpers: compose from a checked copy, root-owned Caddy scripts, isolated validator"
 REQUIRES_ROOT = True
 
 _TRUSTED_DIR = "/usr/lib/boneio/trusted"
+_BONEIO_USER = "boneio"
+_BONEIO_HOME = f"/home/{_BONEIO_USER}"
 
 
 def _root_file(src: str, dst: str, mode: int) -> InstallFile:
@@ -78,4 +86,13 @@ def plan() -> list[MigrationAction]:
     for helper in ("boneio-migrate-v2", "boneio-containers", "boneio-system"):
         for dst in (f"{_TRUSTED_DIR}/{helper}", f"/usr/sbin/{helper}"):
             actions.append(_root_file(f"helpers/{helper}", dst, 0o755))
+    actions.append(
+        InstallFile(
+            src="systemd/boneio.service",
+            dst="/etc/systemd/system/boneio.service",
+            mode=0o644,
+            template_vars={"BONEIO_USER": _BONEIO_USER, "BONEIO_HOME": _BONEIO_HOME},
+            on_change=SystemctlDaemonReload(),
+        )
+    )
     return actions
