@@ -479,6 +479,36 @@ async def test_one_failing_subscription_does_not_stop_the_others(caplog):
 
 
 @pytest.mark.asyncio
+async def test_inputs_reading_one_topic_all_get_its_messages():
+    """An alarm partition's one topic is both "armed" and "alarm": the message
+    bus keeps one listener per topic, so each input subscribing alone left
+    only the last one listening."""
+    from unittest.mock import AsyncMock
+
+    from boneio.core.messaging.mqtt import MQTTClient
+
+    registrar, inputs = make_registrar([
+        {"id": "armed", "remote_source": "mqtt", "device_id": "ropam", "input_id": "part1",
+         "topic": "n64/c9/part1", "payload_off": "disarmed"},
+        {"id": "alarm", "remote_source": "mqtt", "device_id": "ropam", "input_id": "part1_alarm",
+         "topic": "n64/c9/part1", "payload_on": "triggered"},
+    ])
+    client = MQTTClient.__new__(MQTTClient)
+    client._mqtt_energy_listeners, client._retain_aware_listeners = {}, set()
+    client._connection_established = False
+    client.asyncio_client = MagicMock(unsubscribe=AsyncMock())
+    registrar._manager.message_bus = client
+    armed, alarm = record(inputs["armed"]), record(inputs["alarm"])
+
+    await registrar.start()
+    await client._mqtt_energy_listeners["n64/c9/part1"]("n64/c9/part1", "triggered", retained=False)
+    assert (armed, alarm) == (["pressed"], ["pressed"])
+
+    await registrar.stop()
+    assert client._mqtt_energy_listeners == {}
+
+
+@pytest.mark.asyncio
 async def test_registering_after_the_broker_connected_still_subscribes():
     """At startup remote inputs register seconds after MQTT connects, so the
     on-connect start() has already run with nothing to subscribe; registering

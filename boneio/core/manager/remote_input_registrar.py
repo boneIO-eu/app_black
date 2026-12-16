@@ -123,22 +123,27 @@ class RemoteInputRegistrar:
         Called on each MQTT connect, not only the first: a broker restart drops
         subscriptions, and an input that silently stopped following its peer is
         the kind of fault nobody notices until the light does not come on.
+
+        One subscription per topic, handing each message to every input on
+        it: the bus keeps a single listener per topic, and several inputs
+        read one topic (an alarm partition's armed and alarm states).
         """
-        for remote_input in self._mqtt_inputs:
+        for topic, listeners in self._by_topic().items():
+
+            async def deliver(topic: str, payload: str, retained: bool = False, listeners=listeners) -> None:
+                for remote_input in listeners:
+                    await remote_input.on_mqtt_message(topic, payload, retained)
+
             try:
-                await self._manager.message_bus.subscribe_and_listen(
-                    remote_input.topic, remote_input.on_mqtt_message, retain_aware=True
-                )
+                await self._manager.message_bus.subscribe_and_listen(topic, deliver, retain_aware=True)
                 _LOGGER.debug(
-                    "Remote input '%s' listening on %s",
-                    remote_input.id,
-                    remote_input.topic,
+                    "Remote input(s) %s listening on %s", ", ".join(i.id for i in listeners), topic
                 )
-            except Exception as err:  # noqa: BLE001 - one input, not all of them
+            except Exception as err:  # noqa: BLE001 - one topic, not all of them
                 _LOGGER.error(
-                    "Could not subscribe remote input '%s' to %s: %s",
-                    remote_input.id,
-                    remote_input.topic,
+                    "Could not subscribe remote input(s) %s to %s: %s",
+                    ", ".join(i.id for i in listeners),
+                    topic,
                     err,
                 )
 
@@ -146,6 +151,13 @@ class RemoteInputRegistrar:
             _LOGGER.info(
                 "Listening for %d remote input(s) over MQTT.", len(self._mqtt_inputs)
             )
+
+    def _by_topic(self) -> dict[str, list[MqttBinarySensorInput]]:
+        """The MQTT inputs grouped by the topic they read."""
+        topics: dict[str, list[MqttBinarySensorInput]] = {}
+        for remote_input in self._mqtt_inputs:
+            topics.setdefault(remote_input.topic, []).append(remote_input)
+        return topics
 
     def _register_single(
         self,
@@ -411,15 +423,11 @@ class RemoteInputRegistrar:
         would still fire their callbacks, so one peer press would run both the
         old actions and the new ones.
         """
-        for remote_input in self._mqtt_inputs:
+        for topic in self._by_topic():
             try:
-                await self._manager.message_bus.unsubscribe_and_stop_listen(
-                    remote_input.topic
-                )
+                await self._manager.message_bus.unsubscribe_and_stop_listen(topic)
             except Exception as err:  # noqa: BLE001 - tearing down, keep going
-                _LOGGER.debug(
-                    "Could not unsubscribe remote input '%s': %s", remote_input.id, err
-                )
+                _LOGGER.debug("Could not unsubscribe remote inputs from %s: %s", topic, err)
         # A reload registers the entries again next; each new input takes over its predecessor's state.
         self._previous = {remote_input.id: remote_input for remote_input in self._mqtt_inputs}
         self._mqtt_inputs = []
