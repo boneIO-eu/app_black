@@ -25,10 +25,10 @@ import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes
+if TYPE_CHECKING:
+    from cryptography import x509
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -217,6 +217,10 @@ class StoredFile:
 def _parse_certificates(pem: bytes) -> list[x509.Certificate]:
     if len(pem) > MAX_PEM_BYTES:
         raise MqttTlsError("That file is far too large to be a certificate.")
+    # Imported where a certificate is read: a broker connection, TLS or not,
+    # never needs it, and it costs a third of a second on a controller.
+    from cryptography import x509
+
     try:
         certificates = x509.load_pem_x509_certificates(pem)
     except ValueError as err:
@@ -227,6 +231,8 @@ def _parse_certificates(pem: bytes) -> list[x509.Certificate]:
 
 
 def _names(cert: x509.Certificate) -> list[str]:
+    from cryptography import x509
+
     try:
         san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
     except x509.ExtensionNotFound:
@@ -237,6 +243,8 @@ def _names(cert: x509.Certificate) -> list[str]:
 
 
 def _describe(pem: bytes, relative: str) -> StoredFile:
+    from cryptography.hazmat.primitives import hashes
+
     certificates = _parse_certificates(pem)
     first = certificates[0]
     return StoredFile(
