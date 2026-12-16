@@ -4,6 +4,7 @@ import { ModbusDeviceState } from '../hooks/useWebSocket';
 import { useTranslation } from '../hooks/useTranslation';
 import { ModbusHistoryPoint } from '../hooks/useModbusHistory';
 import Sparkline from './Sparkline';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import {
   Select,
   SelectContent,
@@ -37,17 +38,26 @@ function extractEntityId(device: ModbusDeviceState): string {
   return entityId;
 }
 
-function ModbusDeviceItemBase({ device, isGrid, historyPoints, onValueChange, accentColor = 'border-blue-500', strokeColor = '#0284c7', fillColor = 'rgba(96, 165, 250, 0.10)' }: ModbusDeviceItemProps) {
+function ModbusDeviceCard({ device, isGrid, historyPoints, onValueChange, accentColor = 'border-blue-500', strokeColor = '#0284c7', fillColor = 'rgba(96, 165, 250, 0.10)', ask }: ModbusDeviceItemProps & { ask: ReturnType<typeof useConfirm>[0] }) {
   const { t } = useTranslation();
 
   // Every write goes through here, so an entity marked `confirm` asks first.
-  const write = (value: string | number) => {
-    if (device.confirm && !window.confirm(t('modbus_view.confirm_write'))) return;
+  const write = async (value: string | number) => {
+    if (
+      device.confirm &&
+      !(await ask({
+        title: device.custom_label || device.name,
+        description: t('modbus_view.confirm_write'),
+        confirmLabel: t('modbus_helper.write'),
+      }))
+    ) {
+      return;
+    }
     onValueChange(device.coordinator_id, extractEntityId(device), value);
   };
 
   const handleSelectChange = (value: string) => {
-    write(value);
+    void write(value);
   };
 
   const handleSwitchToggle = (checked: boolean) => {
@@ -55,12 +65,12 @@ function ModbusDeviceItemBase({ device, isGrid, historyPoints, onValueChange, ac
       return;
     }
 
-    write(checked ? device.payload_on : device.payload_off);
+    void write(checked ? device.payload_on : device.payload_off);
   };
 
   const handleWriteableSensorChange = (value: string) => {
     const numValue = parseFloat(value);
-    write(Number.isNaN(numValue) ? value : numValue);
+    void write(Number.isNaN(numValue) ? value : numValue);
   };
 
   const isSelect = device.entity_type === 'select' && device.x_mapping;
@@ -236,7 +246,7 @@ function ModbusDeviceItemBase({ device, isGrid, historyPoints, onValueChange, ac
           >
             <button
               className={`btn btn-sm btn-primary ${isGrid ? 'w-full' : ''}`}
-              onClick={() => write(1)}
+              onClick={() => void write(1)}
             >
               {device.custom_label || device.name}
             </button>
@@ -358,6 +368,16 @@ function ModbusDeviceItemBase({ device, isGrid, historyPoints, onValueChange, ac
         </div>
       </div>
     </div>
+  );
+}
+
+function ModbusDeviceItemBase(props: ModbusDeviceItemProps) {
+  const [ask, confirmDialog] = useConfirm();
+  return (
+    <>
+      {confirmDialog}
+      <ModbusDeviceCard {...props} ask={ask} />
+    </>
   );
 }
 

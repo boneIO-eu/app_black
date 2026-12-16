@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import axios from '@/api/axios';
 import { useTranslation } from '../../../hooks/useTranslation';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import { useTableSort } from '@/hooks/useTableSort';
 import TableActions from './TableActions';
 import MobileCard from './MobileCard';
@@ -51,6 +52,7 @@ interface RemoteDeviceTableProps {
 
 const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, onDelete, onAddFromDiscovery, onUpdateItem }) => {
   const { t } = useTranslation();
+  const [ask, confirmDialog] = useConfirm();
   const { sortConfig, toggleSort, resetSort, sortItems, isSorted } = useTableSort('remote_devices');
   const typeLabel = (type: string | undefined) =>
     type === 'boneio_black' ? 'boneIO Black'
@@ -141,9 +143,12 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
     const confirmMessage = t('remote_devices.remove_autodiscovered_confirm') || 
       'This will clear MQTT retained messages for this device. Continue?';
     
-    if (!confirm(confirmMessage)) {
-      return;
-    }
+    const asked = await ask({
+      title: t('remote_devices.remove_autodiscovered') || 'Remove',
+      description: confirmMessage,
+      danger: true,
+    });
+    if (!asked) return;
 
     setRemovingDeviceId(deviceId);
     try {
@@ -180,7 +185,7 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
    * its inputs, then the page reloads its configuration.
    */
   const addCanModule = async (node: CanNode) => {
-    if (!mayReloadConfig()) return;
+    if (!(await mayReloadConfig())) return;
     const serial = node.serial;
     setAddingSerial(serial);
     try {
@@ -196,7 +201,7 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
 
   /** Add a found Zigbee2MQTT bridge: the server writes it, the page reloads. */
   const addZigbeeBridge = async (baseTopic: string) => {
-    if (!mayReloadConfig()) return;
+    if (!(await mayReloadConfig())) return;
     setAddingBridge(baseTopic);
     try {
       await axios.post('/api/remote-devices/add-discovered', { kind: 'zigbee2mqtt', base_topic: baseTopic });
@@ -344,6 +349,7 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
 
   return (
     <div className="space-y-6">
+      {confirmDialog}
       {/* Autodiscovered devices section - includes both BoneIO and ESPHome */}
       <div className="bg-base-200 rounded-lg p-4">
         <div className="flex flex-wrap items-center gap-2 mb-3">

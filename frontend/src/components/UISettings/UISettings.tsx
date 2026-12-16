@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
-import { CONFIG_RELOAD_ASK, CONFIG_SAVED_ELSEWHERE, type SavedEntries } from '@/components/canNodes';
+import { CONFIG_RELOAD_ASK, CONFIG_SAVED_ELSEWHERE, type ReloadAsk, type SavedEntries } from '@/components/canNodes';
 import { ThresholdsContext } from '@/components/UISettings/ActionFields/thresholdsContext';
 import axios from '@/api/axios';
 import { fetchConfig, invalidateConfigCache } from '@/api/configCache';
@@ -24,6 +24,7 @@ import {
 } from '@/components/UISettings/constants/sectionDefinitions';
 import { STANDALONE_SECTIONS } from '@/components/UISettings/constants/standaloneSections';
 import { useTranslation } from '@/hooks/useTranslation';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import { useConfig } from '@/contexts/ConfigContext';
 import { SectionContent, SettingsSidebar, SectionHeader } from './components';
 import {
@@ -238,6 +239,7 @@ export default function UISettings() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { t } = useTranslation();
+  const [askFirst, confirmDialog] = useConfirm();
   const { refreshConfig } = useConfig();
 
   // Get edit item name from query param (for deep linking from InputsView/OutputsView)
@@ -335,13 +337,11 @@ export default function UISettings() {
    * Handle application restart
    */
   const handleRestart = async () => {
-    if (
-      !confirm(
-        'Are you sure you want to restart the application? This will briefly interrupt all connections.'
-      )
-    ) {
-      return;
-    }
+    const asked = await askFirst({
+      title: t('device_management.restart_app'),
+      description: t('device_management.restart_app_confirm'),
+    });
+    if (!asked) return;
 
     setIsRestarting(true);
     try {
@@ -1400,13 +1400,18 @@ export default function UISettings() {
   // A save about to reload all of it: unsaved changes go with the reload.
   useEffect(() => {
     const ask = (ev: Event) => {
-      if (Object.values(unsavedChanges).some(Boolean) && !window.confirm(t('settings.reload_drops_unsaved'))) {
-        ev.preventDefault();
-      }
+      if (!Object.values(unsavedChanges).some(Boolean)) return;
+      (ev as CustomEvent<ReloadAsk>).detail.answers.push(
+        askFirst({
+          title: t('remote_devices.add'),
+          description: t('settings.reload_drops_unsaved'),
+          danger: true,
+        }),
+      );
     };
     window.addEventListener(CONFIG_RELOAD_ASK, ask);
     return () => window.removeEventListener(CONFIG_RELOAD_ASK, ask);
-  }, [unsavedChanges, t]);
+  }, [unsavedChanges, t, askFirst]);
 
   // Put a section in the URL once the list is known.
   //
@@ -1515,6 +1520,7 @@ export default function UISettings() {
   };
   return (
     <div className="settings-scope flex flex-col lg:flex-row h-full relative">
+      {confirmDialog}
       {/* Global loading overlay - fixed to viewport */}
       {isReloading && (
         <div className="fixed inset-0 bg-base-100/80 backdrop-blur-sm z-50 flex items-center justify-center">

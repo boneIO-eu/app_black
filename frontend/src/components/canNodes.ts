@@ -47,15 +47,28 @@ export interface SavedEntries {
   entries: Record<string, unknown>[];
 }
 
-/** Asked before a save on the server that makes the settings page reload all of it. */
+/**
+ * Asked before a save on the server that makes the settings page reload all of
+ * it. A listener says no with preventDefault(), or puts its later answer in
+ * `detail.answers`.
+ */
 export const CONFIG_RELOAD_ASK = 'boneio:config-reload-ask';
+
+export interface ReloadAsk {
+  answers: Promise<boolean>[];
+}
 
 /**
  * Whether a save that reloads the whole settings page may go ahead: the page
  * asks first when it holds unsaved changes, which the reload drops.
  */
-export const mayReloadConfig = (): boolean =>
-  window.dispatchEvent(new Event(CONFIG_RELOAD_ASK, { cancelable: true }));
+export const mayReloadConfig = async (): Promise<boolean> => {
+  const answers: Promise<boolean>[] = [];
+  if (!window.dispatchEvent(new CustomEvent<ReloadAsk>(CONFIG_RELOAD_ASK, { cancelable: true, detail: { answers } }))) {
+    return false;
+  }
+  return (await Promise.all(answers)).every(Boolean);
+};
 
 const KINDS = new Set(['black', 'edge_input4', 'foreign']);
 

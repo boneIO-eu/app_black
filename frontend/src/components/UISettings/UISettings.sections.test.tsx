@@ -143,7 +143,7 @@ describe('UISettings and a save made elsewhere', () => {
     renderAt('/settings/boneio');
     await settled();
     const confirm = vi.spyOn(window, 'confirm');
-    expect(mayReloadConfig()).toBe(true);
+    expect(await mayReloadConfig()).toBe(true);
     expect(confirm).not.toHaveBeenCalled();
     confirm.mockRestore();
   });
