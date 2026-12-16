@@ -8,8 +8,10 @@ import { useTranslation } from '@/hooks/useTranslation';
 import axios from '@/api/axios';
 import type { AxiosError } from 'axios';
 import { SettingsPage, SettingsCard, FormActions, NoticeCallout } from '../ui';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 type ApiError = AxiosError<{ detail?: string }>;
+type Action = 'restart' | 'reboot' | 'shutdown';
 
 /**
  * Restarting the application, rebooting and shutting down the controller,
@@ -17,6 +19,7 @@ type ApiError = AxiosError<{ detail?: string }>;
  */
 export default function DeviceControlSection() {
   const { t } = useTranslation();
+  const [asking, setAsking] = useState<Action | null>(null);
   const [isRestarting, setIsRestarting] = useState(false);
   const [isRebooting, setIsRebooting] = useState(false);
   const [rebootResult, setRebootResult] = useState<{ status: string; message: string } | null>(null);
@@ -24,10 +27,6 @@ export default function DeviceControlSection() {
   const [shutdownResult, setShutdownResult] = useState<{ status: string; message: string } | null>(null);
 
   const handleRestart = async () => {
-    if (!confirm(t('device_management.restart_app_confirm'))) {
-      return;
-    }
-
     setIsRestarting(true);
     try {
       await axios.post('/api/restart');
@@ -37,7 +36,6 @@ export default function DeviceControlSection() {
   };
 
   const rebootDevice = async () => {
-    if (!confirm(t('settings.confirm_reboot'))) return;
     setIsRebooting(true);
     setRebootResult(null);
     try {
@@ -51,7 +49,6 @@ export default function DeviceControlSection() {
   };
 
   const shutdownDevice = async () => {
-    if (!confirm(t('settings.confirm_shutdown'))) return;
     setIsShuttingDown(true);
     setShutdownResult(null);
     try {
@@ -64,8 +61,28 @@ export default function DeviceControlSection() {
     }
   };
 
+  // What each question says and does; the button is named for the action.
+  const questions: Record<Action, { title: string; description: string; danger?: boolean; run: () => Promise<void> }> = {
+    restart: { title: t('device_management.restart_app'), description: t('device_management.restart_app_confirm'), run: handleRestart },
+    reboot: { title: t('settings.reboot_device'), description: t('settings.confirm_reboot'), run: rebootDevice },
+    shutdown: { title: t('settings.shutdown_device'), description: t('settings.confirm_shutdown'), danger: true, run: shutdownDevice },
+  };
+  const question = asking ? questions[asking] : null;
+
   return (
     <SettingsPage>
+      <ConfirmDialog
+        open={question !== null}
+        title={question?.title ?? ''}
+        description={question?.description ?? ''}
+        confirmLabel={question?.title ?? ''}
+        danger={question?.danger}
+        onCancel={() => setAsking(null)}
+        onConfirm={() => {
+          setAsking(null);
+          void question?.run();
+        }}
+      />
       {/* Restart application */}
       <SettingsCard
         icon={<FaRedo />}
@@ -75,7 +92,7 @@ export default function DeviceControlSection() {
           <FormActions>
             <button
               className="btn btn-warning btn-sm gap-2"
-              onClick={handleRestart}
+              onClick={() => setAsking('restart')}
               disabled={isRestarting}
             >
               {isRestarting ? (
@@ -105,7 +122,7 @@ export default function DeviceControlSection() {
           <FormActions>
             <button
               className="btn btn-warning btn-sm gap-2"
-              onClick={rebootDevice}
+              onClick={() => setAsking('reboot')}
               disabled={isRebooting}
             >
               {isRebooting ? (
@@ -144,7 +161,7 @@ export default function DeviceControlSection() {
           <FormActions>
             <button
               className="btn btn-error btn-sm gap-2"
-              onClick={shutdownDevice}
+              onClick={() => setAsking('shutdown')}
               disabled={isShuttingDown}
             >
               {isShuttingDown ? (
