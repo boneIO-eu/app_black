@@ -769,6 +769,11 @@ async def send_initial_states(
             except Exception as e:
                 _LOGGER.error(f"Error preparing virtual energy sensor state: {type(e).__name__} - {e}")
 
+        # After a reload the panel keeps what it shows until here, then drops
+        # what was not sent again.
+        if websocket.application_state != WebSocketState.CONNECTED:
+            return False
+        await websocket.send_json({"event_type": "states_sent"})
         return True
 
     except WebSocketDisconnect:

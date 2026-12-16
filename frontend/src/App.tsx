@@ -1,5 +1,5 @@
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
-import { useEffect, useRef, useState, lazy, Suspense } from 'react';
+import { useEffect, useRef, useState, lazy, Suspense, type Dispatch, type SetStateAction } from 'react';
 import { getRouterBasename } from './api/basePath';
 
 // Lazy-load all route-level components for code splitting.
@@ -59,7 +59,7 @@ import LoginView from './components/LoginView';
 import OnboardingWizard from './components/OnboardingWizard';
 import SecurityUpdatePrompt from './components/SecurityUpdatePrompt';
 import Layout from './components/Layout';
-import { useWebSocket, requestStateResync, StateUpdate, isCoverEvent, InputEvent, OutputEvent, SensorEvent, CoverEvent, ModbusDeviceEvent, GroupEvent, isOutputEvent, isGroupEvent, isConfigReloadEvent } from './hooks/useWebSocket';
+import { useWebSocket, requestStateResync, StateUpdate, InputEvent, OutputEvent, SensorEvent, CoverEvent, ModbusDeviceEvent, GroupEvent, isOutputEvent, isGroupEvent, isConfigReloadEvent } from './hooks/useWebSocket';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { useTranslation } from './hooks/useTranslation';
 import { NoticeCallout, SettingsPage } from './components/UISettings/ui';
@@ -73,6 +73,18 @@ import { TranslationProvider } from './contexts/TranslationContext';
 import { appendModbusHistoryPointToStorage, clearModbusHistoryStorage } from './hooks/useModbusHistory';
 import { recordFromStateUpdate } from './utils/entityHistory';
 import { readProvisioningHint } from '@/utils/provisioning';
+import { keepSeen, upsert, type Entry } from '@/utils/stateLists';
+
+// Each live list, by the event type that fills it, and the config sections
+// whose reload can change it.
+const RELOADED: [string, string[]][] = [
+  ['output', ['output', 'output_group']],
+  ['group', ['output', 'output_group']],
+  ['cover', ['cover']],
+  ['input', ['input', 'event', 'binary_sensor', 'remote_devices']],
+  ['modbus_device', ['modbus_devices']],
+  ['sensor', ['modbus_devices', 'sensor', 'virtual_energy_sensor']],
+];
 
 /**
  * Gate for an authenticated route, optionally an administrator-only one.
@@ -276,6 +288,10 @@ function AppContent() {
   // where messages are lost during React's cleanup→setup transition.
   const messageHandlerRef = useRef<((message: StateUpdate) => void) | null>(null);
 
+  // Between a config reload and the states the device sends after it: the
+  // entities seen again, per event type of each list being reloaded.
+  const reloadRef = useRef<{ seen: Map<string, Set<string>>; timer: number } | null>(null);
+
   // Determine whether we should process incoming messages
   const shouldProcess = (isAuthenticated || !isAuthRequired) && isApiAvailable;
 
@@ -306,137 +322,56 @@ function AppContent() {
     messageHandlerRef.current = (message: StateUpdate) => {
       // The long-press card's event list: the same stream, filtered by entity.
       recordFromStateUpdate(message);
+      if ('entity_id' in message) reloadRef.current?.seen.get(message.event_type)?.add(message.entity_id);
       if (isOutputEvent(message)) {
-        setOutputs(prev => {
-          const index = prev.findIndex(o => o.entity_id === message.entity_id);
-          if (index >= 0) {
-            const prevOutput = prev[index];
-            // Check if state or name changed
-            if (prevOutput.state.state === message.state.state &&
-                prevOutput.state.name === message.state.name &&
-                prevOutput.state.brightness === message.state.brightness &&
-                prevOutput.state.timestamp === message.state.timestamp) {
-              return prev; // No change needed
-            }
-            const newOutputs = [...prev];
-            newOutputs[index] = message;
-            return newOutputs;
-          }
-          return [...prev, message];
-        });
+        setOutputs(prev => upsert(prev, message));
       } else if (message.event_type === 'input') {
-        setInputs(prev => {
-          const index = prev.findIndex(i => i.entity_id === message.entity_id);
-          if (index >= 0) {
-            const prevInput = prev[index];
-            // Check both state and timestamp to detect duplicate events
-            if (prevInput.state.state === message.state.state && 
-                prevInput.state.timestamp === message.state.timestamp) {
-              return prev; // No change needed
-            }
-            const newInputs = [...prev];
-            newInputs[index] = message;
-            return newInputs;
-          }
-          return [...prev, message];
-        });
+        setInputs(prev => upsert(prev, message));
       } else if (message.event_type === 'modbus_device') {
         appendModbusHistoryPointToStorage(message.state);
-        setModbusDevices(prev => {
-          const index = prev.findIndex(s => s.entity_id === message.entity_id);
-          if (index >= 0) {
-            const prevDevice = prev[index];
-            if (prevDevice.state.state === message.state.state &&
-                prevDevice.state.timestamp === message.state.timestamp) {
-              return prev; // No change needed
-            }
-            const newDevices = [...prev];
-            newDevices[index] = message; 
-            return newDevices;
-          }
-          return [...prev, message];
-        });
+        setModbusDevices(prev => upsert(prev, message));
       } else if (message.event_type === 'sensor') {
-        setSensors(prev => {
-          const index = prev.findIndex(s => s.entity_id === message.entity_id);
-          if (index >= 0) {
-            const prevSensor = prev[index];
-            if (prevSensor.state.state === message.state.state &&
-                prevSensor.state.timestamp === message.state.timestamp) {
-              return prev; // No change needed
-            }
-            const newSensors = [...prev];
-            newSensors[index] = message; 
-            return newSensors;
-          }
-          return [...prev, message];
-        });
+        setSensors(prev => upsert(prev, message));
       } else if (message.event_type === 'cover') {
-        setCovers(prev => {
-          const index = prev.findIndex(c => c.state.name === message.state.name);
-          if (index >= 0) {
-            const prevCover = prev[index];
-            if (isCoverEvent(prevCover) && isCoverEvent(message) && 
-                prevCover.state.state === message.state.state && 
-                prevCover.state.position === message.state.position && 
-                prevCover.state.tilt === message.state.tilt &&
-                prevCover.state.current_operation === message.state.current_operation) {
-              return prev; // No change needed
-            }
-            const newCovers = [...prev];
-            newCovers[index] = message;
-            return newCovers;
-          }
-          return [...prev, message];
-        });
+        setCovers(prev => upsert(prev, message));
       } else if (isGroupEvent(message)) {
-        setGroups(prev => {
-          const index = prev.findIndex(g => g.entity_id === message.entity_id);
-          if (index >= 0) {
-            const prevGroup = prev[index];
-            // Check if state or name changed
-            if (prevGroup.state.state === message.state.state &&
-                prevGroup.state.name === message.state.name) {
-              return prev; // No change needed
-            }
-            const newGroups = [...prev];
-            newGroups[index] = message;
-            return newGroups;
-          }
-          return [...prev, message];
-        });
+        setGroups(prev => upsert(prev, message));
       } else if (isConfigReloadEvent(message)) {
-        // Config was reloaded — drop the old states.
+        // Config was reloaded. What is shown stays until the device has sent
+        // every state again: each one replaces its card in place, and only
+        // what did not come back is dropped then (states_sent below). Clearing
+        // the lists here made a rename redraw the whole page, card by card.
         //
-        // The device sends the new ones once the reload finishes, but ask as
-        // well, a moment later. This clearing used to rely on a push that
-        // nothing actually made: saving a section emptied Outputs and Inputs
-        // until the page was reloaded. The device sends them now, and the
-        // request below covers the two cases where it will not — a reload
-        // that failed part way, and a panel newer than the firmware it is
-        // talking to. A resync that arrives on top of the push costs one
-        // message and settles on the same state.
-        console.log('🔄 Config reload event received, clearing states for sections:', message.sections);
+        // The device sends the states once the reload is done. Should that
+        // never come (a reload that failed part way), ask for them.
         const sections = message.sections;
-        window.setTimeout(() => requestStateResync(), 4000);
-        
-        if (sections.includes('all') || sections.includes('output') || sections.includes('output_group')) {
-          setOutputs([]);
-          setGroups([]);
-        }
-        if (sections.includes('all') || sections.includes('cover')) {
-          setCovers([]);
-        }
-        if (sections.includes('all') || sections.includes('input') || sections.includes('event') || sections.includes('binary_sensor') || sections.includes('remote_devices')) {
-          setInputs([]);
+        console.log('🔄 Config reload event received for sections:', sections);
+        const pending = reloadRef.current ?? { seen: new Map<string, Set<string>>(), timer: 0 };
+        for (const [type, from] of RELOADED) {
+          if (sections.includes('all') || from.some(section => sections.includes(section))) pending.seen.set(type, new Set());
         }
         if (sections.includes('all') || sections.includes('modbus_devices')) {
-          setModbusDevices([]);
           clearModbusHistoryStorage();
         }
-        if (sections.includes('all') || sections.includes('modbus_devices') || sections.includes('sensor') || sections.includes('virtual_energy_sensor')) {
-          setSensors([]);
-        }
+        window.clearTimeout(pending.timer);
+        pending.timer = window.setTimeout(() => requestStateResync(), 15000);
+        reloadRef.current = pending;
+      } else if (message.event_type === 'states_sent') {
+        const pending = reloadRef.current;
+        if (!pending) return;
+        reloadRef.current = null;
+        window.clearTimeout(pending.timer);
+        const seen = (type: string) => pending.seen.get(type);
+        const drop = <T extends Entry>(type: string, set: Dispatch<SetStateAction<T[]>>) => {
+          const kept = seen(type);
+          if (kept) set(prev => keepSeen(prev, kept));
+        };
+        drop('output', setOutputs);
+        drop('group', setGroups);
+        drop('cover', setCovers);
+        drop('input', setInputs);
+        drop('modbus_device', setModbusDevices);
+        drop('sensor', setSensors);
       }
     };
   }, [isAuthenticated, isAuthRequired, isApiAvailable]);

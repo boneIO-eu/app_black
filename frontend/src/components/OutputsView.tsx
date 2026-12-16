@@ -332,9 +332,11 @@ export default function OutputsView({error}: {error: string | null}) {
     allOutputs.forEach(output => {
       const prevData = prevOutputsRef.current.get(output.id);
       const currentTimestamp = output.timestamp || 0;
-      // Only highlight if event is recent (within last 5 seconds) to avoid stale events on page load
+      // Only highlight if event is recent (within last 5 seconds) to avoid stale events on page load.
+      // A changed state only: a reload or a rename sends each output again
+      // with a new timestamp and the state it had.
       const isRecent = currentTimestamp > 0 && (now - currentTimestamp) < 5;
-      const hasChanged = prevData && prevData.timestamp !== currentTimestamp && isRecent;
+      const hasChanged = prevData && prevData.state !== output.state && isRecent;
       
       if (hasChanged) {
         setRecentlyChanged(prev => new Set(prev).add(output.id));

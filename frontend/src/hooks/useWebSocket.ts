@@ -183,12 +183,17 @@ export interface StartupStatusEvent {
   complete: boolean;
 }
 
+/** Every state has been sent: the end of a resync, or of the push after a reload. */
+export interface StatesSentEvent {
+  event_type: 'states_sent';
+}
+
 /** The areas of a connected Home Assistant changed: read GET /api/native/areas again. */
 export interface ClientAreasEvent {
   event_type: 'client_areas';
 }
 
-export type StateUpdate = InputEvent | OutputEvent | SensorEvent | CoverEvent | ModbusDeviceEvent | ModbusStatusEvent | GroupEvent | ScheduleEvent | ConfigReloadEvent | StartupStatusEvent | ClientAreasEvent;
+export type StateUpdate = InputEvent | OutputEvent | SensorEvent | CoverEvent | ModbusDeviceEvent | ModbusStatusEvent | GroupEvent | ScheduleEvent | ConfigReloadEvent | StartupStatusEvent | StatesSentEvent | ClientAreasEvent;
 
 // Type guards
 
