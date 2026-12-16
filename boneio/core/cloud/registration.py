@@ -535,18 +535,21 @@ class CloudRegistration:
             self._local_ip = new_ip
 
     def _ensure_cloud_script(self) -> None:
-        """
-        Copy init-certs-cloud.sh from package data to the Caddy config directory.
+        """Copy init-certs-cloud.sh into the Caddy directory, for an older helper.
 
-        This ensures the script is always up-to-date after a pip upgrade,
-        even if the user never re-clones the full repo.
+        ``boneio-containers`` mounts the script from its own root-owned copy
+        and never reads this one. Only a controller whose migrations have not
+        brought that helper yet still starts Caddy from the file written here,
+        and without it docker would mount an empty directory in its place.
         """
         if containers.proxy_mode() == "native":
             # The generator writes the cloud block itself; no script is mounted.
             return
         dest = CADDY_CONFIG_DIR / "init-certs-cloud.sh"
         try:
-            src = files("boneio.core.cloud.data").joinpath("init-certs-cloud.sh")
+            src = files("boneio.migrations.assets").joinpath(
+                "docker/nodered/caddy/init-certs-cloud.sh"
+            )
             src_bytes = src.read_bytes()
 
             # Only write if content differs or file missing
@@ -595,8 +598,6 @@ class CloudRegistration:
 
     async def _apply_cloud_config(self) -> bool:
         """The body of :meth:`_switch_to_cloud_config`, without the flag."""
-        # The init script still comes from the package; it is mounted read-only
-        # into the container and is not what compose executes on the host.
         self._ensure_cloud_script()
 
         if not self._check_compose_ownership():

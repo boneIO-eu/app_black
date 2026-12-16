@@ -84,6 +84,20 @@ TRUSTED_DIR = Path("/usr/lib/boneio/trusted")
 COMPOSE_TEMPLATE = TRUSTED_DIR / "docker-compose.yaml"
 COMPOSE_CLOUD_TEMPLATE = TRUSTED_DIR / "docker-compose-cloud.yaml"
 
+#: What the Caddy container is given as files: its init script, which runs as
+#: root in there with two directories of the host writable, and the error page
+#: it serves. Mounted from here, never from the project directory, which
+#: belongs to ``boneio``: docker follows a link left in place of a mounted
+#: file, and the script would be the caller's.
+CADDY_FILES = TRUSTED_DIR / "caddy"
+#: A mount of one of those files, from here or from the project directory as
+#: compose files written before said it.
+_CADDY_FILE_MOUNT_RE = re.compile(
+    r"^(?P<prefix>\s*-\s*[\"']?)(?:\./caddy|/usr/lib/boneio/trusted/caddy)/"
+    r"(?P<name>init-certs\.sh|init-certs-cloud\.sh|502\.html):",
+    re.MULTILINE,
+)
+
 #: Where compose reads the project from. /run is root's, so nothing can be
 #: put under a name in here after it was written.
 COMPOSE_COPIES = Path("/run/boneio-containers")
@@ -244,7 +258,11 @@ VERBS: dict[str, tuple[str, ...]] = {
     "restart-nodered": ("restart", NODERED_SERVICE),
     "pull-nodered": ("pull", NODERED_SERVICE),
     "start-caddy": ("up", "-d", CADDY_SERVICE),
-    "restart-caddy": ("restart", CADDY_SERVICE),
+    # Created again rather than restarted: a container keeps the mounts and
+    # the environment it was created with, so a restart would go on running
+    # an init script mounted from the project directory before this helper
+    # mounted its own, and would not see a port changed in .env either.
+    "restart-caddy": ("up", "-d", "--force-recreate", CADDY_SERVICE),
     "reload-caddy": (
         # The container runs /tmp/Caddyfile, written by init-certs.sh on every
         # start. /etc/caddy/Caddyfile is the image's stock config: reloading it
@@ -293,7 +311,7 @@ def _compose(*args: str) -> list[str]:
         Refused: If the compose file is not one root can vouch for.
     """
     return [
-        "docker", "compose", "-f", str(_compose_copy(_trusted_compose())),
+        "docker", "compose", "-f", str(_compose_copy(_with_trusted_caddy_files())),
         "--project-directory", str(PROJECT_DIR), *args,
     ]
 
@@ -430,6 +448,54 @@ def _trusted_compose() -> str:
             "file is the vector, not the command line. Reinstall it from "
             f"{COMPOSE_TEMPLATE} with a migration."
         ) from None
+
+
+def _trusted_caddy_files(text: str) -> str:
+    """*text* with Caddy's script and error page mounted from the root-owned copy.
+
+    Args:
+        text: Compose file text.
+
+    Returns:
+        The text, every mount of those files naming :data:`CADDY_FILES`.
+    """
+    return _CADDY_FILE_MOUNT_RE.sub(
+        lambda m: f"{m['prefix']}{CADDY_FILES / m['name']}:", text
+    )
+
+
+def _with_trusted_caddy_files() -> str:
+    """The compose text to run: root's file, with root's files mounted in it.
+
+    A compose file from before the templates named the root-owned copy mounts
+    ``./caddy/init-certs.sh``. It is not rewritten on disk; what compose is
+    given is. A mount this cannot recognise is refused rather than run.
+
+    Returns:
+        The text for :func:`_compose_copy`.
+
+    Raises:
+        Refused: If the compose file cannot be trusted, mounts the init script
+            from the project directory in another form, or a file it mounts is
+            not there as root's own.
+    """
+    source = _trusted_compose()
+    text = _trusted_caddy_files(source)
+    if "./caddy/init-certs" in text:
+        raise Refused(
+            f"{COMPOSE_FILE} mounts Caddy's init script from the project "
+            "directory in a form this helper does not replace. The script runs "
+            "as root in the container, so it has to come from "
+            f"{CADDY_FILES}; mount it as the templates there do."
+        )
+    for name in sorted({m["name"] for m in _CADDY_FILE_MOUNT_RE.finditer(source)}):
+        if not _root_owned(CADDY_FILES / name):
+            raise Refused(
+                f"{CADDY_FILES / name} is missing, a symlink, or not root-owned, "
+                "and Caddy's container would run or serve it. A migration "
+                "installs it."
+            )
+    return text
 
 
 def _assert_compose_trustworthy() -> None:
@@ -1440,8 +1506,10 @@ def _shape(text: str) -> str:
     earlier templates did not have yet is left out: comments, blank lines and
     the two variables 1.6.15 added. Compared verbatim, every controller
     installed before 1.6.15 looked edited by hand, and its switch to the
-    packaged Caddy was refused for good.
+    packaged Caddy was refused for good. Caddy's files count as mounted from
+    the root-owned copy wherever the file says, since that is how it is run.
     """
+    text = _trusted_caddy_files(text)
     text = _NODERED_IMAGE_RE.sub(lambda m: f"{m['prefix']}*{m['suffix']}", text, count=1)
     text = _CADDY_IMAGE_RE.sub(lambda m: f"{m['prefix']}*{m['suffix']}", text, count=1)
     text = _ADDED_SINCE_INSTALL_RE.sub("", text)
@@ -1908,6 +1976,13 @@ def selftest() -> int:
     for template in (COMPOSE_TEMPLATE, COMPOSE_CLOUD_TEMPLATE):
         if not _root_owned(template):
             problems.append(f"template {template} is missing or not root-owned")
+    if not _proxy_native():
+        for name in ("init-certs.sh", "init-certs-cloud.sh", "502.html"):
+            if not _root_owned(CADDY_FILES / name):
+                problems.append(
+                    f"{CADDY_FILES / name} is missing or not root-owned, so a "
+                    "compose file that mounts it will be refused"
+                )
     if _proxy_native() and shutil.which("caddy") is None:
         problems.append(
             f"{NATIVE_MARKER} says Caddy is the package, but caddy is not installed"

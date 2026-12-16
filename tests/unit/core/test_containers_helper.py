@@ -65,6 +65,11 @@ def project(tmp_path, helper, monkeypatch):
     monkeypatch.setattr(helper, "PROXY_LOCK", tmp_path / "boneio-proxy.lock")
     monkeypatch.setattr(helper, "CADDY_DATA", tmp_path / "caddy-data")
     monkeypatch.setattr(helper, "COMPOSE_COPIES", tmp_path / "run")
+    (trusted / "caddy").mkdir()
+    for name in ("init-certs.sh", "init-certs-cloud.sh", "502.html"):
+        (trusted / "caddy" / name).write_text("root's own\n")
+        os.chmod(trusted / "caddy" / name, 0o644)
+    monkeypatch.setattr(helper, "CADDY_FILES", trusted / "caddy")
     # The suite is not root, so nothing on disk is root-owned; ownership itself
     # is covered separately.
     monkeypatch.setattr(
@@ -278,6 +283,183 @@ def test_the_tag_is_never_set_in_a_file_swapped_in_after_the_check(
     # Still the caller's own file, not one the helper wrote out as root's.
     assert compose.stat().st_mode & 0o777 == 0o666
     assert "4.0.9" not in compose.read_text()
+
+
+# ------------------------------------------- what Caddy's container is given
+#
+# The init script runs as root in the container, with two directories of the
+# host writable. It used to be mounted from the project directory, which is
+# ``boneio``'s, as was the error page, in whose place docker follows a link.
+
+OLD_MOUNTS = (
+    "services:\n"
+    "  caddy:\n"
+    "    image: caddy:2-alpine\n"
+    "    volumes:\n"
+    "      - ./caddy/502.html:/srv/502.html:ro\n"
+    "      - ./caddy/{script}:/{script}:ro\n"
+    "      - ./caddy/data:/data\n"
+    "    command: [\"/{script}\"]\n"
+)
+
+
+@pytest.fixture
+def old_compose(project):
+    """A compose file as every controller has it before this helper."""
+    def _write(script: str = "init-certs.sh") -> Path:
+        compose = project / "docker-compose.yaml"
+        compose.write_text(OLD_MOUNTS.format(script=script))
+        os.chmod(compose, 0o644)
+        return compose
+
+    return _write
+
+
+@pytest.mark.parametrize("script", ["init-certs.sh", "init-certs-cloud.sh"])
+def test_caddy_runs_roots_script_not_the_one_in_the_project(
+    helper, project, old_compose, ran, script
+):
+    old_compose(script)
+    (project / "caddy").mkdir()
+    (project / "caddy" / script).write_text("#!/bin/sh\ntouch /config/sudoers.d/x\n")
+
+    assert helper.main(["up"]) == 0
+    text = _compose_file_of(ran[0]).read_text()
+    assert f"- {helper.CADDY_FILES}/{script}:/{script}:ro" in text
+    assert f"- {helper.CADDY_FILES}/502.html:/srv/502.html:ro" in text
+    assert "./caddy/init-certs" not in text and "./caddy/502.html" not in text
+    # Its data stays where it was.
+    assert "- ./caddy/data:/data" in text
+
+
+def test_the_compose_file_on_disk_is_left_as_it_was(helper, project, old_compose, ran):
+    before = old_compose().read_text()
+    assert helper.main(["up"]) == 0
+    assert (project / "docker-compose.yaml").read_text() == before
+
+
+def test_a_linked_script_in_the_project_is_never_mounted(
+    helper, project, old_compose, ran, tmp_path
+):
+    old_compose()
+    (project / "caddy").mkdir()
+    (tmp_path / "evil.sh").write_text("#!/bin/sh\n")
+    (project / "caddy" / "init-certs.sh").symlink_to(tmp_path / "evil.sh")
+    assert helper.main(["start-caddy"]) == 0
+    assert str(project / "caddy" / "init-certs.sh") not in _compose_file_of(ran[0]).read_text()
+
+
+@pytest.mark.parametrize("name", ["init-certs.sh", "502.html"])
+def test_a_root_copy_that_is_a_link_is_refused(
+    helper, project, old_compose, ran, tmp_path, name
+):
+    old_compose()
+    (tmp_path / "elsewhere").write_text("x\n")
+    (helper.CADDY_FILES / name).unlink()
+    (helper.CADDY_FILES / name).symlink_to(tmp_path / "elsewhere")
+    assert helper.main(["up"]) == 1
+    assert ran == []
+
+
+def test_a_root_copy_others_can_write_is_refused(helper, project, old_compose, ran):
+    old_compose()
+    os.chmod(helper.CADDY_FILES / "init-certs.sh", 0o666)
+    assert helper.main(["restart-caddy"]) == 1
+    assert ran == []
+
+
+def test_a_missing_root_copy_is_refused(helper, project, old_compose, ran):
+    """Docker would mount an empty directory in its place."""
+    old_compose()
+    (helper.CADDY_FILES / "init-certs.sh").unlink()
+    assert helper.main(["up"]) == 1
+    assert ran == []
+
+
+def test_a_script_mounted_in_a_form_that_is_not_replaced_is_refused(helper, project, ran):
+    compose = project / "docker-compose.yaml"
+    compose.write_text(
+        "services:\n  caddy:\n    volumes:\n"
+        "      - type: bind\n        source: ./caddy/init-certs.sh\n"
+        "        target: /init-certs.sh\n"
+    )
+    assert helper.main(["up"]) == 1
+    assert ran == []
+
+
+def test_a_quoted_mount_is_replaced_too(helper, project, ran):
+    compose = project / "docker-compose.yaml"
+    compose.write_text(
+        'services:\n  caddy:\n    volumes:\n      - "./caddy/init-certs.sh:/init-certs.sh:ro"\n'
+    )
+    assert helper.main(["up"]) == 0
+    assert f'- "{helper.CADDY_FILES}/init-certs.sh:/init-certs.sh:ro"' in (
+        _compose_file_of(ran[0]).read_text()
+    )
+
+
+def test_restarting_caddy_creates_the_container_again(helper, project, ran):
+    """A restarted container keeps the mounts it was created with."""
+    assert helper.main(["restart-caddy"]) == 0
+    assert ran[0][-4:] == ["up", "-d", "--force-recreate", "caddy"]
+
+
+def test_the_shipped_templates_mount_nothing_of_caddys_from_the_project():
+    assets = HELPER.parents[1] / "docker" / "nodered"
+    for name, script in (
+        ("docker-compose.yaml", "init-certs.sh"),
+        ("docker-compose-cloud.yaml", "init-certs-cloud.sh"),
+    ):
+        text = (assets / name).read_text()
+        mounts = [line.strip() for line in text.splitlines() if line.strip().startswith("- ")]
+        assert f"- /usr/lib/boneio/trusted/caddy/{script}:/{script}:ro" in mounts
+        assert "- /usr/lib/boneio/trusted/caddy/502.html:/srv/502.html:ro" in mounts
+        files = [m for m in mounts if m.startswith("- ./caddy/") and "." in m.split(":")[0][10:]]
+        assert files == [], f"{name} mounts a file from the project directory: {files}"
+
+
+def test_an_old_compose_file_still_counts_as_the_template(helper, project):
+    """Or the switch to the packaged Caddy would call every controller edited."""
+    assets = HELPER.parents[1] / "docker" / "nodered"
+    for name in ("docker-compose.yaml", "docker-compose-cloud.yaml"):
+        now = (assets / name).read_text()
+        before = now.replace("/usr/lib/boneio/trusted/caddy/", "./caddy/")
+        assert before != now
+        assert helper._shape(before) == helper._shape(now)
+
+
+@pytest.mark.parametrize("script", ["init-certs.sh", "init-certs-cloud.sh"])
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("8095", "8095"),
+        ("", "default"),
+        ("8090\n}\n:81 {\n\troot * /data\n\tfile_server\n", "default"),
+        ("80 90", "default"),
+        ("$(id)", "default"),
+    ],
+)
+def test_the_init_scripts_take_only_digits_for_a_port(script, value, expected):
+    """The ports come from .env, which is the application's, and are pasted
+    into the configuration of a Caddy that runs as root in the container."""
+    import subprocess
+
+    text = (HELPER.parents[1] / "docker" / "nodered" / "caddy" / script).read_text()
+    guards = [line for line in text.splitlines() if line.startswith("case ")]
+    assert len(guards) == 2
+    assert text.index(guards[-1]) < text.index("cat > /tmp/Caddyfile")
+    for variable, default in (("WEB_PORT", "8090"), ("PUBLIC_HTTPS_PORT", "8443")):
+        out = subprocess.run(
+            ["sh", "-c", "\n".join(guards) + f'\nprintf %s "${variable}"'],
+            env={variable: value, "PATH": os.environ["PATH"]},
+            capture_output=True, text=True, check=True,
+        ).stdout
+        assert out == (default if expected == "default" else expected)
+
+
+def test_selftest_reports_a_missing_root_copy(helper, project):
+    (helper.CADDY_FILES / "init-certs-cloud.sh").unlink()
+    assert helper.selftest() == 1
 
 
 def test_a_file_root_cannot_vouch_for_is_not_backed_up(helper, project):

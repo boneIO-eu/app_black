@@ -499,10 +499,10 @@ class TestCertificateLifetime:
     def _scripts() -> list[str]:
         from boneio.migrations.runner import ASSETS_DIR
 
-        root = ASSETS_DIR.parents[1]
+        caddy = ASSETS_DIR / "docker" / "nodered" / "caddy"
         return [
-            (ASSETS_DIR / "docker" / "nodered" / "caddy" / "init-certs.sh").read_text(),
-            (root / "core" / "cloud" / "data" / "init-certs-cloud.sh").read_text(),
+            (caddy / "init-certs.sh").read_text(),
+            (caddy / "init-certs-cloud.sh").read_text(),
         ]
 
     def test_both_generators_set_a_leaf_lifetime(self):

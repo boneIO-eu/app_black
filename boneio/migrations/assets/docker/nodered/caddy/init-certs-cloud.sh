@@ -2,6 +2,13 @@
 # Script for Caddy with cloud wildcard SSL certificate (PWA mode)
 # FIXED: Removed deprecated 'burst'/'interval' options for newer Caddy versions.
 
+# The two ports come from the project's .env, which the application writes,
+# and are pasted into the Caddyfile below. Anything but digits would be
+# configuration of the caller's choosing for a Caddy that runs as root in
+# here, so it is replaced by the default.
+case "${WEB_PORT:-}" in ''|*[!0-9]*) WEB_PORT=8090 ;; esac
+case "${PUBLIC_HTTPS_PORT:-}" in ''|*[!0-9]*) PUBLIC_HTTPS_PORT=8443 ;; esac
+
 HOSTNAME_FILE="/data/last_hostname"
 CURRENT_HOSTNAME="${HOST_HOSTNAME:-$(cat /etc/host_hostname 2>/dev/null || hostname)}"
 

@@ -32,8 +32,12 @@ services:
       # browsers to a port nothing listens on.
       - PUBLIC_HTTPS_PORT=${HTTPS_PORT:-8443}
     volumes:
-      - ./caddy/502.html:/srv/502.html:ro
-      - ./caddy/init-certs-cloud.sh:/init-certs-cloud.sh:ro
+      # The page and the init script come from the root-owned copy, not from
+      # this directory, which belongs to the application: the script runs as
+      # root in the container with ./caddy/data and ./caddy/config writable,
+      # and docker follows a link put in place of a mounted file.
+      - /usr/lib/boneio/trusted/caddy/502.html:/srv/502.html:ro
+      - /usr/lib/boneio/trusted/caddy/init-certs-cloud.sh:/init-certs-cloud.sh:ro
       - ./caddy/ssl:/data/ssl:ro
       - ./caddy/data:/data
       - ./caddy/config:/config
