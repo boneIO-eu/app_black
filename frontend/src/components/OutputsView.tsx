@@ -137,6 +137,9 @@ export default function OutputsView({error}: {error: string | null}) {
   // Fetch remote devices
   const [remoteDevices, setRemoteDevices] = useState<RemoteDeviceStatus[]>([]);
 
+  // The list is polled every 10 s; a command from this view asks again at once.
+  const [remoteAsk, setRemoteAsk] = useState(0);
+
   useEffect(() => {
     const fetchRemoteDevices = async () => {
       try {
@@ -149,7 +152,7 @@ export default function OutputsView({error}: {error: string | null}) {
     fetchRemoteDevices();
     const interval = setInterval(fetchRemoteDevices, 10000);
     return () => clearInterval(interval);
-  }, []);
+  }, [remoteAsk]);
 
   // Filter and categorize outputs (local vs remote)
   const { categorizedOutputs, stateOnlyOutputs, remoteOutputs } = useMemo(() => {
@@ -359,6 +362,7 @@ export default function OutputsView({error}: {error: string | null}) {
         await axios.post(`/api/remote-devices/${deviceId}/output/${outputId}/action`, {
           action: 'TOGGLE'
         });
+        setTimeout(() => setRemoteAsk(n => n + 1), 500);
         setError(null);
         return;
       }
@@ -390,6 +394,7 @@ export default function OutputsView({error}: {error: string | null}) {
         await axios.post(`/api/remote-devices/${deviceId}/cover/${coverId}/action`, {
           action: action
         });
+        setTimeout(() => setRemoteAsk(n => n + 1), 500);
         setError(null);
         return;
       }
