@@ -27,6 +27,7 @@ from boneio.const import (
 from boneio.core.messaging import BasicMqtt
 from boneio.core.utils import AsyncUpdater, Filter
 from boneio.core.utils.timeperiod import TimePeriod
+from boneio.exceptions import ModbusWriteFailed, ModbusWriteRejected
 from boneio.integration.homeassistant import (
     modbus_climate_availability_message,
     modbus_polling_switch_message,
@@ -104,14 +105,6 @@ COMMAND_ENTITY_TYPES = (NUMERIC, SELECT, SWITCH, BUTTON)
 HEAT_PUMP_MIN_TEMP = 5
 HEAT_PUMP_MAX_TEMP = 60
 HEAT_PUMP_TEMP_STEP = 0.5
-
-
-class ModbusWriteRejected(Exception):
-    """A write was refused before it reached the bus."""
-
-
-class ModbusWriteFailed(Exception):
-    """A write went to the bus and the device did not take it."""
 
 
 class ModbusCoordinator(BasicMqtt, AsyncUpdater, Filter):

@@ -33,3 +33,11 @@ class CoverRelayException(BoneIOException):
 
 class RestartRequestException(BoneIOException):
     """Restart exception."""
+
+
+class ModbusWriteRejected(Exception):
+    """A write was refused before it reached the bus."""
+
+
+class ModbusWriteFailed(Exception):
+    """A write went to the bus and the device did not take it."""

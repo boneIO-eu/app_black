@@ -69,7 +69,7 @@ from boneio.core.utils.timeperiod import parse_time_to_ms, parse_time_to_seconds
 from boneio.core.utils.util import registered_id
 from boneio.hardware.i2c.bus import SMBus2I2C
 from boneio.migrations import MigrationRunner
-from boneio.modbus.coordinator import ModbusWriteFailed, ModbusWriteRejected
+from boneio.exceptions import ModbusWriteFailed, ModbusWriteRejected
 
 if TYPE_CHECKING:
     pass
