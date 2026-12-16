@@ -96,6 +96,11 @@ function ArraySectionContent({
   const [wizardOpen, setWizardOpen] = useState(false);
   // One array per saved section: the add-device wizard re-runs its effects when it changes.
   const modbusBusIds = useMemo(() => busIdsOf(originalData.modbus), [originalData.modbus]);
+  // The table refetches the interlock groups whenever this changes: only with the outputs.
+  const allOutputs = useMemo(
+    () => [...(formData.output || []), ...(formData.remote_outputs || [])],
+    [formData.output, formData.remote_outputs],
+  );
 
   // A presence simulation is a handful of ordinary schedules, so the way in is
   // here rather than as a section of its own: a page for it would have nothing
@@ -142,7 +147,7 @@ function ArraySectionContent({
       deviceType={formData.boneio?.device_type}
       allBinarySensors={formData.binary_sensor || (formData.local_inputs || []).filter((i) => i._type === 'binary_sensor')}
       allEvents={formData.event || (formData.local_inputs || []).filter((i) => i._type === 'event')}
-      allOutputs={[...(formData.output || []), ...(formData.remote_outputs || [])]}
+      allOutputs={allOutputs}
       allOutputGroups={formData.output_group || []}
       allCovers={formData.cover || []}
       expanders={(formData.mcp23017 || []) as { id?: string }[]}

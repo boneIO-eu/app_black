@@ -120,8 +120,11 @@ async def get_interlock_groups():
             for g in output_manager._interlock_manager.get_all_groups():
                 groups.add(g)
 
+    # The file rather than the configuration in memory: a group typed into the
+    # YAML editor is offered before the next reload. Off the loop, because
+    # after a save that is a full validation, seconds on a BeagleBone.
     try:
-        config = load_config_from_file(config_file=_get_app_state().yaml_config_file)
+        config = await asyncio.to_thread(load_config_from_file, config_file=_get_app_state().yaml_config_file)
         for section_key in ("output", "remote_outputs"):
             for item in (config or {}).get(section_key, []):
                 ig = item.get("interlock_group")
