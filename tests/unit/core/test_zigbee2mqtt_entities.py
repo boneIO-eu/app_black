@@ -314,6 +314,41 @@ async def test_a_retained_contact_state_is_taken_without_running_actions():
     assert event.click_type == "pressed" and event.publish_only is True
 
 
+def actions_run(manager, entity_id):
+    return [e.click_type for e in events(manager, InputEvent, entity_id) if not e.publish_only]
+
+
+async def test_contact_entry_released_actions_run_once_for_repeated_state():
+    cfg = config()
+    cfg["remote_inputs"][0]["actions"] = {
+        "released": [{"action": "output", "boneio_output": "gniazdko", "action_output": "TOGGLE"}]
+    }
+    manager, _, bus = await started(cfg)
+    await bus.feed("zigbee2mqtt/door", {"contact": True, "battery": 90})
+    await bus.feed("zigbee2mqtt/door", {"contact": True, "battery": 89})
+    await settle()
+    assert actions_run(manager, "kontaktron") == ["released"]
+
+
+async def test_reloaded_input_runs_nothing_on_next_unchanged_value():
+    manager, _, bus = await started()
+    await bus.feed("zigbee2mqtt/door", {"contact": False})  # open: pressed
+    await manager._reload_remote_inputs()
+    await settle()
+    reloaded = manager.inputs._inputs["kontaktron"]
+    assert reloaded._state is True
+    assert actions_run(manager, "kontaktron") == ["pressed"]  # the one before the reload
+    manager._event_bus.trigger_event.reset_mock()
+
+    await bus.feed("zigbee2mqtt/door", {"contact": False, "battery": 80})
+    await settle()
+    assert events(manager, InputEvent, "kontaktron") == []
+
+    await bus.feed("zigbee2mqtt/door", {"contact": True, "battery": 80})
+    await settle()
+    assert actions_run(manager, "kontaktron") == ["released"]
+
+
 async def test_an_action_value_runs_single_on_its_own_entry_only():
     manager, _, bus = await started()
     pilot = manager.inputs._inputs["pilot_1_single"]

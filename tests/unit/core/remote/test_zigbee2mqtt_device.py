@@ -263,6 +263,56 @@ async def test_action_reaches_only_its_value_and_never_when_retained(setup):
     assert on == [(None, "on", False)] and off == []
 
 
+async def test_contact_repeat_with_other_property_change_fires_once(setup):
+    device, bus, _ = setup
+    seen = []
+    device.register_input_callback(f"{DOOR}/contact", lambda *a: seen.append(a))
+    await bus.feed("zigbee2mqtt/door", {"contact": True, "battery": 90})
+    await bus.feed("zigbee2mqtt/door", {"contact": True, "battery": 89})
+    assert seen == [(False, None, False)]
+    await bus.feed("zigbee2mqtt/door", {"contact": False, "battery": 89})
+    assert seen == [(False, None, False), (True, None, False)]
+
+
+async def test_register_with_known_state_seeds_it_as_learned(setup):
+    device, bus, _ = setup
+    await bus.feed("zigbee2mqtt/door", {"contact": False})
+    seen = []
+    device.register_input_callback(f"{DOOR}/contact", lambda *a: seen.append(a), owner="kontaktron")
+    assert seen == [(True, None, True)]
+    await bus.feed("zigbee2mqtt/door", {"contact": False, "battery": 80})
+    assert seen == [(True, None, True)]
+
+
+async def test_register_without_known_state_passes_first_value(setup):
+    device, bus, _ = setup
+    seen = []
+    device.register_input_callback(f"{DOOR}/contact", lambda *a: seen.append(a), owner="kontaktron")
+    assert seen == []
+    await bus.feed("zigbee2mqtt/door", {"contact": True})
+    assert seen == [(False, None, False)]
+
+
+async def test_an_unregistered_owner_registered_again_is_seeded_anew(setup):
+    device, bus, _ = setup
+    seen = []
+    device.register_input_callback(f"{DOOR}/contact", lambda *a: seen.append(a), owner="kontaktron")
+    await bus.feed("zigbee2mqtt/door", {"contact": False})
+    device.unregister_input_callback(f"{DOOR}/contact", "kontaktron")
+    device.register_input_callback(f"{DOOR}/contact", lambda *a: seen.append(a), owner="kontaktron")
+    assert seen == [(True, None, False), (True, None, True)]
+
+
+async def test_action_values_are_never_deduplicated(setup):
+    device, bus, _ = setup
+    on = []
+    device.register_input_callback(f"{REMOTE}/action/on", lambda *a: on.append(a))
+    assert on == []
+    await bus.feed("zigbee2mqtt/remote", {"action": "on"})
+    await bus.feed("zigbee2mqtt/remote", {"action": "on"})
+    assert on == [(None, "on", False), (None, "on", False)]
+
+
 async def test_climate_on_is_heat_off_is_off(setup):
     device, bus, _ = setup
     assert await device.control_output(f"{TRV}/system_mode", "ON") is True

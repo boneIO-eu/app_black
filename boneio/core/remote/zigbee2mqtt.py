@@ -188,6 +188,8 @@ class Zigbee2MQTTDevice(RemoteDevice):
         self._input_callbacks: dict[str, dict[Hashable, Callable[[bool | None, str | None, bool], None]]] = {}
         self._availability_callbacks: dict[str, dict[Hashable, Callable[[bool], None]]] = {}
         self._availability_sent: dict[tuple[str, Hashable], bool] = {}
+        # (key, owner) -> the binary state an input owner last got.
+        self._input_sent: dict[tuple[str, Hashable], bool] = {}
         # Devices asked for their state since the bridge last came online.
         self._asked: set[str] = set()
         self._gets: deque[tuple[str, list[str]]] = deque()
@@ -298,11 +300,23 @@ class Zigbee2MQTTDevice(RemoteDevice):
     def register_input_callback(
         self, input_id: str, cb: Callable[[bool | None, str | None, bool], None], owner: Hashable | None = None
     ) -> None:
-        """``<ieee>/<property>`` gets (state, None, retained); ``<ieee>/action/<value>`` gets (None, value, False)."""
+        """``<ieee>/<property>`` gets (state, None, retained); ``<ieee>/action/<value>`` gets (None, value, False).
+
+        A state reaches each owner only when it differs from the last one that
+        owner got; a state already known is sent at once as retained, so the
+        owner learns it without running actions. Every action value is sent.
+        """
         self._add(self._input_callbacks, input_id, cb, owner)
+        sent_key = (input_id, cb if owner is None else owner)
+        self._input_sent.pop(sent_key, None)
+        state = self.get_output_is_on(input_id)
+        if state is not None:
+            self._input_sent[sent_key] = state
+            _call(cb, state, None, True)
 
     def unregister_input_callback(self, input_id: str, owner: Hashable) -> None:
         self._drop(self._input_callbacks, input_id, owner)
+        self._input_sent.pop((input_id, owner), None)
 
     def register_availability_callback(
         self, key: str, cb: Callable[[bool], None], owner: Hashable | None = None
@@ -435,8 +449,11 @@ class Zigbee2MQTTDevice(RemoteDevice):
                 brightness = data.get(_sibling(entity, "brightness")) if entity.kind == "light" else None
                 for cb in list(self._output_callbacks.get(entity.key, {}).values()):
                     _call(cb, _is_on(entity, value), brightness)
-            for cb in list(self._input_callbacks.get(entity.key, {}).values()):
-                _call(cb, _is_on(entity, value), None, retained)
+            state = _is_on(entity, value)
+            for owner, cb in list(self._input_callbacks.get(entity.key, {}).items()):
+                if self._input_sent.get((entity.key, owner)) != state:
+                    self._input_sent[(entity.key, owner)] = state
+                    _call(cb, state, None, retained)
             if entity.kind == "numeric" and isinstance(value, (int, float)) and not isinstance(value, bool):
                 self._emit_sensor(device, entity, float(value))
 
