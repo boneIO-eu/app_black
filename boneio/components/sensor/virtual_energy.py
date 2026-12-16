@@ -231,10 +231,10 @@ class VirtualEnergySensor:
                 _LOGGER.warning("Failed to restore state for %s: %s", self._id, e)
             finally:
                 self._restore_done.set()
-                await self._message_bus.unsubscribe_and_stop_listen(self._sensor_topic)
+                await self._message_bus.unsubscribe_and_stop_listen(self._sensor_topic, self)
 
         async def restore():
-            await self._message_bus.subscribe_and_listen(self._sensor_topic, on_message)
+            await self._message_bus.subscribe_and_listen(self._sensor_topic, on_message, owner=self)
             # The grace starts once the broker has the subscription, not at
             # boot: connecting can take longer than any fixed timeout.
             await self._message_bus.wait_until_subscribed()
@@ -243,7 +243,7 @@ class VirtualEnergySensor:
             except TimeoutError:
                 _LOGGER.info("No stored state for %s, counting from boot", self._id)
                 self._restore_done.set()
-                await self._message_bus.unsubscribe_and_stop_listen(self._sensor_topic)
+                await self._message_bus.unsubscribe_and_stop_listen(self._sensor_topic, self)
 
         if self._message_bus is not None:
             self._restore_task = asyncio.create_task(restore())

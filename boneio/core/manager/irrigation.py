@@ -242,7 +242,7 @@ class IrrigationManager:
     async def stop(self) -> None:
         for topic in list(self._subscribed_topics):
             with contextlib.suppress(Exception):
-                await self._manager.message_bus.unsubscribe_and_stop_listen(topic)
+                await self._manager.message_bus.unsubscribe_and_stop_listen(topic, self._dispatch)
         self._subscribed_topics.clear()
         self._topic_handlers.clear()
 
@@ -317,7 +317,7 @@ class IrrigationManager:
         stale_topics = self._subscribed_topics - self._topic_handlers.keys()
         for topic in stale_topics:
             with contextlib.suppress(Exception):
-                await self._manager.message_bus.unsubscribe_and_stop_listen(topic)
+                await self._manager.message_bus.unsubscribe_and_stop_listen(topic, self._dispatch)
             self._subscribed_topics.discard(topic)
 
         _LOGGER.info(

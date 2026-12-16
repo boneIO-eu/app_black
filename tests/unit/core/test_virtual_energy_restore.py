@@ -20,10 +20,10 @@ class _Bus:
         self.listeners = {}
         self.sent = []
 
-    async def subscribe_and_listen(self, topic, callback, *, retain_aware=False):
+    async def subscribe_and_listen(self, topic, callback, *, retain_aware=False, owner=None):
         self.listeners[topic] = callback
 
-    async def unsubscribe_and_stop_listen(self, topic):
+    async def unsubscribe_and_stop_listen(self, topic, owner):
         self.listeners.pop(topic, None)
 
     async def wait_until_subscribed(self):

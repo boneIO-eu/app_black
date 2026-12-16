@@ -47,7 +47,7 @@ class _Bus:
         self.subscribed.append(topic)
         self.listeners[topic] = callback
 
-    async def unsubscribe_and_stop_listen(self, topic) -> None:
+    async def unsubscribe_and_stop_listen(self, topic, owner) -> None:
         self.unsubscribed.append(topic)
         del self.listeners[topic]
 

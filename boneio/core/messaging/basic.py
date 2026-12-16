@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Hashable
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -61,8 +61,14 @@ class MessageBus(ABC):
         callback: Callable[..., Awaitable[None]],
         *,
         retain_aware: bool = False,
+        owner: Hashable | None = None,
     ) -> None:
         """Subscribe to a topic and listen for messages.
+
+        A filter holds any number of listeners, each known by its owner; each
+        gets every message the filter matches. The same owner registering
+        again on the same filter replaces its listener, so it never gets a
+        message twice.
 
         Args:
             topic: Topic to subscribe to.
@@ -70,12 +76,20 @@ class MessageBus(ABC):
             retain_aware: Also pass ``retained=`` — True when the broker is
                 replaying a stored message on subscribe rather than forwarding
                 a live one. Buses without retained messages always pass False.
+            owner: Who the listener is; the callback itself when omitted. Name
+                one when the callback is built anew for each registration.
         """
         pass
 
     @abstractmethod
-    async def unsubscribe_and_stop_listen(self, topic: str) -> None:
-        """Unsubscribe from a topic and stop listening."""
+    async def unsubscribe_and_stop_listen(self, topic: str, owner: Hashable) -> None:
+        """Stop ``owner``'s listener on a topic; the broker is unsubscribed
+        only when it was the topic's last.
+
+        Args:
+            topic: The filter it registered on.
+            owner: What it registered as: its ``owner``, else its callback.
+        """
         pass
 
     async def wait_until_subscribed(self) -> None:

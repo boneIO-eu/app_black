@@ -71,7 +71,7 @@ class FakeBus:
     async def subscribe_and_listen(self, topic, callback, *, retain_aware=False):
         self.listeners[topic] = callback
 
-    async def unsubscribe_and_stop_listen(self, topic):
+    async def unsubscribe_and_stop_listen(self, topic, owner):
         self.listeners.pop(topic, None)
 
     def send_message(self, topic, payload, retain=False, qos=0):

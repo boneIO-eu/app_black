@@ -19,7 +19,7 @@ import json
 import logging
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Hashable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from boneio.core import cause as cause_context
@@ -181,11 +181,16 @@ class NativeApiBus(MessageBus):
             client.wake.set()
 
     async def subscribe_and_listen(
-        self, topic: str, callback: Callable[..., Awaitable[None]], *, retain_aware: bool = False
+        self,
+        topic: str,
+        callback: Callable[..., Awaitable[None]],
+        *,
+        retain_aware: bool = False,
+        owner: Hashable | None = None,
     ) -> None:
         """Nothing is delivered by this bus."""
 
-    async def unsubscribe_and_stop_listen(self, topic: str) -> None:
+    async def unsubscribe_and_stop_listen(self, topic: str, owner: Hashable) -> None:
         """Nothing is delivered by this bus."""
 
     def send_message(

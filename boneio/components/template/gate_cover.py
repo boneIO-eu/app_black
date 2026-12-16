@@ -218,7 +218,7 @@ class BoneIOGateCover:
         """Unsubscribe from MQTT and cancel timers."""
         self._cancel_pulse_timer()
         with contextlib.suppress(Exception):
-            await self._message_bus.unsubscribe_and_stop_listen(self._cmd_topic)
+            await self._message_bus.unsubscribe_and_stop_listen(self._cmd_topic, self.handle_command)
         _LOGGER.info("GateCover %s stopped", self._id)
 
     async def handle_command(self, _topic: str, payload: str) -> None:

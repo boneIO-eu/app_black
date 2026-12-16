@@ -939,5 +939,5 @@ class BoneIOAlarmPanel:
             self._code_unlock_timer = None
         await self._deactivate_outputs()
         with contextlib.suppress(Exception):
-            await self._message_bus.unsubscribe_and_stop_listen(self._cmd_topic)
+            await self._message_bus.unsubscribe_and_stop_listen(self._cmd_topic, self.handle_command)
         _LOGGER.info("Alarm panel %s stopped", self._id)

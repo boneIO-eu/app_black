@@ -2,14 +2,22 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Hashable
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
 
 from boneio.core.messaging.basic import MessageBus
-from boneio.core.messaging.dispatch import dispatch_inbound, encode_payload, topic_matches
+from boneio.core.messaging.dispatch import (
+    Listener,
+    Listeners,
+    add_listener,
+    dispatch_inbound,
+    encode_payload,
+    remove_listener,
+    topic_matches,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -26,8 +34,7 @@ class LocalMessageBus(MessageBus):
     def __init__(self):
         """Initialize local message bus."""
         self._state = True
-        self._listeners: dict[str, Callable[..., Awaitable[None]]] = {}
-        self._retain_aware: set[str] = set()
+        self._listeners: Listeners = {}
         self._retain_values: dict[str, str] = {}
         self._manager: Manager | None = None
         self._running = True
@@ -90,7 +97,6 @@ class LocalMessageBus(MessageBus):
             topic,
             payload,
             listeners=self._listeners,
-            retain_aware=self._retain_aware,
             fallback=manager.receive_message if manager is not None and self._command_topic(topic) else None,
             retained=retained,
         )
@@ -126,30 +132,27 @@ class LocalMessageBus(MessageBus):
         callback: Callable[..., Awaitable[None]],
         *,
         retain_aware: bool = False,
+        owner: Hashable | None = None,
     ) -> None:
-        """Listen on a topic filter, replacing any callback it had.
+        """Listen on a topic filter beside any listeners it has.
 
         Like a broker, the retained values the filter matches are replayed to
-        this callback alone, with ``retained=True`` if it is retain-aware.
+        a listener new on it, and to it alone, with ``retained=True`` if it is
+        retain-aware. One registering again gets no replay.
         """
-        self._listeners[topic] = callback
-        if retain_aware:
-            self._retain_aware.add(topic)
-        else:
-            self._retain_aware.discard(topic)
+        if not add_listener(self._listeners, topic, callback, owner, retain_aware):
+            return
+        listener = Listener(callback, retain_aware)
         for stored, text in list(self._retain_values.items()):
             if topic_matches(stored, topic):
-                self._schedule(self._replay(topic, callback, stored, text))
+                self._schedule(self._replay(topic, listener, stored, text))
 
-    async def _replay(self, topic_filter: str, callback: Callable[..., Awaitable[None]], topic: str,
-                      text: str) -> None:
+    async def _replay(self, topic_filter: str, listener: Listener, topic: str, text: str) -> None:
         await dispatch_inbound(
-            topic, text, listeners={topic_filter: callback}, retain_aware=self._retain_aware,
-            fallback=None, retained=True,
+            topic, text, listeners={topic_filter: {None: listener}}, fallback=None, retained=True,
         )
 
-    async def unsubscribe_and_stop_listen(self, topic: str) -> None:
-        """Stop listening on a topic filter and forget the value retained on it."""
-        self._listeners.pop(topic, None)
-        self._retain_aware.discard(topic)
-        self._retain_values.pop(topic, None)
+    async def unsubscribe_and_stop_listen(self, topic: str, owner: Hashable) -> None:
+        """Stop ``owner``'s listener; with the filter's last, forget the value retained on it."""
+        if remove_listener(self._listeners, topic, owner):
+            self._retain_values.pop(topic, None)

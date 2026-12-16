@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Hashable, Mapping
 from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
@@ -26,7 +26,14 @@ from boneio.core.cause import caused
 from boneio.core.config import ConfigHelper
 from boneio.core.events.bus import GracefulExit
 from boneio.core.messaging import mqtt_tls
-from boneio.core.messaging.dispatch import dispatch_inbound, encode_payload, topic_matches
+from boneio.core.messaging.dispatch import (
+    Listeners,
+    add_listener,
+    dispatch_inbound,
+    encode_payload,
+    remove_listener,
+    topic_matches,
+)
 from boneio.core.messaging.queue import UniqueQueue
 from boneio.models.mqtt import MQTTMessageSend
 
@@ -79,9 +86,7 @@ class MQTTClient(MessageBus):
         self._connection_established = False
         self._subscribed = asyncio.Event()
         self.publish_queue: UniqueQueue = UniqueQueue()
-        self._mqtt_energy_listeners: dict[str, Callable[..., Awaitable[None]]] = {}
-        # Listeners that are told whether a message is a retained replay.
-        self._retain_aware_listeners: set[str] = set()
+        self._mqtt_energy_listeners: Listeners = {}
         self._discovery_topics = (
             [
                 f"{self._config_helper.ha_discovery_prefix}/{ha_type}/{self._config_helper.serial_number}/#"
@@ -219,14 +224,17 @@ class MQTTClient(MessageBus):
         callback: Callable[..., Awaitable[None]],
         *,
         retain_aware: bool = False,
+        owner: Hashable | None = None,
     ) -> None:
-        self._mqtt_energy_listeners[topic] = callback
-        if retain_aware:
-            self._retain_aware_listeners.add(topic)
-        else:
-            self._retain_aware_listeners.discard(topic)
-        # Subscribe immediately if already connected
-        if self._connection_established:
+        """Listen on ``topic``; while connected, a listener new on it subscribes.
+
+        Subscribing again when others already hold the filter is what makes
+        the broker replay its retained copy, which the newcomer needs as its
+        first state; the listeners already there get that copy too. A listener
+        registering again sends nothing: the connect subscribes every filter.
+        """
+        new = add_listener(self._mqtt_energy_listeners, topic, callback, owner, retain_aware)
+        if new and self._connection_established:
             await self.subscribe(topics=[topic])
 
     @override
@@ -234,12 +242,11 @@ class MQTTClient(MessageBus):
         await self._subscribed.wait()
 
     @override
-    async def unsubscribe_and_stop_listen(self, topic: str) -> None:
+    async def unsubscribe_and_stop_listen(self, topic: str, owner: Hashable) -> None:
         # Stop listening first: a broker that cannot be told (disconnected)
         # must not leave the callback receiving.
-        self._mqtt_energy_listeners.pop(topic, None)
-        self._retain_aware_listeners.discard(topic)
-        await self.unsubscribe([topic])
+        if remove_listener(self._mqtt_energy_listeners, topic, owner):
+            await self.unsubscribe([topic])
 
     async def unsubscribe(
         self,
@@ -576,7 +583,6 @@ class MQTTClient(MessageBus):
                     topic,
                     payload,
                     listeners=self._mqtt_energy_listeners,
-                    retain_aware=self._retain_aware_listeners,
                     fallback=None if discovery_matched else callback,
                     retained=bool(getattr(message, "retain", False)),
                 )
@@ -597,7 +603,6 @@ class MQTTClient(MessageBus):
             topic,
             payload,
             listeners=self._mqtt_energy_listeners,
-            retain_aware=self._retain_aware_listeners,
             fallback=fallback,
             retained=retained,
         )

@@ -315,8 +315,10 @@ class BoneIOThermostat:
     async def stop(self) -> None:
         """Stop MQTT command subscriptions."""
         try:
-            await self._message_bus.unsubscribe_and_stop_listen(self._cmd_mode_topic)
-            await self._message_bus.unsubscribe_and_stop_listen(self._cmd_temp_topic)
+            await self._message_bus.unsubscribe_and_stop_listen(self._cmd_mode_topic, self.handle_mode_command)
+            await self._message_bus.unsubscribe_and_stop_listen(
+                self._cmd_temp_topic, self.handle_temperature_command
+            )
         except Exception:
             pass
         _LOGGER.info("Thermostat %s stopped", self._id)

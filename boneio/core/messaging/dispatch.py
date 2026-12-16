@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Awaitable, Callable, Container, Mapping
-from typing import Any, Final
+from collections.abc import Awaitable, Callable, Hashable, Mapping
+from typing import Any, Final, NamedTuple
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,38 +50,86 @@ def topic_matches(topic: str, topic_filter: str) -> bool:
         return False
 
 
+class Listener(NamedTuple):
+    callback: Callable[..., Awaitable[None]]
+    #: Also told ``retained=``.
+    retain_aware: bool
+
+
+#: Listeners by topic filter, then by owner, in the order they registered.
+Listeners = dict[str, dict[Hashable, Listener]]
+
+
+def add_listener(
+    listeners: Listeners,
+    topic: str,
+    callback: Callable[..., Awaitable[None]],
+    owner: Hashable | None,
+    retain_aware: bool,
+) -> bool:
+    """Register ``callback`` on ``topic`` for ``owner`` (the callback itself when None).
+
+    An owner already on the filter is replaced where it stands, so
+    registering again never delivers twice.
+
+    Returns:
+        True when the owner is new on the filter.
+    """
+    owners = listeners.setdefault(topic, {})
+    key = callback if owner is None else owner
+    new = key not in owners
+    owners[key] = Listener(callback, retain_aware)
+    return new
+
+
+def remove_listener(listeners: Listeners, topic: str, owner: Hashable) -> bool:
+    """Drop ``owner``'s listener from ``topic``; other owners keep theirs.
+
+    Returns:
+        True when that was the filter's last listener.
+    """
+    owners = listeners.get(topic)
+    if owners is None or owners.pop(owner, None) is None:
+        return False
+    if owners:
+        return False
+    del listeners[topic]
+    return True
+
+
 async def dispatch_inbound(
     topic: str,
     payload: str,
     *,
-    listeners: Mapping[str, Callable[..., Awaitable[None]]],
-    retain_aware: Container[str],
+    listeners: Mapping[str, Mapping[Hashable, Listener]],
     fallback: Callable[[str, str], Awaitable[None]] | None,
     retained: bool = False,
 ) -> bool:
     """Hand an incoming message to every listener whose filter matches.
 
-    A wildcard listener neither takes a message from, nor loses it to, a
-    listener on a topic beneath it. One failing listener does not stop the
-    others. Listeners registered as retain-aware are also told ``retained``.
-    A message no listener claims goes to ``fallback``, if any. The listeners
-    are read from a copy, as one may subscribe or unsubscribe while it runs.
+    Listeners on one filter get it in the order they registered. A wildcard
+    listener neither takes a message from, nor loses it to, a listener on a
+    topic beneath it. One failing listener does not stop the others.
+    Retain-aware listeners are also told ``retained``. A message no listener
+    claims goes to ``fallback``, if any. The listeners are read from a copy,
+    as one may subscribe or unsubscribe while it runs.
 
     Returns:
         True when a listener took the message.
     """
     claimed = False
-    for topic_filter, callback in list(listeners.items()):
+    for topic_filter, owners in list(listeners.items()):
         if not topic_matches(topic, topic_filter):
             continue
         claimed = True
-        try:
-            if topic_filter in retain_aware:
-                await callback(topic, payload, retained=retained)
-            else:
-                await callback(topic, payload)
-        except Exception as exc:
-            _LOGGER.error("Error in listener callback for topic %s: %s", topic, exc, exc_info=True)
+        for callback, retain_aware in list(owners.values()):
+            try:
+                if retain_aware:
+                    await callback(topic, payload, retained=retained)
+                else:
+                    await callback(topic, payload)
+            except Exception as exc:
+                _LOGGER.error("Error in listener callback for topic %s: %s", topic, exc, exc_info=True)
     if not claimed and fallback is not None:
         _LOGGER.debug("Received message topic: %s, payload: %s", topic, payload)
         try:

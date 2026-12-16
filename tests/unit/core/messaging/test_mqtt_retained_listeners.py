@@ -121,7 +121,7 @@ async def test_unsubscribing_one_overlapping_listener_leaves_the_other(client):
     await client.subscribe_and_listen("zigbee2mqtt/#", bridge)
     await client.subscribe_and_listen("zigbee2mqtt/kitchen/action", kitchen)
     with pytest.raises(RuntimeError):
-        await client.unsubscribe_and_stop_listen("zigbee2mqtt/#")
+        await client.unsubscribe_and_stop_listen("zigbee2mqtt/#", bridge)
     await client.handle_messages(_messages(("zigbee2mqtt/kitchen/action", b"single", False)), _unused)
 
     assert received == ["kitchen"]

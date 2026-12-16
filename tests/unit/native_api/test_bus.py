@@ -544,7 +544,7 @@ async def test_the_bus_never_claims_a_broker_and_never_publishes(bus, helper, mo
 
     await native.subscribe_and_listen("boneio/#", listener, retain_aware=True)
     await native.deliver("boneio/blk_test01/cmd/output/out1/set", "ON")
-    await native.unsubscribe_and_stop_listen("boneio/#")
+    await native.unsubscribe_and_stop_listen("boneio/#", listener)
 
     published = []
     monkeypatch.setattr(bus.local, "send_message", lambda *a, **k: published.append(a))

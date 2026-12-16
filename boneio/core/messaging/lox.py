@@ -14,12 +14,13 @@ import asyncio
 import logging
 import math
 import socket
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Hashable
 from typing import TYPE_CHECKING, Any
 
 from boneio.const import NONE as OUTPUT_NONE
 from boneio.const import OFF, ON, ONLINE, cover_actions, output_actions
 from boneio.core.messaging.basic import MessageBus
+from boneio.core.messaging.dispatch import Listeners, add_listener, dispatch_inbound, remove_listener
 
 if TYPE_CHECKING:
     from boneio.core.config import ConfigHelper
@@ -176,7 +177,7 @@ class LoxUDPClient(MessageBus):
         self.send_port = send_port
         self.listen_port = listen_port
         self._transport: asyncio.DatagramTransport | None = None
-        self._listeners: dict[str, Callable[[str, str], Coroutine[Any, Any, None]]] = {}
+        self._listeners: Listeners = {}
         self._state = False
 
     def send_message(
@@ -394,14 +395,14 @@ class LoxUDPClient(MessageBus):
         callback: Callable[..., Coroutine[Any, Any, None]],
         *,
         retain_aware: bool = False,
+        owner: Hashable | None = None,
     ) -> None:
         """Register a listener for a topic pattern. Lox has no retained messages."""
-        self._listeners[topic] = callback
+        add_listener(self._listeners, topic, callback, owner, retain_aware)
 
-    async def unsubscribe_and_stop_listen(self, topic: str) -> None:
-        """Unregister a listener."""
-        if topic in self._listeners:
-            del self._listeners[topic]
+    async def unsubscribe_and_stop_listen(self, topic: str, owner: Hashable) -> None:
+        """Unregister ``owner``'s listener."""
+        remove_listener(self._listeners, topic, owner)
 
     async def _handle_incoming(self, device: str, payload: str) -> None:
         """Handle incoming Lox messages and execute commands directly.
@@ -463,11 +464,7 @@ class LoxUDPClient(MessageBus):
                 cmd_prefix = self._config_helper.cmd_topic_prefix
                 msg_type_str = entity_type if entity_type != "group" else "output"
                 full_topic = f"{cmd_prefix}{msg_type_str}/{device}/set"
-                for listen_topic, callback in self._listeners.items():
-                    if listen_topic == full_topic or (
-                        listen_topic.endswith("/#") and full_topic.startswith(listen_topic[:-2])
-                    ):
-                        await callback(full_topic, payload)
+                await dispatch_inbound(full_topic, payload, listeners=self._listeners, fallback=None)
 
             # --- Execute command ---
             action_name = payload.upper()

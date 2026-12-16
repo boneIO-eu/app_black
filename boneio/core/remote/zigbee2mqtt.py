@@ -213,7 +213,7 @@ class Zigbee2MQTTDevice(RemoteDevice):
         if self._bus is None:
             return
         try:
-            await self._bus.unsubscribe_and_stop_listen(f"{self.base_topic}/#")
+            await self._bus.unsubscribe_and_stop_listen(f"{self.base_topic}/#", self._on_message)
         except Exception as err:
             _LOGGER.debug("Zigbee2MQTT '%s': unsubscribe failed: %s", self.id, err)
 

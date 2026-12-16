@@ -450,7 +450,7 @@ async def test_stop_unsubscribes_so_a_reload_does_not_double_up():
     )
     removed: list = []
 
-    async def unsubscribe(topic):
+    async def unsubscribe(topic, owner):
         removed.append(topic)
 
     registrar._manager.message_bus.unsubscribe_and_stop_listen = unsubscribe
@@ -494,18 +494,73 @@ async def test_inputs_reading_one_topic_all_get_its_messages():
          "topic": "n64/c9/part1", "payload_on": "triggered"},
     ])
     client = MQTTClient.__new__(MQTTClient)
-    client._mqtt_energy_listeners, client._retain_aware_listeners = {}, set()
+    client._mqtt_energy_listeners = {}
     client._connection_established = False
+    client._manager = None
     client.asyncio_client = MagicMock(unsubscribe=AsyncMock())
     registrar._manager.message_bus = client
     armed, alarm = record(inputs["armed"]), record(inputs["alarm"])
 
     await registrar.start()
-    await client._mqtt_energy_listeners["n64/c9/part1"]("n64/c9/part1", "triggered", retained=False)
+    await client.deliver("n64/c9/part1", "triggered")
     assert (armed, alarm) == (["pressed"], ["pressed"])
 
     await registrar.stop()
     assert client._mqtt_energy_listeners == {}
+
+
+@pytest.mark.asyncio
+async def test_an_input_on_a_gate_s_command_topic_and_the_gate_both_work_across_a_reload():
+    """An MQTT input may read a topic another component listens on: here the
+    gate cover's own command topic. Neither may take it from the other, and
+    a reload of the inputs must not leave the gate deaf."""
+    from unittest.mock import AsyncMock
+
+    from boneio.components.template.gate_cover import BoneIOGateCover
+    from boneio.core.messaging.mqtt import MQTTClient
+
+    helper = MagicMock(ha_discovery=False, ha_types=[], subscribe_topic="boneio/cmd/+/+/#",
+                       cmd_topic_prefix="boneio/cmd/", topic_prefix="boneio", receive_boneio_autodiscovery=False)
+    client = MQTTClient(host="localhost", config_helper=helper, port=1883)
+    client.subscribe, client.unsubscribe = AsyncMock(), AsyncMock()
+    gate = BoneIOGateCover(id="gate", name="Gate", message_bus=client, event_bus=MagicMock(), topic_prefix="boneio")
+    gate._cmd_open, gate._cmd_close = AsyncMock(), AsyncMock()
+    entry = {"id": "gate_cmd", "remote_source": "mqtt", "device_id": "boneio", "input_id": "gate",
+             "topic": "boneio/cmd/cover/gate/set", "payload_on": "OPEN", "payload_off": "CLOSE"}
+    registrar, inputs = make_registrar([entry])
+    registrar._manager.message_bus = client
+
+    await gate.start()
+    await registrar.start()
+    await gate.start()  # a reconnect starts it again: still one listener
+    seen = record(inputs["gate_cmd"])
+    await client.deliver("boneio/cmd/cover/gate/set", "OPEN")
+    gate._cmd_open.assert_awaited_once()
+    assert seen == ["pressed"]
+
+    # Reconnected: the broker is up, the reload re-registers the input.
+    client._connection_established = True
+    client.subscribe.reset_mock()
+    await registrar.stop()
+    client.unsubscribe.assert_not_awaited()  # the gate still listens
+    registrar.unregister_all(inputs)
+    devices = MagicMock()
+    devices.get_device.return_value = MagicMock(spec=[])
+    registrar.register_all(inputs, devices, [entry])
+    await registrar.start()
+    # Subscribed again so the broker replays the retained copy to the new input.
+    client.subscribe.assert_awaited_once_with(topics=["boneio/cmd/cover/gate/set"])
+
+    seen = record(inputs["gate_cmd"])
+    await client.deliver("boneio/cmd/cover/gate/set", "CLOSE")
+    gate._cmd_close.assert_awaited_once()
+    gate._cmd_open.assert_awaited_once()
+    assert seen == ["released"]
+
+    await gate.stop()
+    client.unsubscribe.assert_not_awaited()  # the input still listens
+    await registrar.stop()
+    client.unsubscribe.assert_awaited_once_with(["boneio/cmd/cover/gate/set"])
 
 
 @pytest.mark.asyncio

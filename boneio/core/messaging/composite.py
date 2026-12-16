@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Hashable
 from typing import TYPE_CHECKING, Any
 
 from boneio.core.messaging.basic import MessageBus
@@ -98,15 +98,16 @@ class CompositeMessageBus(MessageBus):
         callback: Callable[..., Awaitable[None]],
         *,
         retain_aware: bool = False,
+        owner: Hashable | None = None,
     ) -> None:
         """Subscribe to a topic and listen for messages on all buses."""
         for bus in self._buses:
-            await bus.subscribe_and_listen(topic, callback, retain_aware=retain_aware)
+            await bus.subscribe_and_listen(topic, callback, retain_aware=retain_aware, owner=owner)
 
-    async def unsubscribe_and_stop_listen(self, topic: str) -> None:
-        """Unsubscribe from a topic and stop listening on all buses."""
+    async def unsubscribe_and_stop_listen(self, topic: str, owner: Hashable) -> None:
+        """Stop ``owner``'s listener on all buses."""
         for bus in self._buses:
-            await bus.unsubscribe_and_stop_listen(topic)
+            await bus.unsubscribe_and_stop_listen(topic, owner)
 
     async def deliver(self, topic: str, payload: str, *, retained: bool = False) -> None:
         """Deliver on every bus.

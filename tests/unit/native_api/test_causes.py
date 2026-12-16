@@ -219,7 +219,7 @@ async def test_only_a_command_from_the_broker_is_caused_by_mqtt():
     async def remember(topic, payload, **kwargs):
         seen[topic] = current()
 
-    client._mqtt_energy_listeners["zigbee2mqtt/lamp"] = remember  # a remote device's state
+    await client.subscribe_and_listen("zigbee2mqtt/lamp", remember)  # a remote device's state
     command, remote, status = f"{PREFIX}/cmd/output/out1/set", "zigbee2mqtt/lamp", "homeassistant/status"
 
     async def messages():
