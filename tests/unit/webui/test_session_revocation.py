@@ -201,6 +201,103 @@ def test_the_websocket_refuses_a_deleted_account(store):
     assert asyncio.run(manager._verify_token(_socket_with(token))) is False
 
 
+class _OpenSocket:
+    """A socket the manager can accept and keep track of."""
+
+    def __init__(self, token: str | None = None):
+        self.headers = {"sec-websocket-protocol": f"token.{token}"} if token else {}
+
+    async def accept(self, subprotocol: str | None = None):
+        return None
+
+    async def close(self, code: int = 1000, reason: str = ""):
+        return None
+
+
+def _connected(store, username: str) -> tuple[WebSocketManager, _OpenSocket, str]:
+    manager = WebSocketManager(jwt_secret=SECRET, auth_required=True)
+    token = _token(store, username)
+    socket = _OpenSocket(token)
+    assert asyncio.run(manager.connect(socket)) is True
+    return manager, socket, token
+
+
+def test_an_open_socket_keeps_a_good_session(store):
+    manager, socket, _ = _connected(store, "pawel")
+    assert all(manager.session_still_valid(socket) for _ in range(1000))
+
+
+def test_an_open_socket_loses_a_changed_password(store):
+    manager, socket, _ = _connected(store, "gosc")
+    store.set_password("gosc", "zupelnie-nowe")
+    assert manager.session_still_valid(socket) is False
+
+
+def test_an_open_socket_loses_a_deleted_account(store):
+    manager, socket, _ = _connected(store, "gosc")
+    store.delete_user("gosc")
+    assert manager.session_still_valid(socket) is False
+
+
+def test_an_open_socket_loses_a_signed_out_session(store):
+    from boneio.webui.middleware.auth import session_id_of, verify_token
+
+    manager, socket, token = _connected(store, "gosc")
+    store.revoke_session("gosc", session_id_of(verify_token(token), token), 2**31)
+    assert manager.session_still_valid(socket) is False
+
+
+def test_another_accounts_change_leaves_the_socket_alone(store):
+    manager, socket, _ = _connected(store, "pawel")
+    store.set_password("gosc", "zupelnie-nowe")
+    store.delete_user("gosc")
+    assert manager.session_still_valid(socket) is True
+
+
+def test_a_socket_opened_without_a_token_has_no_session_to_lose(store):
+    manager = WebSocketManager(jwt_secret=SECRET, auth_required=False)
+    socket = _OpenSocket()
+    assert asyncio.run(manager.connect(socket)) is True
+    assert manager.session_still_valid(socket) is True
+
+
+def _ws_endpoint(monkeypatch, manager: WebSocketManager):
+    """The real /ws/state loop, with the device's entities left out."""
+    from boneio.webui import app as webui
+
+    async def no_states(*_args, **_kwargs):
+        return True
+
+    monkeypatch.setattr(webui, "SESSION_RECHECK_SECONDS", 0.0)
+    monkeypatch.setattr(webui, "send_initial_states", no_states)
+    monkeypatch.setattr(webui, "add_all_websocket_listeners", lambda **_kw: None)
+    monkeypatch.setattr(webui, "remove_all_websocket_listeners", lambda **_kw: None)
+    monkeypatch.setattr(webui.app.state, "websocket_manager", manager, raising=False)
+    monkeypatch.setitem(webui.app.dependency_overrides, webui.get_manager, lambda: object())
+    # The stack this builds is put back afterwards: other tests still add middleware.
+    monkeypatch.setattr(webui.app, "middleware_stack", None)
+    return TestClient(webui.app)
+
+
+def test_the_panel_socket_survives_rechecks_and_closes_on_a_password_change(store, monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+
+    manager = WebSocketManager(jwt_secret=SECRET, auth_required=True)
+    token = _token(store, "gosc")
+    client = _ws_endpoint(monkeypatch, manager)
+    with client.websocket_connect("/ws/state", subprotocols=[f"token.{token}"]) as ws:
+        for _ in range(20):
+            ws.send_text("ping")
+            assert ws.receive_text() == "pong"
+        store.set_password("gosc", "zupelnie-nowe")
+        ws.send_text("ping")  # the loop is waiting for it, and answers it before the next check
+        with pytest.raises(WebSocketDisconnect) as closed:
+            for _ in range(2):
+                ws.receive_text()
+        assert closed.value.code == 4001
+    assert manager.active_connections == []
+
+
 def test_users_json_records_the_version(store, tmp_path):
     store.set_password("gosc", "zupelnie-nowe")
     raw = json.loads((tmp_path / USERS_FILENAME).read_text())

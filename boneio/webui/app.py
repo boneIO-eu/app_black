@@ -111,7 +111,7 @@ from boneio.webui.routes import security as security_module
 from boneio.webui.routes import system as system_module
 
 # Import WebSocket manager
-from boneio.webui.websocket_manager import WebSocketManager
+from boneio.webui.websocket_manager import SESSION_RECHECK_SECONDS, WebSocketManager
 
 if TYPE_CHECKING:
     from boneio.webui.web_server import WebServer
@@ -802,7 +802,17 @@ async def websocket_endpoint(websocket: WebSocket, boneio_manager: Manager = Dep
                 add_all_websocket_listeners(boneio_manager=boneio_manager)
 
                 # Keep connection alive and handle messages
+                loop = asyncio.get_running_loop()
+                checked = loop.time()
                 while True:
+                    # By the clock, not only when quiet: a chatty client never times out.
+                    if loop.time() - checked >= SESSION_RECHECK_SECONDS:
+                        checked = loop.time()
+                        if not websocket_manager.session_still_valid(websocket):
+                            with contextlib.suppress(Exception):
+                                await websocket.close(code=4001, reason="Session ended")
+                            await websocket_manager.disconnect(websocket)
+                            break
                     try:
                         data = await asyncio.wait_for(websocket.receive_text(), timeout=1.0)
                         if data == "ping":

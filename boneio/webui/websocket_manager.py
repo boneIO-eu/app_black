@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import logging
+import weakref
 from datetime import UTC, datetime
 from collections.abc import Callable
 from typing import Any
@@ -26,6 +27,10 @@ JWT_ALGORITHM = "HS256"
 # upstream keeps logging clicks that no longer do anything. A frame of a few
 # hundred bytes reaches any working client in well under a second.
 WS_SEND_TIMEOUT = 5.0
+
+# How often an open socket's session is looked at again, so one signed out,
+# deleted or whose password changed stops receiving states within this time.
+SESSION_RECHECK_SECONDS = 5.0
 
 
 class WebSocketDisconnectWithMessage(WebSocketDisconnect):
@@ -55,6 +60,9 @@ class WebSocketManager:
         self._cleanup_tasks: list[asyncio.Task] = []
         self._jwt_secret = jwt_secret
         self._auth_required = auth_required
+        # The session each socket opened with a token was accepted under. Weak,
+        # so a socket that went away by any path takes its entry with it.
+        self._sessions: weakref.WeakKeyDictionary[WebSocket, tuple[dict, str]] = weakref.WeakKeyDictionary()
 
     @property
     def auth_required(self) -> bool:
@@ -84,6 +92,28 @@ class WebSocketManager:
 
     async def _verify_token(self, websocket: WebSocket) -> bool:
         """Verify WebSocket token."""
+        return self._session_of(websocket) is not None
+
+    def session_still_valid(self, websocket: WebSocket) -> bool:
+        """Whether the session a socket was opened with is still good.
+
+        The same lookup the HTTP API makes on every request, in memory: the
+        account still exists, its password has not changed since the token was
+        issued and the session was not signed out. A socket opened without a
+        token, on a device that required none, has no session to lose.
+        """
+        session = self._sessions.get(websocket)
+        if session is None:
+            return True
+        payload, session_id = session
+        role, refusal = resolve_session(payload, session_id)
+        if role is None:
+            _LOGGER.info("Closing the WebSocket of '%s': %s", payload.get("sub", "?"), refusal)
+            return False
+        return True
+
+    def _session_of(self, websocket: WebSocket) -> tuple[dict, str] | None:
+        """The token's payload and session id, or None when it is not good."""
         try:
             _LOGGER.debug("Verifying WebSocket token...")
             # Get token from Sec-WebSocket-Protocol header
@@ -96,7 +126,7 @@ class WebSocketManager:
 
             if not token:
                 _LOGGER.debug("No authentication token provided")
-                return False
+                return None
 
             # Verify the JWT token
             try:
@@ -105,29 +135,30 @@ class WebSocketManager:
                 exp = payload.get("exp")
                 if not exp or datetime.fromtimestamp(exp, tz=UTC) < datetime.now(UTC):
                     _LOGGER.debug("Token has expired")
-                    return False
+                    return None
 
                 # The same account check the HTTP API makes. Without it a
                 # socket kept accepting a token for an account that had been
                 # deleted, or whose password had changed since it was issued.
-                role, refusal = resolve_session(payload, session_id_of(payload, token))
+                session_id = session_id_of(payload, token)
+                role, refusal = resolve_session(payload, session_id)
                 if role is None:
                     _LOGGER.info(
                         "Refused a WebSocket for '%s': %s",
                         payload.get("sub", "?"),
                         refusal,
                     )
-                    return False
+                    return None
 
                 _LOGGER.debug("WebSocket token verified successfully")
-                return True
+                return payload, session_id
 
             except JWTError as e:
                 _LOGGER.debug(f"Invalid token: {e}")
-                return False
+                return None
         except Exception as e:
             _LOGGER.error(f"WebSocket authentication error: {type(e).__name__} - {e}")
-            return False
+            return None
 
     async def connect(self, websocket: WebSocket) -> bool:
         """Handle WebSocket connection with authentication."""
@@ -136,6 +167,9 @@ class WebSocketManager:
 
         try:
             if self.auth_required:
+                # Read with the verification, nothing awaited in between, and
+                # kept to look at again while the socket stays open.
+                session = self._session_of(websocket)
                 if not await self._verify_token(websocket):
                     # Must accept before closing with custom code
                     await websocket.accept()
@@ -145,6 +179,8 @@ class WebSocketManager:
                 protocols = websocket.headers.get("sec-websocket-protocol", "").split(", ")
                 token_protocol = next((p for p in protocols if p.startswith("token.")), None)
                 await websocket.accept(subprotocol=token_protocol)
+                if session is not None:
+                    self._sessions[websocket] = session
             else:
                 await websocket.accept()
 
