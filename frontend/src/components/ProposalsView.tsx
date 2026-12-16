@@ -99,26 +99,28 @@ function PasteCard({ onFiled, startOpen }: { onFiled: (section: string) => Promi
         onOpenChange={setOpen}
       >
         {error && <NoticeCallout variant="error" message={error} />}
-        <textarea
-          className="textarea textarea-bordered w-full font-mono text-xs"
-          rows={7}
-          placeholder={'output:\n  - name: Lampa\n    boneio_output: OUT_01\n    output_type: light'}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-        />
-        <input
-          type="text"
-          className="input input-bordered input-sm w-full"
-          placeholder={t('proposals.paste_rationale')}
-          maxLength={2000}
-          value={rationale}
-          onChange={(e) => setRationale(e.target.value)}
-        />
-        <div className="flex justify-end">
-          <button type="submit" className="btn btn-primary btn-sm gap-2" disabled={busy || !text.trim()}>
-            {busy && <span className="loading loading-spinner loading-xs" />}
-            {t('proposals.paste_submit')}
-          </button>
+        <div className="space-y-3">
+          <textarea
+            className="textarea textarea-bordered block w-full font-mono text-xs"
+            rows={7}
+            placeholder={'output:\n  - name: Lampa\n    boneio_output: OUT_01\n    output_type: light'}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+          />
+          <input
+            type="text"
+            className="input input-bordered input-sm w-full"
+            placeholder={t('proposals.paste_rationale')}
+            maxLength={2000}
+            value={rationale}
+            onChange={(e) => setRationale(e.target.value)}
+          />
+          <div className="flex justify-end">
+            <button type="submit" className="btn btn-primary btn-sm gap-2" disabled={busy || !text.trim()}>
+              {busy && <span className="loading loading-spinner loading-xs" />}
+              {t('proposals.paste_submit')}
+            </button>
+          </div>
         </div>
       </SettingsCard>
     </form>
