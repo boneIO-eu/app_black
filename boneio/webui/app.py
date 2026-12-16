@@ -48,6 +48,7 @@ from boneio.models.events import (
 )
 from boneio.models.state import ModbusDeviceState
 from boneio.version import __version__
+from boneio.webui.middleware.body_limit import ExemptBodyLimitMiddleware
 from boneio.webui.middleware.csrf import CSRFMiddleware
 from boneio.webui.middleware.proxy import TrustedProxyMiddleware
 from boneio.webui import security_events
@@ -1096,6 +1097,10 @@ def init_app(
 
     # Add GZip compression
     app.add_middleware(GZipMiddleware, minimum_size=500)
+
+    # Outside everything that could read a body: a route that takes no login
+    # gets at most a small one.
+    app.add_middleware(ExemptBodyLimitMiddleware)
 
     # Last added runs first: the real client address has to be in place before
     # anything reads it — the login throttle, the logs, the auth middleware.

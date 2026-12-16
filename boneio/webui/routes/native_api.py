@@ -263,6 +263,9 @@ async def native_api_pair(request: Request) -> Any:
     bucket = ip_key(host)
     if not pairing_rate_limiter.check(bucket):
         return _error(429, "rate_limited", **{"Retry-After": str(pairing_rate_limiter.retry_after(bucket))})
+    # Before the body: with no code issued there is nothing a body could pair with.
+    if not codes.active():
+        return _error(409, "no_pairing_code")
     try:
         body = await request.json()
         if not isinstance(body, dict):
@@ -273,8 +276,6 @@ async def native_api_pair(request: Request) -> Any:
             raise ValueError
     except (ValueError, KeyError, RecursionError):
         return _error(422, "invalid_request")
-    if not codes.active():
-        return _error(409, "no_pairing_code")
     try:
         status, told = await pairing_answer(getattr(request.app.state, "config_helper", None))
         trust = told["trust"] if status == 200 else ""

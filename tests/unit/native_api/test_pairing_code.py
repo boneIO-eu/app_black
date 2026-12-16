@@ -237,6 +237,21 @@ def test_the_pair_route_needs_no_login(native_client):
     assert route.PAIRING_CODE_PATH not in __import__("boneio.webui.middleware.policy", fromlist=["x"])._EXEMPT_PATHS
 
 
+def test_an_oversized_body_is_refused_before_the_route(native_client):
+    """The application caps what a route without a login reads; a pairing body is a few hundred bytes."""
+    nc = native_client
+    issue(nc)
+    answer = nc.tc.post(route.PAIR_PATH, content=b"x" * (65 * 1024), headers={"content-type": "application/json"})
+    assert answer.status_code == 413
+    assert pc.codes.active()
+
+
+def test_without_a_code_the_body_is_not_even_read(native_client):
+    """No code issued: refused as such, whatever the body holds."""
+    answer = native_client.tc.post(route.PAIR_PATH, content=b"not json", headers={"content-type": "application/json"})
+    assert (answer.status_code, answer.json()["code"]) == (409, "no_pairing_code")
+
+
 @pytest.mark.parametrize("name", ["", "   ", "x" * 65, "bad\nname", "tab\tname", "nul\x00", 5, None])
 def test_a_bad_name_is_422_and_not_echoed(native_client, name):
     nc = native_client
