@@ -4,7 +4,7 @@
  * MQTT discovery — and the order in which turning discovery off does things.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import en from '@/locales/en/common.json';
@@ -87,6 +87,10 @@ function show(onSectionSaved?: (section: string) => void) {
   );
 }
 
+/** Answer the panel's question with its button named `label`. */
+const answer = async (label: string) =>
+  userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: label }));
+
 const discoverySwitch = async () =>
   (await screen.findByText('home_assistant.discovery_toggle')).closest('label')!.querySelector('input') as HTMLInputElement;
 
@@ -98,7 +102,6 @@ beforeEach(() => {
   post.mockResolvedValue({ data: { status: 'success' } });
   put.mockResolvedValue({ data: { status: 'success', restart_required: true } });
   del.mockResolvedValue({ data: {} });
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
 });
 afterEach(() => {
   cleanup();
@@ -119,9 +122,10 @@ describe('HomeAssistantView', () => {
     serve();
     show();
     await userEvent.click(await discoverySwitch());
-
-    expect(window.confirm).toHaveBeenCalledTimes(1);
-    expect(window.confirm).toHaveBeenCalledWith('home_assistant.discovery_off_confirm');
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('home_assistant.discovery_off_confirm')).toBeTruthy();
+    expect(post).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'templates.turn_off' }));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/api/restart'));
     const order = [...post.mock.invocationCallOrder, ...put.mock.invocationCallOrder].sort((a, b) => a - b);
     expect(post.mock.calls.map((c) => c[0])).toEqual(['/api/config/remove_ha_discovery', '/api/restart']);
@@ -139,6 +143,7 @@ describe('HomeAssistantView', () => {
     const saved = vi.fn();
     show(saved);
     await userEvent.click(await discoverySwitch());
+    await answer('templates.turn_off');
     await waitFor(() => expect(saved).toHaveBeenCalledWith('mqtt'));
 
     cleanup();
@@ -156,6 +161,7 @@ describe('HomeAssistantView', () => {
     const saved = vi.fn();
     show(saved);
     await userEvent.click(await discoverySwitch());
+    await answer('templates.turn_off');
     await screen.findByText(/home_assistant.failed_save/);
     expect(saved).not.toHaveBeenCalled();
   });
@@ -173,9 +179,9 @@ describe('HomeAssistantView', () => {
 
   it('asks nothing more and does nothing when the question is declined', async () => {
     serve();
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
     show();
     await userEvent.click(await discoverySwitch());
+    await answer('common.cancel');
     expect(post).not.toHaveBeenCalled();
     expect(put).not.toHaveBeenCalled();
   });
@@ -189,6 +195,7 @@ describe('HomeAssistantView', () => {
     );
     show();
     await userEvent.click(await discoverySwitch());
+    await answer('templates.turn_off');
 
     expect(await screen.findByText('home_assistant.failed_remove')).toBeTruthy();
     expect(put).not.toHaveBeenCalled();
@@ -200,6 +207,7 @@ describe('HomeAssistantView', () => {
     put.mockImplementation(() => reject(422, { detail: 'Invalid mqtt configuration' }));
     show();
     await userEvent.click(await discoverySwitch());
+    await answer('templates.turn_off');
 
     expect(await screen.findByText('home_assistant.failed_save_after_remove')).toBeTruthy();
     expect(post.mock.calls.map((c) => c[0])).toEqual(['/api/config/remove_ha_discovery']);
@@ -212,6 +220,7 @@ describe('HomeAssistantView', () => {
     );
     show();
     await userEvent.click(await discoverySwitch());
+    await answer('templates.turn_off');
 
     expect(await screen.findByText('home_assistant.failed_restart')).toBeTruthy();
     expect(screen.queryByText('home_assistant.restarting')).toBeNull();
@@ -221,6 +230,7 @@ describe('HomeAssistantView', () => {
     serve();
     show();
     await userEvent.click(await discoverySwitch());
+    await answer('templates.turn_off');
     await waitFor(() => expect(put).toHaveBeenCalled());
 
     // The masked password goes back as it came: the controller puts the stored
@@ -236,6 +246,7 @@ describe('HomeAssistantView', () => {
     serve({ config: { mqtt: { ...MQTT, ha_discovery: { enabled: false } } } });
     show();
     await userEvent.click(await discoverySwitch());
+    await answer('templates.turn_on');
 
     await waitFor(() => expect(post).toHaveBeenCalledWith('/api/restart'));
     expect(post.mock.calls.map((c) => c[0])).toEqual(['/api/restart']);

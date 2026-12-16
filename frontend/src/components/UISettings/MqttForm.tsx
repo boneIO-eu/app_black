@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import axiosInstance from '@/api/axios';
 import { useTranslation } from '@/hooks/useTranslation';
 import { NumericInput } from '@/components/ui/NumericInput';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import HelpLabel from './components/HelpLabel';
 import MqttTlsSettings, { type MqttTlsConfig } from './mqttTls/MqttTlsSettings';
 
@@ -41,6 +42,7 @@ const MqttForm: React.FC<MqttFormProps> = ({ data, onChange }) => {
   const [isRemoving, setIsRemoving] = useState(false);
   const [isResending, setIsResending] = useState(false);
   const [removeResult, setRemoveResult] = useState<{ status: string; message: string } | null>(null);
+  const [ask, confirmDialog] = useConfirm();
   const handleChange = (field: string, value: unknown) => {
     onChange({ ...data, [field]: value });
   };
@@ -54,9 +56,12 @@ const MqttForm: React.FC<MqttFormProps> = ({ data, onChange }) => {
   };
 
   const removeHaDiscovery = async () => {
-    if (!confirm(t('mqtt_config.confirm_remove_ha_discovery') || 'Are you sure you want to remove ALL devices from Home Assistant? This action cannot be undone.')) {
-      return;
-    }
+    const asked = await ask({
+      title: t('mqtt_config.remove_ha_discovery_btn'),
+      description: t('mqtt_config.confirm_remove_ha_discovery') || 'Are you sure you want to remove ALL devices from Home Assistant? This action cannot be undone.',
+      danger: true,
+    });
+    if (!asked) return;
     setIsRemoving(true);
     setRemoveResult(null);
     try {
@@ -71,9 +76,11 @@ const MqttForm: React.FC<MqttFormProps> = ({ data, onChange }) => {
   };
 
   const resendHaDiscovery = async () => {
-    if (!confirm(t('mqtt_config.confirm_resend_ha_discovery') || 'Remove and re-send all HA Discovery entries? Devices will be briefly removed and then re-created.')) {
-      return;
-    }
+    const asked = await ask({
+      title: t('mqtt_config.resend_ha_discovery_btn'),
+      description: t('mqtt_config.confirm_resend_ha_discovery') || 'Remove and re-send all HA Discovery entries? Devices will be briefly removed and then re-created.',
+    });
+    if (!asked) return;
     setIsResending(true);
     setRemoveResult(null);
     try {
@@ -89,6 +96,7 @@ const MqttForm: React.FC<MqttFormProps> = ({ data, onChange }) => {
 
   return (
     <div className="stg-cols">
+      {confirmDialog}
       {/* Host */}
       <div className="form-control">
         <label className="label">

@@ -6,6 +6,7 @@ import { apiErrorMessage } from '@/api/errorMessage';
 import { updateSection, type Section } from '@/api/webSection';
 import { useTranslation } from '@/hooks/useTranslation';
 import { LoadingState } from '@/components/ui/LoadingState';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import { copyToClipboard } from '@/utils/clipboard';
 import { NoticeCallout, SettingsCard, SettingsPage, ToggleRow } from './UISettings/ui';
 import type { KeyPermissions } from './KeyPermissions';
@@ -115,6 +116,7 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<'native' | 'discovery' | null>(null);
+  const [ask, confirmDialog] = useConfirm();
 
   const loadClients = useCallback(async () => {
     const [listed, live] = await Promise.allSettled([
@@ -180,9 +182,13 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
   };
 
   const setDiscovery = async (enabled: boolean) => {
-    if (!window.confirm(t(enabled ? 'home_assistant.discovery_on_confirm' : 'home_assistant.discovery_off_confirm'))) {
-      return;
-    }
+    const asked = await ask({
+      title: t('home_assistant.discovery_title'),
+      description: t(enabled ? 'home_assistant.discovery_on_confirm' : 'home_assistant.discovery_off_confirm'),
+      confirmLabel: t(enabled ? 'templates.turn_on' : 'templates.turn_off'),
+      danger: !enabled,
+    });
+    if (!asked) return;
     setBusy('discovery');
     setError(null);
     setNotice(null);
@@ -231,6 +237,7 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
 
   return (
     <SettingsPage>
+      {confirmDialog}
       {error && (
         <NoticeCallout
           variant="error"

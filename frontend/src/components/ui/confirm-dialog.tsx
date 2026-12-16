@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { useTranslation } from '@/hooks/useTranslation';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './dialog';
 
@@ -23,7 +23,7 @@ export function ConfirmDialog({ open, title, description, confirmLabel, danger =
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="pr-8">{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
+          <DialogDescription className="whitespace-pre-line">{description}</DialogDescription>
         </DialogHeader>
         {children}
         <DialogFooter>
@@ -41,4 +41,37 @@ export function ConfirmDialog({ open, title, description, confirmLabel, danger =
       </DialogContent>
     </Dialog>
   );
+}
+
+interface Question {
+  title: string;
+  description: string;
+  /** Defaults to the title. */
+  confirmLabel?: string;
+  danger?: boolean;
+}
+
+/**
+ * The browser's confirm, asked in the panel's dialog: `if (!(await ask({ ... }))) return;`, with
+ * `dialog` rendered once by the component. Closing it any other way answers no.
+ */
+export function useConfirm() {
+  const [question, setQuestion] = useState<(Question & { answer: (yes: boolean) => void }) | null>(null);
+  const ask = useCallback((q: Question) => new Promise<boolean>((answer) => setQuestion({ ...q, answer })), []);
+  const close = (yes: boolean) => {
+    question?.answer(yes);
+    setQuestion(null);
+  };
+  const dialog = (
+    <ConfirmDialog
+      open={question !== null}
+      title={question?.title ?? ''}
+      description={question?.description ?? ''}
+      confirmLabel={question?.confirmLabel ?? question?.title ?? ''}
+      danger={question?.danger}
+      onConfirm={() => close(true)}
+      onCancel={() => close(false)}
+    />
+  );
+  return [ask, dialog] as const;
 }
