@@ -13,8 +13,10 @@ it has run, the direct route below is used, which needs the wider rule:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -106,6 +108,46 @@ def carrier_is_up(channel: str) -> bool:
         return False
 
 
+async def _link_details(channel: str) -> dict[str, Any]:
+    """What the kernel says about the interface, as ``ip -details -json`` reports it."""
+    proc = await asyncio.create_subprocess_exec(
+        IP_CMD,
+        "-details",
+        "-json",
+        "link",
+        "show",
+        channel,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
+    return json.loads(stdout)[0]
+
+
+async def _up_as_wanted(channel: str, bitrate: int) -> bool:
+    """Whether the interface is already in the state a fresh bring-up leaves it in.
+
+    Up with carrier, at this bitrate, error-active and with both error
+    counters at zero. Anything else - down, bus-off, error-passive, another
+    bitrate, counters that have moved, an answer that cannot be read - is
+    for the full down, bitrate, up sequence to put right.
+    """
+    try:
+        link = await _link_details(channel)
+        can = link["linkinfo"]["info_data"]
+        errors = can.get("berr_counter") or {}
+        return (
+            {"UP", "LOWER_UP"} <= set(link.get("flags", ()))
+            and can.get("state") == "ERROR-ACTIVE"
+            and int(can["bittiming"]["bitrate"]) == int(bitrate)
+            and errors.get("tx", 0) == 0
+            and errors.get("rx", 0) == 0
+        )
+    except Exception as err:  # noqa: BLE001 - any doubt means the full sequence
+        _LOGGER.debug("Cannot tell whether %s is already up as wanted: %s", channel, err)
+        return False
+
+
 async def _helper_or_none(verb: str, *arguments: str) -> tuple[bool, str] | None:
     """Try the privileged helper.
 
@@ -140,6 +182,14 @@ async def setup_can_interface(channel: str, bitrate: int) -> bool:
     if not interface_exists(channel):
         _LOGGER.error("CAN interface %s does not exist", channel)
         return False
+
+    # A restart of boneIO finds the interface as the last run left it. When
+    # that is exactly what bringing it up again would produce, skip the
+    # privileged round trip: on a controller it is seconds during which
+    # nothing on the bus is heard, and the frames in flight are lost with it.
+    if await _up_as_wanted(channel, bitrate):
+        _LOGGER.info("CAN interface %s is already up with bitrate %d", channel, bitrate)
+        return True
 
     # One verb does the whole sequence when the helper is installed: it is the
     # same three steps, decided there rather than assembled here.

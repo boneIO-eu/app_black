@@ -1,0 +1,70 @@
+"""A restart of boneIO does not bring down a CAN interface that is already as it should be."""
+
+from __future__ import annotations
+
+from unittest.mock import AsyncMock
+
+import pytest
+
+from boneio.hardware.can import interface
+
+
+def _link(*, flags=("NOARP", "UP", "LOWER_UP", "ECHO"), state="ERROR-ACTIVE", bitrate=125000, tx=0, rx=0) -> dict:
+    return {
+        "ifname": "can0",
+        "flags": list(flags),
+        "linkinfo": {
+            "info_kind": "can",
+            "info_data": {
+                "state": state,
+                "berr_counter": {"tx": tx, "rx": rx},
+                "bittiming": {"bitrate": bitrate},
+            },
+        },
+    }
+
+
+@pytest.fixture
+def bring_up(monkeypatch):
+    """The privileged bring-up, recorded instead of run."""
+    monkeypatch.setattr(interface, "interface_exists", lambda channel: True)
+    helper = AsyncMock(return_value=(True, ""))
+    monkeypatch.setattr(interface, "_helper_or_none", helper)
+    return helper
+
+
+async def test_a_healthy_interface_at_the_same_bitrate_is_left_alone(monkeypatch, bring_up):
+    monkeypatch.setattr(interface, "_link_details", AsyncMock(return_value=_link()))
+
+    assert await interface.setup_can_interface("can0", 125000) is True
+
+    bring_up.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        _link(flags=("NOARP", "ECHO")),  # down
+        _link(flags=("NOARP", "UP", "ECHO")),  # up, no carrier: bus-off
+        _link(state="ERROR-PASSIVE"),
+        _link(state="BUS-OFF"),
+        _link(bitrate=250000),
+        _link(tx=8),
+        _link(rx=1),
+        {"ifname": "can0", "flags": ["UP", "LOWER_UP"]},  # not what ip says about a CAN interface
+    ],
+)
+async def test_anything_else_gets_the_full_bring_up(monkeypatch, bring_up, link):
+    monkeypatch.setattr(interface, "_link_details", AsyncMock(return_value=link))
+
+    assert await interface.setup_can_interface("can0", 125000) is True
+
+    bring_up.assert_awaited_once_with("can-up", "can0", "125000")
+
+
+async def test_an_ip_command_that_fails_gets_the_full_bring_up(monkeypatch, bring_up):
+    monkeypatch.setattr(interface, "_link_details", AsyncMock(side_effect=OSError("no ip")))
+
+    assert await interface.setup_can_interface("can0", 125000) is True
+
+    bring_up.assert_awaited_once_with("can-up", "can0", "125000")
