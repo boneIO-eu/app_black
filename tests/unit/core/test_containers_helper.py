@@ -376,6 +376,33 @@ def test_a_missing_root_copy_is_refused(helper, project, old_compose, ran):
     assert ran == []
 
 
+@pytest.mark.parametrize(
+    "verb", ["start-nodered", "stop-nodered", "restart-nodered", "pull", "status", "down"]
+)
+def test_what_cannot_create_caddys_container_is_not_held_up(
+    helper, project, old_compose, ran, verb
+):
+    """A controller whose migrations stopped between this helper and the
+    root copies must still be able to run Node-RED."""
+    old_compose()
+    for name in ("init-certs.sh", "init-certs-cloud.sh", "502.html"):
+        (helper.CADDY_FILES / name).unlink()
+    assert helper.main([verb]) == 0
+    assert len(ran) == 1
+    # Still never the project's own script.
+    assert "./caddy/init-certs" not in _compose_file_of(ran[0]).read_text()
+
+
+@pytest.mark.parametrize("verb", ["up", "start-caddy", "restart-caddy", "caddy-image-apply"])
+def test_everything_that_can_create_caddys_container_needs_the_root_copies(
+    helper, project, pinned, old_compose, ran, verb
+):
+    old_compose()
+    (helper.CADDY_FILES / "init-certs.sh").unlink()
+    assert helper.main([verb]) == 1
+    assert not any("up" in argv for argv in ran)
+
+
 def test_a_script_mounted_in_a_form_that_is_not_replaced_is_refused(helper, project, ran):
     compose = project / "docker-compose.yaml"
     compose.write_text(

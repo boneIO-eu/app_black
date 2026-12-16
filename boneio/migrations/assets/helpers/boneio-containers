@@ -310,8 +310,12 @@ def _compose(*args: str) -> list[str]:
     Raises:
         Refused: If the compose file is not one root can vouch for.
     """
+    # Only ``up`` creates a container, and only one that is not for Node-RED
+    # alone can create Caddy's.
+    creates_caddy = args[:1] == ("up",) and NODERED_SERVICE not in args
     return [
-        "docker", "compose", "-f", str(_compose_copy(_with_trusted_caddy_files())),
+        "docker", "compose", "-f",
+        str(_compose_copy(_with_trusted_caddy_files(creates_caddy))),
         "--project-directory", str(PROJECT_DIR), *args,
     ]
 
@@ -464,23 +468,30 @@ def _trusted_caddy_files(text: str) -> str:
     )
 
 
-def _with_trusted_caddy_files() -> str:
+def _with_trusted_caddy_files(creates_caddy: bool) -> str:
     """The compose text to run: root's file, with root's files mounted in it.
 
     A compose file from before the templates named the root-owned copy mounts
     ``./caddy/init-certs.sh``. It is not rewritten on disk; what compose is
-    given is. A mount this cannot recognise is refused rather than run.
+    given is. A command that can create Caddy's container is refused when a
+    mount cannot be recognised or a file is not there as root's own. The
+    others are not held up: a controller whose migrations stopped between this
+    helper and those files must still be able to stop and start Node-RED.
+
+    Args:
+        creates_caddy: Whether the command can create Caddy's container.
 
     Returns:
         The text for :func:`_compose_copy`.
 
     Raises:
-        Refused: If the compose file cannot be trusted, mounts the init script
-            from the project directory in another form, or a file it mounts is
-            not there as root's own.
+        Refused: If the compose file cannot be trusted, or Caddy's container
+            would be created from a script that is not root's.
     """
     source = _trusted_compose()
     text = _trusted_caddy_files(source)
+    if not creates_caddy:
+        return text
     if "./caddy/init-certs" in text:
         raise Refused(
             f"{COMPOSE_FILE} mounts Caddy's init script from the project "
