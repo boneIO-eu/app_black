@@ -142,17 +142,36 @@ def test_container_label_uses_the_container_name(monkeypatch):
     assert snap.processes[0].label == "nodered"
 
 
-def test_the_scan_does_not_blame_the_process_that_runs_it():
+def test_the_scan_does_not_blame_the_process_that_runs_it(monkeypatch):
     """The panel measures from inside boneIO; its own scan is not boneIO's load.
 
     On a BeagleBone a scan is ~300 ms, which over a one-second measurement made
-    an idle boneIO look like it used a quarter of the processor.
+    an idle boneIO look like it used a quarter of the processor. Clocks and the
+    process list are made up: a real measurement depends on the machine's load.
     """
     import os
 
-    snap = CpuSampler().measure(0.2)
-    own = [p.percent for p in snap.processes if p.pid == os.getpid()]
-    assert not own or own[0] < 5.0
+    clock = {"wall": 1000.0, "cpu": 0.0}
+
+    class Own:
+        pid = os.getpid()
+        info = {"name": "python"}
+
+        def cpu_percent(self, _interval):
+            clock["cpu"] += 0.3  # the scan itself, on this thread
+            return 31.0  # what psutil saw: the scan plus 1 % of real work
+
+    own = Own()
+    monkeypatch.setattr(cpu_report.psutil, "process_iter", lambda _attrs: iter([own]))
+    monkeypatch.setattr(cpu_report.time, "thread_time", lambda: clock["cpu"])
+    monkeypatch.setattr(cpu_report.time, "monotonic", lambda: clock["wall"])
+    monkeypatch.setattr(cpu_report, "_read_cgroup", lambda _pid: "")
+    sampler = CpuSampler()
+    assert sampler.sample() is None
+    clock["wall"] += 1.0
+    snap = sampler.sample()
+    assert snap is not None
+    assert [p.percent for p in snap.processes] == [1.0]
 
 
 def test_a_stale_baseline_is_replaced_not_reported(monkeypatch):
