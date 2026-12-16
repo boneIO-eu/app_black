@@ -9,14 +9,23 @@ from __future__ import annotations
 import json
 
 from fastapi import Body, FastAPI, Request
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from boneio.webui.middleware.body_limit import EXEMPT_BODY_LIMIT, ExemptBodyLimitMiddleware
 
 called: list[str] = []
 
 
+class _PassThrough(BaseHTTPMiddleware):
+    """Stands for the auth and CSRF middleware, which sit between the cap and the routes."""
+
+    async def dispatch(self, request, call_next):
+        return await call_next(request)
+
+
 def _app() -> ExemptBodyLimitMiddleware:
     app = FastAPI()
+    app.add_middleware(_PassThrough)
 
     @app.post("/api/login")
     async def login(username: str = Body(...), password: str = Body(...)):
@@ -69,6 +78,10 @@ async def _call(app, path: str, chunks: list[bytes], headers: list[tuple[bytes, 
     return status, read, sent
 
 
+def _json(sent: list[dict]):
+    return json.loads(b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body"))
+
+
 async def test_a_declared_oversized_body_is_413_before_any_read():
     size = EXEMPT_BODY_LIMIT + 1
     status, read, _ = await _call(_app(), "/api/login", [b"x" * 10],
@@ -93,7 +106,7 @@ async def test_a_normal_login_passes():
     status, _, sent = await _call(_app(), "/api/login", [body], [(b"content-length", str(len(body)).encode())])
     assert status == 200
     assert called == ["login"]
-    assert json.loads(sent[-1]["body"]) == {"user": "admin"}
+    assert _json(sent) == {"user": "admin"}
 
 
 async def test_a_body_of_exactly_the_limit_passes():
@@ -109,7 +122,7 @@ async def test_an_authenticated_route_is_not_limited():
     status, _, sent = await _call(_app(), "/api/config/upload", chunks,
                                   [(b"content-length", str(4 * 65536).encode())])
     assert status == 200
-    assert json.loads(sent[-1]["body"]) == {"size": 4 * 65536}
+    assert _json(sent) == {"size": 4 * 65536}
 
 
 async def test_websocket_and_lifespan_pass_through_untouched():
