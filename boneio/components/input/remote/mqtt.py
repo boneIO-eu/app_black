@@ -60,6 +60,8 @@ class MqttBinarySensorInput(RemoteInputBase):
         self._device_id = device_id
         self._sensor_id = sensor_id
         self._topic = topic
+        # The last state taken, after inversion; None until the first message.
+        self._level: bool | None = None
 
         super().__init__(
             id=id,
@@ -113,6 +115,9 @@ class MqttBinarySensorInput(RemoteInputBase):
         actions, and event mode ignores it, because a lone ``pressed`` with no
         release would turn into a long press.
 
+        A live state equal to the last one taken is dropped: many devices
+        publish their state on a timer, and only a change is an event.
+
         Args:
             _topic: The topic it arrived on; unused, one subscription per input.
             payload: The message.
@@ -153,6 +158,10 @@ class MqttBinarySensorInput(RemoteInputBase):
 
         if self._inverted:
             state = not state
+
+        if state == self._level and not retained:
+            return
+        self._level = state
 
         if self._mode == "event":
             self._feed_detector(is_pressed=state)

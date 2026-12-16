@@ -74,6 +74,51 @@ async def test_a_state_message_moves_the_input():
 
 
 @pytest.mark.asyncio
+async def test_a_repeated_state_does_not_rerun_actions():
+    """Many devices publish their state on a timer; only a change is an event."""
+    remote = make_input()
+    seen: list = []
+    remote.press_callback = lambda click_type, duration=None, start_time=None, publish_only=False: seen.append(click_type)
+
+    for payload in ("ON", "ON", "on", "OFF", "OFF", "ON"):
+        await remote.on_mqtt_message("peer/input/in_01", payload)
+    assert seen == ["pressed", "released", "pressed"]
+
+
+@pytest.mark.asyncio
+async def test_the_first_live_state_runs_actions_even_if_off():
+    remote = make_input()
+    seen: list = []
+    remote.press_callback = lambda click_type, duration=None, start_time=None, publish_only=False: seen.append(click_type)
+
+    await remote.on_mqtt_message("peer/input/in_01", "OFF")
+    assert seen == ["released"]
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_state_is_not_a_new_press_in_event_mode():
+    """The click detector takes a second `pressed` as a new press."""
+    remote = make_input(mode="event")
+    remote._detector = MagicMock()
+
+    for payload in ("ON", "ON", "OFF", "OFF"):
+        await remote.on_mqtt_message("peer/input/in_01", payload)
+    assert [c.kwargs["is_pressed"] for c in remote._detector.handle_raw_state.call_args_list] == [True, False]
+
+
+@pytest.mark.asyncio
+async def test_repeated_click_events_all_pass_through():
+    """A click is an event, not a state: two singles are two clicks."""
+    remote = make_input(mode="event")
+    seen: list = []
+    remote.press_callback = lambda click_type, duration=None, start_time=None, publish_only=False: seen.append(click_type)
+
+    await remote.on_mqtt_message("peer/input/in_01", '{"event_type": "single"}')
+    await remote.on_mqtt_message("peer/input/in_01", '{"event_type": "single"}')
+    assert seen == ["single", "single"]
+
+
+@pytest.mark.asyncio
 async def test_inversion_is_applied():
     remote = make_input(inverted=True)
     seen: list = []
@@ -124,6 +169,21 @@ async def test_a_live_state_still_runs_actions():
 
     await remote.on_mqtt_message("peer/input/in_01", "pressed", retained=False)
     assert seen == [("pressed", False)]
+
+
+@pytest.mark.asyncio
+async def test_a_retained_state_then_the_same_live_state_runs_nothing():
+    remote = make_input()
+    seen: list = []
+    remote.press_callback = lambda click_type, duration=None, start_time=None, publish_only=False: seen.append(
+        (click_type, publish_only)
+    )
+
+    await remote.on_mqtt_message("peer/input/in_01", "pressed", retained=True)
+    await remote.on_mqtt_message("peer/input/in_01", "pressed")
+    assert seen == [("pressed", True)]
+    await remote.on_mqtt_message("peer/input/in_01", "released")
+    assert seen == [("pressed", True), ("released", False)]
 
 
 @pytest.mark.asyncio
