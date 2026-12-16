@@ -182,7 +182,7 @@ class ESPHomeRemoteDevice(RemoteDevice):
         self._binary_sensor_states: dict[str, bool] = {}
 
         # Callbacks for binary sensor state changes.
-        # Keyed by sensor_id → callable(new_state: bool)
+        # Keyed by sensor_id → callable(new_state: bool, publish_only: bool)
         self._binary_sensor_callbacks: dict[str, Any] = {}
 
         # Callbacks for output (switch/light) state changes.
@@ -257,11 +257,22 @@ class ESPHomeRemoteDevice(RemoteDevice):
     def register_binary_sensor_callback(self, sensor_id: str, callback: Any) -> None:
         """Register a callback for binary sensor state changes.
 
+        A state already known is sent at once as learnt, so the callback
+        knows it without running actions.
+
         Args:
             sensor_id: Binary sensor object_id.
-            callback: Callable(new_state: bool) invoked on state change.
+            callback: Callable(new_state: bool, publish_only: bool) invoked on
+                state change; ``publish_only`` is True for a state learnt
+                rather than seen changing.
         """
         self._binary_sensor_callbacks[sensor_id] = callback
+        known = self._binary_sensor_states.get(sensor_id)
+        if known is not None:
+            try:
+                callback(known, True)
+            except Exception as cb_err:
+                _LOGGER.error("Error in binary sensor callback for '%s': %s", sensor_id, cb_err)
         _LOGGER.debug(
             "Registered binary sensor callback for '%s' on device '%s'",
             sensor_id,
@@ -597,13 +608,16 @@ class ESPHomeRemoteDevice(RemoteDevice):
                         break
 
             elif isinstance(state, BinarySensorState):
+                # A missing state is not known on the device yet: it says nothing.
+                if getattr(state, "missing_state", False):
+                    return
                 # Find binary sensor by key
                 for bs in self._binary_sensors:
                     if bs.get("key") == state.key:
                         bs_id = bs.get("id", "")
                         old_state = self._binary_sensor_states.get(bs_id)
                         self._binary_sensor_states[bs_id] = state.state
-                        # Notify registered callback on actual change
+                        # The first state is learnt (publish only); a later one is a change.
                         if old_state != state.state:
                             cb = self._binary_sensor_callbacks.get(bs_id)
                             if cb is not None:
@@ -614,7 +628,7 @@ class ESPHomeRemoteDevice(RemoteDevice):
                                     old_state,
                                 )
                                 try:
-                                    cb(state.state)
+                                    cb(state.state, old_state is None)
                                 except Exception as cb_err:
                                     _LOGGER.error(
                                         "Error in binary sensor callback for '%s': %s",

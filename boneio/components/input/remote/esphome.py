@@ -62,22 +62,27 @@ class ESPHomeBinarySensorInput(RemoteInputBase):
     # Remote state change callback — called by ESPHomeRemoteDevice
     # ------------------------------------------------------------------
 
-    def on_remote_state_change(self, new_state: bool) -> None:
+    def on_remote_state_change(self, new_state: bool, publish_only: bool = False) -> None:
         """Handle state change from the remote ESPHome binary sensor.
 
         Called by :class:`ESPHomeRemoteDevice` when the binary sensor state
-        changes on the remote device.
+        changes on the remote device, or with ``publish_only`` for a state
+        learnt rather than seen changing. A learnt state is taken without
+        running actions in ``binary_sensor`` mode and ignored in ``event``
+        mode, where it would start a press nobody made.
 
         Args:
             new_state: ``True`` if the sensor is now active/on.
+            publish_only: The state was learnt, not seen changing.
         """
         if self._inverted:
             new_state = not new_state
 
         if self._mode == "event":
-            self._feed_detector(is_pressed=new_state)
+            if not publish_only:
+                self._feed_detector(is_pressed=new_state)
         else:
-            self._handle_binary_state_change(new_state)
+            self._handle_binary_state_change(new_state, publish_only=publish_only)
 
     # ------------------------------------------------------------------
     # ESPHome-specific properties

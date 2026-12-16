@@ -74,6 +74,8 @@ class RemoteInputRegistrar:
         self._previous: dict[str, MqttBinarySensorInput] = {}
         # (bridge, input_id, owner) of each Zigbee2MQTT input, to unregister on reload.
         self._zigbee_callbacks: list[tuple[Any, str, str]] = []
+        # (device, sensor_id) of each ESPHome input, to unregister on reload.
+        self._esphome_callbacks: list[tuple[Any, str]] = []
 
     # ------------------------------------------------------------------
     # Registration
@@ -300,6 +302,7 @@ class RemoteInputRegistrar:
                 device.register_binary_sensor_callback(
                     input_id, remote_input.on_remote_state_change
                 )
+                self._esphome_callbacks.append((device, input_id))
         else:
             # Refused rather than created: an input nothing ever updates would
             # appear in Home Assistant as an entity frozen at "released", which
@@ -438,6 +441,9 @@ class RemoteInputRegistrar:
         for device, input_id, owner in self._zigbee_callbacks:
             device.unregister_input_callback(input_id, owner)
         self._zigbee_callbacks = []
+        for device, sensor_id in self._esphome_callbacks:
+            device.unregister_binary_sensor_callback(sensor_id)
+        self._esphome_callbacks = []
         to_remove = [
             k for k, v in inputs_dict.items()
             if isinstance(v, RemoteInputBase) and not isinstance(v, ThresholdInput)
