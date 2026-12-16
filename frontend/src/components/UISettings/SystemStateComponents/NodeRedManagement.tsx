@@ -16,6 +16,7 @@ import {
   FaServer,
 } from 'react-icons/fa';
 import { useTranslation } from '@/hooks/useTranslation';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import { useNodeRedManagement, NodeRedBackup } from '../hooks/useNodeRedManagement';
 import { SettingsPage, SettingsCard, StatusTile, NoticeCallout } from '../ui';
 import { UpdateSafetyNotice } from './UpdateSafetyNotice';
@@ -34,6 +35,7 @@ async function computeFileSha256(file: File): Promise<string> {
 
 export default function NodeRedManagement() {
   const { t } = useTranslation();
+  const [ask, confirmDialog] = useConfirm();
   const {
     status,
     backups,
@@ -79,7 +81,12 @@ export default function NodeRedManagement() {
   };
 
   const handleRestoreBackup = async (backup: NodeRedBackup) => {
-    if (confirm(`${t('nodered_management.confirm_restore')}\n${t('nodered_management.restore_warning')}`)) {
+    const asked = await ask({
+      title: t('nodered_management.restore_backup'),
+      description: `${t('nodered_management.confirm_restore')}\n${t('nodered_management.restore_warning')}`,
+      danger: true,
+    });
+    if (asked) {
       const success = await restoreBackup(backup.path);
       if (success) {
         alert(t('nodered_management.backup_restored'));
@@ -88,7 +95,12 @@ export default function NodeRedManagement() {
   };
 
   const handleDeleteBackup = async (backup: NodeRedBackup) => {
-    if (confirm(t('nodered_management.confirm_delete'))) {
+    const asked = await ask({
+      title: t('nodered_management.delete_backup'),
+      description: t('nodered_management.confirm_delete'),
+      danger: true,
+    });
+    if (asked) {
       const success = await deleteBackup(backup.path);
       if (success) {
         alert(t('nodered_management.backup_deleted'));
@@ -97,7 +109,12 @@ export default function NodeRedManagement() {
   };
 
   const handleUpdate = async () => {
-    if (confirm(`${t('nodered_management.confirm_update')}\n${t('nodered_management.update_warning')}`)) {
+    const asked = await ask({
+      title: t('nodered_management.update_title'),
+      description: `${t('nodered_management.confirm_update')}\n${t('nodered_management.update_warning')}`,
+      confirmLabel: t('nodered_management.update_now'),
+    });
+    if (asked) {
       await performUpdate();
     }
   };
@@ -191,6 +208,7 @@ export default function NodeRedManagement() {
 
   return (
     <SettingsPage width="wide">
+      {confirmDialog}
       {/* Service Status Tile */}
       <StatusTile
         icon={<FaServer />}
