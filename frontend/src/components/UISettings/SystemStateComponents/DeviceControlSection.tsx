@@ -12,14 +12,29 @@ import { SettingsPage, SettingsCard, FormActions, NoticeCallout } from '../ui';
 type ApiError = AxiosError<{ detail?: string }>;
 
 /**
- * Section for rebooting and shutting down the device.
+ * Restarting the application, rebooting and shutting down the controller,
+ * from the mildest to the one that needs someone at the controller.
  */
 export default function DeviceControlSection() {
   const { t } = useTranslation();
+  const [isRestarting, setIsRestarting] = useState(false);
   const [isRebooting, setIsRebooting] = useState(false);
   const [rebootResult, setRebootResult] = useState<{ status: string; message: string } | null>(null);
   const [isShuttingDown, setIsShuttingDown] = useState(false);
   const [shutdownResult, setShutdownResult] = useState<{ status: string; message: string } | null>(null);
+
+  const handleRestart = async () => {
+    if (!confirm(t('device_management.restart_app_confirm'))) {
+      return;
+    }
+
+    setIsRestarting(true);
+    try {
+      await axios.post('/api/restart');
+    } catch {
+      // Expected: the application stops before it answers.
+    }
+  };
 
   const rebootDevice = async () => {
     if (!confirm(t('settings.confirm_reboot'))) return;
@@ -51,6 +66,36 @@ export default function DeviceControlSection() {
 
   return (
     <SettingsPage>
+      {/* Restart application */}
+      <SettingsCard
+        icon={<FaRedo />}
+        title={t('device_management.restart_app')}
+        description={t('device_management.restart_app_description')}
+        footer={
+          <FormActions>
+            <button
+              className="btn btn-warning btn-sm gap-2"
+              onClick={handleRestart}
+              disabled={isRestarting}
+            >
+              {isRestarting ? (
+                <>
+                  <FaSpinner className="animate-spin" />
+                  {t('settings.restarting')}
+                </>
+              ) : (
+                <>
+                  <FaRedo />
+                  {t('device_management.restart_app')}
+                </>
+              )}
+            </button>
+          </FormActions>
+        }
+      >
+        <NoticeCallout variant="warning" message={t('device_management.restart_app_warning')} />
+      </SettingsCard>
+
       {/* Reboot */}
       <SettingsCard
         icon={<FaRedo />}

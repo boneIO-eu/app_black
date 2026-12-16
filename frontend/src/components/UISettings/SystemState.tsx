@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback, useContext, useRef } from 'react';
 import {
-  FaRedo,
   FaDownload,
   FaUndo,
   FaCheck,
@@ -141,7 +140,6 @@ const SystemState: React.FC<SystemStateProps> = ({ section = 'tools' }) => {
 
   // Restart state
   // The restart banner lives in Settings now, with the sections that raise it.
-  const [isRestarting, setIsRestarting] = useState(false);
 
   // Hardware errors state
   const [hardwareErrors, setHardwareErrors] = useState<React.ComponentProps<typeof HardwareErrors>['errors']>([]);
@@ -193,22 +191,6 @@ const SystemState: React.FC<SystemStateProps> = ({ section = 'tools' }) => {
     }
   }, []);
 
-
-  // Handle application restart
-  const handleRestart = async () => {
-    if (!confirm(t('device_management.restart_app_confirm'))) {
-      return;
-    }
-
-    setIsRestarting(true);
-    try {
-      await axios.post('/api/restart');
-      // The server will restart, so we won't get a response
-    } catch (error) {
-      // Expected - server is restarting
-      console.log('Server is restarting...');
-    }
-  };
 
   // Poll update status
   const pollUpdateStatus = useCallback(async () => {
@@ -919,38 +901,6 @@ const SystemState: React.FC<SystemStateProps> = ({ section = 'tools' }) => {
             />
           )}
         </div>
-      </SettingsCard>
-
-      {/* Fix App Permissions */}
-
-      {/* Restart application */}
-      <SettingsCard
-        icon={<FaRedo />}
-        title={t('device_management.restart_app')}
-        description={t('device_management.restart_app_description')}
-        footer={
-          <FormActions>
-            <button
-              className="btn btn-warning btn-sm gap-2"
-              onClick={handleRestart}
-              disabled={isRestarting}
-            >
-              {isRestarting ? (
-                <>
-                  <FaSpinner className="animate-spin" />
-                  {t('settings.restarting')}
-                </>
-              ) : (
-                <>
-                  <FaRedo />
-                  {t('device_management.restart_app')}
-                </>
-              )}
-            </button>
-          </FormActions>
-        }
-      >
-        <NoticeCallout variant="warning" message={t('device_management.restart_app_warning')} />
       </SettingsCard>
 
       {/* Self Test Modal */}
