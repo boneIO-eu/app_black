@@ -1024,9 +1024,16 @@ def _check_ntp_server(value: str) -> str:
         Refused: If it is neither a valid address nor a plausible DNS name.
     """
     try:
-        return str(ipaddress.ip_address(value))
+        address = ipaddress.ip_address(value)
     except ValueError:
         pass
+    else:
+        # An IPv6 zone ("fe80::1%eth0") is taken as it comes by ipaddress, a
+        # newline in it included, and this value is written into a unit file.
+        zone = getattr(address, "scope_id", None)
+        if zone and not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", zone):
+            raise Refused(f"not a usable NTP server: {value!r}. The zone is not an interface name.")
+        return str(address)
     if not _NTP_HOSTNAME_RE.match(value):
         raise Refused(
             f"not a usable NTP server: {value!r}. Give an IPv4 or IPv6 address, "

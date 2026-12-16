@@ -313,6 +313,7 @@ def dropin(tmp_path, helper, monkeypatch) -> Path:
         "192.168.1.10",
         "10.0.0.1",
         "2001:db8::1",
+        "fe80::1%eth0",
         "ntp",
         "ntp.local",
         "pool.ntp.org",
@@ -329,6 +330,8 @@ def test_a_usable_ntp_server_is_accepted(helper, server):
         "192.168.1.10 rogue.example",  # a space starts a second server
         "ntp.local\nNTP=attacker.example",  # a newline starts a new directive
         "ntp.local\n[Time]",
+        "fe80::1%eth0\nFallbackNTP=attacker.example",  # ipaddress takes any zone
+        "fe80::1%eth0 rogue.example",
         "[Time]",
         "-leading-hyphen.example",
         "trailing-hyphen-.example",
