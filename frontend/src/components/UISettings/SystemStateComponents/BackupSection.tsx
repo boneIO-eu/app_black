@@ -9,6 +9,7 @@ import {
   FaTrash,
 } from 'react-icons/fa';
 import { useTranslation } from '@/hooks/useTranslation';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import axios from '@/api/axios';
 import {
   Dialog,
@@ -90,6 +91,7 @@ const needsDialog = (data: InspectResponse) =>
  */
 export default function BackupSection() {
   const { t } = useTranslation();
+  const [ask, confirmDialog] = useConfirm();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDownloading, setIsDownloading] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
@@ -151,7 +153,13 @@ export default function BackupSection() {
   };
 
   const deleteBackup = async (backupPath: string, filename: string) => {
-    if (!confirm(`${t('device_management.confirm_delete_backup') || 'Delete backup'} ${filename}?`)) return;
+    const asked = await ask({
+      title: t('device_management.confirm_delete_backup') || 'Delete backup',
+      description: `${t('device_management.confirm_delete_backup') || 'Delete backup'} ${filename}?`,
+      confirmLabel: t('device_management.delete'),
+      danger: true,
+    });
+    if (!asked) return;
     try {
       const { data } = await axios.delete('/api/config/delete_backup', { data: { backup_path: backupPath } });
       if (data.status === 'success') {
@@ -175,7 +183,11 @@ export default function BackupSection() {
         ...(kept.length ? [t('device_management.hardware_kept_title'), ...kept.map((c) => `• ${c}`)] : []),
         ...(data.adc_range_changed ? [t('device_management.adc_range_note')] : []),
       ];
-      if (confirm([...notes, ...(notes.length ? [''] : []), t('device_management.restore_success_restart')].join('\n'))) {
+      const restart = await ask({
+        title: t('device_management.restart_app'),
+        description: [...notes, ...(notes.length ? [''] : []), t('device_management.restore_success_restart')].join('\n'),
+      });
+      if (restart) {
         await axios.post('/api/restart');
         setTimeout(() => window.location.reload(), 3000);
       }
@@ -225,7 +237,13 @@ export default function BackupSection() {
           }
         });
       } else {
-        if (confirm(t('device_management.confirm_restore'))) {
+        const asked = await ask({
+          title: t('device_management.restore_config'),
+          description: t('device_management.confirm_restore'),
+          confirmLabel: t('device_management.restore_confirm_button'),
+          danger: true,
+        });
+        if (asked) {
           await performPathRestore(backupPath, false);
         } else {
           setIsRestoring(false);
@@ -316,7 +334,13 @@ export default function BackupSection() {
             }
           });
         } else {
-          if (confirm(t('device_management.confirm_restore'))) {
+          const asked = await ask({
+            title: t('device_management.restore_config'),
+            description: t('device_management.confirm_restore'),
+            confirmLabel: t('device_management.restore_confirm_button'),
+            danger: true,
+          });
+          if (asked) {
             await performFileRestore(file, false);
           } else {
             setIsRestoring(false);
@@ -335,6 +359,7 @@ export default function BackupSection() {
 
   return (
     <SettingsPage width="wide">
+      {confirmDialog}
       {/* Error */}
       {error && (
         <NoticeCallout

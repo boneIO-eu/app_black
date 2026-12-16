@@ -28,6 +28,7 @@ import { useLocation } from 'react-router-dom';
 import { WebSocketContext } from '@/contexts/WebSocketContext';
 import { OutputEvent } from '../../hooks/useWebSocket';
 import { useTranslation } from '@/hooks/useTranslation';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import axios from '@/api/axios';
 import { useAppInit } from '@/contexts/AppInitContext';
 import {
@@ -102,6 +103,7 @@ interface AvailableVersion {
 const SystemState: React.FC<SystemStateProps> = ({ section = 'tools' }) => {
   const { outputs } = useContext(WebSocketContext);
   const { t } = useTranslation();
+  const [ask, confirmDialog] = useConfirm();
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [availableVersions, setAvailableVersions] = useState<AvailableVersion[]>([]);
@@ -318,9 +320,12 @@ const SystemState: React.FC<SystemStateProps> = ({ section = 'tools' }) => {
 
   // Turn off all outputs (frontend implementation - calls turn_off for each output)
   const turnOffAllOutputs = async () => {
-    if (!confirm(t('settings.confirm_turn_off'))) {
-      return;
-    }
+    const asked = await ask({
+      title: t('device_management.turn_off_all_outputs'),
+      description: t('settings.confirm_turn_off'),
+      danger: true,
+    });
+    if (!asked) return;
 
     // Filter outputs - skip cover types
     const outputsToTurnOff = outputs.filter(
@@ -798,6 +803,7 @@ const SystemState: React.FC<SystemStateProps> = ({ section = 'tools' }) => {
 
   return (
     <SettingsPage width="wide">
+      {confirmDialog}
       {/* Self test */}
       <SettingsCard
         icon={<FaClipboardCheck />}

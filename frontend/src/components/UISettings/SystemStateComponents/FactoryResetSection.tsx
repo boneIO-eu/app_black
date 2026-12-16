@@ -6,6 +6,7 @@ import {
   FaFileArchive,
 } from 'react-icons/fa';
 import { useTranslation } from '@/hooks/useTranslation';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import axios from '@/api/axios';
 import {
   SettingsPage,
@@ -41,6 +42,7 @@ interface FactoryResetSectionProps {
  */
 export default function FactoryResetSection({ onRestartRequired }: FactoryResetSectionProps) {
   const { t } = useTranslation();
+  const [ask, confirmDialog] = useConfirm();
   const [deviceTypes, setDeviceTypes] = useState<string[]>([]);
   const [hardwareVersions, setHardwareVersions] = useState<string[]>([]);
   const [hardwareSensors, setHardwareSensors] = useState<Record<string, { temp_sensor: string; has_ina219: boolean; power_sensor?: string | null }>>({});
@@ -92,9 +94,12 @@ export default function FactoryResetSection({ onRestartRequired }: FactoryResetS
   const performFactoryReset = async () => {
     if (!selectedDeviceType) return;
 
-    if (!confirm(t('device_management.confirm_factory_reset') || 'Are you sure you want to perform a factory reset? All settings will be replaced with defaults.')) {
-      return;
-    }
+    const asked = await ask({
+      title: t('device_management.factory_reset'),
+      description: t('device_management.confirm_factory_reset') || 'Are you sure you want to perform a factory reset? All settings will be replaced with defaults.',
+      danger: true,
+    });
+    if (!asked) return;
 
     setIsResettingFactory(true);
     setFactoryResetResult(null);
@@ -130,6 +135,7 @@ export default function FactoryResetSection({ onRestartRequired }: FactoryResetS
 
   return (
     <SettingsPage>
+      {confirmDialog}
       {/* Factory reset */}
       <SettingsCard
         variant="danger"

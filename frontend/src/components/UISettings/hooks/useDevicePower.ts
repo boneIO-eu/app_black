@@ -2,6 +2,7 @@ import { useState } from 'react';
 import axios from '@/api/axios';
 import type { AxiosError } from 'axios';
 import { useTranslation } from '@/hooks/useTranslation';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 
 type ApiError = AxiosError<{ detail?: string }>;
 
@@ -12,15 +13,14 @@ interface PowerResult {
 
 export const useDevicePower = () => {
   const { t } = useTranslation();
+  const [ask, confirmDialog] = useConfirm();
   const [isRebooting, setIsRebooting] = useState(false);
   const [rebootResult, setRebootResult] = useState<PowerResult | null>(null);
   const [isShuttingDown, setIsShuttingDown] = useState(false);
   const [shutdownResult, setShutdownResult] = useState<PowerResult | null>(null);
 
   const rebootDevice = async () => {
-    if (!confirm(t('settings.confirm_reboot'))) {
-      return;
-    }
+    if (!(await ask({ title: t('settings.reboot_device'), description: t('settings.confirm_reboot') }))) return;
 
     setIsRebooting(true);
     setRebootResult(null);
@@ -36,9 +36,7 @@ export const useDevicePower = () => {
   };
 
   const shutdownDevice = async () => {
-    if (!confirm(t('settings.confirm_shutdown'))) {
-      return;
-    }
+    if (!(await ask({ title: t('settings.shutdown_device'), description: t('settings.confirm_shutdown'), danger: true }))) return;
 
     setIsShuttingDown(true);
     setShutdownResult(null);
@@ -54,6 +52,8 @@ export const useDevicePower = () => {
   };
 
   return {
+    /** Render it: the reboot and shutdown questions open in it. */
+    confirmDialog,
     isRebooting,
     rebootResult,
     isShuttingDown,

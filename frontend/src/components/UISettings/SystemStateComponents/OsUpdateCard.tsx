@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FaLinux, FaPowerOff, FaSearch, FaSpinner, FaSync } from 'react-icons/fa';
 import axios from '@/api/axios';
 import { useTranslation } from '@/hooks/useTranslation';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import { useDevicePower } from '../hooks/useDevicePower';
 import { SettingsCard, FormActions, NoticeCallout, CodeBlock, StatGrid, ToggleRow } from '../ui';
 import { assessRun, nextPollDelay, type RunPhase } from './osUpdateProgress';
@@ -107,7 +108,8 @@ function apiDetail(err: unknown): string | undefined {
  */
 export const OsUpdateCard: React.FC = () => {
   const { t } = useTranslation();
-  const { isRebooting, rebootResult, rebootDevice } = useDevicePower();
+  const [ask, confirmDialog] = useConfirm();
+  const { isRebooting, rebootResult, rebootDevice, confirmDialog: powerDialog } = useDevicePower();
   const [state, setState] = useState<OsUpdateState | null>(null);
   const [log, setLog] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -230,7 +232,11 @@ export const OsUpdateCard: React.FC = () => {
             max: estimateMinutes(pending.length)[1],
           })
         : t('os_update.confirm_upgrade_unknown');
-      if (!confirm(`${message}\n\n${t('os_update.interruptions')}\n\n${t('os_update.confirm_backup')}`)) return;
+      const asked = await ask({
+        title: t('os_update.upgrade'),
+        description: `${message}\n\n${t('os_update.interruptions')}\n\n${t('os_update.confirm_backup')}`,
+      });
+      if (!asked) return;
     }
     setError(null);
     pendingSince.current = state?.last?.started ?? null;
@@ -336,6 +342,8 @@ export const OsUpdateCard: React.FC = () => {
         </FormActions>
       }
     >
+      {confirmDialog}
+      {powerDialog}
       <div className="space-y-4">
         {(error || readError) && <NoticeCallout variant="error" message={error || readError || ''} />}
 
