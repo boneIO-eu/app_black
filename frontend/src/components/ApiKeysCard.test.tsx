@@ -10,12 +10,13 @@ import ApiKeysCard from './ApiKeysCard';
 
 const get = vi.fn();
 const post = vi.fn();
+const del = vi.fn();
 
 vi.mock('@/api/axios', () => ({
   default: {
     get: (...args: unknown[]) => get(...args),
     post: (...args: unknown[]) => post(...args),
-    delete: vi.fn(),
+    delete: (...args: unknown[]) => del(...args),
   },
 }));
 
@@ -37,6 +38,8 @@ const integrationKey = {
 beforeEach(() => {
   get.mockReset();
   post.mockReset();
+  del.mockReset();
+  del.mockResolvedValue({ data: {} });
   get.mockResolvedValue({ data: { keys: [] } });
   post.mockResolvedValue({ data: { secret: 'boneio_pat_secret', key: integrationKey } });
 });
@@ -166,5 +169,17 @@ describe('ApiKeysCard', () => {
     expect(integrations.textContent).not.toContain('api_keys.mcp_off_notice');
     await userEvent.click(within(agents as HTMLElement).getByRole('button', { name: 'api_keys.mcp_turn_on' }));
     expect(onEnableMcp).toHaveBeenCalled();
+  });
+
+  it('revokes a key only after its dialog is confirmed', async () => {
+    get.mockResolvedValue({ data: { keys: [integrationKey] } });
+    render(<ApiKeysCard />);
+    await screen.findByText('Home Assistant');
+    await userEvent.click(screen.getByRole('button', { name: 'api_keys.revoke' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'common.cancel' }));
+    expect(del).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'api_keys.revoke' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'api_keys.revoke' }));
+    expect(del).toHaveBeenCalledWith('/api/api-keys/a1b2c3d4');
   });
 });

@@ -7,6 +7,7 @@ import { SettingsCard, NoticeCallout } from './UISettings/ui';
 import { LoadingState } from '@/components/ui/LoadingState';
 import KeyPermissionsButton, { PermissionChips, type KeyPermissions } from './KeyPermissions';
 import NewApiKeyDialog from './NewApiKeyDialog';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 
 type Scope = 'read' | 'propose' | 'write' | 'integration';
 
@@ -65,7 +66,7 @@ export default function ApiKeysCard({ mcpEnabled = null, onEnableMcp }: Props = 
   const [notice, setNotice] = useState<string | null>(null);
 
   const [creating, setCreating] = useState(false);
-  const [revoking, setRevoking] = useState<string | null>(null);
+  const [ask, confirmDialog] = useConfirm();
 
   const load = useCallback(async () => {
     try {
@@ -92,6 +93,13 @@ export default function ApiKeysCard({ mcpEnabled = null, onEnableMcp }: Props = 
   }, [load]);
 
   const handleRevoke = async (key: ApiKey) => {
+    const yes = await ask({
+      title: t('api_keys.revoke_title', { name: key.name }),
+      description: t('api_keys.revoke_detail'),
+      confirmLabel: t('api_keys.revoke'),
+      danger: true,
+    });
+    if (!yes) return;
     setError(null);
     setNotice(null);
     try {
@@ -100,8 +108,6 @@ export default function ApiKeysCard({ mcpEnabled = null, onEnableMcp }: Props = 
       await load();
     } catch (err: unknown) {
       setError(errorMessage(err, t('api_keys.revoke_failed')));
-    } finally {
-      setRevoking(null);
     }
   };
 
@@ -184,21 +190,9 @@ export default function ApiKeysCard({ mcpEnabled = null, onEnableMcp }: Props = 
                             permissions={key.permissions}
                             onSaved={() => void load()}
                           />
-                          {revoking === key.id ? (
-                            <div className="flex items-center gap-1">
-                              <span className="text-xs">{t('api_keys.revoke_confirm')}</span>
-                              <button className="btn btn-error btn-sm" onClick={() => handleRevoke(key)}>
-                                {t('api_keys.revoke')}
-                              </button>
-                              <button className="btn btn-outline btn-sm" onClick={() => setRevoking(null)}>
-                                {t('common.cancel')}
-                              </button>
-                            </div>
-                          ) : (
-                            <button className="btn btn-outline btn-error btn-sm" onClick={() => setRevoking(key.id)}>
-                              {t('api_keys.revoke')}
-                            </button>
-                          )}
+                          <button className="btn btn-outline btn-error btn-sm" onClick={() => void handleRevoke(key)}>
+                            {t('api_keys.revoke')}
+                          </button>
                         </div>
                       </li>
                     );
@@ -217,6 +211,7 @@ export default function ApiKeysCard({ mcpEnabled = null, onEnableMcp }: Props = 
         mcpEnabled={mcpEnabled}
         onEnableMcp={onEnableMcp}
       />
+      {confirmDialog}
     </>
   );
 }
