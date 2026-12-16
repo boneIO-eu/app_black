@@ -150,3 +150,8 @@ def test_a_bridge_under_the_controllers_discovery_prefix_is_not_added(neighbours
                   kind="zigbee2mqtt", base_topic="ha/zigbee")
     assert reply["result"]["isError"] is True and "ha/" in _text(reply)
     assert "ha/zigbee" not in neighbours.config_file.read_text(encoding="utf-8")
+
+
+def test_the_instructions_send_a_read_key_to_the_paste_card():
+    text = mcp_routes.INSTRUCTIONS
+    assert "only reads" in text and "Settings > Access > AI proposals" in text
