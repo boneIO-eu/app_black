@@ -228,7 +228,7 @@ const BrokerTlsCard: React.FC = () => {
               </button>
             )}
             {state.has_certificate && state.mode === 'off' && (
-              <button type="button" className="btn btn-ghost btn-sm" disabled={!canChange} onClick={() => void remove()}>
+              <button type="button" className="btn btn-outline btn-error btn-sm" disabled={!canChange} onClick={() => void remove()}>
                 {t('mqtt_tls.broker.remove')}
               </button>
             )}
