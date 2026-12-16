@@ -4,7 +4,7 @@
  * asks before restarting the broker under them.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import BrokerTlsCard, { type BrokerState } from './BrokerTlsCard';
 
@@ -55,13 +55,16 @@ function serve(state: Partial<BrokerState>) {
   );
 }
 
+/** Answer the panel's question with its button named `label`. */
+const answer = async (label: string) =>
+  userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: label }));
+
 const modeCard = (name: string) => screen.getByText(name).closest('[class*="transition-all"]') as HTMLElement;
 
 beforeEach(() => {
   get.mockReset();
   post.mockReset();
   put.mockReset();
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
 });
 afterEach(() => {
   cleanup();
@@ -103,7 +106,9 @@ describe('BrokerTlsCard', () => {
     await screen.findByText('mqtt_tls.broker.mode_optional');
 
     await userEvent.click(screen.getByText('mqtt_tls.broker.mode_optional'));
-    expect(window.confirm).toHaveBeenCalledWith('mqtt_tls.broker.confirm_optional');
+    expect(within(await screen.findByRole('dialog')).getByText('mqtt_tls.broker.confirm_optional')).toBeTruthy();
+    expect(put).not.toHaveBeenCalled();
+    await answer('mqtt_tls.broker.mode_optional');
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith('/api/mqtt-tls/broker/mode', { mode: 'optional' }, expect.anything()),
     );
@@ -112,10 +117,10 @@ describe('BrokerTlsCard', () => {
 
   it('declining the question changes nothing', async () => {
     serve(withCert);
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
     render(<BrokerTlsCard />);
     await screen.findByText('mqtt_tls.broker.mode_required');
     await userEvent.click(screen.getByText('mqtt_tls.broker.mode_required'));
+    await answer('common.cancel');
     expect(put).not.toHaveBeenCalled();
   });
 
@@ -124,7 +129,9 @@ describe('BrokerTlsCard', () => {
     post.mockResolvedValue({ data: {} });
     render(<BrokerTlsCard />);
     await userEvent.click(await screen.findByText('mqtt_tls.broker.generate'));
-    expect(window.confirm).toHaveBeenCalledWith('mqtt_tls.broker.generate_confirm');
+    expect(within(await screen.findByRole('dialog')).getByText('mqtt_tls.broker.generate_confirm')).toBeTruthy();
+    expect(post).not.toHaveBeenCalled();
+    await answer('mqtt_tls.broker.generate');
     await waitFor(() => expect(post).toHaveBeenCalledWith('/api/mqtt-tls/broker/generate', null, expect.anything()));
     expect(await screen.findByText('mqtt_tls.broker.generated')).toBeTruthy();
   });
@@ -134,6 +141,7 @@ describe('BrokerTlsCard', () => {
     put.mockRejectedValue({ response: { data: { detail: 'the broker did not start with the new TLS settings' } } });
     render(<BrokerTlsCard />);
     await userEvent.click(await screen.findByText('mqtt_tls.broker.mode_required'));
+    await answer('mqtt_tls.broker.mode_required');
     expect(await screen.findByText('the broker did not start with the new TLS settings')).toBeTruthy();
   });
 

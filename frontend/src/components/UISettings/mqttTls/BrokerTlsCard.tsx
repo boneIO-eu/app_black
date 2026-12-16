@@ -3,6 +3,7 @@ import { FaLock, FaSpinner } from 'react-icons/fa';
 import axiosInstance from '@/api/axios';
 import { apiErrorMessage } from '@/api/errorMessage';
 import { useTranslation } from '@/hooks/useTranslation';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import { FormActions, FormField, MoreOptions, NoticeCallout, SelectableCard, SettingsCard } from '../ui';
 import OpenSslGuide from './OpenSslGuide';
 
@@ -53,6 +54,7 @@ const BrokerTlsCard: React.FC = () => {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [ask, confirmDialog] = useConfirm();
   const certInput = useRef<HTMLInputElement>(null);
   const keyInput = useRef<HTMLInputElement>(null);
   const caInput = useRef<HTMLInputElement>(null);
@@ -85,8 +87,13 @@ const BrokerTlsCard: React.FC = () => {
     }
   };
 
-  const generate = () => {
-    if (state?.has_certificate && !window.confirm(t('mqtt_tls.broker.generate_confirm'))) return;
+  const generate = async () => {
+    if (
+      state?.has_certificate &&
+      !(await ask({ title: t('mqtt_tls.broker.generate'), description: t('mqtt_tls.broker.generate_confirm'), danger: true }))
+    ) {
+      return;
+    }
     void act('generate', () => axiosInstance.post('/api/mqtt-tls/broker/generate', null, SLOW), t('mqtt_tls.broker.generated'));
   };
 
@@ -109,15 +116,15 @@ const BrokerTlsCard: React.FC = () => {
     );
   };
 
-  const remove = () => {
-    if (!window.confirm(t('mqtt_tls.broker.remove_confirm'))) return;
+  const remove = async () => {
+    if (!(await ask({ title: t('mqtt_tls.broker.remove'), description: t('mqtt_tls.broker.remove_confirm'), danger: true }))) return;
     void act('remove', () => axiosInstance.delete('/api/mqtt-tls/broker/certificate', SLOW), t('mqtt_tls.broker.removed'));
   };
 
-  const setMode = (mode: Mode) => {
+  const setMode = async (mode: Mode) => {
     if (!state || state.mode === mode) return;
     const warning = t(`mqtt_tls.broker.confirm_${mode}`);
-    if (!window.confirm(warning)) return;
+    if (!(await ask({ title: t(`mqtt_tls.broker.mode_${mode}`), description: warning }))) return;
     void act('mode', () => axiosInstance.put('/api/mqtt-tls/broker/mode', { mode }, SLOW), t(`mqtt_tls.broker.mode_set_${mode}`));
   };
 
@@ -172,6 +179,7 @@ const BrokerTlsCard: React.FC = () => {
         ) : undefined
       }
     >
+      {confirmDialog}
       <div className="space-y-4">
         {!state.supported && <NoticeCallout variant="warning" message={t('mqtt_tls.broker.unsupported')} />}
         {state.supported && state.mode === 'custom' && (
@@ -210,7 +218,7 @@ const BrokerTlsCard: React.FC = () => {
           )}
 
           <FormActions>
-            <button type="button" className="btn btn-primary btn-sm gap-2" disabled={!canChange} onClick={generate}>
+            <button type="button" className="btn btn-primary btn-sm gap-2" disabled={!canChange} onClick={() => void generate()}>
               {busy === 'generate' && <FaSpinner className="animate-spin" />}
               {t('mqtt_tls.broker.generate')}
             </button>
@@ -220,7 +228,7 @@ const BrokerTlsCard: React.FC = () => {
               </button>
             )}
             {state.has_certificate && state.mode === 'off' && (
-              <button type="button" className="btn btn-ghost btn-sm" disabled={!canChange} onClick={remove}>
+              <button type="button" className="btn btn-ghost btn-sm" disabled={!canChange} onClick={() => void remove()}>
                 {t('mqtt_tls.broker.remove')}
               </button>
             )}
@@ -253,7 +261,7 @@ const BrokerTlsCard: React.FC = () => {
             <SelectableCard
               key={id}
               selected={state.mode === id}
-              onToggle={() => setMode(id)}
+              onToggle={() => void setMode(id)}
               disabled={!canChange || disabled}
               title={t(`mqtt_tls.broker.mode_${id}`)}
               subtitle={t(`mqtt_tls.broker.mode_${id}_help`, { port: state.tls_port })}
