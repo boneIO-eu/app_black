@@ -13,6 +13,7 @@ os.environ["W1THERMSENSOR_NO_KERNEL_MODULE"] = "1"
 
 import argparse
 import asyncio
+import contextlib
 import sys
 
 print(f"[BOOT TIMING] stdlib imports: {_boot_time.monotonic() - _BOOT_T0:.2f}s", flush=True)
@@ -437,7 +438,35 @@ def main() -> int:
         _LOGGER.info("Exiting with exit code %s", exit_code)
     else:
         _LOGGER.error("Exiting with exit code %s", exit_code)
+    if args.action == "run":
+        _exit_now(exit_code)
     return exit_code
+
+
+def _exit_now(exit_code: int) -> None:
+    """Leave without the interpreter taking itself apart.
+
+    Everything that needs an orderly end has had it by now: state is saved,
+    the buses are closed, the tasks are cancelled. What is left is Python
+    freeing a hundred megabytes object by object, which on a controller is
+    close to three seconds of full CPU - three seconds added to every restart
+    and every shutdown for memory the kernel reclaims in one step anyway. The
+    exit hooks still run first: they flush the log and blank the display.
+    """
+    import atexit
+
+    # As a restart from the panel does: a save still being written by a
+    # worker thread finishes first, and none starts after this point.
+    with contextlib.suppress(Exception):
+        from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
+
+        CONFIG_WRITE_LOCK.acquire(timeout=30)
+    with contextlib.suppress(Exception):
+        atexit._run_exitfuncs()
+    with contextlib.suppress(Exception):
+        sys.stdout.flush()
+        sys.stderr.flush()
+    os._exit(exit_code)
 
 
 if __name__ == "__main__":
