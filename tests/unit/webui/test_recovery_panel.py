@@ -283,3 +283,21 @@ def test_logs_scrub_a_plain_password_from_an_include_that_still_loads(client, co
     )
     body = client.get("/api/recovery/logs", headers=admin()).json()
     assert "Jawne-Haslo-42" not in body["logs"][0]["message"]
+
+
+def test_restore_keeps_this_controllers_broker_password(client, config_dir):
+    (config_dir / "mqtt.yaml").write_text("host: localhost\nusername: boneio\npassword: !secret mqtt_password\n")
+    (config_dir / "secrets.yaml").write_text('mqtt_password: "k7Qx-device"\n')
+    _backup(
+        config_dir,
+        "config_backup_v1.5.6_20250101_000000.tar.gz",
+        {"mqtt.yaml": b"host: localhost\nusername: boneio\npassword: boneio123\n"},
+    )
+    r = client.post(
+        "/api/recovery/backups/restore",
+        json={"filename": "config_backup_v1.5.6_20250101_000000.tar.gz"},
+        headers=admin(),
+    )
+    assert r.status_code == 200, r.text
+    assert "password: !secret mqtt_password" in (config_dir / "mqtt.yaml").read_text()
+    assert "k7Qx-device" in (config_dir / "secrets.yaml").read_text()

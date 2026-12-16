@@ -234,10 +234,13 @@ def _restore_backup(config_dir: Path, backup_file: Path) -> list[str]:
     uploaded through the regular panel.
 
     A backup from another controller revision keeps this one's hardware, as
-    the regular panel's restore does by default.
+    the regular panel's restore does by default, and every backup keeps this
+    controller's broker password.
     """
+    from boneio.core.config.broker_password import current_broker_password, keep_after_restore
     from boneio.core.config.hardware_fit import current_hardware, fit_restored_config
 
+    broker_password = current_broker_password(str(config_dir))
     revision = current_hardware(config_dir / "config.yaml")["version"]
     root = config_dir.resolve()
     restored: list[str] = []
@@ -259,6 +262,7 @@ def _restore_backup(config_dir: Path, backup_file: Path) -> list[str]:
             else:
                 target.write_bytes(data)
             restored.append(member.name)
+    keep_after_restore(str(config_dir), broker_password)
     fit_restored_config(config_dir, revision)
     return restored
 

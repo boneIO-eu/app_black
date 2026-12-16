@@ -13,6 +13,7 @@ from pathlib import Path
 from fastapi import Body, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 
+from boneio.core.config.broker_password import current_broker_password, keep_after_restore
 from boneio.core.config.hardware_fit import compare_hardware, current_hardware, fit_restored_config
 from boneio.core.config.yaml_util import (
     load_config_from_file,
@@ -150,6 +151,7 @@ async def restore_config(
     config_file = _get_app_state().yaml_config_file
     config_dir = Path(config_file).parent
     hardware = current_hardware(config_file)
+    broker_password = current_broker_password(str(config_dir))
 
     try:
         if not file.filename or not file.filename.endswith((".tar.gz", ".tgz")):
@@ -209,6 +211,7 @@ async def restore_config(
                     restored_files.append(member.name)
                     _LOGGER.info(f"Restored: {member.name}")
 
+        keep_after_restore(str(config_dir), broker_password)
         hardware_kept, adc_range_changed = (
             fit_restored_config(config_dir, hardware["version"]) if keep_hardware else ([], False)
         )
@@ -316,6 +319,7 @@ async def restore_config_backup(
     config_file = _get_app_state().yaml_config_file
     config_dir = Path(config_file).parent
     hardware = current_hardware(config_file)
+    broker_password = current_broker_password(str(config_dir))
     backup_file = Path(backup_path)
 
     backup_dir = config_dir / "backups"
@@ -372,6 +376,7 @@ async def restore_config_backup(
                     restored_files.append(member.name)
                     _LOGGER.info(f"Restored: {member.name}")
 
+        keep_after_restore(str(config_dir), broker_password)
         hardware_kept, adc_range_changed = (
             fit_restored_config(config_dir, hardware["version"]) if keep_hardware else ([], False)
         )
