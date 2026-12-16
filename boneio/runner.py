@@ -7,6 +7,7 @@ import contextlib
 import logging
 import os
 import signal
+import time
 import warnings
 from typing import TYPE_CHECKING, Any
 
@@ -590,6 +591,14 @@ async def async_run(
             _LOGGER.error("If lines are busy, run: sudo pkill -9 -f boneio")
             # Don't fail the entire application, continue without GPIO
             pass
+    # The number that matters after a restart: how long the buttons were dead.
+    with contextlib.suppress(Exception):
+        import psutil
+
+        _LOGGER.info(
+            "Inputs are live %.1f s after the process started",
+            time.time() - psutil.Process().create_time(),
+        )
 
     # Start CAN bus if configured (non-blocking)
     if manager.canopen is not None:
