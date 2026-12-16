@@ -679,25 +679,7 @@ def _install_compose(source: Path) -> int:
         # could write, whose text root does not copy into a file of its own.
         current = None
     _back_up_if_customised(current, content)
-    with tempfile.NamedTemporaryFile(
-        dir=PROJECT_DIR, delete=False, suffix=".tmp", mode="w", encoding="utf-8"
-    ) as tmp:
-        tmp.write(content)
-        tmp_path = tmp.name
-    try:
-        os.chmod(tmp_path, 0o644)
-        if os.geteuid() == 0:
-            # The whole point of installing it from here is that it ends up
-            # root-owned; running as root this cannot fail, and not running as
-            # root there is no privilege to protect.
-            os.chown(tmp_path, 0, 0)
-        os.replace(tmp_path, COMPOSE_FILE)
-    except OSError:
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
-        raise
+    _write_root_file(COMPOSE_FILE, content)
     _LOGGER.info("INSTALLED: %s from %s (root:root 0644)", COMPOSE_FILE, source.name)
     return 0
 
@@ -732,18 +714,25 @@ def _back_up_if_customised(current: str | None, replacement: str) -> None:
         return
 
     backup = COMPOSE_FILE.with_suffix(".yaml.bak")
-    if backup.exists():
-        _LOGGER.info("Keeping the existing backup at %s", backup)
-        return
     try:
-        backup.write_text(current, encoding="utf-8")
-        os.chmod(backup, 0o644)
-        _LOGGER.info(
-            "Backed up a customised %s to %s before replacing it",
-            COMPOSE_FILE, backup,
+        # Created, never opened: a name already there is kept, and a link left
+        # under it, dangling or not, is not written through.
+        fd = os.open(
+            backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+            0o644,
         )
+    except FileExistsError:
+        _LOGGER.info("Keeping what is already at %s", backup)
+        return
     except OSError as exc:
         _LOGGER.warning("Could not back up %s: %s", COMPOSE_FILE, exc)
+        return
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        os.fchmod(fd, 0o644)
+        handle.write(current)
+    _LOGGER.info(
+        "Backed up a customised %s to %s before replacing it", COMPOSE_FILE, backup
+    )
 
 
 def _logs_container(argument: str | None) -> int:
@@ -827,23 +816,7 @@ def _set_nodered_image(argument: str | None) -> int:
         lambda m: f"{m.group('prefix')}{argument}{m.group('suffix')}", content, count=1
     )
     _back_up_if_customised(content, updated)
-
-    with tempfile.NamedTemporaryFile(
-        dir=PROJECT_DIR, delete=False, suffix=".tmp", mode="w", encoding="utf-8"
-    ) as tmp:
-        tmp.write(updated)
-        tmp_path = tmp.name
-    try:
-        os.chmod(tmp_path, 0o644)
-        if os.geteuid() == 0:
-            os.chown(tmp_path, 0, 0)
-        os.replace(tmp_path, COMPOSE_FILE)
-    except OSError:
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
-        raise
+    _write_root_file(COMPOSE_FILE, updated)
     _LOGGER.info(
         "Node-RED image set to nodered/node-red:%s (was %s)",
         argument, match.group("tag"),
@@ -919,22 +892,7 @@ def _caddy_image_apply() -> int:
             lambda m: f"{m.group('prefix')}{pinned}{m.group('suffix')}", content, count=1
         )
         _back_up_if_customised(content, updated)
-        with tempfile.NamedTemporaryFile(
-            dir=PROJECT_DIR, delete=False, suffix=".tmp", mode="w", encoding="utf-8"
-        ) as tmp:
-            tmp.write(updated)
-            tmp_path = tmp.name
-        try:
-            os.chmod(tmp_path, 0o644)
-            if os.geteuid() == 0:
-                os.chown(tmp_path, 0, 0)
-            os.replace(tmp_path, COMPOSE_FILE)
-        except OSError:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
-            raise
+        _write_root_file(COMPOSE_FILE, updated)
         _LOGGER.info("Caddy image set to %s (was %s)", pinned, configured)
     rc = _run(_compose("pull", CADDY_SERVICE), timeout=900)
     if rc != 0:
@@ -1317,8 +1275,9 @@ def _switch_save(state: dict) -> None:
 def _write_root_file(path: Path, data: str) -> None:
     """Replace *path* atomically and durably with *data*, as root:root 0644.
 
-    Mode and owner are set on the descriptor: the compose project's directory
-    belongs to ``boneio``, who could put a link where the temporary file was.
+    Mode and owner are set on the descriptor, not by name: the compose
+    project's directory belongs to ``boneio``, who could put a link where the
+    temporary file was. Every write of the compose file goes through here.
     Durably, because a power loss is exactly what the switch's record and
     compose.before exist for: without the syncs, ext4 can bring back a new
     name with no data behind it.

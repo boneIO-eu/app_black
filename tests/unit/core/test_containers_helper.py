@@ -576,6 +576,32 @@ def test_an_existing_backup_is_not_overwritten(helper, project):
 # ------------------------------------------------------- the node-red image tag
 
 
+def test_a_backup_is_not_written_through_a_link(helper, project, tmp_path):
+    """The directory is ``boneio``'s: a link under the backup's name, dangling
+    so that it does not look taken, would have root create a file anywhere."""
+    compose = project / "docker-compose.yaml"
+    compose.write_text("services:\n  mine:\n    image: something-i-wrote\n")
+    target = tmp_path / "cron.d-entry"
+    compose.with_suffix(".yaml.bak").symlink_to(target)
+
+    assert helper.main(["apply-cloud-template"]) == 0
+    assert not target.exists()
+    assert compose.read_text() == helper.COMPOSE_CLOUD_TEMPLATE.read_text()
+
+
+def test_installing_the_compose_file_follows_no_link_left_for_it(
+    helper, project, tmp_path, monkeypatch
+):
+    """Mode and owner go on the descriptor that was written, not on a name."""
+    by_name: list[str] = []
+    monkeypatch.setattr(helper.os, "chmod", lambda *a, **k: by_name.append("chmod"))
+    monkeypatch.setattr(helper.os, "chown", lambda *a, **k: by_name.append("chown"))
+    assert helper.main(["set-nodered-image", "4.0.9"]) == 0
+    assert helper.main(["apply-cloud-template"]) == 0
+    assert by_name == []
+    assert (project / "docker-compose.yaml").stat().st_mode & 0o777 == 0o644
+
+
 def test_the_image_tag_can_be_changed(helper, project):
     assert helper.main(["set-nodered-image", "4.2.0-22-minimal"]) == 0
     assert "nodered/node-red:4.2.0-22-minimal" in \
