@@ -171,6 +171,8 @@ class _Stdin:
 def device(tmp_path, helper, monkeypatch) -> Device:
     dev = Device(tmp_path)
     dev.install(helper, monkeypatch)
+    # The helper leaves the caller's directory; this puts the suite back.
+    monkeypatch.chdir(tmp_path)
     return dev
 
 
@@ -420,6 +422,71 @@ def test_an_unknown_validator_name_is_refused(device, helper, monkeypatch, tmp_p
     plan[0]["validate"] = "definitely-not-a-validator"
     device.publish({"1.6.1": plan})
     assert device.ask(helper, monkeypatch, "1.6.1") == 1
+
+
+def _python_plan(device: Device, target: Path) -> list:
+    digest = device.add_asset("helper.py", b"print('a helper')\n")
+    return [{
+        "action": "install_file", "src": "helper.py", "dst": str(target),
+        "mode": 0o755, "expected_sha256": digest, "validate": "python",
+    }]
+
+
+def test_a_module_planted_in_the_callers_directory_is_not_run(
+    device, helper, monkeypatch, tmp_path
+):
+    """sudo keeps the working directory, and ``python3 -m`` looks there first.
+
+    A ``py_compile.py`` waiting in it would run as root whenever a plan
+    validates a Python file.
+    """
+    planted = tmp_path / "callers-cwd"
+    planted.mkdir()
+    marker = tmp_path / "ran-as-root"
+    (planted / "py_compile.py").write_text(
+        f"open({str(marker)!r}, 'w').close()\n"
+    )
+    monkeypatch.chdir(planted)
+    target = tmp_path / "out" / "helper"
+    device.publish({"1.6.1": _python_plan(device, target)})
+
+    assert device.ask(helper, monkeypatch, "1.6.1") == 0
+    assert not marker.exists()
+    assert target.read_bytes() == b"print('a helper')\n"
+
+
+def test_a_module_planted_through_the_environment_is_not_run(
+    device, helper, monkeypatch, tmp_path
+):
+    planted = tmp_path / "on-the-path"
+    planted.mkdir()
+    marker = tmp_path / "ran-as-root"
+    (planted / "py_compile.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
+    monkeypatch.setenv("PYTHONPATH", str(planted))
+    device.publish({"1.6.1": _python_plan(device, tmp_path / "out" / "helper")})
+
+    assert device.ask(helper, monkeypatch, "1.6.1") == 0
+    assert not marker.exists()
+
+
+def test_the_python_validator_still_refuses_a_broken_file(
+    device, helper, monkeypatch, tmp_path
+):
+    target = tmp_path / "out" / "helper"
+    plan = _python_plan(device, target)
+    plan[0]["expected_sha256"] = device.add_asset("helper.py", b"def broken(:\n")
+    device.publish({"1.6.1": plan})
+
+    assert device.ask(helper, monkeypatch, "1.6.1") == 1
+    assert not target.exists()
+
+
+def test_the_helper_does_not_stay_in_the_callers_directory(
+    device, helper, monkeypatch, tmp_path
+):
+    device.publish({"1.6.1": _touch_plan(device, tmp_path / "out.conf")})
+    assert device.ask(helper, monkeypatch, "1.6.1") == 0
+    assert os.getcwd() == "/"
 
 
 def test_the_validator_inventory_covers_what_migrations_use(helper):

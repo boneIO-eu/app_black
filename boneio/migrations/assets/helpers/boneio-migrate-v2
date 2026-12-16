@@ -140,10 +140,15 @@ ALLOWED_ACTIONS = {
 #: signing key would have been a key to arbitrary root execution — a signature
 #: says who wrote something, not what it is allowed to do. Every migration in
 #: the tree uses exactly ``visudo -cf`` or ``sshd -t -f``, so nothing is lost.
+#:
+#: ``-I`` for Python: ``-m`` otherwise looks for the module in the working
+#: directory first, and sudo keeps the caller's. A ``py_compile.py`` left there
+#: would be what root runs, not the standard library's. Isolated mode leaves
+#: the working directory, the user's site-packages and PYTHON* out of it.
 VALIDATORS: dict[str, list[str]] = {
     "sudoers": ["visudo", "-cf"],
     "sshd": ["sshd", "-t", "-f"],
-    "python": ["python3", "-m", "py_compile"],
+    "python": ["python3", "-I", "-m", "py_compile"],
 }
 
 #: Actions a recovery-signed plan may carry, and the only paths they may touch.
@@ -702,7 +707,8 @@ def handle_install_file(action: dict[str, Any], assets_base: str) -> None:
         os.chmod(tmp_path, mode)
         if validator:
             result = subprocess.run(
-                [*validator, tmp_path], capture_output=True, text=True, timeout=10
+                [*validator, tmp_path], capture_output=True, text=True, timeout=10,
+                cwd="/",
             )
             if result.returncode != 0:
                 raise Refused(
@@ -1684,6 +1690,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     _assert_root()
+    # sudo keeps the caller's working directory, and nothing run from here
+    # should find itself in a directory the caller chose.
+    os.chdir("/")
 
     if args.selftest:
         return selftest()
