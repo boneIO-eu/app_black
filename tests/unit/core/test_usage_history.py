@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import threading
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -90,6 +91,40 @@ def test_turning_it_off_forgets_everything(history):
     assert not history._path.exists()
     history._on_event(output("out_01", "OFF"))
     assert history.summary() == {"enabled": False}
+
+
+class _ChangedWhileWritten(dict):
+    """A day an event adds to while another thread walks it."""
+
+    def items(self):
+        for pair in super().items():
+            if threading.current_thread() is not threading.main_thread():
+                self[f"output:late_{len(self)}"] = {}
+            yield pair
+
+
+async def test_the_hourly_write_survives_an_event_during_it(history):
+    history.configure({"enabled": True, "days": 30})
+    today = date.today().isoformat()
+    history._data[today] = _ChangedWhileWritten({"output:out_01": {"on": {"8": 1}}})
+    history._dirty = True
+
+    await history._persist_off_loop()
+
+    assert json.loads(history._path.read_text())["days"] == {today: {"output:out_01": {"on": {"8": 1}}}}
+    assert history._dirty is False
+
+
+async def test_a_failed_write_is_tried_again(history, monkeypatch):
+    history.configure({"enabled": True, "days": 30})
+    history._on_event(output("out_01", "ON"))
+
+    def refuse(*args, **kwargs):
+        raise OSError("read-only")
+
+    monkeypatch.setattr(module, "write_atomically", refuse)
+    await history._persist_off_loop()
+    assert history._dirty is True
 
 
 @pytest.mark.parametrize(

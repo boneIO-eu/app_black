@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import tempfile
+import threading
 from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
@@ -26,6 +27,13 @@ class StateManager:
         self._file_uptodate = False
         self._save_attributes_callback = None
         self._shutting_down = False
+        # A save asked for while one is being written, done once that one is.
+        self._save_again = False
+        # Snapshots are numbered on the event loop, in the order the state
+        # changed; the file never goes back to an older one than it has.
+        self._write_lock = threading.Lock()
+        self._snapshot_seq = 0
+        self._written_seq = 0
 
     def load_states(self) -> dict:
         """Load state file.
@@ -127,15 +135,41 @@ class StateManager:
         """Retrieve all states."""
         return self._state
 
+    def _snapshot(self) -> tuple[int, str]:
+        """The state as the file holds it, numbered. Call on the event loop.
+
+        Serialised where the state is changed: walked from another thread, a
+        key added meanwhile raises "dictionary changed size during iteration".
+        """
+        self._snapshot_seq += 1
+        return self._snapshot_seq, json.dumps(self._state, indent=2)
+
     def _save_state(self) -> bool:
-        """Save state to file atomically.
-        
+        """Save the state as it is now, synchronously."""
+        return self._write(*self._snapshot())
+
+    def _write(self, seq: int, payload: str) -> bool:
+        """Write a snapshot to the file atomically, unless a newer one is there.
+
         Uses a temporary file and atomic rename to prevent corruption
         if disk is full or write fails mid-operation.
-        
+
+        Args:
+            seq: The snapshot's number, from ``_snapshot``.
+            payload: The serialised state.
+
         Returns:
-            bool: True if save succeeded, False otherwise.
+            bool: True if the file holds this snapshot or a newer one, False otherwise.
         """
+        with self._write_lock:
+            if seq <= self._written_seq:
+                return True
+            if self._replace_file(payload):
+                self._written_seq = seq
+                return True
+            return False
+
+    def _replace_file(self, payload: str) -> bool:
         dir_path = os.path.dirname(self._file) or "."
         fd = None
         temp_path = None
@@ -150,7 +184,7 @@ class StateManager:
             
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 fd = None  # os.fdopen takes ownership
-                json.dump(self._state, f, indent=2)
+                f.write(payload)
                 f.flush()
                 os.fsync(f.fileno())  # Ensure data is on disk
             
@@ -182,17 +216,24 @@ class StateManager:
             bool: True if save succeeded, False otherwise.
         """
         if self._lock.locked():
-            # Let's not save state if something happens same time.
+            # The write in progress goes round once more when it is done.
+            self._save_again = True
             return False
         async with self._lock:
-            try:
-                return await self._loop.run_in_executor(None, self._save_state)
-            except RuntimeError as err:
-                if "Executor shutdown" in str(err):
-                    # Python 3.13+: executor already closed, fall back to sync
-                    _LOGGER.debug("Executor shutdown, saving state synchronously")
-                    return self._save_state()
-                raise
+            while True:
+                self._save_again = False
+                snapshot = self._snapshot()
+                try:
+                    saved = await self._loop.run_in_executor(None, self._write, *snapshot)
+                except RuntimeError as err:
+                    if "Executor shutdown" in str(err):
+                        # Python 3.13+: executor already closed, fall back to sync
+                        _LOGGER.debug("Executor shutdown, saving state synchronously")
+                        return self._write(*snapshot)
+                    raise
+                # The final save at shutdown writes whatever is left.
+                if not self._save_again or self._shutting_down:
+                    return saved
 
     def cancel_pending_and_save(self) -> None:
         """Cancel any pending deferred save and do a final synchronous write.

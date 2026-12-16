@@ -156,22 +156,42 @@ class UsageHistory:
             del self._data[day]
             self._dirty = True
 
-    def persist(self, *_: Any) -> None:
-        """Write the counts, if anything changed. Called hourly and at shutdown."""
+    def _payload(self) -> str | None:
+        """The counts to write, or None when nothing changed.
+
+        Call on the event loop: the events change these dicts there, and
+        walking them from another thread meanwhile raises "dictionary changed
+        size during iteration".
+        """
         if not (self.enabled and self._dirty):
-            return
+            return None
         self._prune()
-        payload = json.dumps({"version": 1, "names": self._names, "days": self._data}, separators=(",", ":"))
+        self._dirty = False
+        return json.dumps({"version": 1, "names": self._names, "days": self._data}, separators=(",", ":"))
+
+    def _write(self, payload: str) -> None:
         try:
             write_atomically(self._path, payload, mode=0o600)
-            self._dirty = False
         except OSError as err:
+            self._dirty = True  # tried again at the next write
             _LOGGER.warning("Could not write %s: %s", self._path, err)
+
+    def persist(self, *_: Any) -> None:
+        """Write the counts, if anything changed. Called at shutdown."""
+        payload = self._payload()
+        if payload is not None:
+            self._write(payload)
+
+    async def _persist_off_loop(self) -> None:
+        """Like persist, with only the disk write in a worker thread."""
+        payload = self._payload()
+        if payload is not None:
+            await asyncio.to_thread(self._write, payload)
 
     async def _persist_loop(self) -> None:
         while True:
             await asyncio.sleep(_PERSIST_EVERY_S)
-            await asyncio.to_thread(self.persist)
+            await self._persist_off_loop()
 
     # ── summary ──────────────────────────────────────────────────────────
 
