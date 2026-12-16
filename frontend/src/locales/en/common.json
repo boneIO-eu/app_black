@@ -209,7 +209,12 @@
     "switch_to_event_hint": "Pressed → Single click. Released actions will be removed.",
     "switch_type_confirm": "Switch Type",
     "mqtt_topic": "MQTT topic",
-    "mqtt_topic_hint": "Leave empty for another boneIO — the default is the topic it publishes its own inputs on. Fill it in for ESPHome, a Zigbee bridge and so on. Payloads understood: on/off, true/false, 1/0, pressed/released."
+    "mqtt_topic_hint": "Leave empty for another boneIO — the default is the topic it publishes its own inputs on. Fill it in for ESPHome, a Zigbee bridge and so on. Payloads understood: on/off, true/false, 1/0, pressed/released.",
+    "mqtt_value_key": "JSON field",
+    "mqtt_value_key_hint": "When the message is JSON: the field that carries the state, e.g. val. A dot goes one level deeper, a number is a position in a list counted from 0 (status.zones.0). Empty = the whole message.",
+    "mqtt_payload_on": "On value",
+    "mqtt_payload_off": "Off value",
+    "mqtt_payload_hint": "Your device's own state words, e.g. triggered or disarmed. Fill in only one and every other value is the opposite state. Both empty = on/off, true/false, 1/0, pressed/released. Case does not matter."
   },
   "sensors": {
     "title": "Onewire Sensors",

@@ -209,7 +209,12 @@
     "switch_to_event_hint": "Wciśnięcie → Pojedyncze kliknięcie. Akcje puszczenia zostaną usunięte.",
     "switch_type_confirm": "Zmień tryb",
     "mqtt_topic": "Temat MQTT",
-    "mqtt_topic_hint": "Zostaw puste dla innego boneIO — domyślnie to temat, na którym publikuje on swoje wejścia. Wypełnij dla ESPHome, bramki Zigbee itp. Rozumiane wartości: on/off, true/false, 1/0, pressed/released."
+    "mqtt_topic_hint": "Zostaw puste dla innego boneIO — domyślnie to temat, na którym publikuje on swoje wejścia. Wypełnij dla ESPHome, bramki Zigbee itp. Rozumiane wartości: on/off, true/false, 1/0, pressed/released.",
+    "mqtt_value_key": "Pole JSON",
+    "mqtt_value_key_hint": "Gdy wiadomość jest JSON-em: które pole niesie stan, np. val. Kropka schodzi w głąb, liczba to pozycja w tablicy liczona od 0 (status.zones.0). Puste = cała wiadomość.",
+    "mqtt_payload_on": "Wartość włączenia",
+    "mqtt_payload_off": "Wartość wyłączenia",
+    "mqtt_payload_hint": "Własne słowa stanu, np. triggered albo disarmed. Wpisz tylko jedno, a każda inna wartość będzie stanem przeciwnym. Puste oba = on/off, true/false, 1/0, pressed/released. Wielkość liter bez znaczenia."
   },
   "sensors": {
     "title": "Czujniki",

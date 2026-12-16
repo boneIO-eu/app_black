@@ -64,6 +64,12 @@ export type RemoteInputData = BinarySensorEntity & Omit<EventEntity, keyof Binar
   input_id?: string;
   /** MQTT state topic override (mqtt devices only). */
   topic?: string;
+  /** JSON field holding the state; dots go deeper, a number indexes a list (mqtt only). */
+  value_key?: string;
+  /** The device's word for on; alone, anything else is off (mqtt only). */
+  payload_on?: string;
+  /** The device's word for off; alone, anything else is on (mqtt only). */
+  payload_off?: string;
   /** 'event' for event mode; absent means binary_sensor. */
   mode?: string;
   _type?: 'binary_sensor' | 'event';
@@ -465,6 +471,51 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
             />
             <label className="label">
               <span className="label-text-alt opacity-60">{t('inputs.mqtt_topic_hint')}</span>
+            </label>
+          </div>
+        )}
+
+        {/* Where the state sits in a JSON message, and the device's own words for on and off. */}
+        {data.remote_source === 'mqtt' && (
+          <div className="form-control">
+            <label className="label" htmlFor="remote-input-value-key">
+              <span className="label-text font-medium">{t('inputs.mqtt_value_key')}</span>
+            </label>
+            <input
+              id="remote-input-value-key"
+              type="text"
+              className="input input-bordered w-full font-mono"
+              placeholder="val"
+              value={data.value_key || ''}
+              onChange={(e) => updateField('value_key', e.target.value || undefined)}
+              spellCheck={false}
+            />
+            <label className="label">
+              <span className="label-text-alt opacity-60">{t('inputs.mqtt_value_key_hint')}</span>
+            </label>
+          </div>
+        )}
+        {data.remote_source === 'mqtt' && (
+          <div className="form-control md:col-span-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {(['payload_on', 'payload_off'] as const).map((field) => (
+                <div key={field}>
+                  <label className="label" htmlFor={`remote-input-${field}`}>
+                    <span className="label-text font-medium">{t(`inputs.mqtt_${field}`)}</span>
+                  </label>
+                  <input
+                    id={`remote-input-${field}`}
+                    type="text"
+                    className="input input-bordered w-full font-mono"
+                    value={data[field] || ''}
+                    onChange={(e) => updateField(field, e.target.value || undefined)}
+                    spellCheck={false}
+                  />
+                </div>
+              ))}
+            </div>
+            <label className="label">
+              <span className="label-text-alt opacity-60">{t('inputs.mqtt_payload_hint')}</span>
             </label>
           </div>
         )}
