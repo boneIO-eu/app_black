@@ -305,6 +305,33 @@ def test_encryption_keys_and_alarm_codes_are_masked_by_key(tmp_path):
     assert "1234" not in gather_secrets(config, tmp_path)
 
 
+def test_an_alarm_code_inside_an_mqtt_message_is_masked(tmp_path):
+    """An mqtt action that arms an alarm panel carries the user code in its JSON message."""
+    (tmp_path / "config.yaml").write_text(
+        "boneio:\n  name: Dom\n"
+        "remote_inputs:\n"
+        "  - id: arm\n"
+        "    actions:\n"
+        "      single:\n"
+        "        - action: mqtt\n"
+        "          topic: n64/c9/cmd/part/1\n"
+        """          action_mqtt_msg: '{"action":"ARM_AWAY","code":"2580"}'\n"""
+        "        - action: mqtt\n"
+        "          topic: n64/c9/cmd/part/1\n"
+        """          action_mqtt_msg: "{\\"action\\": \\"DISARM\\", \\"code\\": 1470}"\n"""
+        """          note: '{"barcode":"9999","code_length":4}'\n""",
+        encoding="utf-8",
+    )
+    from boneio.core.config.yaml_util import load_yaml_file
+
+    config = load_yaml_file(str(tmp_path / "config.yaml"))
+    body = members(build(config, tmp_path / "config.yaml")[0])["config/config.yaml"]
+
+    assert "2580" not in body and "1470" not in body
+    assert '"action":"ARM_AWAY"' in body
+    assert '"barcode":"9999","code_length":4' in body
+
+
 def test_a_file_that_will_not_parse_is_shipped_but_not_trusted(tmp_path, caplog):
     """It still goes in — broken YAML is often the fault — with a warning."""
     (tmp_path / "config.yaml").write_text("mqtt:\n  password: main-secret\n", encoding="utf-8")

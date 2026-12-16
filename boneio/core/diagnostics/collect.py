@@ -290,6 +290,14 @@ _ADMIN_ONLY_LINE = re.compile(
     % "|".join(re.escape(key) for key in sorted(AGENT_SECRET_KEYS)),
     re.IGNORECASE | re.MULTILINE,
 )
+#: The same keys inside JSON written as a string, as in an mqtt action that
+#: arms an alarm panel: "code": "1234", or \"code\": 1234 inside a
+#: double-quoted YAML string. Only the value goes.
+_ADMIN_ONLY_IN_JSON = re.compile(
+    r"""(\\?"(?:%s)\\?"[ \t]*:[ \t]*)(?:\\?"[^"\\]*\\?"|[^\s,}'"]+)"""
+    % "|".join(re.escape(key) for key in sorted(AGENT_SECRET_KEYS)),
+    re.IGNORECASE,
+)
 
 
 def _mask_admin_only_values(text: str) -> str:
@@ -299,7 +307,8 @@ def _mask_admin_only_values(text: str) -> str:
     scrubber removes, because a four-digit code replaced everywhere it occurs
     would mangle the rest of the bundle.
     """
-    return _ADMIN_ONLY_LINE.sub(lambda match: f"{match.group(1)} {MASK}", text)
+    text = _ADMIN_ONLY_LINE.sub(lambda match: f"{match.group(1)} {MASK}", text)
+    return _ADMIN_ONLY_IN_JSON.sub(lambda match: f"{match.group(1)}{MASK}", text)
 
 
 def _log_section(capture_started: float | None) -> Section:
