@@ -1105,8 +1105,9 @@ def init_app(
         apply_security_headers(request, response, frame_ancestors, map_tiles, cloud_url)
         return response
 
-    # Add GZip compression
-    app.add_middleware(GZipMiddleware, minimum_size=500)
+    # Level 6 rather than the default 9: on a controller the last few percent
+    # of size cost three times the CPU, on the event loop, for every response.
+    app.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=6)
 
     # Outside everything that could read a body: a route that takes no login
     # gets at most a small one.
