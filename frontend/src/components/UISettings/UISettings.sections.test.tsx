@@ -27,7 +27,7 @@ vi.mock('./hooks/useOverlayCheck', () => ({
 }));
 vi.mock('@/hooks/useSecurityPosture', () => ({ useSecurityPosture: () => ({ posture: null }) }));
 vi.mock('@/hooks/usePendingProposals', () => ({ usePendingProposals: () => 0 }));
-vi.mock('@/api/schemaCache', () => ({ fetchSchema: vi.fn(async () => ({ type: 'object', properties: {} })) }));
+vi.mock('@/api/schemaCache', () => ({ fetchSchema: vi.fn(async () => ({ type: 'object', properties: {} })), prefetchSchema: vi.fn() }));
 
 // jsdom has no matchMedia; a desktop-sized window.
 window.matchMedia = vi.fn((query: string) => ({
@@ -170,5 +170,23 @@ describe('UISettings and a change made outside the panel', () => {
 
     await waitFor(() => expect(screen.getAllByText('Gabinet').length).toBeGreaterThan(0));
     expect(screen.queryByText('settings.changed_elsewhere')).toBeNull();
+  });
+});
+
+describe('UISettings schema request', () => {
+  afterEach(cleanup);
+
+  it('asks for the schema before the configuration has arrived', async () => {
+    const { prefetchSchema } = await import('@/api/schemaCache');
+    const { fetchConfig } = await import('@/api/configCache');
+    vi.mocked(prefetchSchema).mockClear();
+    let configArrived = false;
+    vi.mocked(fetchConfig).mockImplementationOnce(
+      () => new Promise((resolve) => setTimeout(() => { configArrived = true; resolve({ config }); }, 30)),
+    );
+    renderAt('/settings/output');
+    await waitFor(() => expect(prefetchSchema).toHaveBeenCalled());
+    expect(configArrived).toBe(false);
+    await settled();
   });
 });

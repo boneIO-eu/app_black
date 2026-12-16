@@ -57,7 +57,8 @@ const list = <T,>(value: unknown): T[] => (Array.isArray(value) ? (value as T[])
  * the pickers are simply hidden.
  */
 export async function enrichRemoteDevicesWithWled(devices: unknown): Promise<void> {
-  if (!Array.isArray(devices)) return;
+  // The same test the loop below enriches by: with no such device the answer is unused.
+  if (!Array.isArray(devices) || !devices.some((d) => d?.protocol === 'wled' || d?.wled)) return;
   try {
     const { data: wledCache } = await axios.get<Record<string, Record<string, unknown[]>>>('/api/remote-devices/wled_info');
     if (!wledCache || typeof wledCache !== 'object') return;

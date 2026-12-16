@@ -8,7 +8,7 @@ import { namesUnsavedArea } from '@/components/UISettings/helpers/unsavedAreas';
 import { HaAreasContext, withAreas, type HaArea, type HaAreasContextValue } from '@/components/UISettings/helpers/haAreas';
 import { addGlobalMessageListener, isConfigReloadEvent } from '@/hooks/useWebSocket';
 import { enrichRemoteDevicesWithCan, enrichRemoteDevicesWithWled } from '@/hooks/useActionEditorData';
-import { fetchSchema } from '@/api/schemaCache';
+import { fetchSchema, prefetchSchema } from '@/api/schemaCache';
 import { buildLocalInputsSchema, withFilteredInputs } from './helpers/inputSchema';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -530,6 +530,9 @@ export default function UISettings() {
    * Load configuration and schemas (lazy loading - config first, schema in background)
    */
   const loadConfiguration = useCallback(async () => {
+    // The schema is ~400 KB: ask for it alongside the config rather than
+    // after the config and its enrichment have come back.
+    prefetchSchema();
     setConfigLoadFailed(false);
     try {
       // Check restart status from backend (non-blocking)
