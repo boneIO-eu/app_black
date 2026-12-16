@@ -86,7 +86,7 @@ describe('ApiKeysCard', () => {
       name: 'api_keys.new.default_home_assistant',
       scope: 'integration',
       days: 365,
-      permissions: { control: true, alarm: true, system: true, areas: true, area_names: true, names: false },
+      permissions: { control: true, alarm: true, system: true, areas: true, area_names: true, names: true },
     });
     // An integration key cannot reach MCP: no snippet for it.
     expect(screen.queryByText('api_keys.mcp_title')).toBeNull();

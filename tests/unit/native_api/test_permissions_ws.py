@@ -100,28 +100,28 @@ def test_areas_and_area_names_are_separate_fields(api):
 # ------------------------------------------------------- what a client is told
 
 
-DEFAULT = {"control": True, "alarm": True, "system": True, "areas": True, "area_names": True, "names": False}
+DEFAULT = {"control": True, "alarm": True, "system": True, "areas": True, "area_names": True, "names": True}
 
 
 def test_hello_says_what_the_key_may_do(native_client):
     nc = native_client
     with _open(nc) as ws:
         assert ws.receive_json()["permissions"] == DEFAULT
-    _table(nc, names=True, control=False)
+    _table(nc, names=False, control=False)
     with _open(nc) as ws:
-        assert ws.receive_json()["permissions"] == {**DEFAULT, "names": True, "control": False}
+        assert ws.receive_json()["permissions"] == {**DEFAULT, "names": False, "control": False}
 
 
 def test_two_keys_may_do_different_things_over_the_same_controller(native_client):
     nc = native_client
     nc.bus.announce("switch_output")
     other, other_secret = nc.keys.create("other", "pawel", KeyScope.INTEGRATION, 365)
-    nc.keys.set_permissions(other.id, {"control": False, "names": True})
+    nc.keys.set_permissions(other.id, {"control": False, "names": False})
     entity = nc.bus.entity_id("switch_output")
 
     assert _command(nc, entity)["ok"] is True
     with _open(nc, other_secret) as ws:
-        assert ws.receive_json()["permissions"] == {**DEFAULT, "control": False, "names": True}
+        assert ws.receive_json()["permissions"] == {**DEFAULT, "control": False, "names": False}
         ws.send_json({"type": "command", "id": 1, "entity": entity, "command": "turn_on"})
         assert ws.receive_json()["error"] == "not_permitted"
 
@@ -142,10 +142,10 @@ def test_a_change_reaches_only_the_connections_of_that_key_and_survives_a_subscr
     waiting = Client(key_id="mine")
     native.clients.add(waiting)
 
-    mine.permissions = {**DEFAULT, "names": True}
+    mine.permissions = {**DEFAULT, "names": False}
     native.announce_permissions(mine)
 
-    told = {"type": "permissions", "permissions": {**DEFAULT, "names": True}}
+    told = {"type": "permissions", "permissions": {**DEFAULT, "names": False}}
     assert [json.loads(t) for t in watching.drain()] == [told]
     assert [json.loads(t) for t in also_mine.drain()] == [told]
     assert other.drain() == []
@@ -158,13 +158,13 @@ def test_changing_a_key_over_http_tells_its_connection_and_a_stale_session_canno
     nc = native_client
     with _open(nc) as ws:
         ws.receive_json()
-        stale = nc.tc.put(f"/api/api-keys/{nc.key.id}/permissions", json={"permissions": {"names": True}},
+        stale = nc.tc.put(f"/api/api-keys/{nc.key.id}/permissions", json={"permissions": {"names": False}},
                           headers=_stale_headers())
         assert stale.status_code == 403 and stale.json()["code"] == "reauth_required"
-        done = nc.tc.put(f"/api/api-keys/{nc.key.id}/permissions", json={"permissions": {"names": True}},
+        done = nc.tc.put(f"/api/api-keys/{nc.key.id}/permissions", json={"permissions": {"names": False}},
                          headers=nc.panel.admin)
         assert done.status_code == 200
-        assert ws.receive_json() == {"type": "permissions", "permissions": {**DEFAULT, "names": True}}
+        assert ws.receive_json() == {"type": "permissions", "permissions": {**DEFAULT, "names": False}}
 
 
 def _stale_headers():

@@ -57,7 +57,7 @@ class KeyScope(StrEnum):
 #: saves is its scope's to say, not a field's.
 PERMISSION_DEFAULTS: dict[KeyScope, dict[str, bool]] = {
     KeyScope.INTEGRATION: {"control": True, "alarm": True, "system": True, "areas": True, "area_names": True,
-                           "names": False},
+                           "names": True},
     KeyScope.WRITE: {"control": True, "areas": True, "names": True},
     KeyScope.READ: {},
     KeyScope.PROPOSE: {},

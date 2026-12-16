@@ -183,7 +183,7 @@ Authorization: Bearer eyJhbGciOi...
       "system": true,
       "areas": true,
       "area_names": true,
-      "names": false
+      "names": true
     }
   },
   "secret": "boneio_pat_..."
@@ -277,7 +277,7 @@ issued the code, and the answer is that of `POST /api/api-keys` plus a
       "system": true,
       "areas": true,
       "area_names": true,
-      "names": false
+      "names": true
     }
   },
   "secret": "bk_example_secret",
@@ -940,7 +940,7 @@ characters or line breaks. `id` is the client's own, as in `command`.
 
 Only a client that saw `hello.permissions.names` true may send it: a controller
 from before this message closes the connection with 1003 on a type it does not
-know. The administrator turns `names` on in the panel; off, the answer is
+know. The administrator may turn `names` off in the panel; off, the answer is
 `not_permitted`. A device of a CAN slave, a Modbus device or anything else
 `set_area` cannot move is `name_not_supported`: its name belongs to whoever owns
 it.
@@ -986,7 +986,8 @@ Permissions are per key. The administrator sets them for each key in the panel
 (Settings → Access → API keys → Permissions, or the Home Assistant page for the
 clients paired with a code), with the password; the key's own are announced in
 `hello.permissions` and in `permissions`. A key made without a choice has the
-defaults shown below, and so does one made before permissions existed. A key
+defaults shown below; one made before permissions existed has them too, but
+with `names` off, as it had then. A key
 renewed with `rotate_key` keeps them. No key can change its own or another's:
 there is no message for it.
 
@@ -997,7 +998,7 @@ there is no message for it.
 | `system` | on | `command` on an `update` or a `button` entity, so an irrigation or Modbus button too |
 | `areas` | on | `set_area`; and the panel offering the areas of `client_areas` for import |
 | `area_names` | on | `rename_area` |
-| `names` | off | `rename` |
+| `names` | on | `rename` |
 
 A request the key's permissions do not allow is answered `not_permitted` and
 changes nothing: nothing is delivered, written or backed up. Permissions only

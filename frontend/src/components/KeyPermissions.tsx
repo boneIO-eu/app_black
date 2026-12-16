@@ -9,7 +9,7 @@ export type KeyPermissions = Record<string, boolean>;
 
 /** Which permissions a key of this scope has, with the default of each; read and propose keys have none (the server agrees). */
 const DEFAULTS: Record<string, KeyPermissions> = {
-  integration: { control: true, alarm: true, system: true, areas: true, area_names: true, names: false },
+  integration: { control: true, alarm: true, system: true, areas: true, area_names: true, names: true },
   write: { control: true, areas: true, names: true },
 };
 const FIELDS: Record<string, string[]> = Object.fromEntries(

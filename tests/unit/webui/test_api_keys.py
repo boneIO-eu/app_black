@@ -94,7 +94,7 @@ class TestStore:
         agent, _ = keys.create("Agent", "pawel", KeyScope.WRITE, 30)
         reader, _ = keys.create("Reader", "pawel", KeyScope.READ, 30)
         assert wide.public()["permissions"] == {
-            "control": True, "alarm": True, "system": True, "areas": True, "area_names": True, "names": False}
+            "control": True, "alarm": True, "system": True, "areas": True, "area_names": True, "names": True}
         assert agent.public()["permissions"] == {"control": True, "areas": True, "names": True}
         assert reader.public()["permissions"] == {}
         stored = json.loads(keys._path.read_text(encoding="utf-8"))["keys"]
@@ -648,14 +648,14 @@ def test_an_admin_sets_a_keys_permissions_with_a_fresh_password(panel, keys):
     key, _ = keys.create("HA", "pawel", KeyScope.INTEGRATION, 30)
     url = f"/api/api-keys/{key.id}/permissions"
 
-    refused = panel.put(url, headers=_stale(), json={"permissions": {"names": True}})
+    refused = panel.put(url, headers=_stale(), json={"permissions": {"names": False}})
     assert refused.status_code == 403 and refused.json()["code"] == "reauth_required"
-    assert keys.list_keys()[0].effective_permissions()["names"] is False
+    assert keys.list_keys()[0].effective_permissions()["names"] is True
 
-    done = panel.put(url, headers=panel.admin, json={"permissions": {"names": True, "control": False}})
+    done = panel.put(url, headers=panel.admin, json={"permissions": {"names": False, "control": False}})
     assert done.status_code == 200
     assert done.json()["key"]["permissions"] == {
-        "control": False, "alarm": True, "system": True, "areas": True, "area_names": True, "names": True}
+        "control": False, "alarm": True, "system": True, "areas": True, "area_names": True, "names": False}
     assert panel.get("/api/api-keys", headers=panel.admin).json()["keys"][0]["permissions"]["control"] is False
     kind, event = panel.events[-1]
     assert kind == "api_key_permissions_changed" and "control off" in event["where"]
