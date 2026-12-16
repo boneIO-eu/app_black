@@ -606,34 +606,67 @@ async def async_run(
         tasks.add(can_task)
         can_task.add_done_callback(tasks.discard)
 
+    async def _wait_for_web_stack() -> bool:
+        """Wait until the web stack is imported and the first page is out.
+
+        The stack has several seconds of module-level work to do, and with
+        one core anything else that heavy only slows both down - measured on
+        a BeagleBone, importing the remote backends at the same time put the
+        UI six seconds further away. And then for the UI to have been served,
+        because that importing blocks the loop for seconds even from a worker
+        thread - it is CPU work, so it holds the GIL - and the first page
+        load is the worst moment for that. Both waits are capped: a web
+        server that never comes up, or a controller nobody ever opens, must
+        not strand whoever waits here.
+
+        Returns:
+            Whether the web stack finished importing.
+        """
+        if web_server is None:
+            return False
+        imported = False
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(web_server.stack_imported.wait(), timeout=120)
+            imported = True
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(web_server.first_response.wait(), timeout=8)
+            # Let the page finish pulling its assets before anyone takes the
+            # loop away from it.
+            await asyncio.sleep(3)
+        return imported
+
+    # Set once the initial discovery is out, or has failed to go out.
+    discovery_published = asyncio.Event()
+
+    async def _after_first_discovery() -> None:
+        """Wait for the first discovery to go out, or for its chance to pass."""
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(discovery_published.wait(), timeout=FIRST_CONNECT_GRACE_SECONDS)
+
+    web_settled_task = asyncio.create_task(_wait_for_web_stack())
+    tasks.add(web_settled_task)
+    web_settled_task.add_done_callback(tasks.discard)
+
     # Initialize remote devices in background (configure + start connections)
     # This defers heavy module imports (aioesphomeapi, aiohttp) to background
     async def _init_remote_devices_and_inputs() -> None:
         """Initialize remote devices, then register ESPHome binary sensor inputs.
 
-        Held until the web stack has finished importing. Both this and the web
-        server have several seconds of module-level work to do, and with one
-        core they only slow each other down - measured on a BeagleBone, running
-        them at once put the UI six seconds further away. Nothing waits for a
-        remote device: its entities appear when it connects, which is
-        asynchronous anyway. The wait is capped so a web server that never
-        comes up cannot strand them.
+        Devices with a heavy backend are held until the web stack has settled.
+        Nothing waits for those: their entities appear when they connect,
+        which is asynchronous anyway. A second controller or an input module
+        on CAN is part of the installation's switches and has nothing to
+        import, so its inputs start now rather than after the panel.
         """
         waited_for_web = False
-        if web_server is not None:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(web_server.stack_imported.wait(), timeout=120)
-                waited_for_web = True
-            # And then for the UI to have been served, because importing the
-            # remote backends blocks the loop for seconds even from a worker
-            # thread - it is CPU work, so it holds the GIL - and the first page
-            # load is the worst moment for that. Capped: on a controller nobody
-            # ever opens, there is nothing to wait for.
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(web_server.first_response.wait(), timeout=8)
-                # Let the page finish pulling its assets before we take the
-                # loop away from it.
-                await asyncio.sleep(3)
+        if manager.remote_devices.startup_imports_backends:
+            waited_for_web = await asyncio.shield(web_settled_task)
+        else:
+            # The broker connection and this controller's own entities come
+            # first: registering a few dozen remote inputs in their way put
+            # "online" seconds further off, and nothing on CAN can speak
+            # before the bus is up anyway.
+            await _after_first_discovery()
         # initialize()'s own delay exists to keep these connections off the
         # startup path. Having just waited for the web stack, that job is done -
         # delaying again only keeps the remote entities away for longer.
@@ -664,9 +697,6 @@ async def async_run(
     tasks.add(message_bus_task)
     message_bus_task.add_done_callback(tasks.discard)
 
-    # Set once the initial discovery is out, or has failed to go out.
-    discovery_published = asyncio.Event()
-
     # Publish discovery after message bus is started (non-blocking)
     async def _delayed_discovery() -> None:
         """Wait for MQTT connection and publish discovery in background."""
@@ -695,14 +725,15 @@ async def async_run(
         The broker replays every retained config the moment we subscribe,
         before most entities are in the cache, and removing one that is only
         late makes it drop out of Home Assistant until it is published again.
-        Remote inputs are the last to register, after the web stack is up, so
-        wait for them too - capped, because a stale entity left in Home
-        Assistant a little longer costs less than cleanup that never starts.
+        Remote inputs register late, and what CAN finds on the bus later
+        still, so wait for them and for the web stack to settle too - capped,
+        because a stale entity left in Home Assistant a little longer costs
+        less than cleanup that never starts.
         """
         published = asyncio.create_task(discovery_published.wait())
         try:
             await asyncio.wait(
-                {published, remote_task}, timeout=DISCOVERY_CLEANUP_HOLD_SECONDS
+                {published, remote_task, web_settled_task}, timeout=DISCOVERY_CLEANUP_HOLD_SECONDS
             )
         finally:
             published.cancel()
@@ -714,6 +745,7 @@ async def async_run(
         discovery_task.add_done_callback(tasks.discard)
     else:
         # Nobody reads discovery — mark startup complete immediately
+        discovery_published.set()
         _draw_startup_status(early_oled_device, "Ready")
         await manager.mark_startup_complete()
     if has_mqtt:

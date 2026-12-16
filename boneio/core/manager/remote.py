@@ -99,6 +99,29 @@ class RemoteDeviceManager:
             device.protocol.value,
         )
 
+    @staticmethod
+    def _heavy_backends(config: list[dict[str, Any]]) -> set[str]:
+        """The backend modules these devices need that take seconds to import."""
+        backends = {
+            RemoteDeviceProtocol.ESPHOME_API: "boneio.core.remote.esphome",
+            RemoteDeviceProtocol.WLED: "boneio.core.remote.wled",
+        }
+        return {
+            module
+            for device_config in config
+            for protocol, module in backends.items()
+            if device_config.get("protocol") == protocol.value
+        }
+
+    @property
+    def startup_imports_backends(self) -> bool:
+        """Whether configuring the start-up devices imports a heavy backend.
+
+        CAN, MQTT and Zigbee2MQTT devices need none: their code is loaded
+        with the manager, so nothing about them competes with the web stack.
+        """
+        return bool(self._heavy_backends(self._pending_config or []))
+
     async def _warm_backends(self, config: list[dict[str, Any]]) -> None:
         """Import the backends these devices need, off the event loop.
 
@@ -114,17 +137,7 @@ class RemoteDeviceManager:
         Only what the config actually asks for: a controller with one WLED
         should not pay for the ESPHome stack.
         """
-        backends = {
-            RemoteDeviceProtocol.ESPHOME_API: "boneio.core.remote.esphome",
-            RemoteDeviceProtocol.WLED: "boneio.core.remote.wled",
-        }
-        wanted = {
-            module
-            for device_config in config
-            for protocol, module in backends.items()
-            if device_config.get("protocol") == protocol.value
-        }
-        for module in sorted(wanted):
+        for module in sorted(self._heavy_backends(config)):
             started = time.monotonic()
             try:
                 await asyncio.to_thread(importlib.import_module, module)
