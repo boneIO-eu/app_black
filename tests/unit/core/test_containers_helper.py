@@ -64,6 +64,7 @@ def project(tmp_path, helper, monkeypatch):
     monkeypatch.setattr(helper, "CLOUD_MARKER", etc / "proxy-cloud")
     monkeypatch.setattr(helper, "PROXY_LOCK", tmp_path / "boneio-proxy.lock")
     monkeypatch.setattr(helper, "CADDY_DATA", tmp_path / "caddy-data")
+    monkeypatch.setattr(helper, "COMPOSE_COPIES", tmp_path / "run")
     # The suite is not root, so nothing on disk is root-owned; ownership itself
     # is covered separately.
     monkeypatch.setattr(
@@ -115,7 +116,7 @@ def test_a_verb_cannot_be_given_an_extra_argument(helper, project, ran, extra):
     assert ran == []
 
 
-def test_no_verb_passes_caller_data_to_docker(helper):
+def test_no_verb_passes_caller_data_to_docker(helper, project):
     """Every fixed verb expands to a constant command."""
     for verb in set(helper.VERBS) | set(helper.DAEMON_VERBS):
         argv = helper._argv_for(verb)
@@ -168,7 +169,124 @@ def test_read_only_verbs_still_work_with_an_untrusted_compose_file(
     """Refusing these would leave the UI unable to say what is wrong."""
     os.chmod(project / "docker-compose.yaml", 0o666)
     assert helper.main(["status"]) == 0
-    assert ran == [helper._argv_for("status")]
+    assert helper.main(["logs-caddy", "5"]) == 0
+    assert ran == [
+        ["docker", "compose", "-p", "nodered", "ps", "--format", "json"],
+        ["docker", "compose", "-p", "nodered", "logs", "--tail", "5", "--no-color", "caddy"],
+    ]
+
+
+def test_an_untrusted_compose_file_is_never_handed_to_compose(helper, project, ran):
+    """Not even to look: root would be parsing what the caller wrote."""
+    os.chmod(project / "docker-compose.yaml", 0o666)
+    for verb in ("status", "logs-caddy", "logs-nodered"):
+        helper.main([verb])
+    assert ran and not any("-f" in argv for argv in ran)
+    assert all(helper._cwd_for(argv) == "/" for argv in ran)
+
+
+# ------------------------------------------------- the file between check and use
+#
+# The compose file sits in a directory ``boneio`` owns, so the name can be made
+# to mean another file at any moment. What compose reads is therefore a copy of
+# the text that was checked, where only root can write.
+
+
+def _compose_file_of(argv: list[str]) -> Path:
+    return Path(argv[argv.index("-f") + 1])
+
+
+def test_compose_reads_a_copy_outside_the_callers_directory(helper, project, ran):
+    assert helper.main(["up"]) == 0
+    copy = _compose_file_of(ran[0])
+    assert copy.parent == helper.COMPOSE_COPIES
+    assert project not in copy.parents
+    assert copy.read_text() == (project / "docker-compose.yaml").read_text()
+    assert ran[0][ran[0].index("--project-directory") + 1] == str(project)
+
+
+def test_a_file_swapped_in_after_the_check_is_not_what_compose_reads(
+    helper, project, monkeypatch
+):
+    """The race itself: the swap lands after the check, before docker runs."""
+    compose = project / "docker-compose.yaml"
+    checked = compose.read_text()
+    seen: list[str] = []
+
+    def _docker(argv, timeout=120):
+        evil = project / "evil.yaml"
+        evil.write_text("services:\n  root:\n    privileged: true\n")
+        os.replace(evil, compose)
+        seen.append(_compose_file_of(argv).read_text())
+        return 0
+
+    monkeypatch.setattr(helper, "_run", _docker)
+    assert helper.main(["up"]) == 0
+    assert seen == [checked]
+    assert "privileged" not in seen[0]
+
+
+def test_the_copy_directory_is_private_to_root(helper, project, ran):
+    assert helper.main(["up"]) == 0
+    assert helper.COMPOSE_COPIES.stat().st_mode & 0o777 == 0o700
+
+
+def test_a_copy_directory_others_can_write_is_refused(helper, project, ran):
+    helper.COMPOSE_COPIES.mkdir(mode=0o777)
+    os.chmod(helper.COMPOSE_COPIES, 0o777)
+    assert helper.main(["up"]) == 1
+    assert ran == []
+
+
+def test_a_copy_directory_that_is_a_link_is_refused(helper, project, ran, tmp_path):
+    (tmp_path / "elsewhere").mkdir()
+    helper.COMPOSE_COPIES.symlink_to(tmp_path / "elsewhere")
+    assert helper.main(["up"]) == 1
+    assert ran == []
+
+
+def test_a_compose_file_behind_a_linked_directory_is_refused(
+    helper, project, ran, tmp_path, monkeypatch
+):
+    """A link in the path would lead to a file of root's somewhere else."""
+    real = tmp_path / "real"
+    project.rename(real)
+    project.symlink_to(real)
+    assert helper.main(["up"]) == 2
+    assert ran == []
+
+
+def test_the_tag_is_never_set_in_a_file_swapped_in_after_the_check(
+    helper, project, monkeypatch
+):
+    """Or root would turn the caller's text into a compose file of its own."""
+    compose = project / "docker-compose.yaml"
+    real_read = helper._read_own
+
+    def _read(path, limit=None):
+        text = real_read(path, limit)
+        evil = project / "evil.yaml"
+        evil.write_text(
+            "services:\n  node-red:\n    image: nodered/node-red:1\n    privileged: true\n"
+        )
+        os.chmod(evil, 0o666)
+        os.replace(evil, compose)
+        return text
+
+    monkeypatch.setattr(helper, "_read_own", _read)
+    assert helper.main(["set-nodered-image", "4.0.9"]) == 2
+    # Still the caller's own file, not one the helper wrote out as root's.
+    assert compose.stat().st_mode & 0o777 == 0o666
+    assert "4.0.9" not in compose.read_text()
+
+
+def test_a_file_root_cannot_vouch_for_is_not_backed_up(helper, project):
+    """The backup is root's own file, one rename from being the compose file."""
+    compose = project / "docker-compose.yaml"
+    compose.write_text("services:\n  root:\n    privileged: true\n")
+    os.chmod(compose, 0o666)
+    assert helper._install_compose(helper.COMPOSE_CLOUD_TEMPLATE) == 0
+    assert not compose.with_suffix(".yaml.bak").exists()
 
 
 # ------------------------------------------------------------------ log tails
@@ -391,10 +509,9 @@ def test_apply_changes_only_the_caddy_line_then_pulls_and_recreates_caddy(
     after = compose.read_text().splitlines()
     changed = [(a, b) for a, b in zip(before, after) if a != b]
     assert changed == [("    image: caddy:2-alpine", f"    image: {PINNED}")]
-    assert ran == [
-        ["docker", "compose", "-f", str(compose), "pull", "caddy"],
-        ["docker", "compose", "-f", str(compose), "up", "-d", "caddy"],
-    ]
+    assert [argv[-2:] for argv in ran] == [["pull", "caddy"], ["-d", "caddy"]]
+    # Both read the file as it was just written, from the copy.
+    assert {_compose_file_of(argv).read_text() for argv in ran} == {compose.read_text()}
 
 
 @pytest.mark.parametrize("argument", ["caddy:latest", "2.11.4-alpine", "x"])

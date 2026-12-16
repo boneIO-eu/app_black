@@ -100,6 +100,7 @@ def device(tmp_path, helper, monkeypatch):
         "HOSTNAME_FILE": state / "last_hostname",
         "SWITCH_PREREQUISITES": tuple(prerequisites),
         "CADDY_CACHE": tmp_path / "var-cache-boneio",
+        "COMPOSE_COPIES": tmp_path / "run",
         "PROBE_TIMEOUT": 0.0,
         "PROBE_INTERVAL": 0.0,
     }
@@ -188,7 +189,7 @@ def test_switch_happy_path_ends_native(helper, device):
         "dpkg --configure -a",
         f"apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=300 {device.deb}",
         f"{helper.PROXY_CONFIG} --check",
-        f"docker compose -f {device.compose} up -d --remove-orphans",
+        " ".join(helper._compose("up", "-d", "--remove-orphans")),
         "systemctl daemon-reload",
         "systemctl enable --now caddy",
     ]
@@ -280,8 +281,9 @@ def test_probe_failure_rolls_back_to_the_container(helper, device):
     assert not helper.NATIVE_MARKER.exists()
     assert not helper.CLOUD_MARKER.exists()
     disable = _index(device.calls, "systemctl disable --now caddy")
-    up = _index(device.calls[disable:], f"docker compose -f {device.compose} up -d") + disable
-    assert device.calls[up] == ["docker", "compose", "-f", str(device.compose), "up", "-d"]
+    # Compose is handed a copy of the file that was just put back.
+    up = device.calls.index(helper._compose("up", "-d"), disable)
+    assert Path(device.calls[up][3]).read_text() == before
     # The package stays, so the next attempt does not download it again.
     assert not any("remove" in argv or "purge" in argv for argv in device.calls)
     state = _state(helper)
@@ -484,7 +486,7 @@ def test_recovery_after_the_compose_swap_brings_the_container_back(helper, devic
     assert helper.main(["proxy-switch-recover"]) == 0
 
     assert device.compose.read_text() == before
-    assert ["docker", "compose", "-f", str(device.compose), "up", "-d"] in device.calls
+    assert helper._compose("up", "-d") in device.calls
     state = _state(helper)
     assert state["state"] == "rolled_back"
     assert state["error"] == "interrupted"
@@ -593,7 +595,7 @@ def test_recovery_rebuilds_a_compose_file_it_cannot_trust(
 
     # The plain template, with the Node-RED version the run recorded.
     assert device.compose.read_text() == before
-    assert ["docker", "compose", "-f", str(device.compose), "up", "-d"] in device.calls
+    assert helper._compose("up", "-d") in device.calls
     assert _state(helper)["state"] == "rolled_back"
 
 

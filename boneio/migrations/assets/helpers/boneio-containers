@@ -14,7 +14,10 @@ Two things make this worth doing rather than granting ``sudo docker compose``:
     lives under /home/boneio. A sudoers rule permitting only ``docker compose
     up`` still lets anyone who can write that file run a container as root with
     the host filesystem mounted. So this helper refuses to act at all unless the
-    compose file is root-owned and not writable by anyone else.
+    compose file is root-owned and not writable by anyone else, and compose is
+    given a copy of what was checked, in a directory only root can write: the
+    file's own directory belongs to ``boneio``, who could put another file
+    under the same name between the check and docker opening it.
   * **No argument reaches docker from the caller.** Each verb expands to a fixed
     command. The only caller-supplied values are a log line count and a domain
     name, both validated.
@@ -80,6 +83,13 @@ COMPOSE_FILE = PROJECT_DIR / "docker-compose.yaml"
 TRUSTED_DIR = Path("/usr/lib/boneio/trusted")
 COMPOSE_TEMPLATE = TRUSTED_DIR / "docker-compose.yaml"
 COMPOSE_CLOUD_TEMPLATE = TRUSTED_DIR / "docker-compose-cloud.yaml"
+
+#: Where compose reads the project from. /run is root's, so nothing can be
+#: put under a name in here after it was written.
+COMPOSE_COPIES = Path("/run/boneio-containers")
+#: Far above any compose file, small enough that root is not made to read
+#: whatever was planted under the name.
+_MAX_COMPOSE = 1024 * 1024
 
 CADDY_SERVICE = "caddy"
 NODERED_SERVICE = "node-red"
@@ -221,10 +231,9 @@ class Refused(Exception):
     """The request was rejected; nothing was run."""
 
 
-#: Verb → the arguments that follow ``docker compose -f <file>``. Constants
+#: Verb → the arguments that follow ``docker compose -f <copy>``. Constants
 #: only: nothing in this table can be influenced from outside, and building the
-#: argv at call time keeps it honest about which compose file is in play rather
-#: than freezing the path at import.
+#: argv at call time means every command gets the compose file as it is then.
 VERBS: dict[str, tuple[str, ...]] = {
     "status": ("ps", "--format", "json"),
     "up": ("up", "-d"),
@@ -270,13 +279,43 @@ _CONTAINER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 def _compose(*args: str) -> list[str]:
     """A docker compose command for the fixed project.
 
+    Compose is never given the path under /home/boneio. It reads a copy of the
+    text :func:`_trusted_compose` vouched for, and the project directory is
+    named separately, so relative paths and ``.env`` mean what they did.
+
+    Args:
+        *args: Verb and arguments to pass to compose.
+
+    Returns:
+        The full argv.
+
+    Raises:
+        Refused: If the compose file is not one root can vouch for.
+    """
+    return [
+        "docker", "compose", "-f", str(_compose_copy(_trusted_compose())),
+        "--project-directory", str(PROJECT_DIR), *args,
+    ]
+
+
+def _compose_reading(*args: str) -> list[str]:
+    """A compose command that only looks, whatever state the file is in.
+
+    With a compose file that cannot be trusted the project is named instead,
+    which is all ``ps`` and ``logs`` need: refusing them would leave the panel
+    unable to say what is wrong, and passing the file would have root parse
+    what the caller wrote.
+
     Args:
         *args: Verb and arguments to pass to compose.
 
     Returns:
         The full argv.
     """
-    return ["docker", "compose", "-f", str(COMPOSE_FILE), *args]
+    try:
+        return _compose(*args)
+    except Refused:
+        return ["docker", "compose", "-p", PROJECT_DIR.name, *args]
 
 
 def _argv_for(verb: str) -> list[str]:
@@ -293,6 +332,8 @@ def _argv_for(verb: str) -> list[str]:
     """
     if verb in DAEMON_VERBS:
         return ["docker", *DAEMON_VERBS[verb]]
+    if verb in READ_ONLY_VERBS:
+        return _compose_reading(*VERBS[verb])
     return _compose(*VERBS[verb])
 
 #: Verbs that take one validated argument.
@@ -364,20 +405,78 @@ def _root_owned(path: Path) -> bool:
     return st.st_uid == 0 and not st.st_mode & 0o022
 
 
-def _assert_compose_trustworthy() -> None:
-    """Refuse to run compose against a file the caller could have written.
+def _trusted_compose() -> str:
+    """The compose file's text, from the descriptor whose owner was checked.
+
+    Opened without following a link anywhere on the way and judged by what the
+    open descriptor is: a regular file of root's that nobody else can write.
+    Everything that acts on the compose file takes its text from here. Checking
+    the path and reading it again would give the directory's owner, ``boneio``,
+    the moment in between to put another file under the name.
+
+    Returns:
+        The text of the compose file.
 
     Raises:
         Refused: If the compose file is missing or not root-owned.
     """
-    if not _root_owned(COMPOSE_FILE):
+    try:
+        return _read_own(COMPOSE_FILE, _MAX_COMPOSE)
+    except (OSError, ValueError):
         raise Refused(
             f"{COMPOSE_FILE} is missing, a symlink, or not owned by root. "
             "Running compose against it would let whoever can write that file "
             "start a container as root with the host filesystem mounted — the "
             "file is the vector, not the command line. Reinstall it from "
             f"{COMPOSE_TEMPLATE} with a migration."
-        )
+        ) from None
+
+
+def _assert_compose_trustworthy() -> None:
+    """Refuse to act on a compose file the caller could have written.
+
+    Raises:
+        Refused: If the compose file is missing or not root-owned.
+    """
+    _trusted_compose()
+
+
+def _compose_copy(text: str) -> Path:
+    """Put *text* where only root can replace it, for compose to read.
+
+    Named after its content, so a path never changes what it holds: a command
+    still running cannot have its file swapped by the next one.
+
+    Args:
+        text: Compose file text that root vouches for.
+
+    Returns:
+        The path of the copy.
+
+    Raises:
+        Refused: If the directory is not one only root can write.
+    """
+    COMPOSE_COPIES.mkdir(mode=0o700, exist_ok=True)
+    info = os.lstat(COMPOSE_COPIES)
+    if (
+        not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+        or info.st_mode & 0o022
+    ):
+        raise Refused(f"{COMPOSE_COPIES} must be a directory only root can write")
+    copy = COMPOSE_COPIES / f"{hashlib.sha256(text.encode('utf-8')).hexdigest()}.yaml"
+    if not copy.exists():
+        _write_root_file(copy, text)
+    return copy
+
+
+def _cwd_for(argv: list[str]) -> str:
+    """Where a command runs: compose in its project, the rest in /.
+
+    Only compose with the project's file needs the directory; systemd's tools
+    must not fail because it is missing, and a command that names the project
+    instead has no business in a directory the caller owns.
+    """
+    return str(PROJECT_DIR) if "--project-directory" in argv else "/"
 
 
 def _run(argv: list[str], timeout: int = 120) -> int:
@@ -391,12 +490,9 @@ def _run(argv: list[str], timeout: int = 120) -> int:
         Process exit status; output is passed through.
     """
     _LOGGER.info("RUN: %s", " ".join(argv))
-    # Only compose needs the project directory; systemd's tools must not fail
-    # because it is missing.
-    cwd = str(PROJECT_DIR) if argv[0] == "docker" else "/"
     try:
         result = subprocess.run(
-            argv, cwd=cwd, capture_output=True, text=True, timeout=timeout
+            argv, cwd=_cwd_for(argv), capture_output=True, text=True, timeout=timeout
         )
     except subprocess.TimeoutExpired:
         _LOGGER.error("timed out after %ds: %s", timeout, " ".join(argv))
@@ -426,10 +522,9 @@ def _capture(argv: list[str], timeout: int = 30) -> tuple[int, str]:
     Returns:
         ``(exit status, stdout)``; status 1 and no output when it cannot run.
     """
-    cwd = str(PROJECT_DIR) if argv[0] == "docker" else "/"
     try:
         result = subprocess.run(
-            argv, cwd=cwd, capture_output=True, text=True, timeout=timeout,
+            argv, cwd=_cwd_for(argv), capture_output=True, text=True, timeout=timeout,
             env={**os.environ, "LC_ALL": "C"},
         )
     except (subprocess.TimeoutExpired, OSError) as exc:
@@ -473,7 +568,9 @@ def _logs(service: str, argument: str | None) -> int:
         Refused: If the line count is not a sane integer.
     """
     lines = _line_count(argument)
-    return _run(_compose("logs", "--tail", str(lines), "--no-color", service), timeout=60)
+    return _run(
+        _compose_reading("logs", "--tail", str(lines), "--no-color", service), timeout=60
+    )
 
 
 def _journal_caddy(lines: int) -> int:
@@ -509,7 +606,13 @@ def _install_compose(source: Path) -> int:
     content = source.read_text(encoding="utf-8")
 
     PROJECT_DIR.mkdir(parents=True, exist_ok=True)
-    _back_up_if_customised(content)
+    try:
+        current = _trusted_compose()
+    except Refused:
+        # Nothing of root's to keep: a first install, or a file somebody else
+        # could write, whose text root does not copy into a file of its own.
+        current = None
+    _back_up_if_customised(current, content)
     with tempfile.NamedTemporaryFile(
         dir=PROJECT_DIR, delete=False, suffix=".tmp", mode="w", encoding="utf-8"
     ) as tmp:
@@ -533,7 +636,7 @@ def _install_compose(source: Path) -> int:
     return 0
 
 
-def _back_up_if_customised(replacement: str) -> None:
+def _back_up_if_customised(current: str | None, replacement: str) -> None:
     """Keep a copy of a compose file that matches neither template.
 
     The code this replaces wrote a ``.yaml.bak`` before switching, which mattered
@@ -541,17 +644,15 @@ def _back_up_if_customised(replacement: str) -> None:
     away — the file is what ``docker compose up`` executes — but taking it away
     should not silently discard what somebody already wrote.
 
+    The copy is root's own file beside the compose file, in a directory
+    ``boneio`` can rearrange, so it could be renamed into the compose file's
+    place. That is why only text from :func:`_trusted_compose` is kept.
+
     Args:
+        current: The compose file's text as root vouched for it, or None.
         replacement: The content about to be installed.
     """
-    if not COMPOSE_FILE.is_file() or COMPOSE_FILE.is_symlink():
-        return
-    try:
-        current = COMPOSE_FILE.read_text(encoding="utf-8")
-    except OSError as exc:
-        _LOGGER.warning("Cannot read %s to back it up: %s", COMPOSE_FILE, exc)
-        return
-    if current == replacement:
+    if current is None or current == replacement:
         return
 
     known = []
@@ -605,7 +706,7 @@ def _logs_container(argument: str | None) -> int:
 
     listing = subprocess.run(
         ["docker", *DAEMON_VERBS["names"]],
-        cwd=str(PROJECT_DIR), capture_output=True, text=True, timeout=30,
+        cwd="/", capture_output=True, text=True, timeout=30,
     )
     if listing.returncode != 0:
         raise Refused(
@@ -645,7 +746,7 @@ def _set_nodered_image(argument: str | None) -> int:
             "compose file, so a tag cannot smuggle YAML into it."
         )
 
-    content = COMPOSE_FILE.read_text(encoding="utf-8")
+    content = _trusted_compose()
     match = _NODERED_IMAGE_RE.search(content)
     if match is None:
         raise Refused(
@@ -659,7 +760,7 @@ def _set_nodered_image(argument: str | None) -> int:
     updated = _NODERED_IMAGE_RE.sub(
         lambda m: f"{m.group('prefix')}{argument}{m.group('suffix')}", content, count=1
     )
-    _back_up_if_customised(updated)
+    _back_up_if_customised(content, updated)
 
     with tempfile.NamedTemporaryFile(
         dir=PROJECT_DIR, delete=False, suffix=".tmp", mode="w", encoding="utf-8"
@@ -701,8 +802,9 @@ def _caddy_images() -> tuple[str, str | None]:
         raise Refused(f"{COMPOSE_TEMPLATE} pins no Caddy image this helper accepts")
     pinned = match.group("image")
     try:
-        current = _CADDY_IMAGE_RE.search(COMPOSE_FILE.read_text(encoding="utf-8"))
-    except OSError:
+        current = _CADDY_IMAGE_RE.search(_trusted_compose())
+    except Refused:
+        # The state is still reported, so the panel can say what is wrong.
         current = None
     return pinned, current.group("image") if current else None
 
@@ -746,11 +848,11 @@ def _caddy_image_apply() -> int:
     if configured is None:
         raise Refused(f"no 'image: caddy:...' line in {COMPOSE_FILE}; refusing to guess")
     if configured != pinned:
-        content = COMPOSE_FILE.read_text(encoding="utf-8")
+        content = _trusted_compose()
         updated = _CADDY_IMAGE_RE.sub(
             lambda m: f"{m.group('prefix')}{pinned}{m.group('suffix')}", content, count=1
         )
-        _back_up_if_customised(updated)
+        _back_up_if_customised(content, updated)
         with tempfile.NamedTemporaryFile(
             dir=PROJECT_DIR, delete=False, suffix=".tmp", mode="w", encoding="utf-8"
         ) as tmp:
@@ -1238,10 +1340,9 @@ def _switch_cmd(argv: list[str], log, timeout: int = 900) -> int:
     """
     log.write(f"\n$ {' '.join(argv)}\n")
     log.flush()
-    cwd = str(PROJECT_DIR) if argv[0] == "docker" else "/"
     try:
         return subprocess.run(
-            argv, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
+            argv, cwd=_cwd_for(argv), stdout=log, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, env={**APT_ENV, "HOME": "/root"},
             timeout=timeout, check=False,
         ).returncode
@@ -1384,7 +1485,7 @@ def _switch_preconditions() -> tuple[str, str, bool, str]:
     ]
     if missing:
         raise Refused("not installed by a migration yet: " + ", ".join(missing))
-    live = COMPOSE_FILE.read_text(encoding="utf-8")
+    live = _trusted_compose()
     if _shape(live) not in _template_shapes():
         raise Refused(
             f"{COMPOSE_FILE} is not one of the Caddy templates; it is left as it is"
@@ -1553,10 +1654,18 @@ def _switch_rollback(log, state: dict, port: int) -> list[str]:
         _write_root_file(COMPOSE_FILE, _container_compose(state, log))
     except Exception as exc:  # noqa: BLE001 - the rest must still be tried
         problems.append(f"the compose file could not be restored: {exc}")
-    if _switch_cmd(_compose("up", "-d"), log) != 0:
-        problems.append("docker compose up failed")
-    elif not _wait_for_proxy(port):
-        problems.append(f"the container did not answer on {port} within {PROBE_TIMEOUT:g} s")
+    try:
+        up = _compose("up", "-d")
+    except Refused as exc:
+        # Not run on a file root cannot vouch for, a rollback included.
+        problems.append(f"docker compose up was not run: {exc}")
+    else:
+        if _switch_cmd(up, log) != 0:
+            problems.append("docker compose up failed")
+        elif not _wait_for_proxy(port):
+            problems.append(
+                f"the container did not answer on {port} within {PROBE_TIMEOUT:g} s"
+            )
     log.write(f"=== rollback {'incomplete: ' + '; '.join(problems) if problems else 'done'}\n")
     return problems
 
