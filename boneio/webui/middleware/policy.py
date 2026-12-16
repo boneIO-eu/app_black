@@ -83,6 +83,8 @@ _ADMIN_ONLY_READ_PREFIXES = (
     "/api/can",
     # The serial adapters plugged in, by vendor and serial number.
     "/api/modbus/ports",
+    # The bus scan, which pauses polling for as long as it runs.
+    "/api/modbus/search",
     # Which expanders and sensors failed to start, and on which address.
     "/api/hardware",
     # Recovery mode (boneio.webui.recovery): the error, the raw config files

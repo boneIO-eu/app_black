@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 from typing import Any, Protocol, runtime_checkable
 
 from fastapi import APIRouter, Body, Depends, HTTPException
@@ -465,6 +466,10 @@ async def modbus_search_stream(
     """
     global _modbus_search_cancel
     modbus_client = _bus_client(boneio_manager, bus)
+    # Unit addresses of a Modbus RTU bus; a range past them only keeps the bus busy.
+    start_address = min(max(start_address, 1), 247)
+    end_address = min(max(end_address, 1), 247)
+    timeout = min(max(timeout, 0.05), 2.0) if math.isfinite(timeout) else 0.3
 
     async def event_generator():
         global _modbus_search_cancel
@@ -472,52 +477,62 @@ async def modbus_search_stream(
         if not modbus_client:
             yield f"data: {json.dumps({'type': 'error', 'error': 'Modbus is not configured'})}\n\n"
             return
-        
+
         _modbus_search_cancel = False
-        
+
+        # A scan that ends keeps polling paused, as every helper call does: the
+        # helper page paused it on opening and resumes it on closing. A scan
+        # abandoned by its client resumes what it paused itself, so a caller
+        # that drops the stream does not leave polling stopped behind it.
+        paused_already = modbus_client.is_suspended
         modbus_client.suspend()
-        async with _modbus_helper_lock:
-            found_devices = []
-            total = end_address - start_address + 1
-            scanned = 0
-            
-            yield f"data: {json.dumps({'type': 'start', 'total': total})}\n\n"
-            
-            for addr in range(start_address, end_address + 1):
-                if _modbus_search_cancel:
-                    yield f"data: {json.dumps({'type': 'cancelled', 'scanned': scanned, 'total': total, 'devices': found_devices})}\n\n"
-                    return
-                
-                try:
-                    found = await modbus_client.scan_device(
-                        unit=addr,
-                        address=register_address,
-                        method=register_type,
-                        timeout=timeout,
-                    )
-                    
-                    if found:
-                        found_devices.append(addr)
-                        _LOGGER.info(f"Found Modbus device at address {addr}")
-                        yield f"data: {json.dumps({'type': 'found', 'address': addr, 'devices': list(found_devices), 'scanned': scanned + 1, 'total': total})}\n\n"
-                        
-                except Exception:
-                    pass
+        try:
+            async with _modbus_helper_lock:
+                found_devices = []
+                total = end_address - start_address + 1
+                scanned = 0
 
-                if not modbus_client.port_open:
-                    # Every address would fail the same way; say why at once.
-                    yield f"data: {json.dumps({'type': 'error', **_port_not_open(modbus_client)})}\n\n"
-                    return
+                yield f"data: {json.dumps({'type': 'start', 'total': total})}\n\n"
 
-                scanned += 1
-                
-                if scanned % 5 == 0:
-                    yield f"data: {json.dumps({'type': 'progress', 'scanned': scanned, 'total': total, 'current': addr})}\n\n"
-                
-                await asyncio.sleep(0.02)
-            
-            yield f"data: {json.dumps({'type': 'complete', 'devices': found_devices, 'count': len(found_devices), 'scanned': scanned, 'total': total})}\n\n"
-    
+                for addr in range(start_address, end_address + 1):
+                    if _modbus_search_cancel:
+                        yield f"data: {json.dumps({'type': 'cancelled', 'scanned': scanned, 'total': total, 'devices': found_devices})}\n\n"
+                        return
+
+                    try:
+                        found = await modbus_client.scan_device(
+                            unit=addr,
+                            address=register_address,
+                            method=register_type,
+                            timeout=timeout,
+                        )
+
+                        if found:
+                            found_devices.append(addr)
+                            _LOGGER.info(f"Found Modbus device at address {addr}")
+                            yield f"data: {json.dumps({'type': 'found', 'address': addr, 'devices': list(found_devices), 'scanned': scanned + 1, 'total': total})}\n\n"
+
+                    except Exception:
+                        pass
+
+                    if not modbus_client.port_open:
+                        # Every address would fail the same way; say why at once.
+                        yield f"data: {json.dumps({'type': 'error', **_port_not_open(modbus_client)})}\n\n"
+                        return
+
+                    scanned += 1
+
+                    if scanned % 5 == 0:
+                        yield f"data: {json.dumps({'type': 'progress', 'scanned': scanned, 'total': total, 'current': addr})}\n\n"
+
+                    await asyncio.sleep(0.02)
+
+                yield f"data: {json.dumps({'type': 'complete', 'devices': found_devices, 'count': len(found_devices), 'scanned': scanned, 'total': total})}\n\n"
+        except (asyncio.CancelledError, GeneratorExit):
+            if not paused_already:
+                modbus_client.resume()
+            raise
+
     return StreamingResponse(
         event_generator(),
         media_type="text/event-stream",

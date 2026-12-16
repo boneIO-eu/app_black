@@ -111,6 +111,7 @@ def test_viewer_may_not_read_credential_carriers(path):
         "/api/can/status",
         "/api/can/nodes",
         "/api/modbus/ports",
+        "/api/modbus/search/stream",
         # Which clients of the native API are connected, by key and address.
         "/api/native/clients",
     ],
