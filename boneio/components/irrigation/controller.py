@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+import math
 import time
 import traceback
 from dataclasses import dataclass
@@ -15,6 +16,16 @@ from boneio.const import IRRIGATION, NEXT_VALVE, OFF, ON, PAUSE, RESUME
 from boneio.core.events import async_track_point_in_time, utcnow
 
 _LOGGER = logging.getLogger(__name__)
+
+# The ranges Home Assistant's number entities offer; a setting from the broker
+# outside them is refused, as the native API refuses it.
+MULTIPLIER_MIN, MULTIPLIER_MAX = 0.1, 5.0
+REPEAT_MIN, REPEAT_MAX = 0, 10
+ZONE_DURATION_MIN_MINUTES, ZONE_DURATION_MAX_MINUTES = 1, 120
+
+
+def _in_range(value: float, low: float, high: float) -> bool:
+    return math.isfinite(value) and low <= value <= high
 
 _DAYS_MAP = {
     "daily": {0, 1, 2, 3, 4, 5, 6},
@@ -1050,13 +1061,14 @@ class IrrigationController:
     async def handle_zone_duration_command(self, zone_id: str, payload: str) -> None:
         """Handle duration change from HA (value in minutes)."""
         try:
-            minutes = int(float(payload))
+            value = float(payload)
         except (TypeError, ValueError):
             return
-        if minutes <= 0:
+        if not _in_range(value, ZONE_DURATION_MIN_MINUTES, ZONE_DURATION_MAX_MINUTES):
+            _LOGGER.warning("Irrigation %s: zone '%s' duration %s min refused", self.id, zone_id, payload)
             return
 
-        duration_s = minutes * 60
+        duration_s = int(value) * 60
         for zone in self._zones:
             if zone.id == zone_id:
                 zone.run_duration = duration_s
@@ -1082,12 +1094,18 @@ class IrrigationController:
         await self.publish_all_states()
 
     async def set_multiplier(self, value: float) -> None:
-        self._multiplier = max(0.1, value)
+        if not _in_range(value, MULTIPLIER_MIN, MULTIPLIER_MAX):
+            _LOGGER.warning("Irrigation %s: multiplier %s refused", self.id, value)
+            return
+        self._multiplier = value
         self._save("multiplier", self._multiplier)
         await self.publish_all_states()
 
-    async def set_repeat(self, value: int) -> None:
-        self._repeat = max(0, value)
+    async def set_repeat(self, value: float) -> None:
+        if not _in_range(value, REPEAT_MIN, REPEAT_MAX):
+            _LOGGER.warning("Irrigation %s: repeat %s refused", self.id, value)
+            return
+        self._repeat = int(value)
         self._save("repeat", self._repeat)
         await self.publish_all_states()
 

@@ -8,6 +8,14 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from boneio.components.irrigation import IrrigationController, IrrigationZone, WaterSource
+from boneio.components.irrigation.controller import (
+    MULTIPLIER_MAX,
+    MULTIPLIER_MIN,
+    REPEAT_MAX,
+    REPEAT_MIN,
+    ZONE_DURATION_MAX_MINUTES,
+    ZONE_DURATION_MIN_MINUTES,
+)
 from boneio.const import NEXT_VALVE, ON, PAUSE, RESUME
 from boneio.core.utils.timeperiod import parse_time_to_seconds
 from boneio.integration.homeassistant import (
@@ -408,7 +416,7 @@ class IrrigationManager:
 
         async def handle_repeat(_topic: str, payload: str, _ctrl: IrrigationController = ctrl) -> None:
             try:
-                val = int(float(payload))
+                val = float(payload)
             except (TypeError, ValueError):
                 return
             await _ctrl.set_repeat(val)
@@ -542,8 +550,8 @@ class IrrigationManager:
                 ctrl.name,
                 suffix="multiplier",
                 name=f"{ctrl.name} Multiplier",
-                min_val=0.1,
-                max_val=5.0,
+                min_val=MULTIPLIER_MIN,
+                max_val=MULTIPLIER_MAX,
                 step=0.1,
                 unit="x",
                 config_helper=cfg,
@@ -558,8 +566,8 @@ class IrrigationManager:
                 ctrl.name,
                 suffix="repeat",
                 name=f"{ctrl.name} Repeat",
-                min_val=0,
-                max_val=10,
+                min_val=REPEAT_MIN,
+                max_val=REPEAT_MAX,
                 step=1,
                 unit="",
                 config_helper=cfg,
@@ -636,7 +644,7 @@ class IrrigationManager:
 
             # Duration max: configured time + 20min, clamped to [30, 120]
             zone_duration_min = max(1, round(zone.run_duration / 60))
-            duration_max = min(120, max(30, zone_duration_min + 20))
+            duration_max = min(ZONE_DURATION_MAX_MINUTES, max(30, zone_duration_min + 20))
 
             _pub(
                 id=f"{ctrl.id}_zone_{zone.id}_duration",
@@ -646,7 +654,7 @@ class IrrigationManager:
                     ctrl.name,
                     suffix=f"zone/{zone.id}/duration",
                     name=f"{ctrl.name} {zone.name} Duration",
-                    min_val=1,
+                    min_val=ZONE_DURATION_MIN_MINUTES,
                     max_val=duration_max,
                     step=1,
                     unit="min",

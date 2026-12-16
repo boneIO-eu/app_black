@@ -1028,6 +1028,59 @@ class TestMQTTCommands:
         assert ctrl._zones[0].run_duration == 60  # unchanged
 
 
+class TestSettingLimits:
+    """A setting from the broker stays within the range Home Assistant offers."""
+
+    @pytest.mark.parametrize("payload", ["nan", "inf", "-inf", "1e300", "121", "0"])
+    @patch(f"{MODULE}.async_track_point_in_time", return_value=MagicMock())
+    async def test_zone_duration_out_of_range_is_refused(self, _timer, payload):
+        ctrl = _make_controller()
+        ctrl._state_manager.save_attribute.reset_mock()
+        await ctrl.handle_zone_duration_command("zone_0", payload)
+        assert ctrl._zones[0].run_duration == 60
+        ctrl._state_manager.save_attribute.assert_not_called()
+
+    @pytest.mark.parametrize(("payload", "seconds"), [("1", 60), ("120", 7200), ("45.7", 2700)])
+    @patch(f"{MODULE}.async_track_point_in_time", return_value=MagicMock())
+    async def test_zone_duration_in_range_is_kept(self, _timer, payload, seconds):
+        ctrl = _make_controller()
+        await ctrl.handle_zone_duration_command("zone_0", payload)
+        assert ctrl._zones[0].run_duration == seconds
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), 10000.0, 5.01, 0.05])
+    @patch(f"{MODULE}.async_track_point_in_time", return_value=MagicMock())
+    async def test_multiplier_out_of_range_is_refused(self, _timer, value):
+        ctrl = _make_controller(multiplier=1.5)
+        ctrl._state_manager.save_attribute.reset_mock()
+        await ctrl.set_multiplier(value)
+        assert ctrl._multiplier == 1.5
+        ctrl._state_manager.save_attribute.assert_not_called()
+
+    @pytest.mark.parametrize("value", [0.1, 1.0, 5.0])
+    @patch(f"{MODULE}.async_track_point_in_time", return_value=MagicMock())
+    async def test_multiplier_in_range_is_kept(self, _timer, value):
+        ctrl = _make_controller()
+        await ctrl.set_multiplier(value)
+        assert ctrl._multiplier == value
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), 1e300, 11, -1])
+    @patch(f"{MODULE}.async_track_point_in_time", return_value=MagicMock())
+    async def test_repeat_out_of_range_is_refused(self, _timer, value):
+        ctrl = _make_controller(repeat=2)
+        ctrl._state_manager.save_attribute.reset_mock()
+        await ctrl.set_repeat(value)
+        assert ctrl._repeat == 2
+        ctrl._state_manager.save_attribute.assert_not_called()
+
+    @pytest.mark.parametrize(("value", "kept"), [(0, 0), (10, 10), (3.0, 3)])
+    @patch(f"{MODULE}.async_track_point_in_time", return_value=MagicMock())
+    async def test_repeat_in_range_is_kept(self, _timer, value, kept):
+        ctrl = _make_controller()
+        await ctrl.set_repeat(value)
+        assert ctrl._repeat == kept
+        assert isinstance(ctrl._repeat, int)
+
+
 # ── Eligible zones / run_every_n ─────────────────────────────────────────────
 
 
