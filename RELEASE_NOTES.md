@@ -1,107 +1,140 @@
-# boneIO Black 1.6.4
+# ⛔ DO NOT INSTALL THIS VERSION ⛔
 
-A small fix release after 1.6.3. On a controller already running 1.6.0 to
-1.6.3 it only brings the fix below. Coming from 1.5.x, this is your update
-to the 1.6 series: read "Before you update" first.
+**This is a beta. Please do not use this version.**
 
-## What 1.6.4 fixes
+`1.7.0.dev1` is the first build of the 1.7 line. It exists so that we can
+test the native Home Assistant API, per-key permissions, the Pydantic-checked
+configuration and the new Modbus, CAN and Zigbee2MQTT work on development
+controllers. It has not been run for long on any controller, and several
+parts (the heat pumps, the Deye inverters, the Zigbee2MQTT bridge) have not
+been tried on real hardware at all.
 
-- **After changing the configuration in settings, it could not be loaded.**
-  Changing the controller type (for example to 32x10A) opens the "Device type
-  change warning" dialog. It was clipped to the form card, so the Cancel and
-  "Load and apply" buttons were out of view and the change could not be
-  confirmed. The same happened to other dialogs opened from settings cards,
-  such as Web server and Self-test. The dialogs now open over the whole
-  screen again. This was present since 1.6.0.
+> **There is no way back to 1.6 without a backup.** On the first start 1.7
+> converts the configuration (schema versions 8 to 12, see below), and 1.6
+> checks the configuration with its older validator, so it may refuse the
+> converted one and not start. **Before updating, download a backup**
+> (Settings → Maintenance → Backups). The only way back is to install 1.6 and
+> restore that backup. A backup made on 1.7 cannot be restored on 1.6; one
+> made on 1.6 restores on 1.7 and is converted on the way.
 
-## Before you update
+- **Do not install it on a controller you depend on.**
+- **Do not install it on a device you cannot reach with a console or an SD card
+  reader.**
+- If your panel offers it as an update, **skip it.** It is marked as a
+  pre-release and is not offered automatically; you would have to select it by
+  hand.
 
-- **Update to 1.5.6 first.** Only 1.5.6 knows how to hand the browser over to
-  the new panel cleanly; from older versions the old panel may keep coming
-  back after the update until you press Ctrl+Shift+R.
-- **Be able to reach the controller physically**: an SD card reader or a
-  serial console. This update changes how boneIO gets administrator rights on
-  the system (see below). It has been run on our own controllers, but a
-  mistake here is the kind that needs hands on the device to repair.
-- **Keep a copy of your configuration** (the `/home/boneio/boneio` folder).
-- **Plan up to an hour.** The update, with the system migrations that run at
-  startup, can take up to an hour on a controller coming from 1.5.x; the
-  display and the panel say what is happening. Let it finish and do not cut
-  the power while it runs.
-
-## What 1.6 changes on the device
-
-1.6 is the work of adapting boneIO Black to the EU Cyber Resilience Act. It is
-not a declaration of conformity; it is the engineering that has to exist
-before one can be made. A new controller is secure from the first start: the
-panel over HTTPS only, no default passwords, and an administrator account
-created in the wizard.
-
-- **The panel over HTTPS only.** New controllers do not serve the panel in
-  plain HTTP on the local network; you open `https://<address>:8443`.
-  Controllers updated from 1.5.x keep their current setting, and the Security
-  page tells you how to change it.
-- **Multiple accounts.** Besides administrators you can add read-only
-  accounts: they see the controller and switch outputs, but cannot change
-  settings or restart it.
-
-- **No standing path to root.** Privileged work goes through three small
-  system helpers with a fixed list of operations. Wildcard sudo rules are
-  gone, and the `boneio` account is no longer in the `docker` or `kmem` group.
-- **Signed updates.** System migrations are signed when a release is made and
-  checked on the controller before anything runs as root.
-- **Logins and sessions.** The panel requires an administrator account
-  (created in the first-run wizard). Changing a password signs out that
-  account's other sessions, repeated wrong passwords are throttled, and so
-  are the alarm's PIN codes.
-- **SSH.** New images ship without a known SSH password. You can set or change
-  the SSH password from the Accounts page.
-- **MQTT password** moves out of `mqtt.yaml` into `secrets.yaml`, and saving
-  the MQTT page no longer writes it back in the open.
-- **MQTT over TLS**, in both directions: boneIO connecting out to a broker,
-  and the controller's own Mosquitto broker taking encrypted connections in.
-- **Whole-system updates from the panel**: Debian packages, the kernel and boneIO.
-
-## New features and fixes in 1.6
-
-- First-run wizard for new and freshly reset controllers.
-- Schedules and sun-driven actions, and virtual switches that can run actions.
-- New navigation: a bottom bar on phones and tablets.
-- Hardware revision 1.1 supported end to end.
-- Faster startup, and the controller survives a power cut better.
-- **Home Assistant:** entities assigned to a room stay under that room's
-  device (e.g. "Black - Salon") and are no longer moved to the main device
-  after startup. Covers keep their type (`shutter` no longer turns into a
-  window), and entities with `show_in_ha: false` stay out of HA. Updating
-  does not create duplicate entities.
-- **System updates** on controllers with a small eMMC no longer stop at "not
-  enough space" because of packages apt downloaded earlier, and a finished
-  update now says so.
-- GPIO binary sensors publish their state as retained, so HA knows it right
-  after a restart.
-- **Home Assistant, again:** saving a section (inputs, outputs, covers) no
-  longer removes entities it does not own from Home Assistant — security
-  events, virtual switches, irrigation, remote outputs and more could
-  disappear or stop updating on a save.
-- v0.2/v0.3 controllers: `IN_26`, `IN_27` and `IN_28` work again.
-
-The full list is in [CHANGELOG.md](CHANGELOG.md).
-
-## Known limitations
-
-- The `boneio` account keeps full sudo through the `admin` group of the stock
-  BeagleBone image, behind the account password. It is the owner's own way to
-  a root shell; removing it would leave only the SD card or a serial console
-  for repairs.
-- A controller that was compromised before this update is not fixed by it.
-
-## Found a problem?
-
-Please report it with the version you updated from, what you saw, and — if
-you can — the output of `journalctl -u boneio -b`.
+Stay on the latest stable release. A version of this work that is meant for you
+will be announced as such, and it will not look like this notice.
 
 ---
 
-System migrations 1.6.1 to 1.6.46 are signed with the plans; this release
-adds none. No plan changed since 1.6.0, only the manifest is re-signed,
-because it names the release.
+# v1.7.0.dev1 — internal test build
+
+## What this build is
+
+There is no earlier 1.7 build, so this is everything in 1.7 that is not in
+1.6.x. The full list is in [CHANGELOG.md](CHANGELOG.md); what follows is what
+changes for a person with a controller.
+
+## Home Assistant without MQTT
+
+The controller can now be reached by Home Assistant directly, over an
+encrypted WebSocket, with no MQTT broker in between. It is off until you
+turn it on. The new Home Assistant page under Settings issues a one-time
+code; you type it into the integration and the key is made for you. Nobody
+has to copy a key or a password. States say what caused them (a button, a
+schedule, Home Assistant, an agent), and Home Assistant can rename devices
+and move them between areas on the controller.
+
+Home Assistant also tells the controller which areas it has. The panel
+offers the ones the controller lacks, under Settings → Areas ("Import areas
+from Home Assistant") and in the area list of a device's form, in a group of
+their own; nothing is added until you pick one. It takes a key allowed to
+set areas.
+
+This needs the newest Home Assistant boneIO integration, **0.7.0**, and Home
+Assistant **2026.12** or newer. The integration installs the aioboneio
+library 0.4.0 itself. Both go out together with this build.
+
+## An MCP server for AI agents
+
+The controller has an MCP server at `/api/mcp`, so an AI agent (Claude Code, Codex,
+Gemini CLI, Cursor and others) can read the configuration and work on it.
+**It is off until you turn it on** under Settings → Access → API access →
+Channels; while it is off it refuses every agent, even one with a valid key.
+An agent comes in only with an API key made on the same page, and the key's
+scope decides what it may do:
+
+- **read**: the configuration, the entities and their states, the devices the
+  controller sees around it;
+- **propose**: changes that wait in the panel (Settings → Access) until an
+  administrator approves them;
+- **write**: saving sections directly, with a restore point taken before an
+  agent's changes (at most one per quarter hour; the backup list marks them,
+  and they have their own limit of five, so they never push out your own
+  backups); never sections that hold secrets or that need a restart.
+
+A new key comes with ready setup text for several AI clients. An agent can
+also use a learning mode: it waits for a press of a wall button, shows which
+output is which by switching it on for a moment, and mutes a button's actions
+while it is being learned. Keys are limited to sixty requests a minute, and a
+key used from a new address is reported to its owner.
+
+A Home Assistant key cannot reach the MCP server at all.
+
+## API access: one page for who reaches the controller
+
+Settings → Access → **API access** brings together what used to be on the
+accounts page, on the Home Assistant page and in a section of its own:
+
+- **Channels**: the web panel (always on, with a login), the native API and
+  the MCP server, each switched on here. Turning one on asks for the password.
+- **Every API key** in one list, AI agents apart from integrations, each with
+  its permissions shown as chips and, for Home Assistant, whether it is
+  connected now.
+- What **another boneIO Black** may do over CAN.
+
+The Home Assistant page keeps pairing and shows the paired clients' state;
+the accounts page is for people's accounts only.
+
+## Permissions per API key
+
+Each API key now carries its own permissions, set by an administrator in the
+key's dialog after typing their password. An integration key can be allowed
+to control outputs, to arm and disarm the alarm, to run system actions, to
+change areas and area names, and to rename devices; a write key has its own
+set. Keys that existed before keep what they had, and every permission added
+in a later version starts off for existing keys until an administrator turns
+it on.
+
+The permissions cover the panel and the native API. They do not cover MQTT:
+that is governed by the broker's accounts, as before.
+
+## Configuration, Modbus, CAN, Zigbee2MQTT
+
+- Every configuration section is checked by a model on save and at start-up,
+  and the editor shows changes made from outside the panel without a refresh.
+- Modbus takes several buses, heat pumps (LG, Kaisai, RX910), Deye inverters
+  and more register types.
+- A second boneIO Black on CAN appears as one device with its outputs, covers
+  and inputs, and a CAN input controller can be found by a bus scan.
+- A Zigbee2MQTT bridge on the same broker brings Zigbee devices in as outputs
+  and inputs, on one Remote devices screen.
+
+## Small fixes
+
+The password prompt shows above every other window, and the Home Assistant
+page waits out a busy controller instead of giving up. Restoring a backup
+from 1.5 or from another controller keeps this controller's MQTT broker
+password, so boneIO still reaches its own broker afterwards.
+
+## Migrations
+
+Configuration migrations v8 to v12 run on the first start and are not
+reversible by going back to 1.6 (see the warning at the top). The panel now
+says so where it offers older versions, in the confirmation before
+installing one that cannot read the configuration, and next to restoring a
+backup. System migrations 1.6.1 to 1.6.46 are signed
+with the plans; this build adds none. No plan changed, only the manifest,
+which names the release, is re-signed.

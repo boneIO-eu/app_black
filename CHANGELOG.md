@@ -6,6 +6,180 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+## v1.7.0.dev1 (2026-12-16) — 1.7 development line
+
+The first build of the 1.7 line, cut from `dev-1.7`. It carries everything
+that is in 1.7 and not in the 1.6.x series (reference point: the merge-base
+with `dev-debian13`, `c1e275b6`, just after 1.6.3; later 1.6.x fixes that
+were carried over are not repeated here). Still a beta. See RELEASE_NOTES.md
+before installing anything.
+
+**One way only:** the configuration is converted on the first start (schema
+8 to 12) and 1.6 may not read it. Download a backup before updating; going
+back means installing 1.6 and restoring that backup. The panel says this
+next to the older versions, before installing one, and next to restoring a
+backup.
+
+### 🏠 Native Home Assistant API
+
+- **Home Assistant can talk to the controller directly, without an MQTT
+  broker.** A new `native_api` section (off until a client needs it) serves an
+  encrypted WebSocket at `/api/native/ws`, over HTTPS only and opened only
+  with an integration key. Entities, their states and availability, commands
+  and areas travel over it. Clients can set and rename areas, renew their own
+  key over the socket, and administrators see which clients are connected.
+- **Pairing with a one-time code.** The new Home Assistant page under
+  Settings issues a code; typing it into the Home Assistant integration
+  creates the key, with no password handed around. The page replaces the code
+  with a notice once the key appears. Pairing keeps its own rate limits and
+  refuses a spent code cleanly. It needs the newest Home Assistant boneIO
+  integration, 0.7.0 (with aioboneio 0.4.0), and Home Assistant 2026.12 or newer.
+- **A state change says what caused it.** Every state carries its cause: the
+  API, MQTT, the panel, MCP, an input, a schedule, a timer, an interlock, a
+  group member or a cover's move. A republish says nothing. `boneio_get_state`
+  over MCP reports it too.
+- **Areas.** A client moves one entity to another area without reloading the
+  section; area names are matched the way Home Assistant does; an area that
+  is not in the configuration means no area, and a save that points an
+  `area` at a missing one is refused.
+- **Areas from Home Assistant.** A client sends the controller its list of
+  areas (the controller announces in `hello` that it takes one). The panel
+  offers the missing ones under Settings → Areas and in a group of their own
+  in a device's area list; picking one adds it, nothing is added otherwise.
+  Only lists from keys allowed to set areas are shown. MCP has
+  `list_home_assistant_areas` to read them.
+- A controller without its own network (a CAN slave) does not announce the
+  native API over mDNS; mDNS names the effective serial and the API version.
+
+### 🔑 Permissions per API key
+
+- **What a client may change is set per API key.** An integration key has
+  control, alarm, system, areas, area names and names; a write key has
+  control, areas and names (whether it saves is its scope's to say). They are
+  chosen in the form that makes the key, all on at first except renaming from
+  Home Assistant, and changed later in the key's dialog after typing the
+  password. Read and propose keys have none to set. Permissions do not cover MQTT; the broker's accounts
+  govern that.
+- **Arming and disarming the alarm is a permission of its own**, so a key
+  can run the house without being able to disarm it.
+- **A permission added in a later version is off for every existing key**
+  until an administrator turns it on; keys that predate permissions keep the
+  set they had.
+- **Renaming from Home Assistant.** A client with the names permission
+  renames devices, and the native API tells it what it may do.
+- **A table of client permissions** under Settings > Access shows what each
+  kind of client may change, and boneIO Black over CAN has its own column.
+  A damaged key file grants nothing and stays out of the editors, and a
+  failed config reload does not re-allow what was turned off.
+
+### 🤖 Agents and API keys
+
+- **API access**, one page under Settings → Access: the channels (web panel,
+  native API, MCP server, each switched there), every API key with its
+  permissions as chips and its live connection, and the CAN permissions.
+- **API keys for agents and scripts**, made and revoked under API access
+  in scopes (read, propose, write, integration). Each new key comes with the
+  setup for several AI clients. Keys are limited to sixty requests a minute,
+  and a key used from a new address is reported to its owner.
+- **MCP server**, off until a person turns it on (with the password); while
+  off it refuses every agent, even with a valid key. Agents read and configure
+  the controller over MCP. Changes
+  from a propose key wait for an administrator in the panel and are approved
+  under Access; a restore point is taken before an agent's change (at most
+  one per quarter hour, kept apart from a person's backups under its own limit
+  of five, so an agent cannot push those out), and Home
+  Assistant hears when a key saves or proposes. Agents can ask which devices
+  the controller sees and add one, list entities as the native API sees them,
+  and use a learning mode that waits for a press, shows an output and mutes
+  a button's actions meanwhile.
+- **Usage history** an AI can suggest automations from, off unless turned on.
+- A read-only account no longer sees ESPHome keys and alarm codes.
+
+### ⚙️ Configuration
+
+- **Every section is checked by a Pydantic model**, on save and at start-up;
+  Cerberus is gone, and the panel's schema comes from the models alone. An
+  action must point at an output, cover or switch that exists.
+- **Config migrations v8–v12**, run on the first start: v8 removes what never
+  ran (dead actions, overridden pins, sub-second Modbus intervals); v9 turns
+  `modbus` into a list of buses; v10 adds the buzzer on 1.1 controllers; v11
+  turns remote actions into `remote_outputs` driven by output and cover
+  actions (the legacy action types are gone); v12 keeps MQTT discovery on
+  where it was always published.
+- **The settings editor follows changes made outside the panel** (another
+  tab, an agent, the Home Assistant page), without a refresh. An area added
+  in the form is saved before the entries put in it.
+- **Thresholds** turn any numeric sensor into a trigger, set up in the panel
+  under Control; a thermostat can read a Zigbee temperature sensor.
+
+### 🔌 Modbus
+
+- **Several Modbus buses**, each with its own client, edited in the panel,
+  with USB adapters picked from the serial port list; the add-device wizard
+  checks addresses per bus.
+- **Heat pumps**: LG Therma V R290, Kaisai with the Phnix controller, and the
+  RX910-SE21 over RS232 appear in Home Assistant as a thermostat and a water
+  heater, with write limits, read-only devices and a simulator for
+  development.
+- **Deye hybrid inverters**, single and three-phase, with additional sensors
+  that sum several registers.
+- **More register types**: coils (FC01/FC05), discrete inputs (FC02), FC16
+  writes for devices that refuse FC06, button entities for trigger registers,
+  optional register blocks, and a choice per entity of whether it shows in
+  the panel and in Home Assistant.
+
+### 🚌 CAN
+
+- **A second boneIO Black on the bus is one device**, with its outputs,
+  covers, inputs and LED brightness in Home Assistant, added from a bus scan;
+  the master shows its version and notices a second master.
+- **A CAN input controller** is found by a bus scan, given a node id by LSS
+  fastscan, and each of its inputs is a button or a sensor. Home Assistant
+  sees when it goes offline.
+- **A controller hears the bus again after its interface went down**, and one
+  whose `can0` appears late still joins. A configured controller refuses a
+  node id change from the bus. The CAN-to-MQTT bridge is gone.
+
+### 📡 Zigbee2MQTT and remote devices
+
+- **A Zigbee2MQTT bridge on the same broker** as a remote device: Zigbee
+  switches, lights, covers, sensors and buttons work as outputs and inputs;
+  the panel API and MCP see them.
+- **One Remote devices screen** in the panel; remote outputs and covers are
+  driven by the same output and cover actions as local ones, and survive
+  reloads with their interlocks and momentary turns.
+- **Cover slat step actions** (`TILT_STEP_OPEN`, `TILT_STEP_CLOSE`) and
+  outputs on an external MCP23017 set up in the panel.
+
+### 🌞 Schedules, covers and diagnostics
+
+- **A cover knows which way its window faces**, and a schedule can run when
+  the sun reaches or leaves that window.
+- **Diagnostics** say what uses the processor (processes, services and boneIO
+  threads), the CPU sensor in Home Assistant names the culprit when busy, and
+  a 1-Wire section was added.
+
+### 🛠 Fixes
+
+- **The password prompt shows above every other window**, and the Home
+  Assistant page waits out a busy controller instead of timing out.
+- **A restored backup keeps the controller's broker password.** A backup
+  from 1.5 or from another controller brought back the password of the
+  broker it was made on, and boneIO could not sign in to its own broker
+  until the password was set again. Only for the local broker; a broker of
+  the owner's own keeps the backup's password.
+- **An output with no id keeps it when its section is saved back**, and a
+  section save with an empty cache keeps masked secrets.
+- **Each state reaches the broker once per connection**; a controller
+  without MQTT no longer resends every state each minute.
+- **An unknown API path answers 404 JSON**, not the panel's page, and a
+  zone set under a minute says it runs for one.
+- **Settings and forms**: key actions are outlined buttons, long select labels
+  are cut instead of widening dialogs, native selects look like the panel's.
+
+- **System migrations 1.6.1–1.6.46**, signed; no new system migration in this
+  release. Config migrations v8–v12 are listed above.
+
 ## v1.6.4 (2026-10-16) — 1.6.x security series
 
 A fix for settings dialogs that could not be confirmed. See RELEASE_NOTES.md
