@@ -80,6 +80,11 @@ PIVOT_VERSIONS = frozenset({"1.6.5"})
 #: again. These are deferred instead: skipped, left pending, retried on the
 #: next start. Nothing ordered after one of these may depend on it.
 V2_ONLY_VERSIONS = frozenset({"1.6.11", "1.6.24"})
+#: Migrations after which the Caddy container has to be created again. A
+#: container keeps the mounts it was created with, so one from before these
+#: would go on running the init script in the application's own directory,
+#: as root, however the helper mounts it from then on.
+RECREATE_CADDY_AFTER = frozenset({"1.6.47"})
 APPLIED_DIR = Path("/var/lib/boneio/migrations.d")
 ASSETS_DIR = Path(__file__).parent / "assets"
 MANIFEST_PATH = ASSETS_DIR / "MANIFEST.sha256"
@@ -765,6 +770,8 @@ class MigrationRunner:
                 # through v2 — otherwise the old helper removes itself using
                 # the very path we are trying to close.
                 self.helper_v2_available(recheck=True)
+            if ok and migration.version in RECREATE_CADDY_AFTER:
+                self._recreate_caddy()
             if not ok:
                 _LOGGER.error("Migration %s failed, stopping.", migration.version)
                 self.last_error = (
@@ -780,6 +787,29 @@ class MigrationRunner:
             _LOGGER.info("All pending migrations applied successfully.")
 
         return all_ok
+
+    @staticmethod
+    def _recreate_caddy() -> None:
+        """Have the Caddy container created again, where Caddy is a container.
+
+        Never a reason to fail the migration: the helper is in place either
+        way, and every later start or restart of Caddy through it creates the
+        container from the root-owned files. Docker not answering yet only
+        means the old container lives until then.
+        """
+        from boneio.core import containers
+
+        if containers.proxy_mode() == "native" or not containers.helper_available(recheck=True):
+            return
+        _LOGGER.info("Creating the Caddy container again from the root-owned files.")
+        result = containers.restart_caddy(timeout=180)
+        if not result.ok:
+            _LOGGER.warning(
+                "The Caddy container could not be created again (%s). It keeps "
+                "running the init script from the project directory until Caddy "
+                "is next restarted from the panel.",
+                result.stderr.strip() or f"rc={result.returncode}",
+            )
 
     def _pivot_first(self, pending: list[MigrationInfo]) -> list[MigrationInfo]:
         """Put the hardening migrations at the front of the queue.

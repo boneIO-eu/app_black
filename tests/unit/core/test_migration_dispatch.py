@@ -465,3 +465,64 @@ def test_an_ordinary_migration_is_untouched(runner):
     runner._all_migrations = [_info("1.6.13"), _info("1.6.14")]
     runner._applied = set()
     assert [m.version for m in runner._get_pending()] == ["1.6.13", "1.6.14"]
+
+
+# --------------------------------------------- the Caddy container, created again
+
+
+@pytest.fixture
+def caddy(runner, monkeypatch):
+    """A runner whose migrations succeed, and a record of what Caddy was asked."""
+    from boneio.core import containers
+
+    asked: list[str] = []
+    state = {"mode": "container", "rc": 0}
+    monkeypatch.setattr(runner, "helper_v2_available", lambda recheck=False: True)
+    monkeypatch.setattr(runner, "_apply_via_v2", lambda m: True)
+    monkeypatch.setattr(runner, "_write_applied_flag", lambda m: None)
+    monkeypatch.setattr(containers, "proxy_mode", lambda: state["mode"])
+    monkeypatch.setattr(containers, "helper_available", lambda recheck=False: True)
+    monkeypatch.setattr(
+        containers, "restart_caddy",
+        lambda timeout=60: asked.append("restart-caddy")
+        or containers.Result(state["rc"], "", "docker is not running", True),
+    )
+    return asked, state
+
+
+def test_the_caddy_container_is_created_again_after_the_helpers_change(runner, caddy):
+    """A container keeps the mounts it was created with: until it is made
+    again it runs the init script from the application's own directory."""
+    asked, _ = caddy
+    assert runner._apply_pending([_info("1.6.47")]) is True
+    assert asked == ["restart-caddy"]
+
+
+def test_other_migrations_leave_caddy_alone(runner, caddy):
+    asked, _ = caddy
+    assert runner._apply_pending([_info("1.6.46")]) is True
+    assert asked == []
+
+
+def test_the_packaged_caddy_is_not_touched(runner, caddy):
+    asked, state = caddy
+    state["mode"] = "native"
+    assert runner._apply_pending([_info("1.6.47")]) is True
+    assert asked == []
+
+
+def test_a_caddy_that_cannot_be_created_again_does_not_fail_the_migration(
+    runner, caddy, caplog
+):
+    asked, state = caddy
+    state["rc"] = 1
+    assert runner._apply_pending([_info("1.6.47")]) is True
+    assert runner.status == "ok"
+    assert "could not be created again" in caplog.text
+
+
+def test_a_failed_migration_does_not_touch_caddy(runner, caddy, monkeypatch):
+    asked, _ = caddy
+    monkeypatch.setattr(runner, "_apply_via_v2", lambda m: False)
+    assert runner._apply_pending([_info("1.6.47")]) is False
+    assert asked == []

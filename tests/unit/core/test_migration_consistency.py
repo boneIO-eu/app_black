@@ -877,3 +877,73 @@ class TestHelpersHeal:
         heal, directory = trusted
         (directory / "boneio-system").unlink()
         assert heal.main(["--check"]) == 1
+
+
+class TestHelpersCloseRootPaths:
+    """1.6.47 delivers the helpers that close three ways from boneio to root."""
+
+    @staticmethod
+    def _actions() -> list[dict]:
+        from boneio.migrations.versions import v1_6_47_helpers_close_root_paths as migration
+
+        return [a.to_dict() for a in migration.plan()]
+
+    def test_nothing_is_validated_by_the_helper_being_replaced(self):
+        """The plan is applied by the helper already on the device, whose
+        Python validator runs a py_compile.py from the caller's directory."""
+        assert all("validate" not in a and "validate_cmd" not in a for a in self._actions())
+
+    def test_everything_is_roots(self):
+        for action in self._actions():
+            assert action["action"] == "install_file"
+            assert (action["owner"], action["group"]) == ("root", "root")
+            assert action["dst"].startswith(("/usr/lib/boneio/trusted/", "/usr/sbin/"))
+
+    def test_what_caddys_container_is_given_goes_in_before_the_helper(self):
+        """boneio-containers refuses to start the container without its
+        root-owned script, so the script is never the part that is missing."""
+        dsts = [a["dst"] for a in self._actions()]
+        helper = dsts.index("/usr/lib/boneio/trusted/boneio-containers")
+        for name in ("init-certs.sh", "init-certs-cloud.sh", "502.html"):
+            assert dsts.index(f"/usr/lib/boneio/trusted/caddy/{name}") < helper
+        for name in ("docker-compose.yaml", "docker-compose-cloud.yaml"):
+            assert dsts.index(f"/usr/lib/boneio/trusted/{name}") < helper
+
+    def test_each_pristine_copy_goes_in_before_the_live_one(self):
+        dsts = [a["dst"] for a in self._actions()]
+        for helper in ("boneio-migrate-v2", "boneio-containers", "boneio-system"):
+            assert dsts.index(f"/usr/lib/boneio/trusted/{helper}") + 1 == dsts.index(
+                f"/usr/sbin/{helper}"
+            )
+
+    def test_the_helpers_are_executable_and_the_page_is_not(self):
+        modes = {a["dst"]: a["mode"] for a in self._actions()}
+        assert modes["/usr/sbin/boneio-containers"] == 0o755
+        assert modes["/usr/lib/boneio/trusted/caddy/502.html"] == 0o644
+        assert modes["/usr/lib/boneio/trusted/docker-compose.yaml"] == 0o644
+
+    def test_every_file_the_helper_mounts_is_delivered(self):
+        """What the helper replaces a mount with has to exist on the device."""
+        helper = (ASSETS_DIR / "helpers/boneio-containers").read_text()
+        names = re.search(r'\(\?P<name>([^)]*)\)', helper).group(1).replace("\\", "").split("|")
+        dsts = [a["dst"] for a in self._actions()]
+        assert sorted(names) == ["502.html", "init-certs-cloud.sh", "init-certs.sh"]
+        for name in names:
+            assert f"/usr/lib/boneio/trusted/caddy/{name}" in dsts
+
+    def test_the_helpers_it_installs_carry_the_fixes(self):
+        migrate = (ASSETS_DIR / "helpers/boneio-migrate-v2").read_text()
+        assert '"python": ["python3", "-I", "-m", "py_compile"]' in migrate
+        containers = (ASSETS_DIR / "helpers/boneio-containers").read_text()
+        assert '"--project-directory"' in containers
+        assert '"-f", str(COMPOSE_FILE)' not in containers
+
+    def test_the_helpers_it_installs_load(self):
+        """In place of the syntax check the plan cannot ask for."""
+        from importlib.machinery import SourceFileLoader
+
+        for helper in ("boneio-migrate-v2", "boneio-containers", "boneio-system"):
+            compile((ASSETS_DIR / "helpers" / helper).read_text(), helper, "exec")
+            SourceFileLoader(
+                f"loaded_{helper.replace('-', '_')}", str(ASSETS_DIR / "helpers" / helper)
+            ).load_module()
