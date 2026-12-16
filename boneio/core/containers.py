@@ -26,6 +26,7 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -437,14 +438,50 @@ def set_nodered_image(tag: str, timeout: int = 60) -> Result:
 
 def helper_supports(verb: str) -> bool:
     """Whether the installed helper knows *verb* (``--list-verbs`` needs no root)."""
+    return verb in _helper_verbs()
+
+
+#: The helper's verbs, keyed by the file they came from. Starting the helper
+#: costs seconds of Python start-up on a BeagleBone, and the proxy and Caddy
+#: cards ask before every call. The list changes only when a migration
+#: replaces the helper, which changes this key.
+_verbs_cache: tuple[tuple[int, int, int], frozenset[str]] | None = None
+_verbs_lock = threading.Lock()
+
+
+def _helper_verbs() -> frozenset[str]:
+    try:
+        st = os.stat(HELPER_PATH)
+    except OSError:
+        return frozenset()
+    key = (st.st_ino, st.st_mtime_ns, st.st_size)
+    cached = _verbs_cache
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    # Concurrent first callers wait for one listing instead of each starting it.
+    with _verbs_lock:
+        cached = _verbs_cache
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        return _list_verbs(key)
+
+
+def _list_verbs(key: tuple[int, int, int]) -> frozenset[str]:
+    global _verbs_cache
     try:
         completed = subprocess.run(
             [HELPER_PATH, "--list-verbs"], capture_output=True, text=True, timeout=15
         )
         verbs = json.loads(completed.stdout.strip() or "[]")
     except (OSError, subprocess.SubprocessError, ValueError):
-        return False
-    return isinstance(verbs, list) and verb in verbs
+        return frozenset()
+    if not isinstance(verbs, list):
+        return frozenset()
+    found = frozenset(v for v in verbs if isinstance(v, str))
+    # A helper that failed to start prints nothing; do not remember that.
+    if completed.returncode == 0 and found:
+        _verbs_cache = (key, found)
+    return found
 
 
 def caddy_image_state(timeout: int = 30) -> Result:

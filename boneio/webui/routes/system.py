@@ -1211,6 +1211,11 @@ async def set_ntp(request: NtpRequest):
     }
 
 
+#: The zones timedatectl lists. They come from the installed tzdata, which does
+#: not change under a running process, and each call starts a process.
+_timezones: list[str] | None = None
+
+
 @router.get("/timezones")
 async def list_timezones():
     """
@@ -1219,6 +1224,9 @@ async def list_timezones():
     Returns:
         List of timezone strings.
     """
+    global _timezones
+    if _timezones is not None:
+        return {"timezones": list(_timezones)}
     try:
         result = await asyncio.to_thread(
             subprocess.run,
@@ -1228,7 +1236,9 @@ async def list_timezones():
             check=True,
         )
         timezones = [tz.strip() for tz in result.stdout.strip().splitlines() if tz.strip()]
-        return {"timezones": timezones}
+        if timezones:
+            _timezones = timezones
+        return {"timezones": list(timezones)}
     except subprocess.CalledProcessError as e:
         _LOGGER.error("Failed to list timezones: %s", e.stderr)
         raise HTTPException(status_code=500, detail="Failed to list timezones") from e
