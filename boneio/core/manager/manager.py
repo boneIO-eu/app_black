@@ -2318,9 +2318,17 @@ class Manager:
             return
 
         # Handle relay/output commands
+        if msg_type == OUTPUT and command in ("set", SET_BRIGHTNESS):
+            target_device = self.outputs.get_output(device_id)
+            if target_device is not None and target_device.output_type in ("cover", "none"):
+                # A cover's relay moves only through the cover: its timing and
+                # interlock, never both directions at once.
+                _LOGGER.warning("MQTT command for output %s refused: it drives a cover", device_id)
+                return
+
         if msg_type == OUTPUT and command == "set":
             target_device = self.outputs.get_output(device_id)
-            if target_device and target_device.output_type != "none":
+            if target_device:
                 action_from_msg = output_actions.get(message.upper())
                 if action_from_msg:
                     _f = getattr(target_device, action_from_msg)
@@ -2333,7 +2341,7 @@ class Manager:
 
         if msg_type == OUTPUT and command == SET_BRIGHTNESS:
             target_device = self.outputs.get_output(device_id)
-            if target_device and target_device.output_type != "none" and message != "":
+            if target_device and message != "":
                 try:
                     brightness_val = int(message)
                 except ValueError:

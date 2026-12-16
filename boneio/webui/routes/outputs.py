@@ -88,6 +88,9 @@ async def turn_on_output(output_id: str, manager: Manager = Depends(get_manager)
     output = manager.outputs.get_output(output_id)
     if not output:
         raise HTTPException(status_code=404, detail="Output not found")
+    if getattr(output, "output_type", None) in ("cover", "none"):
+        # The same answer toggle gives: a cover's relay moves only through the cover.
+        return {"status": "not_allowed"}
     with caused("panel"):
         await output.async_turn_on()
     return {"status": "ok"}
