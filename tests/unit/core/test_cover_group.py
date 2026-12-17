@@ -146,3 +146,35 @@ def test_state_event_carries_members():
     objs["a"].position = 20
     g.recompute()
     bus.trigger_event.assert_called_once()
+
+
+def _actions(run):
+    return [(c.args[1], c.args[2], c.args[3]) for c in run.call_args_list]
+
+
+def test_run_toggle_uses_group_state():
+    g, _, run, _ = make({"a": member(0), "b": member(100)})
+    asyncio.run(g.run("TOGGLE", None, True))
+    assert _actions(run) == [("CLOSE", {}, True)] * 2
+
+
+def test_run_toggle_open_and_close():
+    g, objs, run, _ = make({"a": member(0), "b": member(100)})
+    asyncio.run(g.run("TOGGLE_OPEN", None, False))
+    asyncio.run(g.run("TOGGLE_CLOSE", None, True))
+    assert _actions(run) == [("OPEN", {}, False)] * 2 + [("CLOSE", {}, True)] * 2
+    run.reset_mock()
+    objs["a"].current_operation = CLOSING
+    g.recompute()
+    asyncio.run(g.run("TOGGLE_OPEN", None, True))
+    assert _actions(run) == [("STOP", {}, True)] * 2
+
+
+def test_run_smart_toggle_uses_group_position():
+    g, _, run, _ = make({"a": member(0), "b": member(100)})
+    asyncio.run(g.run("SMART_TOGGLE", {"always_open_till": 50}, True))
+    assert _actions(run) == [("OPEN", {}, True)] * 2
+    run.reset_mock()
+    g._last_operation = OPENING  # above the threshold, last move was up -> close
+    asyncio.run(g.run("SMART_TOGGLE", {"always_open_till": 40}, None))
+    assert _actions(run) == [("CLOSE", {}, None)] * 2

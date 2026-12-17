@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -148,6 +149,7 @@ class CoverGroup(BasicMqtt):
             name=self.name,
             state=state,
             kind=self.kind,
+            timestamp=time.time(),
             current_operation=self.current_operation,
             area=self.area,
             members=self.members,
@@ -159,19 +161,46 @@ class CoverGroup(BasicMqtt):
 
     # -- commands -----------------------------------------------------------
 
+    def _resolve_toggle(self, action: str, data: dict) -> str:
+        """Turn a toggle action into OPEN, CLOSE or STOP from the group's own state."""
+        if self.current_operation != IDLE:
+            return "STOP"
+        position = self.position
+        if action == "TOGGLE":
+            return "OPEN" if position == 0 else "CLOSE"
+        if action == "TOGGLE_OPEN":
+            return "OPEN"
+        if action == "TOGGLE_CLOSE":
+            return "CLOSE"
+        # SMART_TOGGLE
+        if position <= data.get("always_open_till", 50):
+            return "OPEN"
+        if position >= 100:
+            return "CLOSE"
+        return "OPEN" if self._last_operation == CLOSING else "CLOSE"
+
     async def run(self, action_cover: str, extra_data: dict | None = None, restore_tilt: bool | None = None) -> None:
-        """Send one ``cover_actions`` command to every available member."""
-        if action_cover.upper().startswith("TILT") and not self.has_tilt:
-            _LOGGER.warning("Cover group %s has members without tilt, ignoring %s", self.id, action_cover)
-            return
+        """Send one ``cover_actions`` command to every available member.
+
+        Toggle actions are resolved once, on the group's state, so all members get the same command.
+        """
+        action = action_cover.upper()
         data = extra_data or {}
+        if action in ("TOGGLE", "TOGGLE_OPEN", "TOGGLE_CLOSE", "SMART_TOGGLE"):
+            action = self._resolve_toggle(action, data)
+            data = {}
+        if action.startswith("TILT") and not self.has_tilt:
+            _LOGGER.warning("Cover group %s has members without tilt, ignoring %s", self.id, action)
+            return
         members = self._available()
         results = await asyncio.gather(
-            *(self._run_command(m, action_cover, data, restore_tilt) for m in members), return_exceptions=True
+            *(self._run_command(m, action, data, restore_tilt) for m in members), return_exceptions=True
         )
         for member, result in zip(members, results):
             if isinstance(result, BaseException):
-                _LOGGER.error("Cover group %s: %s failed on %s: %r", self.id, action_cover, member, result)
+                _LOGGER.error(
+                    "Cover group %s: %s failed on %s: %r", self.id, action, getattr(member, "id", member), result
+                )
 
     async def open(self) -> None:
         await self.run("OPEN")
@@ -183,31 +212,16 @@ class CoverGroup(BasicMqtt):
         await self.run("STOP")
 
     async def toggle(self) -> None:
-        if self.current_operation != IDLE:
-            await self.stop()
-        elif self.position == 0:
-            await self.open()
-        else:
-            await self.close()
+        await self.run("TOGGLE")
 
     async def toggle_open(self) -> None:
-        await (self.stop() if self.current_operation != IDLE else self.open())
+        await self.run("TOGGLE_OPEN")
 
     async def toggle_close(self) -> None:
-        await (self.stop() if self.current_operation != IDLE else self.close())
+        await self.run("TOGGLE_CLOSE")
 
     async def smart_toggle(self, always_open_till: int = 50) -> None:
-        position = self.position
-        if self.current_operation != IDLE:
-            await self.stop()
-        elif position <= always_open_till:
-            await self.open()
-        elif position >= 100:
-            await self.close()
-        elif self._last_operation == CLOSING:
-            await self.open()
-        else:
-            await self.close()
+        await self.run("SMART_TOGGLE", {"always_open_till": always_open_till})
 
     async def set_cover_position(self, position: int) -> None:
         await self.run("SET_POSITION", {"position": position})
