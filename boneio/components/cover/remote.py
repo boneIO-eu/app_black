@@ -95,6 +95,11 @@ class RemoteCoverOutput:
     # ------------------------------------------------------------------
 
     @property
+    def available(self) -> bool:
+        """Whether the remote device currently reports the cover as reachable."""
+        return self._available
+
+    @property
     def id(self) -> str:
         """Entity identifier."""
         return self._id
