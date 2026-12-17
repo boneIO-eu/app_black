@@ -8,6 +8,7 @@ import BinarySensorForm from '../BinarySensorForm';
 import EventForm from '../EventForm';
 import OutputForm from '../OutputForm';
 import OutputGroupForm from '../OutputGroupForm';
+import CoverGroupForm from '../CoverGroupForm';
 import CoverForm from '../CoverForm';
 import ModbusDeviceForm from '../ModbusDeviceForm';
 import ModbusForm from '../ModbusForm';
@@ -244,6 +245,18 @@ const FormRenderer: React.FC<FormRendererProps> = (props) => {
           onChange={props.onChange}
           schema={schema}
           allOutputs={props.allOutputs}
+          allAreas={props.allAreas}
+        />
+      );
+
+    case 'cover_group':
+      return (
+        <CoverGroupForm
+          data={editingItem}
+          onChange={props.onChange}
+          allCovers={props.allCovers}
+          allOutputs={props.allOutputs}
+          allRemoteDevices={props.allRemoteDevices}
           allAreas={props.allAreas}
         />
       );

@@ -7,6 +7,7 @@ import { formatTimeperiod } from '@/utils/formatters';
 import AreasTable from '../tables/AreasTable';
 import OutputTable from '../tables/OutputTable';
 import OutputGroupTable from '../tables/OutputGroupTable';
+import CoverGroupTable from '../tables/CoverGroupTable';
 import CoverTable from '../tables/CoverTable';
 import BinarySensorEventTable from '../tables/BinarySensorEventTable';
 import ModbusDeviceTable from '../tables/ModbusDeviceTable';
@@ -75,6 +76,8 @@ const TableRenderer: React.FC<TableRendererProps> = ({
       return <OutputTable {...commonProps} allAreas={allAreas} />;
     case 'output_group':
       return <OutputGroupTable {...commonProps} allAreas={allAreas} allCovers={allCovers} />;
+    case 'cover_group':
+      return <CoverGroupTable {...commonProps} allAreas={allAreas} />;
     case 'cover':
       return <CoverTable {...commonProps} allAreas={allAreas} />;
     case 'binary_sensor':

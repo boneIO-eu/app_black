@@ -1,5 +1,6 @@
-import React, { memo, useRef, useCallback } from "react";
+import React, { memo, useRef, useCallback, useState } from "react";
 import { MdBlinds, MdBlindsClosed } from "react-icons/md";
+import { FaChevronDown, FaChevronUp } from "react-icons/fa";
 import axios from "@/api/axios";
 import { formatTimestamp } from '../utils/formatters';
 import { FaStop } from 'react-icons/fa';
@@ -19,10 +20,13 @@ interface CoverItemProps {
   onLongPress?: (cover: CoverState) => void;
   /** Inside the long-press card, which already shows the name. */
   embedded?: boolean;
+  /** Live states to look a group's members up in; a member missing here is shown greyed out. */
+  memberStates?: CoverState[];
 }
 
-const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error, onLongPress, embedded = false }) => {
+const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error, onLongPress, embedded = false, memberStates = [] }) => {
   const { t } = useTranslation();
+  const [showMembers, setShowMembers] = useState(false);
 
   // Long press handling
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -70,6 +74,7 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
 
 
   return (
+    <>
     <div
       className={`stg-inset ${onLongPress ? 'stg-inset-interactive cursor-pointer select-none' : ''} p-4 ${isGrid ? '' : 'flex justify-between items-center'}`}
       onMouseDown={handlePressStart}
@@ -89,6 +94,18 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
             <span className="text-lg truncate" title={cover.name}>{cover.name}</span>
           </div>
         </div>
+      )}
+      {cover.members && (
+        <button
+          type="button"
+          className="btn btn-outline btn-sm mb-2"
+          aria-expanded={showMembers}
+          aria-label={t('covers.show_members')}
+          onClick={() => setShowMembers((v) => !v)}
+        >
+          {showMembers ? <FaChevronUp /> : <FaChevronDown />}
+          {t('covers.members', { count: cover.members.length })}
+        </button>
       )}
       <div className={`${isGrid ? (embedded ? '' : 'mt-3') : 'flex flex-col items-end gap-2 min-w-64'}`}>
         <div className="flex gap-2">
@@ -193,6 +210,24 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
         </div>
       </div>
     </div>
+    {cover.members && showMembers && (
+      <div className="mt-2 ml-3 space-y-2">
+        {cover.members.map((id) => {
+          const member = memberStates.find((m) => m.id === id);
+          return member ? (
+            <div key={id} data-testid={`cover-member-${id}`}>
+              <CoverItem cover={member} action={action} isGrid error={error} />
+            </div>
+          ) : (
+            // No state yet: the member is offline or unknown to the controller.
+            <div key={id} data-testid={`cover-member-${id}`} className="stg-inset p-4 opacity-50 text-lg">
+              {id}
+            </div>
+          );
+        })}
+      </div>
+    )}
+    </>
   );
 });
 

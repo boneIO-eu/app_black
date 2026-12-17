@@ -331,7 +331,10 @@
     "at_least_one_required": "Wymagane jest co najmniej jedno wyjście",
     "all_on_behaviour": "Zachowanie Wszystkie Włączone",
     "all_on_behaviour_hint": "Jeśli true, przełącza gdy wszystkie wyjścia są włączone. W przeciwnym razie grupa jest włączona gdy jakiekolwiek wyjście jest włączone.",
-    "output_used_as_cover": "To wyjście jest używane jako przekaźnik rolety i będzie ignorowane w tej grupie"
+    "output_used_as_cover": "To wyjście jest używane jako przekaźnik rolety i będzie ignorowane w tej grupie",
+    "member_covers": "Rolety w grupie",
+    "select_covers": "Wybierz rolety...",
+    "at_least_two_covers": "Grupa wymaga co najmniej dwóch rolet"
   },
   "settings": {
     "changed_elsewhere": "Ta sekcja została zmieniona gdzie indziej (np. w Home Assistant), a tutaj masz niezapisane zmiany. Zapis nadpisze tamtą zmianę.",
@@ -780,7 +783,8 @@
       "client_permissions": "Co inny sterownik boneIO Black może robić z tym sterownikiem po CAN. Zmiana wymaga hasła.",
       "threshold": "Próg zamienia dowolny czujnik liczbowy — temperaturę, moc, pomiar z Modbus czy Zigbee — w wejście binarne: akcje ruszają, gdy wartość przekroczy granicę, i drugi raz, gdy wróci. Działa też jako warunek w innych akcjach.",
       "home_assistant": "Połączenie z Home Assistant przez natywne API albo discovery MQTT i parowanie kodem.",
-      "api_access": "Kto poza ludźmi w panelu łączy się ze sterownikiem: natywne API, serwer MCP dla agentów AI, wszystkie klucze API z ich uprawnieniami i uprawnienia innych sterowników boneIO Black po CAN."
+      "api_access": "Kto poza ludźmi w panelu łączy się ze sterownikiem: natywne API, serwer MCP dla agentów AI, wszystkie klucze API z ich uprawnieniami i uprawnienia innych sterowników boneIO Black po CAN.",
+      "cover_group": "Połącz kilka rolet, aby sterować nimi jak jedną: otwieranie, zamykanie, pozycja i tilt jedną akcją."
     },
     "logger": "Logger",
     "boneio": "boneIO",
@@ -815,7 +819,8 @@
     "client_permissions": "Uprawnienia klientów",
     "threshold": "Progi",
     "home_assistant": "Home Assistant",
-    "api_access": "Dostęp API"
+    "api_access": "Dostęp API",
+    "cover_group": "Grupy Rolet"
   },
   "mcp": {
     "info_title": "Konfiguracja MCP23017",
@@ -927,7 +932,9 @@
     "facade_s": "Południe",
     "facade_sw": "Południowy zachód",
     "facade_w": "Zachód",
-    "facade_nw": "Północny zachód"
+    "facade_nw": "Północny zachód",
+    "show_members": "Pokaż członków grupy",
+    "members": "Członkowie: {{count}}"
   },
   "modbus": {
     "name_id": "Nazwa / ID",

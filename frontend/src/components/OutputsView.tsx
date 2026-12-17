@@ -491,6 +491,7 @@ export default function OutputsView({error}: {error: string | null}) {
       isGrid={isGrid}
       error={error}
       onLongPress={handleCoverLongPress}
+      memberStates={validCovers}
     />
   );
 
@@ -573,7 +574,7 @@ export default function OutputsView({error}: {error: string | null}) {
           historyKey={historyKey('cover', cover.id)}
           formatValue={historyFormatters.cover(t)}
         >
-          <CoverItem cover={cover} action={actionCover} isGrid error={error} embedded />
+          <CoverItem cover={cover} action={actionCover} isGrid error={error} embedded memberStates={validCovers} />
         </EntityInfoCard>
       );
     }

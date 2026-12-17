@@ -21,6 +21,7 @@ interface ItemToValidate {
   id?: string;
   name?: string;
   outputs?: unknown;
+  covers?: unknown;
   open_relay?: unknown;
   close_relay?: unknown;
   open_time?: unknown;
@@ -101,6 +102,15 @@ export function validateItem(
       return {
         isValid: hasId && hasOutputs,
         errorMessage: !hasId ? t('array_table_widget.id_required') : t('array_table_widget.at_least_one_output_required'),
+      };
+    }
+
+    case 'cover_group': {
+      const hasId = !!dataToSave.id;
+      const covers = Array.isArray(dataToSave.covers) ? dataToSave.covers : [];
+      return {
+        isValid: hasId && new Set(covers).size >= 2,
+        errorMessage: !hasId ? t('array_table_widget.id_required') : t('groups.at_least_two_covers'),
       };
     }
 

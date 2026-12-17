@@ -658,6 +658,7 @@ export default function UISettings() {
                   'areas',
                   'sensor',
                   'output_group',
+                  'cover_group',
                 ].includes(sectionConfig.name)
               ) {
                 sectionSchema = { type: 'array', items: { type: 'object', properties: {} } };
@@ -896,6 +897,7 @@ export default function UISettings() {
       'output',
       'output_group',
       'cover',
+      'cover_group',
       'modbus',
       'modbus_devices',
       'areas',
@@ -1263,6 +1265,7 @@ export default function UISettings() {
           'output_group',
           'output',
           'cover',
+          'cover_group',
           'event',
           'binary_sensor',
           'modbus_devices',

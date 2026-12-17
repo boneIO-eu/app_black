@@ -38,6 +38,7 @@ export interface SettingsFormData {
   remote_outputs?: OutputEntity[];
   output_group?: OutputGroupRecord[];
   cover?: CoverEntity[];
+  cover_group?: ConfigRecord[];
   areas?: AreaEntity[];
   event?: EventEntity[];
   binary_sensor?: BinarySensorEntity[];

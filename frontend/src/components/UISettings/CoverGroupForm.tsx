@@ -1,0 +1,128 @@
+import React, { useMemo } from 'react';
+import AreaSelect from './widgets/AreaSelect';
+import SettingsToggleGroup from './widgets/SettingsToggleGroup';
+import SearchableMultiEntityPicker from './SearchableMultiEntityPicker';
+import { sanitizeId } from './helpers/idValidation';
+import { remoteCoverEntities } from './ActionFields/helpers';
+import { useTranslation } from '@/hooks/useTranslation';
+import type { AreaEntity, CoverEntity, OutputEntity } from '@/types/config';
+import type { RemoteDevice } from './ActionFields/types';
+
+/** One `cover_group` list item as edited here (other keys pass through untouched). */
+interface CoverGroupFormData {
+  [key: string]: unknown;
+  id?: string;
+  name?: string;
+  covers?: string[];
+  area?: string;
+  show_in_ha?: boolean;
+}
+
+interface CoverGroupFormProps {
+  data: CoverGroupFormData;
+  onChange: (data: CoverGroupFormData) => void;
+  /** Local covers; entries that are groups themselves (they carry `covers`) are not offered. */
+  allCovers?: (CoverEntity & { covers?: string[] })[];
+  allOutputs?: OutputEntity[];
+  allRemoteDevices?: RemoteDevice[];
+  allAreas?: AreaEntity[];
+}
+
+const CoverGroupForm: React.FC<CoverGroupFormProps> = ({
+  data,
+  onChange,
+  allCovers = [],
+  allOutputs = [],
+  allRemoteDevices = [],
+  allAreas = [],
+}) => {
+  const { t } = useTranslation();
+
+  // Local covers plus remote ones, under the ids actions use; never another group.
+  const availableCovers = useMemo(() => {
+    const local = allCovers.filter((c) => !Array.isArray(c.covers));
+    const remote = remoteCoverEntities(allOutputs, allRemoteDevices);
+    return [...local.map((c) => ({ ...c, remote: false })), ...remote.map((c) => ({ ...c, remote: true }))]
+      .filter((c) => !!c.id)
+      .map((c) => ({
+        id: c.id as string,
+        name: c.name || (c.id as string),
+        area: c.area || '',
+        badge: c.remote ? '📡' : undefined,
+        badgeClass: 'badge-info',
+      }))
+      .sort((a, b) => a.id.localeCompare(b.id));
+  }, [allCovers, allOutputs, allRemoteDevices]);
+
+  const updateField = (field: string, value: unknown) => onChange({ ...data, [field]: value });
+  const selected = Array.isArray(data.covers) ? data.covers : [];
+
+  return (
+    <div className="space-y-4">
+      <div className="form-control">
+        <label className="label">
+          <span className="label-text font-medium">{t('groups.id')} *</span>
+        </label>
+        <input
+          type="text"
+          className="input w-full"
+          value={data.id || ''}
+          onChange={(e) => updateField('id', sanitizeId(e.target.value))}
+          placeholder="e.g., blinds_south"
+        />
+        <p className="text-xs text-base-content/60 mt-1">{t('groups.id_hint')}</p>
+      </div>
+
+      <div className="form-control">
+        <label className="label">
+          <span className="label-text font-medium">{t('groups.name')}</span>
+        </label>
+        <input
+          type="text"
+          className="input w-full"
+          value={data.name || ''}
+          onChange={(e) => updateField('name', e.target.value)}
+          placeholder="e.g., South Blinds"
+        />
+        <p className="text-xs text-base-content/60 mt-1">{t('groups.name_hint')}</p>
+      </div>
+
+      <div className="form-control">
+        <SearchableMultiEntityPicker
+          value={selected}
+          onChange={(covers) => updateField('covers', covers)}
+          items={availableCovers}
+          allAreas={allAreas}
+          label={t('groups.member_covers')}
+          placeholder={t('groups.select_covers')}
+          required
+          errorMessage={t('groups.at_least_two_covers')}
+        />
+        {selected.length === 1 && (
+          <p className="text-xs text-error mt-1">{t('groups.at_least_two_covers')}</p>
+        )}
+      </div>
+
+      <AreaSelect
+        value={data.area}
+        onChange={(v) => updateField('area', v)}
+        areas={allAreas}
+        hint={t('groups.area_hint')}
+      />
+
+      <SettingsToggleGroup
+        items={[
+          {
+            key: 'show_in_ha',
+            label: t('inputs.show_in_ha'),
+            description: t('covers.show_in_ha_hint'),
+            checked: data.show_in_ha !== false,
+            onChange: (checked) => updateField('show_in_ha', checked),
+          },
+        ]}
+      />
+    </div>
+  );
+};
+
+export default CoverGroupForm;

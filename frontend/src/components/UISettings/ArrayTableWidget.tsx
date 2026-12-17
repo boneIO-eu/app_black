@@ -52,7 +52,7 @@ export interface ArrayTableWidgetProps {
   isDirty?: boolean;
   /** Section-specific controls rendered next to "Add new", e.g. a wizard. */
   extraActions?: React.ReactNode;
-  sectionType?: 'binary_sensor' | 'event' | 'local_inputs' | 'remote_inputs' | 'remote_outputs' | 'threshold' | 'output' | 'output_group' | 'cover' | 'modbus' | 'modbus_devices' | 'areas' | 'sensor' | 'virtual_energy_sensor' | 'remote_devices' | 'template' | 'adc' | 'board_sensors' | 'virtual_switch' | 'schedule' | 'other';
+  sectionType?: 'binary_sensor' | 'event' | 'local_inputs' | 'remote_inputs' | 'remote_outputs' | 'threshold' | 'output' | 'output_group' | 'cover' | 'cover_group' | 'modbus' | 'modbus_devices' | 'areas' | 'sensor' | 'virtual_energy_sensor' | 'remote_devices' | 'template' | 'adc' | 'board_sensors' | 'virtual_switch' | 'schedule' | 'other';
   deviceType?: string;
   allBinarySensors?: BinarySensorEntity[];
   allEvents?: EventEntity[];
@@ -462,7 +462,7 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
 
   const getItemId = (item: ItemKeys): string => {
     if (sectionType === 'output') return item.id || item.boneio_output || '';
-    if (sectionType === 'output_group') return item.id || '';
+    if (sectionType === 'output_group' || sectionType === 'cover_group') return item.id || '';
     if (sectionType === 'cover') return item.id || (item.open_relay && item.close_relay ? `cover_${item.open_relay}_${item.close_relay}`.toLowerCase() : '');
     if (sectionType === 'remote_outputs') return remoteOutputId(item);
     if (sectionType === 'remote_devices' || sectionType === 'modbus' || sectionType === 'threshold') return item.id || '';
@@ -501,7 +501,7 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
       }
     }
 
-    if (['output', 'output_group', 'cover', 'remote_outputs'].includes(sectionType)) {
+    if (['output', 'output_group', 'cover', 'cover_group', 'remote_outputs'].includes(sectionType)) {
       const itemId = getItemId(item);
       const affected = findAffectedActions(itemId);
       if (affected.length > 0) {

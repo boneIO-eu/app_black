@@ -69,6 +69,8 @@ export interface CoverState {
   area?: string;
   /** "<device_id>/<cover_id>" of the device entity a remote cover drives. */
   remote_target?: string | null;
+  /** Ids of the covers a cover group drives; absent on a plain cover. */
+  members?: string[] | null;
 }
 
 export interface CoverEvent {

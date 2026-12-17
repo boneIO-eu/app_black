@@ -331,7 +331,10 @@
     "all_on_behaviour": "All On Behaviour",
     "all_on_behaviour_hint": "If true, toggle when all outputs are on. Otherwise, group is on if any output is on.",
     "output_used_as_cover": "This output is used as a cover relay and will be ignored in this group",
-    "select_outputs": "Select outputs"
+    "select_outputs": "Select outputs",
+    "member_covers": "Member Covers",
+    "select_covers": "Select covers",
+    "at_least_two_covers": "A group needs at least two covers"
   },
   "settings": {
     "changed_elsewhere": "This section was changed elsewhere (for example in Home Assistant) while you have unsaved changes here. Saving will overwrite that change.",
@@ -597,7 +600,9 @@
     "facade_s": "South",
     "facade_sw": "South-west",
     "facade_w": "West",
-    "facade_nw": "North-west"
+    "facade_nw": "North-west",
+    "show_members": "Show group members",
+    "members": "Members: {{count}}"
   },
   "software_update": {
     "title": "Software Update",
@@ -837,7 +842,8 @@
       "client_permissions": "What another boneIO Black may do to this controller over CAN. Changing it asks for your password.",
       "threshold": "A threshold turns any numeric sensor (a temperature, a power reading, a Modbus or Zigbee value) into a binary input: actions run when the value crosses a bound, and again when it comes back. It also works as a condition in other actions.",
       "home_assistant": "Connecting Home Assistant over the native API or MQTT discovery, and pairing with a code.",
-      "api_access": "Who other than people in the panel connects to the controller: the native API, the MCP server for AI agents, every API key with its permissions, and what other boneIO Black controllers may do over CAN."
+      "api_access": "Who other than people in the panel connects to the controller: the native API, the MCP server for AI agents, every API key with its permissions, and what other boneIO Black controllers may do over CAN.",
+      "cover_group": "Group several covers to drive them together as one cover: open, close, set position and tilt in a single action."
     },
     "logger": "Logger",
     "boneio": "boneIO",
@@ -872,7 +878,8 @@
     "client_permissions": "Client permissions",
     "threshold": "Thresholds",
     "home_assistant": "Home Assistant",
-    "api_access": "API access"
+    "api_access": "API access",
+    "cover_group": "Cover Groups"
   },
   "mcp": {
     "info_title": "MCP23017 Configuration",

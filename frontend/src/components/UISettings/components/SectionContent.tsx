@@ -21,6 +21,7 @@ import { normalizeCovers } from '../helpers/coverUtils';
 import { busIdsOf } from '../helpers/modbusBus';
 import type { ConfigSection, SettingsFormData } from '../types/section';
 import type { ConfigRecord } from '@/types/jsonSchema';
+import type { CoverEntity } from '@/types/config';
 import type { AutodiscoveredDevice } from '../tables/RemoteDeviceTable';
 import ClientPermissionsForm from '../ClientPermissionsForm';
 import UsageHistoryForm from '../UsageHistoryForm';
@@ -143,13 +144,13 @@ function ArraySectionContent({
       uiSchema={activeSectionData.uiSchema.items as ConfigRecord | undefined}
       onChange={(newData) => onSectionChange(activeSection, newData)}
       schema={activeSectionData.normalizedSchema}
-      sectionType={activeSection as 'binary_sensor' | 'event' | 'local_inputs' | 'remote_inputs' | 'remote_outputs' | 'threshold' | 'output' | 'output_group' | 'cover' | 'modbus' | 'modbus_devices' | 'areas' | 'sensor' | 'virtual_energy_sensor' | 'remote_devices' | 'template' | 'adc' | 'board_sensors' | 'virtual_switch' | 'schedule' | 'other'}
+      sectionType={activeSection as 'binary_sensor' | 'event' | 'local_inputs' | 'remote_inputs' | 'remote_outputs' | 'threshold' | 'output' | 'output_group' | 'cover' | 'cover_group' | 'modbus' | 'modbus_devices' | 'areas' | 'sensor' | 'virtual_energy_sensor' | 'remote_devices' | 'template' | 'adc' | 'board_sensors' | 'virtual_switch' | 'schedule' | 'other'}
       deviceType={formData.boneio?.device_type}
       allBinarySensors={formData.binary_sensor || (formData.local_inputs || []).filter((i) => i._type === 'binary_sensor')}
       allEvents={formData.event || (formData.local_inputs || []).filter((i) => i._type === 'event')}
       allOutputs={allOutputs}
       allOutputGroups={formData.output_group || []}
-      allCovers={formData.cover || []}
+      allCovers={[...(formData.cover || []), ...(formData.cover_group || [])] as CoverEntity[]}
       expanders={(formData.mcp23017 || []) as { id?: string }[]}
       allAreas={formData.areas || []}
       allSensors={[
