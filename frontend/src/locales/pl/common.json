@@ -1792,7 +1792,15 @@
     "can_serial_hint": "8 znaków hex, jak pokazuje panel CAN w Diagnostyce (0x1018:4). Moduł zachowuje pod nim konfigurację, jaki by nie dostał numer węzła.",
     "zigbee_base_topic": "Temat bazowy",
     "zigbee_base_topic_hint": "Temat, pod którym Zigbee2MQTT publikuje (ustawienie base_topic w Zigbee2MQTT). Domyślnie zigbee2mqtt.",
-    "zigbee_add_failed": "Nie udało się dodać mostu Zigbee2MQTT."
+    "zigbee_add_failed": "Nie udało się dodać mostu Zigbee2MQTT.",
+    "ropam_button": "Importuj z centrali Ropam",
+    "ropam_title": "Import wejść z centrali Ropam",
+    "ropam_intro": "W programie konfiguracyjnym centrali NeoGSM-IP-64 wygeneruj plik YAML dla Home Assistanta i wskaż go tutaj. Linie i strefy staną się wejściami zdalnymi sterownika boneIO Black; stany wyjść centrali dodasz, zaznaczając je.",
+    "ropam_file": "Plik YAML z programu centrali",
+    "ropam_device": "Centrala: {{name}} ({{id}})",
+    "ropam_exists": "już dodane",
+    "ropam_skipped": "Pominięte wpisy z wartością liczbową (np. czujniki analogowe): {{count}}. Wejście zdalne ma tylko dwa stany.",
+    "ropam_confirm": "Dodaj zaznaczone wejścia ({{count}})"
   },
   "remote_outputs": {
     "name_placeholder": "np. Remote Out 01",

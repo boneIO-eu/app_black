@@ -6,7 +6,9 @@ takes no secret: a boneIO controller announced over MQTT, a WLED device, an
 ESPHome device that answers without credentials (one that wants its key gets a
 panel link instead, where a person pastes it), or an Edge Input 4 module
 or a slave Black the CAN master found (with their inputs in remote_inputs), or a
-Zigbee2MQTT bridge that announced itself on the broker. The section is then
+Zigbee2MQTT bridge that announced itself on the broker. A Ropam alarm panel,
+which announces nothing, is added from the Home Assistant file its own program
+writes, with the lines chosen from it in remote_inputs. The section is then
 saved as the panel saves it - every existing entry passes through with its
 secrets masked and put back - or, for a key that may only propose, filed for
 an administrator to approve.
@@ -22,11 +24,12 @@ from typing import Literal
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from boneio.core.auth.api_keys import KeyScope
 from boneio.core.config.models.remote_devices import EspCover, EspLight, EspSwitch, zigbee2mqtt_topic_errors
 from boneio.core.config.yaml_util import validate_section
+from boneio.core.remote import ropam_import
 from boneio.webui.routes import config_core
 from boneio.webui.routes import proposals as proposal_routes
 
@@ -280,7 +283,6 @@ async def add_discovered_device(body: NewDevice, request: Request):
     if base and (clash := zigbee2mqtt_topic_errors([entry], config_core._controller_topics())):
         raise HTTPException(status_code=422, detail=clash[0])
 
-    boneio = await config_core._stored_boneio()
     changes = {SECTION: [*current, entry]}
     if body.kind in ("edge_input4", "can_black"):
         new_inputs = _edge_input4_inputs(entry) if body.kind == "edge_input4" else _can_black_inputs(body, entry)
@@ -291,24 +293,122 @@ async def add_discovered_device(body: NewDevice, request: Request):
         new_inputs = [i for i in new_inputs if i["id"] not in taken]
         if new_inputs:
             changes[INPUTS_SECTION] = [*inputs, *new_inputs]
+    rationale = body.rationale or f"Add the discovered {body.kind} device '{entry['name']}'."
+    return {"added": entry, **await _save_or_propose(changes, rationale, request, "The new device would not save")}
+
+
+async def _save_or_propose(changes: dict[str, list], rationale: str, request: Request, refused: str) -> dict:
+    """Check every changed section, then save and reload them, or file them for a key that may only propose.
+
+    Nothing is saved or filed unless every section passes.
+    """
+    boneio = await config_core._stored_boneio()
     for section, data in changes.items():
         errors = await asyncio.to_thread(validate_section, section, data, boneio)
         if errors:
-            raise HTTPException(
-                status_code=422, detail={"message": "The new device would not save", "errors": errors}
-            )
+            raise HTTPException(status_code=422, detail={"message": refused, "errors": errors})
 
     key = getattr(request.state, "api_key", None)
-    rationale = body.rationale or f"Add the discovered {body.kind} device '{entry['name']}'."
     # Only a write key saves; any other key that gets here files a proposal.
     if key is not None and key.scope is not KeyScope.WRITE:
         made = [await proposal_routes.file_proposal(section, data, rationale, request)
                 for section, data in changes.items()]
-        return {"added": entry, "proposal": made[0] if len(made) == 1 else made}
+        return {"proposal": made[0] if len(made) == 1 else made}
     restart = False
     for section, data in changes.items():
         result = await config_core.update_section_content(section, data, request)
         restart = restart or bool(result.get("restart_required"))
     if not restart:
         await config_core.reload_configuration(list(changes))
-    return {"added": entry, "saved": True}
+    return {"saved": True}
+
+
+class RopamFile(BaseModel):
+    #: The text of the Home Assistant file the panel's program wrote.
+    content: str
+
+
+class RopamImport(RopamFile):
+    #: input_ids to add, as the preview lists them; none given, the ones it ticks.
+    selected: list[str] | None = Field(None, max_length=ropam_import.MAX_ENTRIES * len(ropam_import.IMPORTED))
+    rationale: str = ""
+
+
+def _value_key(value) -> str | None:
+    return None if value in (None, "") else str(value)
+
+
+async def _ropam_plan(content: str) -> tuple[dict, list, list, list[dict], dict]:
+    """The panel's device entry, both sections as they are, every input the file has, and what it skipped.
+
+    An input marked ``exists`` is configured already (same topic and value_key)
+    and is never added again; a new one gets an id no input has.
+    """
+    try:
+        # Pure-Python YAML: off the event loop, which a large file would hold up.
+        panel, found, skipped = await asyncio.to_thread(ropam_import.parse, content)
+    except ropam_import.RopamFileError as err:
+        raise HTTPException(status_code=422, detail=str(err)) from err
+    device = {"id": _slug(f"ropam_{panel}"), "name": f"Ropam {panel}", "protocol": "mqtt", "device_type": "generic"}
+    # The sections as the panel is shown them: passwords masked, put back on save.
+    devices = copy.deepcopy(await proposal_routes._current(SECTION) or [])
+    inputs = copy.deepcopy(await proposal_routes._current(INPUTS_SECTION) or [])
+    have = {(i.get("topic"), _value_key(i.get("value_key"))) for i in inputs if isinstance(i, dict)}
+    taken = {i.get("id") for i in inputs if isinstance(i, dict)}
+    rows = []
+    for f in found:
+        reading = (f["topic"], f.get("value_key"))
+        exists = reading in have
+        have.add(reading)
+        new_id = None
+        if not exists:
+            base = _slug(f"{device['id']}_{f['input_id']}")
+            new_id = next(i for i in (base, *(f"{base}_{n}" for n in range(2, len(taken) + 3))) if i not in taken)
+            taken.add(new_id)
+        rows.append({
+            "id": new_id,
+            "name": f["name"],
+            "remote_source": "mqtt",
+            "device_id": device["id"],
+            **{k: v for k, v in f.items() if k not in ("kind", "name")},
+            "show_in_ha": False,  # Home Assistant has these from the panel's own package
+            "kind": f["kind"],
+            "selected": f["kind"] != "switch",
+            "exists": exists,
+        })
+    return device, devices, inputs, rows, skipped
+
+
+@router.post("/import/ropam/preview")
+async def preview_ropam_import(body: RopamFile):
+    """What importing a Ropam panel's file would add; saves nothing."""
+    device, devices, _, rows, skipped = await _ropam_plan(body.content)
+    exists = any(d.get("id") == device["id"] for d in devices if isinstance(d, dict))
+    return {"device": device, "device_exists": exists, "inputs": rows, "skipped": skipped}
+
+
+@router.post("/import/ropam")
+async def import_ropam(body: RopamImport, request: Request):
+    """Add the chosen inputs of a Ropam panel's file, and the panel as a device if it is not there.
+
+    Existing entries are kept as they are; an input already configured is
+    skipped, so importing the same file twice adds nothing the second time.
+    Proposed instead of saved for a key that may only propose.
+    """
+    device, devices, inputs, rows, _ = await _ropam_plan(body.content)
+    if body.selected is None:
+        wanted = {r["input_id"] for r in rows if r["selected"]}
+    else:
+        wanted = set(body.selected)
+        if unknown := wanted - {r["input_id"] for r in rows}:
+            raise HTTPException(status_code=422, detail=f"The file has no input {', '.join(sorted(unknown))}.")
+    view = ("kind", "selected", "exists")
+    new = [{k: v for k, v in r.items() if k not in view} for r in rows if r["input_id"] in wanted and not r["exists"]]
+    if not new:
+        return {"device": device, "added": []}
+    changes = {}
+    if not any(d.get("id") == device["id"] for d in devices if isinstance(d, dict)):
+        changes[SECTION] = [*devices, device]
+    changes[INPUTS_SECTION] = [*inputs, *new]
+    rationale = body.rationale or f"Import {len(new)} inputs of the Ropam panel {device['id']}."
+    return {"device": device, "added": new, **await _save_or_propose(changes, rationale, request, "The inputs would not save")}

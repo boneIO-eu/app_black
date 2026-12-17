@@ -1793,7 +1793,15 @@
     "can_serial_hint": "8 hex digits, as the CAN panel in Diagnostics lists it (0x1018:4). The module keeps its configuration under it whatever node-id it gets.",
     "zigbee_base_topic": "Base topic",
     "zigbee_base_topic_hint": "The topic Zigbee2MQTT publishes under (its base_topic setting). Defaults to zigbee2mqtt.",
-    "zigbee_add_failed": "The Zigbee2MQTT bridge could not be added."
+    "zigbee_add_failed": "The Zigbee2MQTT bridge could not be added.",
+    "ropam_button": "Import from a Ropam panel",
+    "ropam_title": "Import inputs from a Ropam panel",
+    "ropam_intro": "In the NeoGSM-IP-64 configuration program, generate the YAML file for Home Assistant and choose it here. Lines and zones become remote inputs of the boneIO Black controller; tick the panel's output states to add them too.",
+    "ropam_file": "YAML file from the panel's program",
+    "ropam_device": "Panel: {{name}} ({{id}})",
+    "ropam_exists": "already added",
+    "ropam_skipped": "Entries with a numeric value skipped (such as analogue sensors): {{count}}. A remote input has two states only.",
+    "ropam_confirm": "Add the ticked inputs ({{count}})"
   },
   "remote_outputs": {
     "name_placeholder": "e.g. Remote Out 01",

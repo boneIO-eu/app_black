@@ -10,6 +10,7 @@ import { Table, Td, Tr, Th, Thead, Tbody } from '@/components/ui/table';
 import { FaPlus, FaWifi, FaLink, FaSync, FaSearch, FaTrash, FaNetworkWired } from 'react-icons/fa';
 import type { ESPHomeApiConfig, RemoteDeviceEntity, RemoteDeviceProtocol, WLEDConfig } from '@/types/config';
 import { CONFIG_SAVED_ELSEWHERE, addKind, ioSummary, mayReloadConfig, modulesToAdd, type CanNode } from '@/components/canNodes';
+import RopamImport from '../RopamImport';
 
 /** A device offered for adding: from MQTT autodiscovery, or built here from
  *  an mDNS scan (ESPHome, WLED) or a CAN node. */
@@ -359,7 +360,8 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
             <span className="badge badge-success badge-sm">{totalDiscovered}</span>
           )}
           <div className="grow" />
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <RopamImport />
             <button
               className="btn btn-sm btn-secondary gap-1"
               onClick={scanEsphomeNetwork}
