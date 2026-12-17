@@ -61,6 +61,22 @@ async def test_local_none_leaves_flags_untouched() -> None:
     assert "_from_action" not in cover.__dict__
 
 
+@pytest.mark.parametrize("restore", [True, False])
+async def test_local_flags_set_during_action_call(restore: bool) -> None:
+    seen: list = []
+
+    class Cover:
+        is_group = False
+
+        async def open(self) -> None:
+            seen.append(self.__dict__.copy())
+
+    cover = Cover()
+    await _manager().run_cover_command(cover, "OPEN", {}, restore)
+    assert seen == [{"_from_action": True, "_action_tilt_restore": restore}]
+    assert cover._from_action is False
+
+
 async def test_remote_goes_to_control_cover() -> None:
     manager = _manager()
     await manager.run_cover_command(_remote(), "OPEN", {"position": 40}, None)
