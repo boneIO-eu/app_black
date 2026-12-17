@@ -111,14 +111,17 @@ def test_restoring_reaches_into_lists():
 
 
 def test_a_reordered_list_does_not_hand_over_the_wrong_secret():
-    """Positional matching is all a list offers, so a client that reorders
-    entries and returns a mask gets nothing rather than someone else's
-    password."""
-    incoming = {"remote_devices": [{"id": "wled1", "password": MASK}]}
+    """Entries pair by id: wled1 stores no password, so its mask is dropped
+    rather than taking esp1's from the same position."""
+    incoming = {"remote_devices": [{"id": "wled1", "password": MASK}, {"id": "esp1", "password": MASK}]}
     restored = restore_secrets(incoming, CONFIG)
-    # Position 0 stored esp1, whose password must not travel to wled1 — but
-    # positional restore cannot tell, so this documents the behaviour.
-    assert restored["remote_devices"][0]["password"] == "esp-haslo"
+    assert restored["remote_devices"] == [{"id": "wled1"}, {"id": "esp1", "password": "esp-haslo"}]
+
+
+def test_entries_without_an_id_pair_by_position():
+    stored = [{"host": "a", "password": "first"}, {"id": "x", "password": "second"}]
+    incoming = [{"host": "a", "password": MASK}, {"host": "b", "password": MASK}]
+    assert restore_secrets(incoming, stored) == [{"host": "a", "password": "first"}, {"host": "b"}]
 
 
 def test_mask_then_restore_is_a_round_trip():

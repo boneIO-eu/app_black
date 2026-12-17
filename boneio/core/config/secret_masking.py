@@ -104,12 +104,49 @@ def mask_secrets(config: Any, extra_keys: frozenset[str] = frozenset()) -> Any:
     return _walk_mask(deepcopy(config), extra_keys)
 
 
+def _entry_id(item: Any) -> str | None:
+    if isinstance(item, dict) and item.get("id") not in (None, ""):
+        return str(item["id"])
+    return None
+
+
+def pair_entries(incoming: list, stored: Any) -> list[tuple[Any, Any, bool]]:
+    """Each incoming list item with the stored item it stands for.
+
+    An item with an ``id`` pairs with the stored item of the same id, or with
+    nothing; an item without one pairs with the stored item at its position,
+    and only when that one has no ``id`` either. A deleted or reordered entry
+    therefore never pairs with its neighbour.
+
+    Returns:
+        ``(incoming item, stored item or None, paired by id)`` for each
+        incoming item, in order.
+    """
+    stored_list = stored if isinstance(stored, list) else []
+    by_id: dict[str, Any] = {}
+    for item in stored_list:
+        if (entry_id := _entry_id(item)) is not None:
+            by_id.setdefault(entry_id, item)
+    pairs: list[tuple[Any, Any, bool]] = []
+    for index, item in enumerate(incoming):
+        entry_id = _entry_id(item)
+        if entry_id is not None:
+            partner = by_id.get(entry_id)
+            pairs.append((item, partner, partner is not None))
+            continue
+        partner = stored_list[index] if index < len(stored_list) else None
+        pairs.append((item, None if _entry_id(partner) is not None else partner, False))
+    return pairs
+
+
 def restore_secrets(incoming: Any, stored: Any) -> Any:
     """Put stored secrets back wherever the client returned the mask.
 
     Anything else the client sends is taken at face value, including a genuinely
     new password and an explicit empty string, which is how a secret gets
-    cleared.
+    cleared. A list entry's mask resolves from the stored entry with the same
+    ``id`` (by position only for entries without one, see :func:`pair_entries`);
+    a mask with no stored partner is dropped.
 
     Args:
         incoming: Fragment as submitted by the client.
@@ -134,13 +171,7 @@ def restore_secrets(incoming: Any, stored: Any) -> Any:
         return resolved
 
     if isinstance(incoming, list):
-        stored_list = stored if isinstance(stored, list) else []
-        return [
-            restore_secrets(
-                item, stored_list[index] if index < len(stored_list) else None
-            )
-            for index, item in enumerate(incoming)
-        ]
+        return [restore_secrets(item, partner) for item, partner, _ in pair_entries(incoming, stored)]
 
     return incoming
 
