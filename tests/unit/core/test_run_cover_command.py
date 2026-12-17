@@ -123,7 +123,7 @@ async def test_input_action_passes_restore_tilt_to_local_cover(restore: bool) ->
     manager = _manager()
     manager.sun = None
     manager.covers = MagicMock()
-    manager.covers.get_cover.side_effect = lambda i: cover if i == "blind" else None
+    manager.covers.get_controllable.side_effect = lambda i: cover if i == "blind" else None
     action = {"action": "cover", "boneio_cover": "blind", "action_cover": "CLOSE", "restore_tilt": restore}
     for idx, definition in enumerate(manager.parse_actions("in_01", {"single": [action]})["single"]):
         await manager._execute_single_action(definition, idx)

@@ -245,7 +245,7 @@ async def test_lox_handle_incoming(config_helper_mock, manager_mock):
 
     mock_cover = AsyncMock()
     mock_cover.open = AsyncMock()
-    manager_mock.covers.get_cover.return_value = mock_cover
+    manager_mock.covers.get_controllable.return_value = mock_cover
 
     await client._handle_incoming("cover1", "OPEN")
     mock_cover.open.assert_awaited_once()
@@ -264,7 +264,7 @@ async def test_lox_handle_incoming_case_insensitive(config_helper_mock, manager_
     # Exact match fails
     manager_mock.outputs.get_output.return_value = None
     manager_mock.outputs.get_output_group.return_value = None
-    manager_mock.covers.get_cover.return_value = None
+    manager_mock.covers.get_controllable.return_value = None
     # Case-insensitive match succeeds
     manager_mock.outputs.get_all_outputs.return_value = {"OUT_10": mock_output}
 

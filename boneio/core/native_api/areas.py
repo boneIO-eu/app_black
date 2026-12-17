@@ -19,6 +19,7 @@ Section                             Item id
                                     anything but ``a-z``, ``0-9``, ``_`` and ``-``
 ``cover``                           ``id`` without accents and spaces; else
                                     ``cover_<open_relay>_<close_relay>`` lowercased, spaces as ``_``
+``cover_group``                     ``id`` without accents and spaces
 ``event``, ``binary_sensor``        ``id``; else ``boneio_input`` lowercased; else ``pin``
 ==================================  ===========================================================
 """
@@ -124,6 +125,8 @@ def entry_id(section: str, entry: Any) -> str | None:
         return strip_accents(str(entry["name"])) if entry.get("name") else None
     if section == "output_group":
         return sanitize_string(str(entry["id"])) if entry.get("id") else None
+    if section == "cover_group":
+        return strip_accents(str(entry["id"])) if entry.get("id") else None
     if section == "cover":
         if entry.get("id"):
             return strip_accents(str(entry["id"]))

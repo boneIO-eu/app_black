@@ -433,7 +433,7 @@ class LoxUDPClient(MessageBus):
                 entity_type = "group" if target else None
 
             if not target:
-                cover = self._manager.covers.get_cover(device)
+                cover = self._manager.covers.get_controllable(device)
                 if cover:
                     target = cover
                     entity_type = "cover"

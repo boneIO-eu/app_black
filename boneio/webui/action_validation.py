@@ -362,7 +362,7 @@ def target_check(manager) -> Callable[[tuple[str, ...]], bool]:
             return any(manager.outputs.get_output(key) or manager.outputs.get_output_group(key)
                        for key in (ids[0], strip_accents(ids[0])))
         if kind == "cover":
-            return any(manager.covers.get_cover(key) for key in (ids[0], strip_accents(ids[0])))
+            return any(manager.covers.get_controllable(key) for key in (ids[0], strip_accents(ids[0])))
         return bool(manager.virtual_switches.get(ids[0]))
 
     return exists
@@ -385,8 +385,11 @@ def unknown_cover_group_members(data: object, stored: object, manager) -> list[s
     Returns:
         One ``path: message`` line per problem.
     """
+    from boneio.core.utils import strip_accents
+
     entries = [e for e in data if isinstance(e, dict)] if isinstance(data, list) else []
-    group_ids = {str(e["id"]) for e in entries if e.get("id")}
+    # Covers and groups are keyed without accents, so an id is also tried that way.
+    group_ids = {key for e in entries if e.get("id") for key in (str(e["id"]), strip_accents(str(e["id"])))}
     old = {
         str(e["id"]): {str(m) for m in e.get("covers") or []}
         for e in (stored if isinstance(stored, list) else [])
@@ -397,14 +400,17 @@ def unknown_cover_group_members(data: object, stored: object, manager) -> list[s
         if not isinstance(entry, dict):
             continue
         group = str(entry.get("id") or "")
-        if group and manager.covers.get_cover(group):
+        if group and any(manager.covers.get_cover(key) for key in (group, strip_accents(group))):
             errors.append(f"cover_group[{index}].id: '{group}' is already the id of a cover")
         members = entry.get("covers")
         for position, member in enumerate(members if isinstance(members, list) else []):
             member = str(member)
             where = f"cover_group[{index}].covers[{position}]"
-            if member in group_ids:
+            keys = (member, strip_accents(member))
+            if member in group_ids or keys[1] in group_ids:
                 errors.append(f"{where}: '{member}' is a cover group, groups cannot be members")
-            elif member not in old.get(group, ()) and not manager.covers.get_cover(member):
+            elif not any(key in old.get(group, ()) for key in keys) and not any(
+                manager.covers.get_cover(key) for key in keys
+            ):
                 errors.append(f"{where}: no cover '{member}'")
     return errors

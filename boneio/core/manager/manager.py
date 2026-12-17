@@ -880,10 +880,10 @@ class Manager:
                 elif action == COVER:
                     # Support both new 'boneio_cover' and legacy 'pin' for backward compatibility
                     entity_id = action_definition.get("boneio_cover") or action_definition.get("pin")
-                    stripped_entity_id = registered_id(entity_id, self.covers.get_cover)
+                    stripped_entity_id = registered_id(entity_id, self.covers.get_controllable)
                     action_cover = action_definition.get("action_cover", TOGGLE)
                     extra_data = action_definition.get("data", {})
-                    cover = self.covers.get_cover(stripped_entity_id)
+                    cover = self.covers.get_controllable(stripped_entity_id)
                     action_to_execute = cover_actions.get(action_cover)
                     if isinstance(cover, RemoteCoverOutput) and action_to_execute:
                         # The device runs the command, with its data.
@@ -951,7 +951,7 @@ class Manager:
         if entity_type in ("output", "light", "remote_output"):
             return self.outputs.get_output(entity_id) or self.outputs.get_output_group(entity_id)
         if entity_type in ("cover", "remote_cover"):
-            return self.covers.get_cover(entity_id)
+            return self.covers.get_controllable(entity_id)
         if entity_type in ("binary_sensor", "remote_input"):
             return self.inputs.get_input(entity_id)
         if entity_type == VIRTUAL_SWITCH:
@@ -1175,7 +1175,7 @@ class Manager:
 
         elif action == COVER:
             assert entity_id and action_to_execute  # guaranteed by guard above
-            cover = self.covers.get_cover(entity_id)
+            cover = self.covers.get_controllable(entity_id)
             if not cover:
                 _LOGGER.warning("Cover %s not found for action", entity_id)
                 return
@@ -1697,7 +1697,7 @@ class Manager:
 
         # Check for duplicates
         if output_type == "cover":
-            if self.covers.get_cover(entity_id) is not None:
+            if self.covers.get_controllable(entity_id) is not None:
                 _LOGGER.warning(
                     "Remote cover '%s' conflicts with existing cover, skipping",
                     entity_id,
@@ -2022,6 +2022,8 @@ class Manager:
                     await self.outputs.move_to_area(source, config_id, area)
             except Exception:
                 section = "input" if source == "input" else "cover" if source == "cover" else OUTPUT
+                if source == "cover" and self.covers.get_cover_group(config_id):
+                    section = "cover_group"
                 _LOGGER.exception("Could not move %s '%s' to area %s; reloading %s", source, config_id, area, section)
                 with caused(None):  # a reload is caused by nothing, as in reload_config
                     result = await self._reload_config_locked([section])
@@ -2037,7 +2039,7 @@ class Manager:
         if source == "group":
             return self.outputs.get_output_group(config_id)
         if source == "cover":
-            item = self.covers.get_cover(config_id)
+            item = self.covers.get_controllable(config_id)
             return None if getattr(item, "is_remote", False) else item
         if source == "input":
             item = self.inputs.get_input(config_id)

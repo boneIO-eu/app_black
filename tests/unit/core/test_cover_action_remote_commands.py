@@ -34,7 +34,7 @@ def _manager(cover) -> tuple[Manager, MagicMock]:
     manager = Manager.__new__(Manager)
     manager.sun = None
     manager.covers = MagicMock()
-    manager.covers.get_cover.side_effect = lambda i: cover if i == "blind" else None
+    manager.covers.get_cover.side_effect = manager.covers.get_controllable.side_effect = lambda i: cover if i == "blind" else None
     manager.remote_devices = remote_devices
     manager._pending_tilt_restores = {}
     manager._restore_remote_tilt = AsyncMock()

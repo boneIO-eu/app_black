@@ -306,7 +306,7 @@ async def test_the_panel_s_controls_are_caused_by_the_panel():
     manager.outputs.get_output.return_value = output
     manager.outputs.get_output_group.return_value = acting(MagicMock(), "async_toggle")
     manager.virtual_switches = {"away": acting(MagicMock(), "async_toggle")}
-    manager.covers.get_cover.return_value = acting(MagicMock(spec=VenetianCover, kind="venetian"),
+    manager.covers.get_controllable.return_value = acting(MagicMock(spec=VenetianCover, kind="venetian"),
                                                    "open", "set_cover_position", "set_tilt")
     manager.parse_actions.return_value = {"single": [TOGGLE_OUT1]}
 

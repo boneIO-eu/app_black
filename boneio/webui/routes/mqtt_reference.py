@@ -331,7 +331,7 @@ async def get_mqtt_reference(
         )
 
     if entity_type == "cover":
-        cover = manager.covers.get_cover(entity_id)
+        cover = manager.covers.get_controllable(entity_id)
         if not cover:
             raise HTTPException(status_code=404, detail=f"Cover '{entity_id}' not found")
 

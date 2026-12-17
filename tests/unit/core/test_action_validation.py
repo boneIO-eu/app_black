@@ -602,7 +602,7 @@ class TestUnknownTargets:
                 get_output=lambda i: i == "OUT_01" or None,
                 get_output_group=lambda i: i == "all_lights" or None,
             ),
-            covers=SimpleNamespace(get_cover=lambda i: None),
+            covers=SimpleNamespace(get_controllable=lambda i: None),
             virtual_switches=SimpleNamespace(get=lambda i: i == "away" or None),
         )
         exists = target_check(manager)

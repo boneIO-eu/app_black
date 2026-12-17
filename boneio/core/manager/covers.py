@@ -721,16 +721,22 @@ class CoverManager:
         )
 
     async def move_to_area(self, cover_id: str, area: str | None) -> None:
-        """Put one cover in ``area`` and announce it there, with its sun sensor if it has one.
+        """Put one cover or cover group in ``area`` and announce it there, with its sun sensor if it has one.
 
         The live cover stays, a movement in progress included, and neither
         relay is touched. As a reload of the covers does, the old discovery
-        is taken down and the new one sent at once.
+        is taken down and the new one sent at once. A group keeps its
+        specification in step, so the reload that follows the save keeps it.
         """
-        cover = self._covers[cover_id]
+        cover = self._covers.get(cover_id) or self._groups[cover_id]
         self._remove_cover_ha_discovery(cover_id)
         cover.area = area
+        if cover_id in self._group_specs:
+            members, name, _, device_class, show_in_ha = self._group_specs[cover_id]
+            self._group_specs[cover_id] = (members, name, area, device_class, show_in_ha)
         self._announce_cover(cover_id, cover)
+        if cover_id in self._groups:
+            return
         facade_sun = getattr(self._manager, "facade_sun", None)
         if facade_sun is not None:
             facade_sun.announce_cover(cover)

@@ -883,6 +883,22 @@ def _controller_topics() -> list[str]:
     return [topic for topic in topics if isinstance(topic, str)]
 
 
+async def _cover_group_id_errors(covers: list) -> list[str]:
+    """A cover may not take the id of a stored cover group: both answer to the same topics.
+
+    Covers and groups are keyed without accents, so ids are compared that way.
+    """
+    from boneio.core.utils import strip_accents
+
+    groups = await _stored_section("cover_group")
+    taken = {strip_accents(str(g["id"])) for g in groups or [] if isinstance(g, dict) and g.get("id")}
+    return [
+        f"cover[{index}].id: '{cover['id']}' is already the id of a cover group"
+        for index, cover in enumerate(covers)
+        if isinstance(cover, dict) and cover.get("id") and strip_accents(str(cover["id"])) in taken
+    ]
+
+
 async def _section_errors(section: str, data: dict | list) -> list[str]:
     """Why a save of this section would be refused; empty when it would not.
 
@@ -911,6 +927,9 @@ async def _section_errors(section: str, data: dict | list) -> list[str]:
         stored_groups = await _stored_section(section)
         if stored_groups is not None:
             errors += unknown_cover_group_members(data, stored_groups, _get_app_state().manager)
+
+    if section == "cover" and isinstance(data, list):
+        errors += await _cover_group_id_errors(data)
 
     if section == "schedule" and isinstance(data, list):
         errors += _facade_trigger_errors(data)

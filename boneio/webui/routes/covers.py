@@ -13,6 +13,7 @@ from boneio.core.manager import Manager
 from boneio.models.actions import CoverAction, CoverPosition, CoverTilt
 
 if TYPE_CHECKING:
+    from boneio.components.cover.group import CoverGroup
     from boneio.components.cover.time_based import TimeBasedCover
 
 _LOGGER = logging.getLogger(__name__)
@@ -41,7 +42,7 @@ async def cover_action(cover_id: str, action_data: CoverAction, manager: Manager
     Raises:
         HTTPException: 404 if cover not found, 400 if invalid action.
     """
-    cover = manager.covers.get_cover(cover_id)
+    cover = manager.covers.get_controllable(cover_id)
     if not cover:
         raise HTTPException(status_code=404, detail="Cover not found")
     
@@ -76,7 +77,7 @@ async def set_cover_position(cover_id: str, position_data: CoverPosition, manage
     Raises:
         HTTPException: 404 if cover not found, 400 if invalid position.
     """
-    cover = manager.covers.get_cover(cover_id)
+    cover = manager.covers.get_controllable(cover_id)
     if not cover:
         raise HTTPException(status_code=404, detail="Cover not found")
     
@@ -106,7 +107,7 @@ async def set_cover_tilt(cover_id: str, tilt_data: CoverTilt, manager: Manager =
     Raises:
         HTTPException: 404 if cover not found, 400 if invalid tilt or cover type.
     """
-    cover: TimeBasedCover | VenetianCover | None = manager.covers.get_cover(cover_id)
+    cover: TimeBasedCover | VenetianCover | CoverGroup | None = manager.covers.get_controllable(cover_id)
     if not cover:
         raise HTTPException(status_code=404, detail="Cover not found")
     if cover.kind != "venetian":
@@ -116,7 +117,8 @@ async def set_cover_tilt(cover_id: str, tilt_data: CoverTilt, manager: Manager =
     if tilt < 0 or tilt > 100:
         raise HTTPException(status_code=400, detail="Invalid tilt")
     
-    if isinstance(cover, VenetianCover):
+    # A group says "venetian" only while every member is one.
+    if isinstance(cover, VenetianCover) or getattr(cover, "is_group", False) is True:
         with caused("panel"):
             await cover.set_tilt(tilt)
     else:

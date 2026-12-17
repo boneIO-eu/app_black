@@ -284,7 +284,9 @@ def test_v11_cover_over_mqtt_targets_boneio_prefix():
     manager = Manager.__new__(Manager)
     manager.sun = None
     manager.covers = MagicMock()
-    manager.covers.get_cover.side_effect = lambda i: cover if i == entry["id"] else None
+    manager.covers.get_cover.side_effect = manager.covers.get_controllable.side_effect = (
+        lambda i: cover if i == entry["id"] else None
+    )
     manager.remote_devices = devices
     manager._pending_tilt_restores = {}
 

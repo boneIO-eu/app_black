@@ -302,7 +302,7 @@ def _covers() -> MagicMock:
     cover = RemoteCoverOutput(id="blind", name="Blind", device_id="esp32", cover_id="gabinet",
                               remote_source="esphome_api", event_bus=MagicMock())
     covers = MagicMock()
-    covers.get_cover.side_effect = lambda i: cover if i == "blind" else None
+    covers.get_cover.side_effect = covers.get_controllable.side_effect = lambda i: cover if i == "blind" else None
     return covers
 
 

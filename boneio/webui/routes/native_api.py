@@ -731,7 +731,7 @@ async def _move(state: Any, key: ApiKey, device: str, target: tuple[str, str, st
     saving = False
 
     async def persist() -> None:
-        nonlocal saving
+        nonlocal saving, section
         saving = True
         if not await config_backups.restore_point(f"before API key '{key.name}' moves {device} to another area"):
             raise RuntimeError("could not back up the configuration first")
@@ -743,6 +743,7 @@ async def _move(state: Any, key: ApiKey, device: str, target: tuple[str, str, st
         written, entries, _ = await asyncio.to_thread(
             edit_config_section, state.yaml_config_file, partial(_set_entry_area, section, item_id, area))
         config_core.invalidate_config_cache(written, entries)
+        section = written  # a cover group announces as a cover but is saved in its own section
 
     try:
         moved = await manager.change_area(source, item_id, area, persist)
@@ -766,7 +767,7 @@ def _add_area(area: dict[str, str], section: str, item_id: str, config: dict[str
     Only for an item the file holds once: an area added for an entry that
     cannot be changed would stay behind empty.
     """
-    _the_entry(config, section, item_id)
+    _the_entry(config, section, item_id, groups=True)
     areas = config.setdefault("areas", [])
     if not isinstance(areas, list):
         raise ValueError("areas is not a list")
@@ -779,7 +780,7 @@ def _add_area(area: dict[str, str], section: str, item_id: str, config: dict[str
 
 def _set_entry_area(section: str, item_id: str, area: str | None, config: dict[str, Any]) -> tuple[str, None]:
     """Set or clear ``area`` on the one entry of ``section`` that is ``item_id``."""
-    entry = _the_entry(config, section, item_id)
+    section, entry = _the_entry(config, section, item_id, groups=True)
     if area is None:
         entry.pop("area", None)
     else:
@@ -787,13 +788,19 @@ def _set_entry_area(section: str, item_id: str, area: str | None, config: dict[s
     return section, None
 
 
-def _the_entry(config: dict[str, Any], section: str, item_id: str) -> dict[str, Any]:
-    """The one entry of ``section`` that is ``item_id``; ValueError when there is none or more than one."""
-    entries = config.get(section)
-    matching = [e for e in entries if entry_id(section, e) == item_id] if isinstance(entries, list) else []
+def _the_entry(config: dict[str, Any], section: str, item_id: str, groups: bool = False) -> tuple[str, dict[str, Any]]:
+    """The section and the one entry of it that is ``item_id``; ValueError when there is none or more than one.
+
+    With ``groups``, an id no ``cover`` has may be a ``cover_group``: both announce as covers.
+    """
+    for name in (section, "cover_group") if groups and section == "cover" else (section,):
+        entries = config.get(name)
+        matching = [e for e in entries if entry_id(name, e) == item_id] if isinstance(entries, list) else []
+        if matching:
+            break
     if len(matching) != 1:
         raise ValueError(f"{len(matching)} entries of {section} are '{item_id}'")
-    return matching[0]
+    return name, matching[0]
 
 
 async def _rename_area(websocket: WebSocket, client: Client, secret: str, data: dict[str, Any]) -> None:
@@ -915,7 +922,7 @@ async def _name(state: Any, key: ApiKey, device: str, target: tuple[str, str, st
     try:
         # As the file will be changed: a request it turns down costs no backup.
         stored = await asyncio.to_thread(load_yaml_file, state.yaml_config_file)
-        if _the_entry(stored or {}, section, item_id).get("name") == name:
+        if _the_entry(stored or {}, section, item_id)[1].get("name") == name:
             return None
         if not await config_backups.restore_point(f"before API key '{key.name}' renames {device}"):
             raise RuntimeError("could not back up the configuration first")
@@ -945,7 +952,7 @@ async def _name(state: Any, key: ApiKey, device: str, target: tuple[str, str, st
 
 def _set_entry_name(section: str, item_id: str, name: str, config: dict[str, Any]) -> tuple[str | None, None]:
     """Set ``name`` on the one entry of ``section`` that is ``item_id``, with its ``id`` written down."""
-    entry = _the_entry(config, section, item_id)
+    entry = _the_entry(config, section, item_id)[1]
     if entry.get("name") == name:
         return None, None
     entry.setdefault("id", item_id)
