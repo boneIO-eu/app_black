@@ -111,6 +111,7 @@ interface BindingFormData {
   remote_inputs?: RawInput[];
   output?: RawOutput[];
   cover?: RawOutput[];
+  cover_group?: RawOutput[];
   remote_outputs?: RawOutput[];
   output_group?: OutputGroupRecord[];
   remote_devices?: RemoteDeviceEntity[];
@@ -1225,7 +1226,10 @@ const BindingMatrix: React.FC<BindingMatrixProps> = ({ formData, sections, onSav
 
   // Collect data needed by EventForm
   const allOutputs = useMemo(() => formData.output || [], [formData.output]);
-  const allCovers = useMemo(() => formData.cover || [], [formData.cover]);
+  const allCovers = useMemo(
+    () => [...(formData.cover || []), ...(formData.cover_group || [])],
+    [formData.cover, formData.cover_group],
+  );
   const allOutputGroups = useMemo(() => formData.output_group || [], [formData.output_group]);
   const allRemoteDevices = useMemo(() => formData.remote_devices || [], [formData.remote_devices]);
   const allRemoteInputs = useMemo(() => formData.remote_inputs || [], [formData.remote_inputs]);

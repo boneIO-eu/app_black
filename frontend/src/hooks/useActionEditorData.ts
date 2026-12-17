@@ -136,7 +136,7 @@ export function useActionEditorData(enabled: boolean): { data: ActionEditorData;
       setData({
         allOutputs: [...list<OutputEntity>(config.output), ...list<OutputEntity>(config.remote_outputs)],
         allOutputGroups: list(config.output_group),
-        allCovers: list<CoverEntity>(config.cover),
+        allCovers: [...list<CoverEntity>(config.cover), ...list<CoverEntity>(config.cover_group)],
         allAreas: list<Area>(config.areas),
         allRemoteDevices: remoteDevices,
         allBinarySensors: list<BinarySensorEntity>(config.binary_sensor),

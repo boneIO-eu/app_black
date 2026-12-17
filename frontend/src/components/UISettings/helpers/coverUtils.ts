@@ -32,3 +32,20 @@ export function normalizeCovers<T extends CoverEntity>(covers: T[]): Array<T & {
     .filter(cover => cover && typeof cover === 'object')
     .map((cover, index) => normalizeCover(cover, index));
 }
+
+/** A `cover_group` entry carries `covers`; a cover never does. */
+type MaybeGroup = CoverEntity & { covers?: string[] };
+
+/**
+ * Marks each group venetian when every member resolves to a venetian cover in
+ * `all`, so tilt actions are offered for it exactly when the backend reports
+ * the group as venetian. Other entries pass through untouched.
+ */
+export function withGroupPlatform<T extends MaybeGroup>(all: T[]): T[] {
+  const byId = new Map(all.map((c) => [c.id, c]));
+  return all.map((c) => {
+    if (!Array.isArray(c.covers) || c.covers.length === 0) return c;
+    const venetian = c.covers.every((id) => byId.get(id)?.platform === 'venetian');
+    return venetian ? { ...c, platform: 'venetian' } : c;
+  });
+}

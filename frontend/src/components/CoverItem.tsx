@@ -74,7 +74,7 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
 
 
   return (
-    <>
+    <div>
     <div
       className={`stg-inset ${onLongPress ? 'stg-inset-interactive cursor-pointer select-none' : ''} p-4 ${isGrid ? '' : 'flex justify-between items-center'}`}
       onMouseDown={handlePressStart}
@@ -94,18 +94,6 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
             <span className="text-lg truncate" title={cover.name}>{cover.name}</span>
           </div>
         </div>
-      )}
-      {cover.members && (
-        <button
-          type="button"
-          className="btn btn-outline btn-sm mb-2"
-          aria-expanded={showMembers}
-          aria-label={t('covers.show_members')}
-          onClick={() => setShowMembers((v) => !v)}
-        >
-          {showMembers ? <FaChevronUp /> : <FaChevronDown />}
-          {t('covers.members', { count: cover.members.length })}
-        </button>
       )}
       <div className={`${isGrid ? (embedded ? '' : 'mt-3') : 'flex flex-col items-end gap-2 min-w-64'}`}>
         <div className="flex gap-2">
@@ -210,6 +198,18 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
         </div>
       </div>
     </div>
+    {cover.members && (
+      <button
+        type="button"
+        className="btn btn-outline btn-sm mt-2"
+        aria-expanded={showMembers}
+        aria-label={t('covers.show_members')}
+        onClick={() => setShowMembers((v) => !v)}
+      >
+        {showMembers ? <FaChevronUp /> : <FaChevronDown />}
+        {t('covers.members', { count: cover.members.length })}
+      </button>
+    )}
     {cover.members && showMembers && (
       <div className="mt-2 ml-3 space-y-2">
         {cover.members.map((id) => {
@@ -227,7 +227,7 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
         })}
       </div>
     )}
-    </>
+    </div>
   );
 });
 

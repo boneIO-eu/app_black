@@ -17,7 +17,7 @@ import { remoteCoverEntities, remoteOutputId } from './ActionFields/helpers';
 import { useZigbeeBridges } from '@/api/zigbee';
 import { COVER_KINDS, outputCandidates } from './helpers/zigbeeEntries';
 import { usePendingRemoteOutputs } from './helpers/pendingRemoteOutputs';
-import { normalizeCovers } from './helpers/coverUtils';
+import { normalizeCovers, withGroupPlatform } from './helpers/coverUtils';
 import SimpleTimePeriodInput from './widgets/SimpleTimePeriodInput';
 
 // Helper to render distinct theme icons for each action type
@@ -133,7 +133,7 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
   const pending = (usePendingRemoteOutputs() as OutputEntity[]).filter((p) => remoteOutputId(p) === action.boneio_cover && !known.has(remoteOutputId(p)));
   const withPending = [...allOutputs, ...pending];
   const coverCandidates = outputCandidates(zigbeeBridges, COVER_KINDS, withPending);
-  const covers = [...allCovers, ...remoteCoverEntities(withPending, allRemoteDevices, zigbeeBridges)];
+  const covers = withGroupPlatform([...allCovers, ...remoteCoverEntities(withPending, allRemoteDevices, zigbeeBridges)]);
   const coversSaved = savedCovers
     && [...savedCovers, ...remoteCoverEntities([...(savedOutputs ?? allOutputs), ...pending], allRemoteDevices, zigbeeBridges)];
   const takenIds = [

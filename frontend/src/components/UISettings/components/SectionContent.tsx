@@ -172,7 +172,7 @@ function ArraySectionContent({
       extraActions={extraActions ?? areasImport}
       savedOutputs={[...(originalData.output || []), ...(originalData.remote_outputs || [])]}
       savedOutputGroups={originalData.output_group || []}
-      savedCovers={normalizeCovers(originalData.cover || [])}
+      savedCovers={normalizeCovers([...(originalData.cover || []), ...(originalData.cover_group || [])] as CoverEntity[])}
       onUpdateEvents={(newEvents) => onSectionChange('event', newEvents)}
       onUpdateBinarySensors={(newSensors) => onSectionChange('binary_sensor', newSensors)}
       onSaveSection={onSaveSection}

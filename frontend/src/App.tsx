@@ -80,7 +80,7 @@ import { keepSeen, upsert, type Entry } from '@/utils/stateLists';
 const RELOADED: [string, string[]][] = [
   ['output', ['output', 'output_group']],
   ['group', ['output', 'output_group']],
-  ['cover', ['cover']],
+  ['cover', ['cover', 'cover_group']],
   ['input', ['input', 'event', 'binary_sensor', 'remote_devices']],
   ['modbus_device', ['modbus_devices']],
   ['sensor', ['modbus_devices', 'sensor', 'virtual_energy_sensor']],
