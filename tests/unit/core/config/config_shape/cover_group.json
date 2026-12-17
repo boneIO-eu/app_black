@@ -1,5 +1,4 @@
 [
 {"input": [{"covers": ["a", "b"], "id": "parter"}], "shape": [{"covers": ["a", "b"], "id": "parter", "show_in_ha": true}]},
-{"input": [{"area": "hall", "covers": ["a", "b", "c"], "device_class": "shutter", "id": "parter", "name": "Parter", "show_in_ha": false}], "shape": [{"area": "hall", "covers": ["a", "b", "c"], "device_class": "shutter", "id": "parter", "name": "Parter", "show_in_ha": false}]},
-{"input": [{"covers": ["a", "b"], "id": null}], "shape": [{"covers": ["a", "b"], "id": "None", "show_in_ha": true}]}
+{"input": [{"area": "hall", "covers": ["a", "b", "c"], "device_class": "shutter", "id": "parter", "name": "Parter", "show_in_ha": false}], "shape": [{"area": "hall", "covers": ["a", "b", "c"], "device_class": "shutter", "id": "parter", "name": "Parter", "show_in_ha": false}]}
 ]

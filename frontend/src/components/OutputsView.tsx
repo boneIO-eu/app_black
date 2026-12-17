@@ -289,10 +289,12 @@ export default function OutputsView({error}: {error: string | null}) {
     const section = card.type === 'output'
       && categorizedOutputs.virtual_switch.some(o => o.id === card.id)
       ? 'virtual_switch'
-      : card.type;
+      : card.type === 'cover' && validCovers.find(c => c.id === card.id)?.members
+        ? 'cover_group'
+        : card.type;
     navigate(`/settings/${section}?edit=${encodeURIComponent(card.id)}`);
     closeCard();
-  }, [card.id, card.type, categorizedOutputs, navigate, closeCard]);
+  }, [card.id, card.type, categorizedOutputs, validCovers, navigate, closeCard]);
 
   // MQTT Reference dialog state
   const [mqttRef, setMqttRef] = useState<{
@@ -491,7 +493,7 @@ export default function OutputsView({error}: {error: string | null}) {
       isGrid={isGrid}
       error={error}
       onLongPress={handleCoverLongPress}
-      memberStates={validCovers}
+      memberStates={cover.members ? validCovers : undefined}
     />
   );
 
@@ -574,7 +576,7 @@ export default function OutputsView({error}: {error: string | null}) {
           historyKey={historyKey('cover', cover.id)}
           formatValue={historyFormatters.cover(t)}
         >
-          <CoverItem cover={cover} action={actionCover} isGrid error={error} embedded memberStates={validCovers} />
+          <CoverItem cover={cover} action={actionCover} isGrid error={error} embedded memberStates={cover.members ? validCovers : undefined} />
         </EntityInfoCard>
       );
     }

@@ -249,3 +249,27 @@ def test_reload_sends_state_of_a_kept_group_again():
     mgr.reload_cover_groups()
     assert mgr.get_cover_group("g") is old
     assert [e.entity_id for e in events] == ["g"]
+
+
+def test_dropping_a_group_shadowed_by_a_cover_keeps_the_cover_discovery():
+    manager, mgr = make_manager([group_cfg()], {"a": member(), "b": member()})
+    mgr._configure_cover_groups()
+    manager._config_helper.get_autodiscovery_topics_for_id.return_value = [("cover", DISCOVERY_TOPIC)]
+    mgr._covers["g"] = member()
+    mgr.reload_cover_groups()
+    assert mgr.get_cover_group("g") is None
+    manager.send_message.assert_not_called()
+    manager._config_helper.remove_autodiscovery_msg.assert_not_called()
+
+
+def test_group_warns_once_about_members_that_are_nowhere(caplog):
+    manager, mgr = make_manager([group_cfg(covers=("a", "ghost", "r"))], {"a": member()})
+    manager._config_helper.get_config.return_value = {
+        "cover_group": [group_cfg(covers=("a", "ghost", "r"))],
+        "remote_outputs": [{"output_type": "cover", "device_id": "dev", "output_id": "r", "id": "r"}],
+    }
+    with caplog.at_level("WARNING"):
+        mgr._configure_cover_groups()
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1 and warnings[0].endswith(": ghost")
+    assert mgr.get_cover_group("g") is not None

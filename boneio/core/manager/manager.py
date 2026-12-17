@@ -2121,6 +2121,7 @@ class Manager:
                 "input": hot_reloadable_sections["input"],
                 "modbus_devices": hot_reloadable_sections["modbus_devices"],
                 "sensor": hot_reloadable_sections["sensor"],
+                "cover_group": hot_reloadable_sections["cover_group"],
             }
 
         # What actions target goes first: an action finds its output, cover or

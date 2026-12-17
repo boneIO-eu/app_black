@@ -8,6 +8,7 @@
         "properties": {
           "id": {
             "description": "Group ID",
+            "pattern": "^[a-z0-9_]+$",
             "type": "string",
             "title": "Id"
           },

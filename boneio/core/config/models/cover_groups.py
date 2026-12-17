@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from pydantic import AfterValidator, Field
+from pydantic import AfterValidator, BeforeValidator, Field
 
 from boneio.core.config.models.base import Model, Str, section, unique_explicit_ids
 from boneio.core.config.models.covers import CoverDeviceClass
@@ -21,7 +21,7 @@ class CoverGroup(Model):
     # A null reads as "None", as config.yaml always has; see Model.nullable.
     nullable = frozenset({"id", "name"})
 
-    id: Str = Field(description="Group ID")
+    id: Annotated[str, BeforeValidator(str), Field(pattern=r"^[a-z0-9_]+$")] = Field(description="Group ID")
     name: Str = Field(None, description="Display Name")
     covers: Annotated[list[str], Field(min_length=2), AfterValidator(_distinct)] = Field(
         description="IDs of the covers moved together: local or remote, not another group."

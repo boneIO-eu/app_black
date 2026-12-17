@@ -335,7 +335,7 @@ async def get_mqtt_reference(
         if not cover:
             raise HTTPException(status_code=404, detail=f"Cover '{entity_id}' not found")
 
-        supports_tilt = hasattr(cover, "set_tilt")
+        supports_tilt = cover.has_tilt if getattr(cover, "is_group", False) else hasattr(cover, "set_tilt")
 
         return _build_cover_reference(
             entity_id=entity_id,

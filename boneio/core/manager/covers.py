@@ -507,8 +507,10 @@ class CoverManager:
 
         for group_id in [gid for gid in self._groups if gid not in specs]:
             _LOGGER.info("Cover group %s removed from config, cleaning up", group_id)
-            self._drop_group(group_id, remove_discovery=True)
+            # A cover that took the id owns the discovery topic now.
+            self._drop_group(group_id, remove_discovery=group_id not in self._covers)
 
+        remote_covers = self._remote_cover_ids(config)
         for group_id, spec in specs.items():
             old = self._group_specs.get(group_id)
             if old == spec and group_id in self._groups:
@@ -518,7 +520,20 @@ class CoverManager:
                 # old entity off. Otherwise the new payload replaces it in place.
                 moved = old[2] != spec[2] or (old[4] and not spec[4])
                 self._drop_group(group_id, remove_discovery=moved)
+            unknown = [m for m in spec[0] if m not in self._covers and m not in remote_covers]
+            if unknown:
+                _LOGGER.warning("Cover group %s lists covers that are not configured: %s", group_id, ", ".join(unknown))
             self._create_group(group_id, spec)
+
+    @staticmethod
+    def _remote_cover_ids(config: dict) -> set[str]:
+        """Ids the ``remote_outputs`` covers register under, whether their device is up yet or not."""
+        ids = set()
+        for out in config.get("remote_outputs") or ():
+            if str(out.get("output_type", "")).lower() == COVER:
+                derived = f"{out.get('device_id', '')}_{out.get('output_id', '')}".replace("-", "_")
+                ids.add((out.get("id") or "").strip() or derived)
+        return ids
 
     def _create_group(self, group_id: str, spec: tuple) -> None:
         from boneio.components.cover.group import CoverGroup

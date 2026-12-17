@@ -420,3 +420,15 @@ def test_an_output_group_finds_a_member_by_its_id_as_written_or_by_its_name() ->
     outputs._configure_output_groups()
 
     assert built["group"].members == [remote, local]
+
+
+async def test_a_reload_without_sections_includes_cover_groups() -> None:
+    manager = Manager.__new__(Manager)
+    manager._reload_lock = asyncio.Lock()
+    manager._config_helper = MagicMock()
+    for name in ("outputs", "covers", "inputs", "modbus", "sensors", "irrigation", "display", "usage_history"):
+        setattr(manager, name, MagicMock())
+    manager._publish_discovery_for_sections = AsyncMock()
+    result = await manager.reload_config()
+    assert "cover_group" in result["reloaded_sections"]
+    manager.covers.reload_cover_groups.assert_called_once()

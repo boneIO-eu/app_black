@@ -31,3 +31,13 @@ def test_cover_group_device_class_rejects_unknown():
     with pytest.raises(ValidationError):
         cover_groups.CoverGroup.model_validate({"id": "parter", "covers": ["a", "b"], "device_class": "fridge"})
 
+
+
+@pytest.mark.parametrize("bad", ["Parter", "dolny parter", "Żaluzje", "a/b", "a#"])
+def test_cover_group_id_follows_the_cover_pattern(bad):
+    with pytest.raises(ValidationError):
+        cover_groups.CoverGroup.model_validate({"id": bad, "covers": ["a", "b"]})
+
+
+def test_cover_group_id_accepts_lowercase_digits_underscore():
+    assert cover_groups.CoverGroup.model_validate({"id": "parter_2", "covers": ["a", "b"]}).id == "parter_2"
