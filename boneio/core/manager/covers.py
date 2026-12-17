@@ -561,6 +561,9 @@ class CoverManager:
         _LOGGER.info("Reloading cover groups")
         self._configure_cover_groups(reload_config=True)
         self.refresh_cover_groups()
+        # Kept groups send nothing on recompute; the panel drops what it is not sent again.
+        with caused(None):
+            self._broadcast_group_states()
 
     def refresh_cover_groups(self) -> None:
         """Recompute every group, after covers were added, removed or replaced."""
@@ -681,11 +684,15 @@ class CoverManager:
                     cover.send_state(cover.state, cover.json_position)
                 except Exception as e:
                     _LOGGER.debug("Error broadcasting cover state %s: %s", cover.id, e)
-            for group in self._groups.values():
-                try:
-                    group.send_state(group.state, group.json_position)
-                except Exception as e:
-                    _LOGGER.debug("Error broadcasting cover group state %s: %s", group.id, e)
+            self._broadcast_group_states()
+
+    def _broadcast_group_states(self) -> None:
+        """Send every group's state, bypassing the change check of ``recompute``."""
+        for group in self._groups.values():
+            try:
+                group.send_state(group.state, group.json_position)
+            except Exception as e:
+                _LOGGER.debug("Error broadcasting cover group state %s: %s", group.id, e)
 
     async def send_ha_autodiscovery(self) -> None:
         """Send Home Assistant autodiscovery for all covers."""

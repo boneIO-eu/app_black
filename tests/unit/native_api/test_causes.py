@@ -256,7 +256,7 @@ async def test_republishing_states_is_caused_by_nothing():
 
     with caused("mqtt"):
         OutputManager._broadcast_all_states(outputs)
-        CoverManager._broadcast_all_states(SimpleNamespace(_covers={"c1": cover}, _groups={}))
+        CoverManager._broadcast_all_states(SimpleNamespace(_covers={"c1": cover}, _groups={}, _broadcast_group_states=lambda: None))
         await OutputManager._delayed_send_state(outputs, output)
     await asyncio.sleep(0)  # the broadcast sends from tasks
 

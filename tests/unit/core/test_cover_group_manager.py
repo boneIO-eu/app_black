@@ -238,3 +238,14 @@ def test_native_api_cover_members():
     assert payload["group"] == ["x_covera", "x_coverb"]
     entity = describe("cover", payload, helper)
     assert entity.public["members"] == ["x_covera", "x_coverb"]
+
+
+def test_reload_sends_state_of_a_kept_group_again():
+    manager, mgr = make_manager([group_cfg()], {"a": member(100), "b": member(100)})
+    mgr._configure_cover_groups()
+    old = mgr.get_cover_group("g")
+    events = []
+    manager._event_bus.trigger_event = events.append
+    mgr.reload_cover_groups()
+    assert mgr.get_cover_group("g") is old
+    assert [e.entity_id for e in events] == ["g"]

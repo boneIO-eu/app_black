@@ -566,6 +566,19 @@ async def send_initial_states(
             except Exception as e:
                 _LOGGER.error(f"Error preparing cover state: {type(e).__name__} - {e}")
 
+        # Send cover groups: they are not in get_all_covers, and a group nobody
+        # moves would have no tile until a member does. An unavailable one has no
+        # state to show.
+        for group in boneio_manager.covers.get_all_cover_groups().values():
+            try:
+                if not group.available:
+                    continue
+                update = CoverEvent(entity_id=group.id, state=group.cover_state())
+                if not await send_state_update(update):
+                    return False
+            except Exception as e:
+                _LOGGER.error(f"Error preparing cover group state: {type(e).__name__} - {e}")
+
         # Send modbus sensor states
         for modbus_coordinator in boneio_manager.modbus.get_all_coordinators().values():
             if not modbus_coordinator:

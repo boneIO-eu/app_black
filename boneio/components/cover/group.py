@@ -143,6 +143,20 @@ class CoverGroup(BasicMqtt):
         self._last_sent = signature
         self.send_state(self.state, self.json_position)
 
+    def cover_state(self) -> CoverState:
+        """The group's state as the panel and the event bus see it."""
+        return CoverState(
+            id=self.id,
+            name=self.name,
+            state=self.state,
+            kind=self.kind,
+            timestamp=time.time(),
+            current_operation=self.current_operation,
+            area=self.area,
+            members=self.members,
+            **self.json_position,
+        )
+
     def send_state(self, state: str, json_position: dict[str, int]) -> None:
         """Publish the group's state; nothing while no member is available.
 
@@ -151,18 +165,7 @@ class CoverGroup(BasicMqtt):
         """
         if not self.available:
             return
-        event = CoverState(
-            id=self.id,
-            name=self.name,
-            state=state,
-            kind=self.kind,
-            timestamp=time.time(),
-            current_operation=self.current_operation,
-            area=self.area,
-            members=self.members,
-            **json_position,
-        )
-        self._event_bus.trigger_event(CoverEvent(entity_id=self.id, state=event))
+        self._event_bus.trigger_event(CoverEvent(entity_id=self.id, state=self.cover_state()))
         self._message_bus.send_message(topic=f"{self._send_topic}/state", payload=state, retain=True)
         self._message_bus.send_message(topic=f"{self._send_topic}/pos", payload=json.dumps(json_position), retain=True)
 
