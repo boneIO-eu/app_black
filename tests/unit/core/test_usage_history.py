@@ -1,4 +1,4 @@
-"""Usage history: off by default, counts only changes, forgets when turned off.
+"""Usage history: on by default, counts only changes, forgets when turned off.
 
 It records when somebody is at home, so what matters most is what it does
 not do: nothing while off, nothing finer than an hour, nothing kept after
@@ -43,8 +43,14 @@ def history(tmp_path):
     return UsageHistory(MagicMock(), tmp_path / module.FILENAME)
 
 
-def test_off_by_default_records_nothing(history):
+def test_on_by_default(history):
     history.configure(None)
+    history._on_event(output("out_01", "ON"))
+    assert history.summary()["entities"][0]["id"] == "out_01"
+
+
+def test_turned_off_records_nothing(history):
+    history.configure({"enabled": False})
     history._on_event(output("out_01", "ON"))
     history.persist()
     assert history.summary() == {"enabled": False}

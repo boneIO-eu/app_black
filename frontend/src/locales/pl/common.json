@@ -776,7 +776,7 @@
       "schedule": "Akcje, które uruchamiają się same, o wyznaczonej godzinie albo w momencie zależnym od słońca. Wszystko inne w boneIO czeka na człowieka lub na wejście — harmonogramy nie.",
       "virtual_switch": "Przełącznik wł/wył, za którym nie stoi żaden przekaźnik. Służy do warunkowania innych akcji, żeby przycisk działał tylko gdy tryb w rodzaju wieczornego jest włączony.",
       "proposals": "Zmiany konfiguracji zaproponowane przez asystenta AI kluczem API, czekające na Twoje zatwierdzenie.",
-      "usage_history": "Godzinowe zestawienia, jak używane są wyjścia, rolety i przyciski — trzymane na sterowniku, żeby asystent AI mógł na ich podstawie proponować automatyzacje. Wyłączone, dopóki tego nie włączysz; wyłączenie kasuje zebrane dane. To, co czyta AI, trafia do jego dostawcy: historia pokazuje, kiedy ktoś jest w domu.",
+      "usage_history": "Godzinowe zestawienia, jak używane są wyjścia, rolety i przyciski — trzymane na sterowniku, żeby asystent AI mógł na ich podstawie proponować automatyzacje. Włączone, dopóki tego nie wyłączysz; wyłączenie kasuje zebrane dane. To, co czyta AI, trafia do jego dostawcy: historia pokazuje, kiedy ktoś jest w domu.",
       "client_permissions": "Co inny sterownik boneIO Black może robić z tym sterownikiem po CAN. Zmiana wymaga hasła.",
       "threshold": "Próg zamienia dowolny czujnik liczbowy — temperaturę, moc, pomiar z Modbus czy Zigbee — w wejście binarne: akcje ruszają, gdy wartość przekroczy granicę, i drugi raz, gdy wróci. Działa też jako warunek w innych akcjach.",
       "home_assistant": "Połączenie z Home Assistant przez natywne API albo discovery MQTT i parowanie kodem.",

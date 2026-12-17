@@ -57,7 +57,7 @@ class Location(Model):
 
 
 class UsageHistory(Model):
-    enabled: bool = Field(False, description="Collect usage history")
+    enabled: bool = Field(True, description="Collect usage history")
     days: Annotated[int, Field(ge=7, le=90, description="Days kept")] = 30
     outputs: bool = Field(True, description="Count outputs switched on and off, and how long they stay on")
     covers: bool = Field(True, description="Count covers opening and closing")
@@ -116,7 +116,7 @@ SECTION_ADAPTERS = {
     "usage_history": section(
         UsageHistory,
         "Hourly counts of how outputs, covers and inputs are used, kept on the controller, for an AI assistant "
-        "to suggest automations from. Off unless turned on; turning it off deletes what was collected.",
+        "to suggest automations from. On unless turned off; turning it off deletes what was collected.",
     ),
     "client_permissions": section(
         ClientPermissions,

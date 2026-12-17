@@ -15,7 +15,7 @@ interface Props {
 }
 
 /**
- * The opt-in for usage history: hourly counts an AI suggests automations from.
+ * The switch for usage history, on by default: hourly counts an AI suggests automations from.
  *
  * It says plainly what it costs - a record of when somebody is at home, read
  * by an AI vendor - because that is the decision being made here. The day
@@ -23,7 +23,8 @@ interface Props {
  */
 export default function UsageHistoryForm({ data, onChange }: Props) {
   const { t } = useTranslation();
-  const enabled = data?.enabled === true;
+  // On unless turned off, as on the controller.
+  const enabled = data?.enabled !== false;
   const days = typeof data?.days === 'number' ? data.days : 30;
   const [collected, setCollected] = useState<number | null>(null);
 

@@ -1,6 +1,6 @@
 """How the house is used, by the hour, for an AI assistant to learn from.
 
-Off unless ``usage_history.enabled``. When on, it counts per local day and
+On unless ``usage_history.enabled`` is false. When on, it counts per local day and
 hour whichever of these the section leaves on: an output switched on or off
 (and how long it stayed on), a cover opening or closing, an input clicked. Nothing finer - no timestamps, no
 sequence - and it stays on the controller in ``usage_history.json``,
@@ -65,7 +65,7 @@ class UsageHistory:
     def configure(self, section: dict | None) -> None:
         """Adopt the ``usage_history`` section; start, or stop and forget."""
         section = section or {}
-        enabled = bool(section.get("enabled", False))
+        enabled = section.get("enabled", True) is not False
         self.days = int(section.get("days", 30) or 30)
         self.kinds = {kind for kind, field in _KINDS.items() if section.get(field, True) is not False}
         bus = self._manager.event_bus

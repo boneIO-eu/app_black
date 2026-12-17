@@ -658,7 +658,7 @@ TOOLS = (
          "How outputs, covers and inputs were used over recent days, by hour (local time), weekdays "
          "and weekends apart: counts, busiest hours, average minutes on. Base automation suggestions "
          "on it - a repeated manual switch at the same hour, a light left on long, covers moved at "
-         "sunset - and file them with boneio_propose. Off unless an administrator turned it on.",
+         "sunset - and file them with boneio_propose. On unless an administrator turned it off.",
          {"days": {"type": "integer", "minimum": 1, "maximum": 90, "description": "Default 14."}},
          (), "GET", "/api/usage-summary", _usage_summary,
          title="Summarise recent usage", read_only=True),
