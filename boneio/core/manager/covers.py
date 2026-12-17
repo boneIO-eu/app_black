@@ -545,7 +545,7 @@ class CoverManager:
 
     def _drop_group(self, group_id: str, remove_discovery: bool) -> None:
         """Forget a group: stop its listeners, and take it off HA if asked."""
-        self._manager._event_bus.remove_event_listener(listener_id=group_id)
+        self._manager._event_bus.remove_event_listener(event_type="cover", listener_id=group_id)
         self._groups.pop(group_id, None)
         self._group_specs.pop(group_id, None)
         if remove_discovery:

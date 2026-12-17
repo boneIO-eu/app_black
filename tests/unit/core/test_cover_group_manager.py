@@ -110,6 +110,18 @@ def test_reload_of_changed_group_leaves_no_stale_listeners():
     assert listeners(manager, "b") == set()
 
 
+def test_dropping_a_group_keeps_the_listeners_of_an_output_group_with_the_same_id():
+    manager, mgr = make_manager([group_cfg()], {"a": member(), "b": member()})
+    foreign = manager._event_bus.add_event_listener(
+        event_type="output", entity_id="OUT_1", listener_id="g", target=AsyncMock()
+    )
+    mgr._configure_cover_groups()
+    manager._config_helper.get_config.return_value = {"cover_group": []}
+    mgr.reload_cover_groups()
+    assert listeners(manager, "a") == set()
+    assert manager._event_bus._event_listeners["output"]["OUT_1"]["g"] is foreign
+
+
 def test_reload_of_unchanged_group_keeps_it():
     manager, mgr = make_manager([group_cfg()], {"a": member(), "b": member()})
     mgr._configure_cover_groups()
