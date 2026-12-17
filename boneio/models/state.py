@@ -65,6 +65,8 @@ class CoverState(BaseModel):
     area: str | None = None
     # "<device_id>/<cover_id>" of the device entity a remote cover drives
     remote_target: str | None = None
+    # ids of the member covers when this entity is a cover group
+    members: list[str] | None = None
 
 
 class SensorState(BaseModel):

@@ -1,0 +1,228 @@
+"""Cover group: several covers (local and remote) driven as one."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from boneio.const import CLOSED, CLOSING, COVER, IDLE, OPEN, OPENING
+from boneio.core.events import EventBus
+from boneio.core.messaging import BasicMqtt
+from boneio.models import CoverState
+from boneio.models.events import CoverEvent
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class CoverGroup(BasicMqtt):
+    """Shared state of member covers and fan-out of commands to them.
+
+    Position and tilt are the rounded mean over available members, the group is
+    open when any member is, and it moves in the direction most members move
+    (a tie counts as opening). Members that cannot be resolved yet are skipped
+    and counted from the next ``recompute`` on. Tilt commands are refused unless
+    every resolved member is venetian.
+    """
+
+    is_group = True
+
+    def __init__(
+        self,
+        id: str,
+        name: str | None,
+        members: list[str],
+        event_bus: EventBus,
+        resolve: Callable[[str], Any | None],
+        run_command: Callable[[Any, str, dict, bool | None], Awaitable[None]],
+        area: str | None = None,
+        device_class: str | None = None,
+        show_in_ha: bool = True,
+        on_tilt_change: Callable[[], None] | None = None,
+        **kwargs,
+    ) -> None:
+        BasicMqtt.__init__(self, id=id, name=name or id, topic_type=COVER, **kwargs)
+        self._members = list(members)
+        self._event_bus = event_bus
+        self._resolve = resolve
+        self._run_command = run_command
+        self.area = area
+        self.device_class = device_class
+        self.show_in_ha = show_in_ha
+        self._on_tilt_change = on_tilt_change
+        self._last_operation = CLOSING
+        self._last_sent: tuple | None = None
+        self._had_tilt = self.has_tilt
+        for member_id in self._members:
+            event_bus.add_event_listener(
+                event_type="cover", entity_id=member_id, listener_id=self.id, target=self._on_member_event
+            )
+
+    @property
+    def members(self) -> list[str]:
+        return list(self._members)
+
+    def _resolved(self) -> list[Any]:
+        return [m for m in map(self._resolve, self._members) if m is not None]
+
+    def _available(self) -> list[Any]:
+        return [m for m in self._resolved() if getattr(m, "available", True)]
+
+    @property
+    def has_tilt(self) -> bool:
+        resolved = self._resolved()
+        return bool(resolved) and all(m.kind == "venetian" for m in resolved)
+
+    @property
+    def kind(self) -> str:
+        return "venetian" if self.has_tilt else "time"
+
+    @staticmethod
+    def _mean(values: list[float]) -> int:
+        # half up: round() would take 16.5 to 16
+        return int(sum(values) / len(values) + 0.5) if values else 0
+
+    @property
+    def position(self) -> int:
+        return self._mean([m.position for m in self._available()])
+
+    @property
+    def tilt_position(self) -> int:
+        return self._mean([getattr(m, "tilt_position", 0) for m in self._available()])
+
+    @property
+    def available(self) -> bool:
+        return bool(self._available())
+
+    @property
+    def is_open(self) -> bool:
+        return any(m.is_open for m in self._available())
+
+    @property
+    def current_operation(self) -> str:
+        ops = [m.current_operation for m in self._available()]
+        opening, closing = ops.count(OPENING), ops.count(CLOSING)
+        if not opening and not closing:
+            return IDLE
+        return OPENING if opening >= closing else CLOSING
+
+    @property
+    def state(self) -> str:
+        operation = self.current_operation
+        if operation != IDLE:
+            return operation
+        return OPEN if self.is_open else CLOSED
+
+    @property
+    def json_position(self) -> dict[str, int]:
+        if self.has_tilt:
+            return {"position": self.position, "tilt": self.tilt_position}
+        return {"position": self.position}
+
+    # -- state --------------------------------------------------------------
+
+    async def _on_member_event(self, event: Any = None) -> None:
+        self.recompute()
+
+    def recompute(self) -> None:
+        """Recalculate the group and send its state when something changed."""
+        has_tilt = self.has_tilt
+        if has_tilt != self._had_tilt:
+            self._had_tilt = has_tilt
+            if self._on_tilt_change:
+                self._on_tilt_change()
+        operation = self.current_operation
+        if operation != IDLE:
+            self._last_operation = operation
+        signature = (self.state, self.json_position["position"], self.tilt_position, operation, self.available, has_tilt)
+        if signature == self._last_sent:
+            return
+        self._last_sent = signature
+        self.send_state(self.state, self.json_position)
+
+    def send_state(self, state: str, json_position: dict[str, int]) -> None:
+        event = CoverState(
+            id=self.id,
+            name=self.name,
+            state=state,
+            kind=self.kind,
+            current_operation=self.current_operation,
+            area=self.area,
+            members=self.members,
+            **json_position,
+        )
+        self._event_bus.trigger_event(CoverEvent(entity_id=self.id, state=event))
+        self._message_bus.send_message(topic=f"{self._send_topic}/state", payload=state, retain=True)
+        self._message_bus.send_message(topic=f"{self._send_topic}/pos", payload=json.dumps(json_position), retain=True)
+
+    # -- commands -----------------------------------------------------------
+
+    async def run(self, action_cover: str, extra_data: dict | None = None, restore_tilt: bool | None = None) -> None:
+        """Send one ``cover_actions`` command to every available member."""
+        if action_cover.upper().startswith("TILT") and not self.has_tilt:
+            _LOGGER.warning("Cover group %s has members without tilt, ignoring %s", self.id, action_cover)
+            return
+        data = extra_data or {}
+        members = self._available()
+        results = await asyncio.gather(
+            *(self._run_command(m, action_cover, data, restore_tilt) for m in members), return_exceptions=True
+        )
+        for member, result in zip(members, results):
+            if isinstance(result, BaseException):
+                _LOGGER.error("Cover group %s: %s failed on %s: %r", self.id, action_cover, member, result)
+
+    async def open(self) -> None:
+        await self.run("OPEN")
+
+    async def close(self) -> None:
+        await self.run("CLOSE")
+
+    async def stop(self) -> None:
+        await self.run("STOP")
+
+    async def toggle(self) -> None:
+        if self.current_operation != IDLE:
+            await self.stop()
+        elif self.position == 0:
+            await self.open()
+        else:
+            await self.close()
+
+    async def toggle_open(self) -> None:
+        await (self.stop() if self.current_operation != IDLE else self.open())
+
+    async def toggle_close(self) -> None:
+        await (self.stop() if self.current_operation != IDLE else self.close())
+
+    async def smart_toggle(self, always_open_till: int = 50) -> None:
+        position = self.position
+        if self.current_operation != IDLE:
+            await self.stop()
+        elif position <= always_open_till:
+            await self.open()
+        elif position >= 100:
+            await self.close()
+        elif self._last_operation == CLOSING:
+            await self.open()
+        else:
+            await self.close()
+
+    async def set_cover_position(self, position: int) -> None:
+        await self.run("SET_POSITION", {"position": position})
+
+    async def set_tilt(self, tilt_position: int) -> None:
+        await self.run("TILT", {"tilt_position": tilt_position})
+
+    async def tilt_open(self) -> None:
+        await self.run("TILT_OPEN")
+
+    async def tilt_close(self) -> None:
+        await self.run("TILT_CLOSE")
+
+    async def tilt_step_open(self, tilt_step: int | None = None) -> None:
+        await self.run("TILT_STEP_OPEN", {} if tilt_step is None else {"tilt_step": tilt_step})
+
+    async def tilt_step_close(self, tilt_step: int | None = None) -> None:
+        await self.run("TILT_STEP_CLOSE", {} if tilt_step is None else {"tilt_step": tilt_step})
