@@ -106,3 +106,25 @@ async def test_group_delegates_to_run(restore) -> None:
     group.run = AsyncMock()
     await _manager().run_cover_command(group, "CLOSE", {}, restore)
     group.run.assert_awaited_once_with("CLOSE", {}, restore)
+
+
+@pytest.mark.parametrize("restore", [True, False])
+async def test_input_action_passes_restore_tilt_to_local_cover(restore: bool) -> None:
+    seen: list = []
+
+    class Cover:
+        is_group = False
+        name = "Blind"
+
+        async def close(self) -> None:
+            seen.append(self.__dict__.copy())
+
+    cover = Cover()
+    manager = _manager()
+    manager.sun = None
+    manager.covers = MagicMock()
+    manager.covers.get_cover.side_effect = lambda i: cover if i == "blind" else None
+    action = {"action": "cover", "boneio_cover": "blind", "action_cover": "CLOSE", "restore_tilt": restore}
+    for idx, definition in enumerate(manager.parse_actions("in_01", {"single": [action]})["single"]):
+        await manager._execute_single_action(definition, idx)
+    assert seen == [{"_from_action": True, "_action_tilt_restore": restore}]

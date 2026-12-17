@@ -902,6 +902,7 @@ class Manager:
                                 "action_to_execute": action_to_execute,
                                 "action_cover": action_cover,
                                 "extra_data": extra_data,
+                                "restore_tilt": bool(action_definition.get("restore_tilt", False)),
                             }
                             _copy_long_press_meta(parsed_action, action_definition)
                             parsed_actions[click_type].append(parsed_action)
