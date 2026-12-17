@@ -1,1 +1,1 @@
-[{"action":"install_file","dst":"/home/boneio/docker/nodered/caddy/init-certs.sh","expected_sha256":"3faa5c453478fde512d9084df2e2d2d73546d1cdd0aff0c672fc8531307bde45","group":"boneio","mode":493,"owner":"boneio","src":"docker/nodered/caddy/init-certs.sh","template_vars":{}}]
+[{"action":"install_file","dst":"/home/boneio/docker/nodered/caddy/init-certs.sh","expected_sha256":"e86e9373839f06f31a66647c9746a2611052d19ef2253c0ce60549aa91f360f7","group":"boneio","mode":493,"owner":"boneio","src":"docker/nodered/caddy/init-certs.sh","template_vars":{}}]
