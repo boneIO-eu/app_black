@@ -842,3 +842,56 @@ def test_home_assistant_areas_need_the_native_api(device):
 def test_a_save_the_key_may_not_make_says_where_to_go(device, section, says, not_says):
     reply = _call(device, _key(device, KeyScope.WRITE), "boneio_save", section=section, data=[])
     assert reply["result"]["isError"] is True and says in _text(reply) and not_says not in _text(reply), _text(reply)
+
+
+@pytest.fixture
+def pump(device):
+    """An output that switches itself off after four hours, and a lamp beside it."""
+    stored = [{"name": "Pompa", "boneio_output": "OUT_02", "output_type": "switch", "momentary_turn_on": "4h"},
+              {"name": "Lampa", "boneio_output": "OUT_01", "output_type": "light"}]
+    config_core._config_cache["data"]["output"] = config_core.api_shape({"output": copy.deepcopy(stored)})["output"]
+    device.state.manager.config_helper.get_section.side_effect = {"output": stored}.get
+    device.config_file.write_text(yaml.safe_dump({"output": stored}), encoding="utf-8")
+    return device
+
+
+def _served_id(device, token, name):
+    served = json.loads(_text(_call(device, token, "boneio_get_config", section="output")))
+    return next(entry["id"] for entry in served if entry["name"] == name)
+
+
+def test_changes_save_one_field_and_leave_the_rest(pump):
+    # Removing one field must not make the model write out every output twice.
+    token = _key(pump, KeyScope.WRITE)
+    change = {"id": _served_id(pump, token, "Pompa"), "unset": ["momentary_turn_on"], "set": {"name": "Pompa zbiornik"}}
+    reply = _call(pump, token, "boneio_save", section="output", changes=[change])
+    assert reply["result"]["isError"] is False, _text(reply)
+    saved = yaml.safe_load(pump.config_file.read_text(encoding="utf-8"))["output"]
+    # The served id is written as a whole-section save writes it: the board output it already is.
+    assert saved == [{"name": "Pompa zbiornik", "boneio_output": "OUT_02", "output_type": "switch", "id": "OUT_02"},
+                     {"name": "Lampa", "boneio_output": "OUT_01", "output_type": "light", "id": "OUT_01"}]
+
+
+def test_changes_are_checked_like_a_whole_section(pump):
+    token = _key(pump, KeyScope.WRITE)
+    before = pump.config_file.read_text(encoding="utf-8")
+    pump_id = _served_id(pump, token, "Pompa")
+    for args, said in (
+        ({"changes": [{"id": "nope", "unset": ["momentary_turn_on"]}]}, "no entry with id 'nope'"),
+        ({"changes": [{"id": pump_id, "set": {"output_type": "banana"}}]}, "output_type"),
+        ({"changes": [{"id": pump_id}]}, "'set'"),
+        ({"changes": [], }, "'changes' is a list"),
+        ({"changes": [{"id": pump_id, "unset": ["name"]}], "data": []}, "not both"),
+    ):
+        reply = _call(pump, token, "boneio_save", section="output", **args)
+        assert reply["result"]["isError"] is True and said in _text(reply), (args, _text(reply))
+    assert pump.config_file.read_text(encoding="utf-8") == before
+
+
+def test_a_proposal_can_be_changes_too(pump):
+    token = _key(pump, KeyScope.PROPOSE)
+    change = {"id": _served_id(pump, token, "Pompa"), "unset": ["momentary_turn_on"]}
+    filed = _call(pump, token, "boneio_propose", section="output", changes=[change], rationale="pump stays on")
+    assert filed["result"]["isError"] is False
+    (pending,) = proposal_routes._store().list()
+    assert [e.get("momentary_turn_on") for e in pending.data] == [None, None] and len(pending.data) == 2
