@@ -295,7 +295,7 @@ def _platform_fields(platform: str, config: Mapping[str, Any]) -> dict[str, Any]
             "code_arm_required": bool(config.get("code_arm_required")),
             "code_disarm_required": bool(config.get("code_disarm_required")),
         }
-    if platform in ("switch", "light") and "group" in config:
+    if platform in ("switch", "light", "cover") and "group" in config:
         fields["members"] = list(config["group"])
     return fields
 

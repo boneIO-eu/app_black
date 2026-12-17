@@ -131,7 +131,7 @@ def build(cfg=None, *, device_now=True):
     manager.outputs._configured_output_groups = {}
     manager.outputs._interlock_manager = MagicMock()
     covers: dict = {}
-    manager.covers = SimpleNamespace(_covers=covers, get_cover=covers.get)
+    manager.covers = SimpleNamespace(_covers=covers, get_cover=covers.get, refresh_cover_groups=lambda: None)
     manager.remote_devices = remote_devices
     inputs: dict = {}
     registrar = RemoteInputRegistrar(manager)

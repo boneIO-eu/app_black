@@ -144,6 +144,13 @@ class CoverGroup(BasicMqtt):
         self.send_state(self.state, self.json_position)
 
     def send_state(self, state: str, json_position: dict[str, int]) -> None:
+        """Publish the group's state; nothing while no member is available.
+
+        With no member to read, position and state are placeholders, and a
+        retained one would show a closed group that nobody has seen closed.
+        """
+        if not self.available:
+            return
         event = CoverState(
             id=self.id,
             name=self.name,

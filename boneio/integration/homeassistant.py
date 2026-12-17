@@ -1522,7 +1522,12 @@ def modbus_numeric_availabilty_message(
 
 
 def ha_cover_availabilty_message(
-    id: str, name: str, device_class: str | None, config_helper: ConfigHelper, **kwargs
+    id: str,
+    name: str,
+    device_class: str | None,
+    config_helper: ConfigHelper,
+    member_unique_ids: list[str] | None = None,
+    **kwargs,
 ):
     """Create Cover availability topic for HA."""
     topic = config_helper.topic_prefix
@@ -1545,11 +1550,17 @@ def ha_cover_availabilty_message(
         "state_topic": f"{topic}/{COVER}/{id}/state",
         "position_template": '{{ value_json.position }}',
         "position_topic": f"{topic}/{COVER}/{id}/pos",
+        **({"group": member_unique_ids} if member_unique_ids else {}),
     }
 
 
 def ha_cover_with_tilt_availabilty_message(
-    id: str, name: str, device_class: str | None, config_helper: ConfigHelper, **kwargs
+    id: str,
+    name: str,
+    device_class: str | None,
+    config_helper: ConfigHelper,
+    member_unique_ids: list[str] | None = None,
+    **kwargs,
 ):
     """Create Cover with tilt availability topic for HA."""
     topic = config_helper.topic_prefix
@@ -1576,6 +1587,7 @@ def ha_cover_with_tilt_availabilty_message(
         "tilt_status_topic": f"{topic}/{COVER}/{id}/pos",
         "position_template": '{{ value_json.position }}',
         "tilt_status_template": '{{ value_json.tilt }}',
+        **({"group": member_unique_ids} if member_unique_ids else {}),
     }
 
 

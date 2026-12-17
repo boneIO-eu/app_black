@@ -288,6 +288,8 @@ class Manager:
         self.register_remote_outputs()
         # Output groups take their members from local and remote outputs alike.
         self.outputs._configure_output_groups()
+        # Cover groups likewise take local and remote covers.
+        self.covers._configure_cover_groups()
 
         # 4b. Virtual switches — flags with no hardware, read by conditions and
         # set by actions. Before anything whose actions may target one: the
@@ -630,7 +632,10 @@ class Manager:
                 _LOGGER.debug("Error re-publishing group state %s: %s", group.id, e)
 
         # 2. Covers — publish position + state on MQTT only
-        for cover in self.covers.get_all_covers().values():
+        for cover in (
+            *self.covers.get_all_covers().values(),
+            *(g for g in self.covers.get_all_cover_groups().values() if g.available),
+        ):
             try:
                 self._message_bus.send_message(
                     topic=f"{topic_prefix}/{COVER}/{cover.id}/state",
@@ -1539,6 +1544,7 @@ class Manager:
         # (possibly a remote output) when it is parsed, on registration.
         self.register_remote_outputs(replaced)
         self.outputs.rebind_dependents()
+        self.covers.refresh_cover_groups()
         await self.register_remote_inputs()
         # Broadcast all input states so frontend picks up new/removed remote inputs
         self.inputs._broadcast_all_input_states()
@@ -1882,6 +1888,7 @@ class Manager:
         _LOGGER.info("Reloading remote outputs configuration")
         self.register_remote_outputs(self.unregister_remote_outputs())
         self.outputs.rebind_dependents()
+        self.covers.refresh_cover_groups()
 
     async def _reload_templates_and_irrigation(self) -> None:
         """Reload templates and irrigation when the template section changes.
@@ -2068,6 +2075,7 @@ class Manager:
             OUTPUT: self.outputs.reload_outputs,
             "output_group": self.outputs.reload_outputs,  # Alias for "output" (reloads both outputs and groups)
             COVER: self.covers.reload_covers,
+            "cover_group": self.covers.reload_cover_groups,  # After covers and remote covers
             "input": self.inputs.reload_inputs,  # Reloads both event and binary_sensor (async)
             EVENT_ENTITY: self.inputs.reload_inputs,  # Alias for "input" (async)
             BINARY_SENSOR: self.inputs.reload_inputs,  # Alias for "input" (async)
@@ -2116,7 +2124,7 @@ class Manager:
         # What actions target goes first: an action finds its output, cover or
         # virtual switch when it is parsed, so the inputs, schedules and
         # virtual switches reloaded with it would otherwise drop it.
-        first = (OUTPUT, "output_group", COVER, "remote_devices", "remote_outputs", "virtual_switch")
+        first = (OUTPUT, "output_group", COVER, "remote_devices", "remote_outputs", "cover_group", "virtual_switch")
         sections_to_reload = dict(sorted(
             sections_to_reload.items(), key=lambda item: first.index(item[0]) if item[0] in first else len(first)
         ))
@@ -2428,7 +2436,7 @@ class Manager:
             return
 
         if msg_type == COVER:
-            cover = self.covers.get_cover(device_id)
+            cover = self.covers.get_controllable(device_id)
             if cover:
                 if command == "pos":
                     # Set cover position
@@ -2441,7 +2449,8 @@ class Manager:
                     # Set cover tilt position (only for VenetianCover)
                     from boneio.components.cover.venetian import VenetianCover
 
-                    if isinstance(cover, VenetianCover):
+                    # A group refuses tilt itself unless every member has it.
+                    if isinstance(cover, VenetianCover) or getattr(cover, "is_group", False) is True:
                         try:
                             tilt = int(message)
                             await cover.set_tilt(tilt)

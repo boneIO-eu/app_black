@@ -305,7 +305,7 @@ def _manager(helper):
         _state_manager=MagicMock(), remote_devices=MagicMock(is_discovery_topic=MagicMock(return_value=False)),
         outputs=MagicMock(get_output=MagicMock(return_value=output),
                           get_output_group=MagicMock(return_value=group)),
-        covers=MagicMock(get_cover=MagicMock(return_value=cover)),
+        covers=MagicMock(get_cover=MagicMock(return_value=cover), get_controllable=MagicMock(return_value=cover)),
         virtual_switches={"away": SimpleNamespace(async_toggle=AsyncMock())},
         scheduler=MagicMock(), canopen=MagicMock(ha_command=AsyncMock(), ha_cover_command=AsyncMock()),
         modbus=MagicMock(get_all_coordinators=MagicMock(return_value={"lg": coordinator, "sdm": coordinator})),

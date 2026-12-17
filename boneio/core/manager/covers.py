@@ -16,12 +16,14 @@ from typing import TYPE_CHECKING, Any
 from boneio.const import COVER, DEVICE_CLASS, ID, NAME, RESTORE_STATE, SHOW_HA, cover_actions, filter_cover_extra_data
 from boneio.core.cause import caused
 from boneio.core.utils import TimePeriod, ensure_time_period, strip_accents
+from boneio.core.utils.util import registered_id
 from boneio.exceptions import CoverConfigurationException
 from boneio.integration import ha_cover_availabilty_message
 from boneio.integration.homeassistant import ha_cover_with_tilt_availabilty_message
 
 if TYPE_CHECKING:
     from boneio.components.cover import TimeBasedCover, VenetianCover
+    from boneio.components.cover.group import CoverGroup
     from boneio.core.manager import Manager
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +55,9 @@ class CoverManager:
         """Initialize cover manager."""
         self._manager = manager
         self._covers: dict[str, TimeBasedCover | VenetianCover] = {}
+        # Never mixed into ``_covers``: callers loop over that and expect hardware.
+        self._groups: dict[str, CoverGroup] = {}
+        self._group_specs: dict[str, tuple] = {}
         self._config_covers = cover_config
 
         # Configure covers if outputs exist
@@ -463,6 +468,105 @@ class CoverManager:
         """
         return self._covers
 
+    def get_cover_group(self, id: str) -> CoverGroup | None:
+        """Get a cover group by ID, or None."""
+        return self._groups.get(id)
+
+    def get_all_cover_groups(self) -> dict[str, CoverGroup]:
+        """Get all cover groups."""
+        return self._groups
+
+    def get_controllable(self, id: str) -> Any | None:
+        """The cover or cover group registered under ``id``."""
+        return self._covers.get(id) or self._groups.get(id)
+
+    def _configure_cover_groups(self, reload_config: bool = False) -> None:
+        """Create the groups of the ``cover_group`` section, keeping unchanged ones.
+
+        Members are resolved by id at each use, so a member that registers
+        later (a remote cover) is counted from the next ``refresh_cover_groups``.
+        """
+        config = self._manager._config_helper.get_config() or {}
+        specs: dict[str, tuple[tuple, dict]] = {}
+        for entry in config.get("cover_group") or []:
+            if not entry.get(ID):
+                continue
+            group_id = strip_accents(entry[ID])
+            if group_id in self._covers:
+                _LOGGER.error("Cover group %s has the id of a cover. Omitting.", group_id)
+                continue
+            members = tuple(registered_id(member, self.get_cover) for member in entry.get("covers") or ())
+            spec = (
+                members,
+                entry.get(NAME) or group_id,
+                entry.get("area"),
+                entry.get(DEVICE_CLASS),
+                entry.get(SHOW_HA, True),
+            )
+            specs[group_id] = spec
+
+        for group_id in [gid for gid in self._groups if gid not in specs]:
+            _LOGGER.info("Cover group %s removed from config, cleaning up", group_id)
+            self._drop_group(group_id, remove_discovery=True)
+
+        for group_id, spec in specs.items():
+            old = self._group_specs.get(group_id)
+            if old == spec and group_id in self._groups:
+                continue
+            if group_id in self._groups:
+                # An area change is a new HA device, hiding a removal: take the
+                # old entity off. Otherwise the new payload replaces it in place.
+                moved = old[2] != spec[2] or (old[4] and not spec[4])
+                self._drop_group(group_id, remove_discovery=moved)
+            self._create_group(group_id, spec)
+
+    def _create_group(self, group_id: str, spec: tuple) -> None:
+        from boneio.components.cover.group import CoverGroup
+
+        members, name, area, device_class, show_in_ha = spec
+        group = CoverGroup(
+            id=group_id,
+            name=name,
+            members=list(members),
+            event_bus=self._manager._event_bus,
+            resolve=self.get_cover,
+            run_command=self._manager.run_cover_command,
+            area=area,
+            device_class=device_class,
+            show_in_ha=show_in_ha,
+            on_tilt_change=lambda: self._announce_group(group_id),
+            topic_prefix=self._manager._topic_prefix,
+            message_bus=self._manager._message_bus,
+        )
+        self._groups[group_id] = group
+        self._group_specs[group_id] = spec
+        group.recompute()
+        self._announce_cover(group_id, group)
+
+    def _drop_group(self, group_id: str, remove_discovery: bool) -> None:
+        """Forget a group: stop its listeners, and take it off HA if asked."""
+        self._manager._event_bus.remove_event_listener(listener_id=group_id)
+        self._groups.pop(group_id, None)
+        self._group_specs.pop(group_id, None)
+        if remove_discovery:
+            self._remove_cover_ha_discovery(group_id)
+
+    def _announce_group(self, group_id: str) -> None:
+        group = self._groups.get(group_id)
+        if group is not None:
+            self._announce_cover(group_id, group)
+
+    def reload_cover_groups(self) -> None:
+        """Reload the ``cover_group`` section: drop, rebuild or keep each group, then send states."""
+        _LOGGER.info("Reloading cover groups")
+        self._configure_cover_groups(reload_config=True)
+        self.refresh_cover_groups()
+
+    def refresh_cover_groups(self) -> None:
+        """Recompute every group, after covers were added, removed or replaced."""
+        for group in self._groups.values():
+            group.recompute()
+
     @staticmethod
     def _halt_cover(cover: Any) -> None:
         """Stop a cover that is being dropped and de-energise both relays.
@@ -508,6 +612,7 @@ class CoverManager:
         """
         _LOGGER.info("Reloading cover configuration")
         self._configure_covers(reload_config=True)
+        self.refresh_cover_groups()
         facade_sun = getattr(self._manager, "facade_sun", None)
         if facade_sun is not None:
             facade_sun.publish_discovery()
@@ -576,27 +681,38 @@ class CoverManager:
                     cover.send_state(cover.state, cover.json_position)
                 except Exception as e:
                     _LOGGER.debug("Error broadcasting cover state %s: %s", cover.id, e)
+            for group in self._groups.values():
+                try:
+                    group.send_state(group.state, group.json_position)
+                except Exception as e:
+                    _LOGGER.debug("Error broadcasting cover group state %s: %s", group.id, e)
 
     async def send_ha_autodiscovery(self) -> None:
         """Send Home Assistant autodiscovery for all covers."""
         for cover_id, cover in self._covers.items():
             self._announce_cover(cover_id, cover)
+        for group_id, group in self._groups.items():
+            self._announce_cover(group_id, group)
 
     def _announce_cover(self, cover_id: str, cover: Any) -> None:
         """Announce one cover as it is now, unless it is hidden from HA."""
         if not cover.show_in_ha:
             return
-        # Use tilt variant if cover supports tilt
-        if hasattr(cover, "tilt_position"):
-            msg_func = ha_cover_with_tilt_availabilty_message
-        else:
-            msg_func = ha_cover_availabilty_message
+        is_group = cover.is_group is True if hasattr(cover, "is_group") else False
+        # A group has tilt only while every member does
+        has_tilt = cover.has_tilt if is_group else hasattr(cover, "tilt_position")
+        msg_func = ha_cover_with_tilt_availabilty_message if has_tilt else ha_cover_availabilty_message
+        extra = {}
+        if is_group:
+            prefix = self._manager._config_helper.topic_prefix.replace("/", "_")
+            extra["member_unique_ids"] = [f"{prefix}_{COVER}{member}" for member in cover.members]
         payload = msg_func(
             id=cover_id,
             name=cover.name if hasattr(cover, "name") else cover_id,
             config_helper=self._manager._config_helper,
             device_class=cover.device_class,
             area=cover.area,
+            **extra,
         )
         self._manager.publish_ha_discovery(
             id=cover_id,
