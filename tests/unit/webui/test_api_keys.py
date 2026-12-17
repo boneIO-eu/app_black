@@ -602,6 +602,7 @@ def test_an_admin_makes_lists_and_revokes_a_key(panel, keys):
     assert made.status_code == 200
     secret, key = made.json()["secret"], made.json()["key"]
     assert key["owner"] == "pawel" and key["scope"] == "write" and "digest" not in key
+    assert made.json()["mcp_name"] == "boneio"  # no running controller here; tests/unit/webui/test_mcp.py has the names
     assert keys.authenticate(secret) is not None
     assert panel.events and panel.events[0][0] == "api_key_created"
 

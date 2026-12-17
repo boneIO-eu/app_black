@@ -78,13 +78,14 @@ export default function NewApiKeyDialog({ open, onClose, onCreated, mcpEnabled =
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
+  const [mcpName, setMcpName] = useState('boneio');
   const [copied, setCopied] = useState(false);
   const [clientId, setClientId] = useState(MCP_CLIENTS[0].id);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
 
   const scope = kind === 'integration' ? (target && 'integration') : agentScope;
   const client = MCP_CLIENTS.find((c) => c.id === clientId) ?? MCP_CLIENTS[0];
-  const snippet = secret ? client.snippet(`${window.location.origin}/api/mcp`, secret) : '';
+  const snippet = secret ? client.snippet(`${window.location.origin}/api/mcp`, secret, mcpName) : '';
 
   const reset = () => {
     setKind(null);
@@ -143,6 +144,7 @@ export default function NewApiKeyDialog({ open, onClose, onCreated, mcpEnabled =
         ...(hasPermissions(scope) && { permissions }),
       });
       setSecret(data.secret);
+      setMcpName(data.mcp_name || 'boneio');
       onCreated();
     } catch (err: unknown) {
       setError((err as AxiosError<{ detail?: string }>)?.response?.data?.detail || t('api_keys.create_failed'));

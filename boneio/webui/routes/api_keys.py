@@ -16,6 +16,7 @@ from pydantic import BaseModel, StrictBool
 from boneio.core.auth.api_keys import DEFAULT_LIFETIME_DAYS, ApiKeyError, ApiKeyStore, KeyScope
 from boneio.webui import security_events
 from boneio.webui.middleware.auth import get_key_store
+from boneio.webui.routes.mcp import client_name
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -62,7 +63,8 @@ async def create_api_key(body: NewKey, request: Request):
         client=request.client.host if request.client else None,
         where=f"'{key.name}', {key.scope}, until {key.expires_at[:10]}",
     )
-    return {"key": key.public(), "secret": secret}
+    # The name for an MCP client: the panel puts it in the setup it shows with the secret.
+    return {"key": key.public(), "secret": secret, "mcp_name": client_name()}
 
 
 @router.delete("/api-keys/{key_id}")

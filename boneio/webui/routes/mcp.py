@@ -20,6 +20,7 @@ import base64
 import binascii
 import copy
 import json
+import re
 import unicodedata
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
@@ -107,20 +108,49 @@ def _introduction() -> tuple[dict, str]:
     share one. Without a running controller (no config helper) it is plain
     "boneio".
     """
-    try:
-        helper = getattr(config_core._get_app_state().manager, "config_helper", None)
-    except HTTPException:
-        helper = None
-    serial, name = getattr(helper, "serial_number", None), getattr(helper, "name", None)
-    if not isinstance(serial, str) or not (serial := _label(serial)):
+    serial, title = _identity()
+    if not serial:
         return {"name": "boneio", "version": __version__}, INSTRUCTIONS
     info = {"name": f"boneio-{serial}", "version": __version__}
-    if isinstance(name, str) and (title := _label(name)):
+    if title:
         info["title"] = title
         intro = f'This controller is labelled "{title}" by its owner (serial {serial}). '
     else:
         intro = f"This controller's serial is {serial}. "
     return info, intro + INSTRUCTIONS
+
+
+def _identity() -> tuple[str, str]:
+    """The controller's serial and its owner's label, each fit to quote; empty without a running controller."""
+    try:
+        helper = getattr(config_core._get_app_state().manager, "config_helper", None)
+    except HTTPException:
+        helper = None
+    serial, name = getattr(helper, "serial_number", None), getattr(helper, "name", None)
+    return (_label(serial) if isinstance(serial, str) else "", _label(name) if isinstance(name, str) else "")
+
+
+def _slug(text: str, keep: str = "") -> str:
+    """Lower-case ASCII letters and digits (and ``keep``), runs of anything else as one hyphen."""
+    folded = unicodedata.normalize("NFKD", text.replace("ł", "l").replace("Ł", "L")).encode("ascii", "ignore").decode()
+    return re.sub(rf"[^a-z0-9{keep}]+", "-", folded.lower()).strip("-")
+
+
+def client_name() -> str:
+    """The name the panel tells a client to keep this controller under, e.g. ``black2-blk3361e9``.
+
+    The person names the server in their client, and the panel suggests it, so
+    two controllers set up from their panels must not get the same one: the
+    client would refuse the second, or overwrite the first. The owner's label
+    comes first, for the person and for the model, which sees it in the tool
+    names; the serial keeps two alike labels apart. Only letters, digits, ``-``
+    and ``_``, which every client takes as a name, a TOML key and, upper-cased,
+    an environment variable.
+    """
+    serial, title = _identity()
+    serial = _slug(serial, keep="_")[:20]
+    label = _slug(title)[:16].rstrip("-") or "boneio"
+    return f"{label}-{serial}" if serial else label
 
 
 class _RpcError(Exception):

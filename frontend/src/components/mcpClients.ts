@@ -19,10 +19,13 @@ export interface McpClient {
   where: string;
   /** How the client is told to trust a self-signed certificate. */
   ca: CaHint;
-  snippet: (url: string, secret: string) => string;
+  /** `name` is what the client keeps this controller under (POST /api/api-keys mcp_name): one per controller. */
+  snippet: (url: string, secret: string, name: string) => string;
 }
 
 const json = (value: unknown) => JSON.stringify(value, null, 2);
+/** An environment variable per controller: black2-blk3361e9 -> BLACK2_BLK3361E9_API_KEY. */
+const envVar = (name: string) => `${name.toUpperCase().replace(/-/g, '_')}_API_KEY`;
 
 export const MCP_CLIENTS: McpClient[] = [
   {
@@ -30,41 +33,41 @@ export const MCP_CLIENTS: McpClient[] = [
     label: 'Claude Code',
     where: 'terminal',
     ca: 'node',
-    snippet: (url, secret) =>
-      `claude mcp add --scope user --transport http boneio ${url} --header "Authorization: Bearer ${secret}"`,
+    snippet: (url, secret, name) =>
+      `claude mcp add --scope user --transport http ${name} ${url} --header "Authorization: Bearer ${secret}"`,
   },
   {
     id: 'codex',
     label: 'Codex (OpenAI)',
     where: 'codex',
     ca: 'codex',
-    snippet: (url, secret) =>
-      `# ~/.codex/config.toml\n[mcp_servers.boneio]\nurl = "${url}"\nbearer_token_env_var = "BONEIO_API_KEY"\n\n` +
-      `# shell profile (~/.bashrc, ~/.zshrc)\nexport BONEIO_API_KEY="${secret}"`,
+    snippet: (url, secret, name) =>
+      `# ~/.codex/config.toml\n[mcp_servers.${name}]\nurl = "${url}"\nbearer_token_env_var = "${envVar(name)}"\n\n` +
+      `# shell profile (~/.bashrc, ~/.zshrc)\nexport ${envVar(name)}="${secret}"`,
   },
   {
     id: 'gemini_cli',
     label: 'Gemini CLI',
     where: 'terminal',
     ca: 'node',
-    snippet: (url, secret) =>
-      `gemini mcp add -s user --transport http --header "Authorization: Bearer ${secret}" boneio ${url}`,
+    snippet: (url, secret, name) =>
+      `gemini mcp add -s user --transport http --header "Authorization: Bearer ${secret}" ${name} ${url}`,
   },
   {
     id: 'antigravity',
     label: 'Antigravity',
     where: 'antigravity',
     ca: 'system',
-    snippet: (url, secret) =>
-      json({ mcpServers: { boneio: { serverUrl: url, headers: { Authorization: `Bearer ${secret}` } } } }),
+    snippet: (url, secret, name) =>
+      json({ mcpServers: { [name]: { serverUrl: url, headers: { Authorization: `Bearer ${secret}` } } } }),
   },
   {
     id: 'cursor',
     label: 'Cursor',
     where: 'cursor',
     ca: 'system',
-    snippet: (url, secret) =>
-      json({ mcpServers: { boneio: { url, headers: { Authorization: `Bearer ${secret}` } } } }),
+    snippet: (url, secret, name) =>
+      json({ mcpServers: { [name]: { url, headers: { Authorization: `Bearer ${secret}` } } } }),
   },
   {
     // The key is asked for once and kept by VS Code, not written to a
@@ -73,10 +76,10 @@ export const MCP_CLIENTS: McpClient[] = [
     label: 'VS Code (Copilot)',
     where: 'vscode',
     ca: 'system',
-    snippet: (url) =>
+    snippet: (url, _secret, name) =>
       json({
-        inputs: [{ type: 'promptString', id: 'boneio-key', description: 'boneIO API key', password: true }],
-        servers: { boneio: { type: 'http', url, headers: { Authorization: 'Bearer ${input:boneio-key}' } } },
+        inputs: [{ type: 'promptString', id: `${name}-key`, description: `boneIO API key (${name})`, password: true }],
+        servers: { [name]: { type: 'http', url, headers: { Authorization: `Bearer \${input:${name}-key}` } } },
       }),
   },
   {
@@ -87,10 +90,10 @@ export const MCP_CLIENTS: McpClient[] = [
     label: 'Claude Desktop',
     where: 'claude_desktop',
     ca: 'node',
-    snippet: (url, secret) =>
+    snippet: (url, secret, name) =>
       json({
         mcpServers: {
-          boneio: {
+          [name]: {
             command: 'npx',
             args: ['-y', 'mcp-remote', url, '--transport', 'http-only', '--header', 'Authorization:${AUTH_HEADER}'],
             env: { AUTH_HEADER: `Bearer ${secret}` },
