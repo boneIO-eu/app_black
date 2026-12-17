@@ -19,6 +19,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import ParamSpec, TypeVar
 
+import yaml
+
 from boneio.core.atomic_file import write_atomically
 from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
 
@@ -453,6 +455,67 @@ def resolve_field(config_file: str | Path, path: tuple[str, ...]) -> tuple[Path,
         return file_path, path
     # Same rule as BoneIOLoader.include: relative to the file that names it.
     return file_path.parent / match.group(1), path[1:]
+
+
+@_locked
+def append_list_entries(config_file: str | Path, section: str, entries: list[dict]) -> None:
+    """Add entries at the end of a top-level list section; every line already there stays as it is.
+
+    Only the new entries are written, after the section's last line, at the
+    indent its items have. Entries already there keep their keys, their
+    order, their comments and their ``!secret`` references, which writing the
+    whole section back from parsed values would not. A section kept in a file
+    of its own (``remote_inputs: !include remote_inputs.yaml``) grows in that
+    file; a missing one is added at the end of config.yaml.
+
+    Args:
+        config_file: Path to config.yaml.
+        section: The top-level list section.
+        entries: Plain entries to add, cleaned as a section save cleans them.
+
+    Raises:
+        YamlPatchError: When the section is not a block list (or empty) to add to.
+    """
+    from boneio.core.config.yaml_util import TimePeriodDumper, strip_default_values
+
+    block = yaml.dump(strip_default_values(entries), Dumper=TimePeriodDumper,
+                      default_flow_style=False, allow_unicode=True, sort_keys=False)
+    file_path = Path(config_file)
+    lines = file_path.read_text(encoding="utf-8").splitlines(keepends=True)
+    start = _find_section_line(lines, (section,))
+    if start is None:
+        lines.append(("" if not lines or lines[-1].endswith("\n") else "\n") + f"{section}:\n" + block)
+        write_atomically(file_path, "".join(lines))
+        return
+    rest = _strip_comment(_line_key(lines[start])[2])
+    include = _INCLUDE_REFERENCE.match(rest)
+    if include:
+        # The included file is the list itself.
+        file_path = file_path.parent / include.group(1)
+        lines = file_path.read_text(encoding="utf-8").splitlines(keepends=True) if file_path.exists() else []
+        if all(line.strip() in ("", "[]") for line in lines):
+            lines = []
+        start, rest = -1, ""
+    elif rest == "[]":
+        lines[start] = f"{section}:\n"
+        rest = ""
+    if rest:
+        raise YamlPatchError(f"'{section}' is not a block list (it reads '{rest}'); edit the file directly.")
+    end, indent = start + 1, None
+    for index in range(start + 1, len(lines)):
+        line = lines[index]
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if line[0] not in " -" and include is None:
+            break  # the next top-level key
+        if indent is None and stripped.startswith("-"):
+            indent = line[: len(line) - len(line.lstrip())]
+        end = index + 1
+    if end and not lines[end - 1].endswith("\n"):
+        lines[end - 1] += "\n"
+    lines.insert(end, "".join((indent or "") + line for line in block.splitlines(keepends=True)))
+    write_atomically(file_path, "".join(lines))
 
 
 def _strip_comment(rest: str) -> str:

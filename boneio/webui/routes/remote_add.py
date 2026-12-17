@@ -8,10 +8,11 @@ panel link instead, where a person pastes it), or an Edge Input 4 module
 or a slave Black the CAN master found (with their inputs in remote_inputs), or a
 Zigbee2MQTT bridge that announced itself on the broker. A Ropam alarm panel,
 which announces nothing, is added from the Home Assistant file its own program
-writes, with the lines chosen from it in remote_inputs. The section is then
-saved as the panel saves it - every existing entry passes through with its
-secrets masked and put back - or, for a key that may only propose, filed for
-an administrator to approve.
+writes, with the lines chosen from it in remote_inputs. Only the new entries
+are written, at the end of their sections in the file: entries already there
+keep every line as it is, ``!secret`` references included. A key that may
+only propose files the sections, as the panel is shown them, for an
+administrator to approve.
 """
 
 from __future__ import annotations
@@ -27,10 +28,13 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from boneio.core.auth.api_keys import KeyScope
+from boneio.core.config import yaml_patch
 from boneio.core.config.models.remote_devices import EspCover, EspLight, EspSwitch, zigbee2mqtt_topic_errors
-from boneio.core.config.yaml_util import validate_section
+from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
+from boneio.core.config.yaml_util import load_yaml_file, validate_section
 from boneio.core.remote import ropam_import
-from boneio.webui.routes import config_core
+from boneio.webui import security_events
+from boneio.webui.routes import config_backups, config_core
 from boneio.webui.routes import proposals as proposal_routes
 
 router = APIRouter(prefix="/api/remote-devices", tags=["remote_devices"])
@@ -263,7 +267,7 @@ async def _entry(body: NewDevice) -> dict:
 @router.post("/add-discovered")
 async def add_discovered_device(body: NewDevice, request: Request):
     """Add one discovered device to remote_devices; propose it, for a propose key."""
-    # The section as the panel is shown it: passwords masked, put back on save.
+    # The section as the panel is shown it, for the checks and a proposal; never written.
     current = copy.deepcopy(await proposal_routes._current(SECTION) or [])
     entry = await _entry(body)
     if any(d.get("id") == entry["id"] for d in current):
@@ -283,7 +287,7 @@ async def add_discovered_device(body: NewDevice, request: Request):
     if base and (clash := zigbee2mqtt_topic_errors([entry], config_core._controller_topics())):
         raise HTTPException(status_code=422, detail=clash[0])
 
-    changes = {SECTION: [*current, entry]}
+    changes = {SECTION: (current, [entry])}
     if body.kind in ("edge_input4", "can_black"):
         new_inputs = _edge_input4_inputs(entry) if body.kind == "edge_input4" else _can_black_inputs(body, entry)
         inputs = copy.deepcopy(await proposal_routes._current(INPUTS_SECTION) or [])
@@ -292,34 +296,82 @@ async def add_discovered_device(body: NewDevice, request: Request):
         taken = {i.get("id") for i in inputs}
         new_inputs = [i for i in new_inputs if i["id"] not in taken]
         if new_inputs:
-            changes[INPUTS_SECTION] = [*inputs, *new_inputs]
+            changes[INPUTS_SECTION] = (inputs, new_inputs)
     rationale = body.rationale or f"Add the discovered {body.kind} device '{entry['name']}'."
     return {"added": entry, **await _save_or_propose(changes, rationale, request, "The new device would not save")}
 
 
-async def _save_or_propose(changes: dict[str, list], rationale: str, request: Request, refused: str) -> dict:
-    """Check every changed section, then save and reload them, or file them for a key that may only propose.
+class _Taken(Exception):
+    """An entry's id is in the file already."""
 
-    Nothing is saved or filed unless every section passes.
+
+def _append_to_file(config_file: str, new: dict[str, list[dict]]) -> None:
+    """Add the new entries to the file, section by section in the order given.
+
+    Their ids are checked against the file and the entries written under the
+    write lock, so an entry saved from elsewhere since the panel's view was
+    read is refused rather than added twice. A failure part way leaves the
+    sections written before it in the file and the rest unwritten.
     """
+    with CONFIG_WRITE_LOCK:
+        stored = load_yaml_file(config_file) or {}
+        for section, entries in new.items():
+            ids = {e.get("id") for e in stored.get(section) or [] if isinstance(e, dict)}
+            if taken := next((e["id"] for e in entries if e.get("id") in ids), None):
+                raise _Taken(f"'{taken}' is already in {section}.")
+        for section, entries in new.items():
+            yaml_patch.append_list_entries(config_file, section, entries)
+
+
+async def _save_or_propose(
+    changes: dict[str, tuple[list, list]], rationale: str, request: Request, refused: str
+) -> dict:
+    """Check every changed section, then add the new entries and reload, or file the sections for a key that may only propose.
+
+    ``changes`` gives each section as the panel is shown it and the entries to
+    add, the device's section first. Nothing is saved or filed unless every
+    section passes. Saved, only the new entries reach the file, the device
+    before the inputs that name it.
+    """
+    sections = {section: [*have, *new] for section, (have, new) in changes.items()}
+    key = getattr(request.state, "api_key", None)
+    # Only a write key saves; any other key that gets here files a proposal.
+    saves = key is None or key.scope is KeyScope.WRITE
     boneio = await config_core._stored_boneio()
-    for section, data in changes.items():
+    for section, data in sections.items():
         errors = await asyncio.to_thread(validate_section, section, data, boneio)
+        if saves:
+            errors += await config_core._section_errors(section, data)
         if errors:
             raise HTTPException(status_code=422, detail={"message": refused, "errors": errors})
 
-    key = getattr(request.state, "api_key", None)
-    # Only a write key saves; any other key that gets here files a proposal.
-    if key is not None and key.scope is not KeyScope.WRITE:
+    if not saves:
         made = [await proposal_routes.file_proposal(section, data, rationale, request)
-                for section, data in changes.items()]
+                for section, data in sections.items()]
         return {"proposal": made[0] if len(made) == 1 else made}
-    restart = False
-    for section, data in changes.items():
-        result = await config_core.update_section_content(section, data, request)
-        restart = restart or bool(result.get("restart_required"))
-    if not restart:
-        await config_core.reload_configuration(list(changes))
+    # Nobody looked at an agent's change before it is written, so there must be a way back.
+    if key is not None and not await config_backups.restore_point(
+        f"before API key '{key.name}' saves '{', '.join(sections)}'"
+    ):
+        raise HTTPException(status_code=503, detail="Could not back up the configuration first, so nothing was saved.")
+    try:
+        await asyncio.to_thread(_append_to_file, config_core._get_app_state().yaml_config_file,
+                                {section: new for section, (_, new) in changes.items()})
+    except _Taken as err:
+        raise HTTPException(status_code=409, detail=str(err)) from None
+    except Exception as err:  # noqa: BLE001 - say why, as a section save does
+        raise HTTPException(status_code=500, detail=f"Error saving section: {err}") from err
+    finally:
+        config_core.invalidate_config_cache()
+    if key is not None:
+        for section in sections:
+            security_events.emit(
+                "config_saved_by_key",
+                username=key.owner,
+                client=getattr(getattr(request, "client", None), "host", None),
+                where=f"'{section}' by '{key.name}'",
+            )
+    await config_core.reload_configuration(list(sections))
     return {"saved": True}
 
 
@@ -350,7 +402,7 @@ async def _ropam_plan(content: str) -> tuple[dict, list, list, list[dict], dict]
     except ropam_import.RopamFileError as err:
         raise HTTPException(status_code=422, detail=str(err)) from err
     device = {"id": _slug(f"ropam_{panel}"), "name": f"Ropam {panel}", "protocol": "mqtt", "device_type": "generic"}
-    # The sections as the panel is shown them: passwords masked, put back on save.
+    # The sections as the panel is shown them, for the checks and a proposal; never written.
     devices = copy.deepcopy(await proposal_routes._current(SECTION) or [])
     inputs = copy.deepcopy(await proposal_routes._current(INPUTS_SECTION) or [])
     have = {(i.get("topic"), _value_key(i.get("value_key"))) for i in inputs if isinstance(i, dict)}
@@ -408,7 +460,7 @@ async def import_ropam(body: RopamImport, request: Request):
         return {"device": device, "added": []}
     changes = {}
     if not any(d.get("id") == device["id"] for d in devices if isinstance(d, dict)):
-        changes[SECTION] = [*devices, device]
-    changes[INPUTS_SECTION] = [*inputs, *new]
+        changes[SECTION] = (devices, [device])
+    changes[INPUTS_SECTION] = (inputs, new)
     rationale = body.rationale or f"Import {len(new)} inputs of the Ropam panel {device['id']}."
     return {"device": device, "added": new, **await _save_or_propose(changes, rationale, request, "The inputs would not save")}

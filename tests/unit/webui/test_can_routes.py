@@ -102,21 +102,21 @@ def test_viewer_may_not_scan():
 
 @pytest.fixture
 def saved(monkeypatch):
-    """Sections as the panel would save them."""
+    """Sections as the panel is shown them; what is added lands here."""
     sections: dict = {"remote_devices": [], "remote_inputs": []}
 
     async def current(section):
         return copy.deepcopy(sections.get(section) or [])
 
-    async def update(section, data, request):
-        sections[section] = data
-        return {}
+    def append(config_file, new):
+        for section, entries in new.items():
+            sections[section] = [*sections[section], *entries]
 
     async def stored_boneio():
         return BONEIO
 
     monkeypatch.setattr(proposal_routes, "_current", current)
-    monkeypatch.setattr(config_core, "update_section_content", update)
+    monkeypatch.setattr(remote_add, "_append_to_file", append)
     monkeypatch.setattr(config_core, "reload_configuration", AsyncMock())
     monkeypatch.setattr(config_core, "_stored_boneio", stored_boneio)
     return sections
