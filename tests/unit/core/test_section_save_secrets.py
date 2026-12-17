@@ -7,9 +7,11 @@ password into mqtt.yaml, undoing migration v7 on the first save.
 
 from __future__ import annotations
 
+import logging
 import os
 import stat
 
+import pytest
 import yaml
 
 from boneio.core.config.yaml_util import load_yaml_file, update_config_section
@@ -80,3 +82,114 @@ def test_tls_settings_are_saved_beside_the_secret(tmp_path):
     saved = load_yaml_file(config_file)["mqtt"]
     assert saved["tls"] == tls
     assert saved["port"] == 8883
+
+
+# A list section: the references sit inside its entries, at any depth.
+
+DEVICES = """\
+- id: porch
+  esphome_api:
+    host: 192.168.1.41
+    password: !secret porch_api
+- id: shed
+  mqtt:
+    topic_prefix: shed
+    password: !secret shed_mqtt
+- name: No id
+  esphome_api:
+    password: !secret loose_api
+"""
+DEVICE_SECRETS = "porch_api: porch-secret-1\nshed_mqtt: shed-secret-2\nloose_api: loose-secret-3\nother: keep\n"
+
+
+@pytest.fixture(params=["inline", "include"])
+def devices(request, tmp_path):
+    """config.yaml with remote_devices inline, or in devices/remote_devices.yaml with its own secrets.yaml."""
+    config_file = tmp_path / "config.yaml"
+    if request.param == "inline":
+        config_file.write_text("boneio:\n  name: t\nremote_devices:\n" + DEVICES + "web:\n  port: 8090\n")
+        holder = config_file
+    else:
+        (tmp_path / "devices").mkdir()
+        config_file.write_text("boneio:\n  name: t\nremote_devices: !include devices/remote_devices.yaml\n")
+        holder = tmp_path / "devices" / "remote_devices.yaml"
+        holder.write_text(DEVICES)
+    (holder.parent / "secrets.yaml").write_text(DEVICE_SECRETS)
+    return str(config_file), holder, holder.parent / "secrets.yaml"
+
+
+def _save_devices(config_file: str, edit) -> None:
+    entries = load_yaml_file(config_file)["remote_devices"]
+    edit(entries)
+    result = update_config_section(config_file, "remote_devices", entries)
+    assert result["status"] == "success", result
+
+
+def test_list_entries_keep_their_references(devices):
+    config_file, holder, secrets = devices
+    _save_devices(config_file, lambda e: e[0]["esphome_api"].update(host="192.168.1.51"))
+
+    text = holder.read_text()
+    assert "    password: !secret porch_api\n" in text
+    assert "    password: !secret shed_mqtt\n" in text
+    assert "    password: !secret loose_api\n" in text
+    assert "secret-1" not in text and "secret-2" not in text and "secret-3" not in text
+    assert secrets.read_text() == DEVICE_SECRETS
+    saved = load_yaml_file(config_file)["remote_devices"]
+    assert saved[0]["esphome_api"] == {"host": "192.168.1.51", "password": "porch-secret-1"}
+    assert saved[1]["mqtt"]["password"] == "shed-secret-2"
+
+
+def test_a_changed_password_in_an_entry_with_an_id_goes_under_its_name(devices, caplog):
+    config_file, holder, secrets = devices
+    caplog.set_level(logging.DEBUG)
+    _save_devices(config_file, lambda e: e[1]["mqtt"].update(password="shed-typed-9"))
+
+    assert "shed-typed-9" not in holder.read_text()
+    assert "    password: !secret shed_mqtt\n" in holder.read_text()
+    assert yaml.safe_load(secrets.read_text()) == {**yaml.safe_load(DEVICE_SECRETS), "shed_mqtt": "shed-typed-9"}
+    assert load_yaml_file(config_file)["remote_devices"][1]["mqtt"]["password"] == "shed-typed-9"
+    assert "shed-typed-9" not in caplog.text and "secret-" not in caplog.text
+
+
+def test_a_changed_password_in_an_entry_without_an_id_leaves_its_secret_alone(devices):
+    """Paired by position only, so the change is not trusted to belong to that secret."""
+    config_file, holder, secrets = devices
+    _save_devices(config_file, lambda e: e[2]["esphome_api"].update(password="loose-typed-8"))
+
+    assert secrets.read_text() == DEVICE_SECRETS
+    assert "!secret loose_api" not in holder.read_text()
+    assert "    password: !secret porch_api\n" in holder.read_text()
+    assert load_yaml_file(config_file)["remote_devices"][2]["esphome_api"]["password"] == "loose-typed-8"
+
+
+def test_removing_an_entry_leaves_its_secret_and_hands_nothing_on(devices):
+    config_file, holder, secrets = devices
+    _save_devices(config_file, lambda e: e.pop(0))
+
+    text = holder.read_text()
+    assert "porch" not in text and "    password: !secret shed_mqtt\n" in text
+    assert secrets.read_text() == DEVICE_SECRETS
+
+
+def test_a_secret_two_entries_share_is_not_changed_from_one_of_them(tmp_path):
+    shared = DEVICES.replace("!secret shed_mqtt", "!secret porch_api")
+    (tmp_path / "config.yaml").write_text("remote_devices:\n" + shared)
+    (tmp_path / "secrets.yaml").write_text(DEVICE_SECRETS)
+    config_file = str(tmp_path / "config.yaml")
+    _save_devices(config_file, lambda e: e[1]["mqtt"].update(password="shed-typed-9"))
+
+    assert (tmp_path / "secrets.yaml").read_text() == DEVICE_SECRETS
+    assert "    password: !secret porch_api\n" in (tmp_path / "config.yaml").read_text()
+    saved = load_yaml_file(config_file)["remote_devices"]
+    assert (saved[0]["esphome_api"]["password"], saved[1]["mqtt"]["password"]) == ("porch-secret-1", "shed-typed-9")
+
+
+def test_a_list_section_without_references_saves_beside_an_unresolvable_one(tmp_path):
+    """Only a section holding a reference is read with its secrets resolved."""
+    (tmp_path / "config.yaml").write_text(
+        "mqtt:\n  host: localhost\n  password: !secret not_in_secrets\noutput:\n- id: lamp\n  pin: 1\n")
+    (tmp_path / "secrets.yaml").write_text("other: keep\n")
+    result = update_config_section(str(tmp_path / "config.yaml"), "output", [{"id": "lamp", "pin": 2}])
+    assert result["status"] == "success", result
+    assert "  password: !secret not_in_secrets\n" in (tmp_path / "config.yaml").read_text()

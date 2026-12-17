@@ -162,6 +162,9 @@ def _represent_secret_str(dumper, data):
 for _dumper in {TimePeriodDumper, FastSafeDumper, yaml.SafeDumper, yaml.Dumper}:
     _dumper.add_representer(SecretStr, _represent_secret_str)
 
+# A section save puts a field that referred to secrets.yaml back as the reference.
+TimePeriodDumper.add_representer(_SecretRef, lambda dumper, ref: dumper.represent_scalar("!secret", ref.name))
+
 
 class BoneIOLoader(FastSafeLoader):
     """Loader which support for include in yaml files."""
@@ -1393,11 +1396,12 @@ def strip_default_values(data: Any, schema: dict | None = None, section: str | N
 
 
 def _section_secret_refs(config_file: str, section: str, data: Any) -> dict[str, str]:
-    """Which of a section's fields defer to secrets.yaml, before a save.
+    """Which of a dict section's fields defer to secrets.yaml, before a save.
 
     A save dumps the section from the values the panel sent back, and the
     dumper writes a secret as the plain string it is. Recorded here, each
-    reference is put back afterwards by :func:`_keep_secret_refs`.
+    reference is put back afterwards by :func:`_keep_secret_refs`. A list
+    section keeps its references as it is dumped, see :func:`_list_secret_refs`.
     """
     if not isinstance(data, dict):
         return {}
@@ -1436,6 +1440,49 @@ def _keep_secret_refs(config_file: str, section: str, data: Any, refs: dict[str,
             move_to_secret(config_file, (section, key), name, overwrite=key in refs)
         except (OSError, YamlPatchError) as err:
             _LOGGER.error("%s.%s saved in the config instead of secrets.yaml: %s", section, key, err)
+
+
+def _list_secret_refs(holder: Path, section: str | None, data: list) -> list:
+    """A copy of a list section to dump, with each field that was ``!secret name`` a reference again.
+
+    ``holder`` is the file the section is in (``section`` None when the file
+    is the section itself); the entries it holds now are paired with ``data``'s
+    by :func:`pair_entries`, at any depth. A field whose value did not change
+    is dumped as its reference. A changed value is stored in the secrets.yaml
+    beside ``holder`` under the same name before anything is dumped, so the
+    file never holds it in the clear; that only when every list on the way
+    paired by ``id`` and ``holder`` names the secret nowhere else. Otherwise
+    the changed value is written as it came, and secrets.yaml is not touched.
+
+    Raises:
+        ConfigurationException: ``holder`` cannot be read with its secrets.
+        YamlPatchError: secrets.yaml cannot take a changed value.
+    """
+    text = holder.read_text(encoding="utf-8") if holder.is_file() else ""
+    if "!secret" not in text:
+        return data
+    from boneio.core.config.secret_masking import pair_entries
+    from boneio.core.config.yaml_patch import set_secret
+
+    loaded = load_yaml_file(str(holder))
+    secrets_file = holder.parent / SECRET_YAML
+
+    def walk(new: Any, old: Any, by_id: bool) -> Any:
+        if isinstance(old, SecretStr) and isinstance(new, str) and new:
+            name = old.secret_name
+            if new == str(old):
+                return _SecretRef(name)
+            if by_id and len(re.findall(rf"!secret\s+{re.escape(name)}(?!\S)", text)) == 1:
+                set_secret(secrets_file, name, new)
+                return _SecretRef(name)
+            return new
+        if isinstance(new, dict) and isinstance(old, dict):
+            return {key: walk(value, old.get(key), by_id) for key, value in new.items()}
+        if isinstance(new, list):
+            return [walk(item, partner, by_id and paired) for item, partner, paired in pair_entries(new, old)]
+        return new
+
+    return walk(data, loaded if section is None else (loaded or {}).get(section), True)
 
 
 def update_config_section(config_file: str, section: str, data: dict | list) -> dict:
@@ -1505,6 +1552,10 @@ def _named_targets(data: Any):
 def _write_config_section(config_file: str, section: str, data: dict | list) -> dict:
     """
     Update content of a configuration section with intelligent !include handling.
+
+    A field that was ``!secret name`` stays a reference: in a dict section's
+    top-level fields (see :func:`_keep_secret_refs`), and at any depth in a
+    list section's entries (see :func:`_list_secret_refs`).
 
     Args:
         config_file: Path to the main config.yaml file
@@ -1588,6 +1639,16 @@ def _write_config_section(config_file: str, section: str, data: dict | list) -> 
 
             if config_content is None:
                 config_content = {}
+
+            if isinstance(cleaned_data, list) and section in config_content:
+                held = config_content[section]
+                if getattr(held, "tag", None) == "!include":
+                    cleaned_data = _list_secret_refs(config_dir / held.filename, None, cleaned_data)
+                elif "!secret " in repr(held):
+                    # Read above with each reference as the text "!secret name":
+                    # config.yaml is loaded with its secrets only when this
+                    # section holds one.
+                    cleaned_data = _list_secret_refs(Path(config_file), section, cleaned_data)
 
             # Check if section exists in config
             if section in config_content:
