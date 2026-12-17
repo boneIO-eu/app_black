@@ -6,6 +6,9 @@ import SettingsToggleGroup from './widgets/SettingsToggleGroup';
 import { FormField, NoticeCallout } from './ui';
 import type { ConfigRecord } from '@/types/jsonSchema';
 
+/** What is counted, each switched apart; turning one off deletes what it had counted. */
+const KINDS = ['outputs', 'covers', 'inputs'] as const;
+
 interface Props {
   data: ConfigRecord | undefined;
   onChange: (data: ConfigRecord) => void;
@@ -50,6 +53,18 @@ export default function UsageHistoryForm({ data, onChange }: Props) {
           },
         ]}
       />
+      {enabled && (
+        <SettingsToggleGroup
+          items={KINDS.map((kind) => ({
+            key: kind,
+            label: t(`usage_history.${kind}`),
+            description: t(`usage_history.${kind}_hint`),
+            // Absent means counted, as on the controller.
+            checked: data?.[kind] !== false,
+            onChange: (checked) => onChange({ ...data, enabled, days, [kind]: checked }),
+          }))}
+        />
+      )}
       {enabled && (
         <FormField label={t('usage_history.days')} help={t('usage_history.days_hint')}>
           <NumericInput

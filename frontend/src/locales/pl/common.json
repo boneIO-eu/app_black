@@ -3884,12 +3884,18 @@
   },
   "usage_history": {
     "intro": "Asystent AI z kluczem API w zakresie Propozycje może odczytać jej zestawienie i proponować automatyzacje: światło, które codziennie o tej samej porze włączasz ręcznie, rolety zamykane o zmierzchu.",
-    "privacy": "To zapis tego, kiedy ktoś jest w domu. Zostaje na sterowniku, ale to, co odczyta asystent AI, trafia do jego dostawcy. Wyłączenie kasuje zebrane dane.",
+    "privacy": "To zapis tego, kiedy ktoś jest w domu. Zostaje na sterowniku, ale to, co odczyta asystent AI, trafia do jego dostawcy. Wyłączenie całości albo jednego rodzaju kasuje to, co o nim zebrano.",
     "enabled": "Zbieraj historię użycia",
     "enabled_hint": "Kiedy przełączają się wyjścia, ruszają rolety i wciskane są przyciski — z dokładnością do godziny, nic więcej.",
     "days": "Ile dni trzymać",
     "days_hint": "Od 7 do 90. Starsze dni są usuwane; plik zapisuje się raz na godzinę.",
-    "collected": "Zebrano dotąd: {{days}} dni."
+    "collected": "Zebrano dotąd: {{days}} dni.",
+    "outputs": "Wyjścia",
+    "outputs_hint": "Włączenia i wyłączenia oraz jak długo wyjście było włączone.",
+    "covers": "Rolety",
+    "covers_hint": "Otwieranie i zamykanie.",
+    "inputs": "Przyciski",
+    "inputs_hint": "Kliknięcia: pojedyncze, podwójne, długie."
   },
   "client_permissions": {
     "can_title": "Sterownik boneIO Black po CAN",

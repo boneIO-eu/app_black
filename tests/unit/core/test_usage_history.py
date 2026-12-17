@@ -93,6 +93,28 @@ def test_turning_it_off_forgets_everything(history):
     assert history.summary() == {"enabled": False}
 
 
+def test_a_kind_turned_off_is_neither_counted_nor_kept(history):
+    history.configure({"enabled": True})
+    for event in (output("out_01", "ON"), cover("salon", "opening"), click("btn", "single")):
+        history._on_event(event)
+    history.persist()
+    history.configure({"enabled": True, "covers": False, "inputs": False})
+    history._on_event(cover("salon", "closing"))
+    history._on_event(click("btn", "double"))
+    summary = history.summary()
+    assert [e["type"] for e in summary["entities"]] == ["output"] and summary["counted"] == ["outputs"]
+    history.persist()
+    kept = json.loads(history._path.read_text(encoding="utf-8"))
+    assert all(k.startswith("output:") for day in kept["days"].values() for k in day)
+    assert list(kept["names"]) == ["output:out_01"]
+    # What the file holds from before is dropped when it is read back too.
+    again = UsageHistory(MagicMock(), history._path)
+    history._path.write_text(json.dumps({"days": {date.today().isoformat(): {"cover:salon": {"open": {"9": 1}}}},
+                                         "names": {"cover:salon": "Salon"}}), encoding="utf-8")
+    again.configure({"enabled": True, "covers": False})
+    assert again.summary()["entities"] == []
+
+
 class _ChangedWhileWritten(dict):
     """A day an event adds to while another thread walks it."""
 

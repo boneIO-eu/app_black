@@ -1,5 +1,6 @@
 [
-{"input": {}, "shape": {"days": 30, "enabled": false}},
-{"input": {"enabled": true}, "shape": {"days": 30, "enabled": true}},
-{"input": {"days": 90, "enabled": false}, "shape": {"days": 90, "enabled": false}}
+{"input": {}, "shape": {"covers": true, "days": 30, "enabled": false, "inputs": true, "outputs": true}},
+{"input": {"enabled": true}, "shape": {"covers": true, "days": 30, "enabled": true, "inputs": true, "outputs": true}},
+{"input": {"days": 90, "enabled": false}, "shape": {"covers": true, "days": 90, "enabled": false, "inputs": true, "outputs": true}},
+{"input": {"covers": false, "enabled": true, "inputs": false}, "shape": {"covers": false, "days": 30, "enabled": true, "inputs": false, "outputs": true}}
 ]

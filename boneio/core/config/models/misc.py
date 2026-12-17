@@ -59,6 +59,9 @@ class Location(Model):
 class UsageHistory(Model):
     enabled: bool = Field(False, description="Collect usage history")
     days: Annotated[int, Field(ge=7, le=90, description="Days kept")] = 30
+    outputs: bool = Field(True, description="Count outputs switched on and off, and how long they stay on")
+    covers: bool = Field(True, description="Count covers opening and closing")
+    inputs: bool = Field(True, description="Count button clicks")
 
 
 class BoneioBlackPermissions(Model):

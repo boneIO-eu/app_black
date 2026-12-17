@@ -1,8 +1,8 @@
 """How the house is used, by the hour, for an AI assistant to learn from.
 
 Off unless ``usage_history.enabled``. When on, it counts per local day and
-hour: an output switched on or off (and how long it stayed on), a cover
-opening or closing, an input clicked. Nothing finer - no timestamps, no
+hour whichever of these the section leaves on: an output switched on or off
+(and how long it stayed on), a cover opening or closing, an input clicked. Nothing finer - no timestamps, no
 sequence - and it stays on the controller in ``usage_history.json``,
 written once an hour. Turning it off deletes the file: a log of when
 somebody is at home is not something to keep by accident.
@@ -34,6 +34,8 @@ _LOGGER = logging.getLogger(__name__)
 FILENAME = "usage_history.json"
 _LISTENER = "usage_history"
 _PERSIST_EVERY_S = 3600
+#: The section's switch for each kind of entity counted, by the key prefix it is counted under.
+_KINDS = {"output": "outputs", "cover": "covers", "input": "inputs"}
 #: Clicks worth counting; "pressed"/"released" of a binary sensor is a state,
 #: and a contact that opens and closes would drown everything else.
 _CLICKS = {"single", "double", "triple", "long", "double_then_long", "single_then_long", "double_then_single"}
@@ -47,6 +49,8 @@ class UsageHistory:
         self._path = path
         self.enabled = False
         self.days = 30
+        #: The key prefixes counted: a kind the section turns off is not.
+        self.kinds: set[str] = set(_KINDS)
         # day -> entity key -> kind -> hour -> count
         self._data: dict[str, dict[str, dict[str, dict[str, int]]]] = {}
         self._names: dict[str, str] = {}
@@ -63,6 +67,7 @@ class UsageHistory:
         section = section or {}
         enabled = bool(section.get("enabled", False))
         self.days = int(section.get("days", 30) or 30)
+        self.kinds = {kind for kind, field in _KINDS.items() if section.get(field, True) is not False}
         bus = self._manager.event_bus
         if enabled and not self.enabled:
             self._load()
@@ -83,7 +88,22 @@ class UsageHistory:
             _LOGGER.info("Usage history off; what it had collected is deleted")
         self.enabled = enabled
         if enabled:
+            # Also what the file held from before the kind was turned off.
+            for kind in set(_KINDS) - self.kinds:
+                self._forget(kind)
             self._prune()
+
+    def _forget(self, kind: str) -> None:
+        """Delete what was counted of one kind: turning it off deletes it, as turning all off does."""
+        prefix = f"{kind}:"
+        for day in self._data.values():
+            for key in [k for k in day if k.startswith(prefix)]:
+                del day[key]
+                self._dirty = True
+        for key in [k for k in self._names if k.startswith(prefix)]:
+            del self._names[key]
+        if kind == "output":
+            self._on_since.clear()
 
     # ── recording ────────────────────────────────────────────────────────
 
@@ -105,7 +125,7 @@ class UsageHistory:
         return time.time()
 
     def _on_event(self, event: Any) -> None:
-        if not self.enabled:
+        if not self.enabled or event.event_type not in self.kinds:
             return
         state = getattr(event, "state", None)
         entity = getattr(event, "entity_id", "")
@@ -240,5 +260,7 @@ class UsageHistory:
             "from": chosen[0] if chosen else None,
             "to": chosen[-1] if chosen else None,
             "hours_are": "local time, 0-23; counts are summed over the days",
+            # A kind left out is not counted, which is not the same as never used.
+            "counted": sorted(_KINDS[kind] for kind in self.kinds),
             "entities": entities,
         }

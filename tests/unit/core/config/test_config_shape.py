@@ -68,7 +68,8 @@ def _write() -> None:
         found += [(base[0], diff._data(base[0], base[1]), diff.BONEIO)]
         found += [(base[0], data, diff.BONEIO) for _, _, data in diff._cases(*base)]
     # The differential test has no base for it.
-    found += [("usage_history", d, diff.BONEIO) for d in ({}, {"enabled": True}, {"enabled": False, "days": 90})]
+    found += [("usage_history", d, diff.BONEIO) for d in ({}, {"enabled": True}, {"enabled": False, "days": 90},
+                                                               {"enabled": True, "covers": False, "inputs": False})]
 
     shapes: dict[str, dict[str, dict]] = {}
     for section, data, boneio in found:
