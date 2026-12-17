@@ -10,6 +10,10 @@ from pydantic import BeforeValidator, Field
 from boneio.core.config.models.base import Model, StrPeriod, section
 
 
+CoverDeviceClass = Literal["awning", "blind", "curtain", "damper", "door", "garage", "gate",
+                           "shade", "shutter", "window"]
+
+
 class Cover(Model):
     name: str | None = Field(None, description="Display Name")
     id: Annotated[str, BeforeValidator(str), Field(pattern=r"^[a-z0-9_]+$")] | None = Field(
@@ -43,8 +47,7 @@ class Cover(Model):
     tilt_restore_after_close: bool = Field(
         False, description="Restore tilt position after closing venetian blinds."
     )
-    device_class: Literal["awning", "blind", "curtain", "damper", "door", "garage", "gate",
-                          "shade", "shutter", "window"] | None = Field(None, description="Device class to use in HA")
+    device_class: CoverDeviceClass | None = Field(None, description="Device class to use in HA")
     show_in_ha: bool = Field(True, description="If you want you can disable discovering this input in HA.")
     facade_azimuth: Annotated[int, Field(ge=0, le=359)] | None = Field(
         None,

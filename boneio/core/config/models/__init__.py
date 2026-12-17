@@ -48,6 +48,7 @@ _MODULES = {
     "event": "inputs",
     "adc": "sensors",
     "cover": "covers",
+    "cover_group": "cover_groups",
     "template": "templates",
     "virtual_switch": "virtual_switches",
     "schedule": "schedules",

@@ -20,6 +20,7 @@ AREA_SECTIONS = (
     "output",
     "output_group",
     "cover",
+    "cover_group",
     "event",
     "binary_sensor",
     "remote_inputs",

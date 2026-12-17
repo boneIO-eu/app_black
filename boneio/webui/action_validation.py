@@ -366,3 +366,45 @@ def target_check(manager) -> Callable[[tuple[str, ...]], bool]:
         return bool(manager.virtual_switches.get(ids[0]))
 
     return exists
+
+
+def unknown_cover_group_members(data: object, stored: object, manager) -> list[str]:
+    """Cover groups whose members, or own id, cannot work, brought in by this save.
+
+    A member is a local or remote cover the manager knows. A group is not
+    one: groups do not nest, and a group may not share an id with a cover,
+    because both answer to the same topics. A member the stored group already
+    listed passes even if it is gone, so a removed cover does not block every
+    later save of the section.
+
+    Args:
+        data: The ``cover_group`` section being saved.
+        stored: The section as stored, for the members already there.
+        manager: The running manager, for ``covers.get_cover``.
+
+    Returns:
+        One ``path: message`` line per problem.
+    """
+    entries = [e for e in data if isinstance(e, dict)] if isinstance(data, list) else []
+    group_ids = {str(e["id"]) for e in entries if e.get("id")}
+    old = {
+        str(e["id"]): {str(m) for m in e.get("covers") or []}
+        for e in (stored if isinstance(stored, list) else [])
+        if isinstance(e, dict) and e.get("id")
+    }
+    errors = []
+    for index, entry in enumerate(data if isinstance(data, list) else []):
+        if not isinstance(entry, dict):
+            continue
+        group = str(entry.get("id") or "")
+        if group and manager.covers.get_cover(group):
+            errors.append(f"cover_group[{index}].id: '{group}' is already the id of a cover")
+        members = entry.get("covers")
+        for position, member in enumerate(members if isinstance(members, list) else []):
+            member = str(member)
+            where = f"cover_group[{index}].covers[{position}]"
+            if member in group_ids:
+                errors.append(f"{where}: '{member}' is a cover group, groups cannot be members")
+            elif member not in old.get(group, ()) and not manager.covers.get_cover(member):
+                errors.append(f"{where}: no cover '{member}'")
+    return errors

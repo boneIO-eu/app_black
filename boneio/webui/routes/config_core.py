@@ -41,7 +41,7 @@ from boneio.core.config.yaml_util import (
 from boneio.core.manager import Manager
 from boneio.core.utils.timeperiod import plain_time_periods
 from boneio.webui import security_events
-from boneio.webui.action_validation import target_check, unknown_targets
+from boneio.webui.action_validation import target_check, unknown_cover_group_members, unknown_targets
 from boneio.webui.action_validation import validate_section_actions as _validate_section_actions
 from boneio.webui.bind import DEFAULT_PROXY_PORT, proxy_is_serving_cached
 from boneio.webui.input_validation import has_long_bounce_time, validate_bounce_times
@@ -905,6 +905,12 @@ async def _section_errors(section: str, data: dict | list) -> list[str]:
         # Without the stored section every old dangling target would look
         # new, so the check is skipped rather than made stricter.
         errors += unknown_targets(section, data, stored, target_check(_get_app_state().manager))
+
+    if section == "cover_group" and isinstance(data, list):
+        # As with targets: unreadable stored section, no check rather than a stricter one.
+        stored_groups = await _stored_section(section)
+        if stored_groups is not None:
+            errors += unknown_cover_group_members(data, stored_groups, _get_app_state().manager)
 
     if section == "schedule" and isinstance(data, list):
         errors += _facade_trigger_errors(data)
