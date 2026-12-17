@@ -467,12 +467,16 @@ class ESPHomeRemoteDevice(RemoteDevice):
                     self._cover_keys[entity.object_id] = entity.key
                     self._cover_device_ids[entity.object_id] = dev_id
                     if not any(c.get("id") == entity.object_id for c in self._covers_list):
-                        self._covers_list.append({"id": entity.object_id, "name": entity.name, "key": entity.key, "device_id": dev_id})
+                        self._covers_list.append({
+                            "id": entity.object_id, "name": entity.name, "key": entity.key, "device_id": dev_id,
+                            "supports_tilt": getattr(entity, "supports_tilt", False),
+                        })
                     else:
                         for c in self._covers_list:
                             if c.get("id") == entity.object_id:
                                 c["key"] = entity.key
                                 c["device_id"] = dev_id
+                                c.setdefault("supports_tilt", getattr(entity, "supports_tilt", False))
                                 break
 
             self._binary_sensors = bs_list

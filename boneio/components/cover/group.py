@@ -25,7 +25,7 @@ class CoverGroup(BasicMqtt):
     open when any member is, and it moves in the direction most members move
     (a tie counts as opening). Members that cannot be resolved yet are skipped
     and counted from the next ``recompute`` on. Tilt commands are refused unless
-    every resolved member is venetian.
+    every resolved member is venetian or reports tilt support.
     """
 
     is_group = True
@@ -74,7 +74,11 @@ class CoverGroup(BasicMqtt):
     @property
     def has_tilt(self) -> bool:
         resolved = self._resolved()
-        return bool(resolved) and all(m.kind == "venetian" for m in resolved)
+        return bool(resolved) and all(self._tilts(m) for m in resolved)
+
+    @staticmethod
+    def _tilts(member: Any) -> bool:
+        return member.kind == "venetian" or getattr(member, "supports_tilt", False) is True
 
     @property
     def kind(self) -> str:
@@ -91,7 +95,7 @@ class CoverGroup(BasicMqtt):
 
     @property
     def tilt_position(self) -> int:
-        return self._mean([getattr(m, "tilt_position", 0) for m in self._available()])
+        return self._mean([getattr(m, "tilt_position", None) or getattr(m, "tilt", 0) for m in self._available()])
 
     @property
     def available(self) -> bool:

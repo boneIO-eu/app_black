@@ -66,6 +66,7 @@ class RemoteCoverOutput:
         kind: str = "cover",
         show_in_ha: bool = False,
         area: str | None = None,
+        supports_tilt: bool = False,
     ) -> None:
         self._id = id
         self._name = name
@@ -76,6 +77,7 @@ class RemoteCoverOutput:
         self._message_bus: MessageBus | None = message_bus
         self._send_topic = f"{topic_prefix}/{COVER}/{id}" if topic_prefix else ""
         self._kind = kind
+        self._supports_tilt = supports_tilt or kind == "venetian"
         self.show_in_ha = show_in_ha
         self.area: str | None = area
 
@@ -155,6 +157,11 @@ class RemoteCoverOutput:
         return self._position
 
     @property
+    def supports_tilt(self) -> bool:
+        """Whether the cover tilts: what discovery says, or a tilt it has reported."""
+        return self._supports_tilt
+
+    @property
     def tilt(self) -> int:
         """Current tilt position (0-100)."""
         return self._tilt
@@ -189,6 +196,7 @@ class RemoteCoverOutput:
         tilt_raw = state_dict.get("tilt")
         if tilt_raw is not None:
             self._tilt = round(float(tilt_raw) * 100)
+            self._supports_tilt = True
 
         current_op_int = state_dict.get("current_operation", 0)
         if current_op_int == 1:
@@ -273,6 +281,7 @@ class RemoteCoverOutput:
                 self._device_id,
             )
 
+        self._refresh_tilt_support()
         # Sync initial state from device's current known states
         self._sync_initial_state()
 
@@ -280,9 +289,33 @@ class RemoteCoverOutput:
         if register_availability is not None:
             register_availability(self._cover_id, self.on_device_availability_change)
 
+    def _refresh_tilt_support(self) -> None:
+        """Read tilt support from the device's cover entries, as the panel's picker does.
+
+        ``supports_tilt`` wins over ``kind``; an entry saying nothing leaves it as it was.
+        """
+        device = self._device_manager
+        for entries in (getattr(device, "covers", None), getattr(device, "_covers_list", None)):
+            for entry in entries if isinstance(entries, list) else ():
+                if entry.get("id") != self._cover_id:
+                    continue
+                if "supports_tilt" in entry:
+                    self._supports_tilt = bool(entry["supports_tilt"]) or self._kind == "venetian"
+                    return
+                if "kind" in entry:
+                    self._supports_tilt = entry["kind"] == "venetian" or self._kind == "venetian"
+                    return
+
     def on_device_availability_change(self, available: bool) -> None:
-        """Whether the remote device can be reached now."""
+        """Whether the remote device can be reached now.
+
+        Groups holding this cover recompute from the event, so a group whose
+        last moving member went offline does not keep its old state.
+        """
+        if available == self._available:
+            return
         self._available = available
+        self._emit_cover_event()
 
     def _sync_initial_state(self) -> None:
         """Sync initial state from ESPHome device's cached cover states."""
