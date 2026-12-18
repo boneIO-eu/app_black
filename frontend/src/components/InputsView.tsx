@@ -22,6 +22,7 @@ import GroupByAreaToggle from './GroupByAreaToggle';
 import { useGroupByArea } from '@/hooks/useGroupByArea';
 import { useAreas } from '@/hooks/useAreas';
 import { groupByArea } from '@/utils/groupByArea';
+import { inputSettingsSection } from '@/utils/inputSection';
 import QuickActionSheet from '@/components/QuickActionSheet';
 import TeachMode from '@/components/TeachMode';
 
@@ -213,9 +214,7 @@ export default function InputsView() {
     if (!cardInput) return;
     // Use entity_id for filtering instead of name to avoid duplicates
     const inputId = cardInput.entity_id;
-    const isRemote = cardInput.state.remote;
-    // Navigate to settings with edit query param
-    const section = isRemote ? 'remote_inputs' : 'local_inputs';
+    const section = inputSettingsSection(cardInput.state);
     navigate(`/settings/${section}?edit=${encodeURIComponent(inputId)}`);
     closeCard();
   };

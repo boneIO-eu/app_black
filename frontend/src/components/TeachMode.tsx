@@ -5,6 +5,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { useAuth } from '@/hooks/useAuth';
 import type { InputEvent, OutputEvent, CoverEvent } from '@/hooks/useWebSocket';
 import { isInputEvent } from '@/hooks/useWebSocket';
+import { inputSettingsSection } from '@/utils/inputSection';
 import type { EntityItem } from '@/components/UISettings/EntitySelectDropdown';
 import SearchableEntityPicker from '@/components/UISettings/SearchableEntityPicker';
 import InputActionEditor from '@/components/InputActionEditor';
@@ -403,7 +404,7 @@ const TeachMode: React.FC<TeachModeProps> = ({ open, onClose }) => {
   /** Navigate to the full config editor for the current input. */
   const handleGoToSettings = useCallback(() => {
     if (!detectedInput) return;
-    const section = detectedInput.state.remote ? 'remote_inputs' : 'local_inputs';
+    const section = inputSettingsSection(detectedInput.state);
     onClose();
     navigate(`/settings/${section}?edit=${encodeURIComponent(detectedInput.entity_id)}`);
   }, [detectedInput, navigate, onClose]);
