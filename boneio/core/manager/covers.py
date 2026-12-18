@@ -736,6 +736,11 @@ class CoverManager:
             area=cover.area,
             **extra,
         )
+        if is_group:
+            # Unavailable with the controller, or when no member can be reached.
+            topic = f"{self._manager._config_helper.topic_prefix}/{COVER}/{cover_id}/availability"
+            payload["availability"] = [*payload["availability"], {"topic": topic}]
+            payload["availability_mode"] = "all"
         self._manager.publish_ha_discovery(
             id=cover_id,
             ha_type=COVER,

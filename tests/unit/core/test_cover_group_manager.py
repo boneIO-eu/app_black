@@ -143,11 +143,34 @@ def test_unavailable_group_publishes_nothing_until_a_member_returns():
     mgr._configure_cover_groups()
     group = mgr.get_cover_group("g")
     assert group.available is False
-    manager._message_bus.send_message.assert_not_called()
+    topics = {c.kwargs["topic"]: c.kwargs["payload"] for c in manager._message_bus.send_message.call_args_list}
+    assert topics == {"boneio/cover/g/availability": "offline"}
     a.available = True
     group.recompute()
     topics = {c.kwargs["topic"]: c.kwargs["payload"] for c in manager._message_bus.send_message.call_args_list}
     assert topics["boneio/cover/g/state"] == OPEN
+    assert topics["boneio/cover/g/availability"] == "online"
+
+
+def test_group_whose_members_all_drop_goes_offline_and_keeps_its_last_state():
+    a, b = member(40), member(60)
+    manager, mgr = make_manager([group_cfg()], {"a": a, "b": b})
+    mgr._configure_cover_groups()
+    group = mgr.get_cover_group("g")
+    manager._message_bus.send_message.reset_mock()
+    a.available = b.available = False
+    group.recompute()
+    sent = [(c.kwargs["topic"], c.kwargs["payload"], c.kwargs["retain"])
+            for c in manager._message_bus.send_message.call_args_list]
+    assert sent == [("boneio/cover/g/availability", "offline", True)]
+
+
+def test_group_discovery_needs_the_controller_and_the_group_available():
+    manager, mgr = make_manager([group_cfg()], {"a": member(), "b": member()})
+    mgr._configure_cover_groups()
+    payload = manager.publish_ha_discovery.call_args.kwargs["payload"]
+    assert {"topic": "boneio/cover/g/availability"} in payload["availability"]
+    assert len(payload["availability"]) == 2 and payload["availability_mode"] == "all"
 
 
 def test_refresh_counts_members_registered_after_the_group():

@@ -162,12 +162,18 @@ class CoverGroup(BasicMqtt):
         )
 
     def send_state(self, state: str, json_position: dict[str, int]) -> None:
-        """Publish the group's state; nothing while no member is available.
+        """Publish whether the group is available and, while it is, its state.
 
         With no member to read, position and state are placeholders, and a
         retained one would show a closed group that nobody has seen closed.
+        Home Assistant shows the group unavailable instead of its last state,
+        which could be a movement that a slave going offline cut short.
         """
-        if not self.available:
+        available = self.available
+        self._message_bus.send_message(
+            topic=f"{self._send_topic}/availability", payload="online" if available else "offline", retain=True
+        )
+        if not available:
             return
         self._event_bus.trigger_event(CoverEvent(entity_id=self.id, state=self.cover_state()))
         self._message_bus.send_message(topic=f"{self._send_topic}/state", payload=state, retain=True)
