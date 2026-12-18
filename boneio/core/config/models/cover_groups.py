@@ -18,8 +18,8 @@ def _distinct(members: list[str]) -> list[str]:
 
 
 class CoverGroup(Model):
-    # A null reads as "None", as config.yaml always has; see Model.nullable.
-    nullable = frozenset({"id", "name"})
+    # A null name reads as "None", as config.yaml always has; see Model.nullable.
+    nullable = frozenset({"name"})
 
     id: Annotated[str, BeforeValidator(str), Field(pattern=r"^[a-z0-9_]+$")] = Field(description="Group ID")
     name: Str = Field(None, description="Display Name")

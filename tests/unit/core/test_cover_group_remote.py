@@ -54,12 +54,44 @@ def test_kind_in_the_device_entry_is_used_when_supports_tilt_is_absent():
     assert r.supports_tilt is True
 
 
-def test_a_reported_tilt_marks_the_remote_as_tilting():
+def test_a_tilt_in_the_state_does_not_make_a_roller_tilt():
+    # ESPHome sends tilt 0.0 for every cover, slats or not.
     bus = EventBus(loop=MagicMock())
     r = remote(bus)
+    r._device_manager = device([{"id": "r", "supports_tilt": False}])
+    r._register_state_callback()
+    r.on_remote_state_change({"position": 1.0, "tilt": 0.0, "current_operation": 0})
     assert r.supports_tilt is False
-    r.on_remote_state_change({"position": 0.5, "tilt": 0.4, "current_operation": 0})
+    assert group_of(bus, {"r": r, "s": remote(bus, id="s")}).has_tilt is False
+
+
+def test_can_entry_says_tilt_under_its_own_key():
+    bus = EventBus(loop=MagicMock())
+    r = remote(bus)
+    r._device_manager = device([{"id": "r", "name": "R", "tilt": True}])
     assert r.supports_tilt is True
+    r._device_manager = device([{"id": "r", "name": "R", "tilt": False}])
+    assert r.supports_tilt is False
+
+
+def test_a_device_described_after_startup_is_picked_up():
+    bus = EventBus(loop=MagicMock())
+    r = remote(bus)
+    r._device_manager = device([])
+    r._register_state_callback()
+    assert r.supports_tilt is False
+    r._device_manager.covers.append({"id": "r", "tilt": True})
+    assert r.supports_tilt is True
+
+
+def test_zigbee_cover_tilts_when_its_entity_has_the_tilt_feature():
+    bus = EventBus(loop=MagicMock())
+    r = remote(bus)
+    entities = {"r": SimpleNamespace(features=("position", "tilt"))}
+    r._device_manager = SimpleNamespace(entity=entities.get, covers=[])
+    assert r.supports_tilt is True
+    entities["r"] = SimpleNamespace(features=("position",))
+    assert r.supports_tilt is False
 
 
 def test_group_tilt_is_the_mean_over_members_and_remote_members_included():
@@ -91,3 +123,13 @@ def test_remote_going_offline_recomputes_its_group():
     assert sent[-1] != CLOSING
     r.on_device_availability_change(False)
     assert len(events) == 1
+
+
+def test_coming_online_before_any_state_sends_no_placeholder():
+    bus = EventBus(loop=MagicMock())
+    r = remote(bus)
+    events = []
+    bus.trigger_event = events.append
+    r.on_device_availability_change(True)
+    assert events == []
+    assert r.available is True

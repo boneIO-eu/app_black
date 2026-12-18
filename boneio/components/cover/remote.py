@@ -158,8 +158,16 @@ class RemoteCoverOutput:
 
     @property
     def supports_tilt(self) -> bool:
-        """Whether the cover tilts: what discovery says, or a tilt it has reported."""
-        return self._supports_tilt
+        """Whether the cover tilts, as its device's cover entry says (the panel reads the same).
+
+        Read on every call, so a device described after startup is picked up. A tilt
+        value in the state proves nothing: ESPHome sends 0.0 for covers without slats.
+        """
+        self._resolve_device_manager()
+        reported = self._reported_tilt_support()
+        if reported is None:
+            return self._supports_tilt
+        return reported or self._kind == "venetian"
 
     @property
     def tilt(self) -> int:
@@ -196,7 +204,6 @@ class RemoteCoverOutput:
         tilt_raw = state_dict.get("tilt")
         if tilt_raw is not None:
             self._tilt = round(float(tilt_raw) * 100)
-            self._supports_tilt = True
 
         current_op_int = state_dict.get("current_operation", 0)
         if current_op_int == 1:
@@ -281,7 +288,6 @@ class RemoteCoverOutput:
                 self._device_id,
             )
 
-        self._refresh_tilt_support()
         # Sync initial state from device's current known states
         self._sync_initial_state()
 
@@ -289,22 +295,29 @@ class RemoteCoverOutput:
         if register_availability is not None:
             register_availability(self._cover_id, self.on_device_availability_change)
 
-    def _refresh_tilt_support(self) -> None:
-        """Read tilt support from the device's cover entries, as the panel's picker does.
+    def _reported_tilt_support(self) -> bool | None:
+        """Tilt support from the device's entry for this cover; None when it says nothing.
 
-        ``supports_tilt`` wins over ``kind``; an entry saying nothing leaves it as it was.
+        ESPHome and MQTT entries carry ``supports_tilt`` or ``kind``, CAN ones ``tilt``;
+        a Zigbee2MQTT cover lists ``tilt`` among its entity's features.
         """
         device = self._device_manager
+        entity_of = getattr(device, "entity", None)
+        if callable(entity_of):
+            features = getattr(entity_of(self._cover_id), "features", None)
+            if isinstance(features, tuple | list):
+                return "tilt" in features
         for entries in (getattr(device, "covers", None), getattr(device, "_covers_list", None)):
             for entry in entries if isinstance(entries, list) else ():
                 if entry.get("id") != self._cover_id:
                     continue
                 if "supports_tilt" in entry:
-                    self._supports_tilt = bool(entry["supports_tilt"]) or self._kind == "venetian"
-                    return
+                    return bool(entry["supports_tilt"])
+                if isinstance(entry.get("tilt"), bool):  # a capability, never a tilt value
+                    return entry["tilt"]
                 if "kind" in entry:
-                    self._supports_tilt = entry["kind"] == "venetian" or self._kind == "venetian"
-                    return
+                    return entry["kind"] == "venetian"
+        return None
 
     def on_device_availability_change(self, available: bool) -> None:
         """Whether the remote device can be reached now.
@@ -315,7 +328,8 @@ class RemoteCoverOutput:
         if available == self._available:
             return
         self._available = available
-        self._emit_cover_event()
+        if self._last_timestamp:  # before any state there is nothing true to send
+            self._emit_cover_event()
 
     def _sync_initial_state(self) -> None:
         """Sync initial state from ESPHome device's cached cover states."""
