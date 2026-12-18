@@ -1457,7 +1457,17 @@ class CANopenManager:
         return True
 
     def _publish_slave(self, device: Any, node: BoneIOCANNode | None) -> None:
-        """Master: a configured slave's entities in Home Assistant, and the output states known."""
+        """Master: a configured slave's entities in Home Assistant, and the output states known.
+
+        Remote covers on the slave get its known cover states, and cover groups
+        recompute: a member described only now may have slats.
+        """
+        if node is not None and device.description is not None:
+            for cover in device.description.covers:
+                if cover.index in node.covers:
+                    device.feed_cover(cover.id, *node.covers[cover.index])
+        if self._manager is not None:
+            self._manager.covers.refresh_cover_groups()
         if self.slave_entities is None:
             return
         serial = f"{device.serial:08x}"
@@ -2087,12 +2097,15 @@ class CANopenManager:
         return await self._client.send_cover_command(target_node_id, cover_index, command, value)
 
     def _slave_cover_state(self, node: BoneIOCANNode, index: int) -> None:
-        """Master: a slave's cover moved - to its Home Assistant entity."""
-        if self.slave_entities is None or node.description is None or index not in node.covers:
+        """Master: a slave's cover moved - to remote covers on it and its Home Assistant entity."""
+        if node.description is None or index not in node.covers:
             return
         device = self._module_device(node)
         cover = next((c for c in node.description.covers if c.index == index), None)
-        if device is not None and cover is not None:
+        if device is None or cover is None:
+            return
+        device.feed_cover(cover.id, *node.covers[index])
+        if self.slave_entities is not None:
             self.slave_entities.cover_state(device.id, cover.id, *node.covers[index])
 
     async def ha_cover_command(self, key: str, command: str, message: str) -> None:

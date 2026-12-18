@@ -320,3 +320,43 @@ async def test_a_master_started_after_the_slave_knows_its_leds_brightness(monkey
         await slave.stop()
         if manager.canopen is not None:
             await manager.canopen.stop()
+
+
+async def test_a_remote_cover_on_the_slave_follows_it(monkeypatch, channel):
+    from unittest.mock import MagicMock
+
+    from boneio.components.cover.remote import RemoteCoverOutput
+    from boneio.core.events import EventBus
+
+    manager, slave = master(monkeypatch, channel), make_slave(channel)
+    blind = slave._manager.covers.get_all_covers.return_value["salon_blind"]
+    try:
+        await started(manager, slave)
+        remote = RemoteCoverOutput(
+            id="r", name="r", device_id="salon", cover_id="salon_blind", remote_source="can",
+            event_bus=EventBus(loop=MagicMock()), message_bus=MagicMock(), topic_prefix="boneio",
+        )
+        remote._device_manager = manager.remote_devices.get_device("salon")
+        remote._register_state_callback()
+        # Where it stood when the master started, and on the bus.
+        assert remote.available and remote.position == 40 and remote.supports_tilt is False
+
+        blind.current_operation, blind.position = "opening", 55
+        slave._on_cover_event(SimpleNamespace(entity_id="salon_blind"))
+        await wait_for(lambda: remote.position == 55)
+        assert remote.current_operation == "opening"
+
+        manager.remote_devices.get_device("salon").set_online(False)
+        assert remote.available is False
+
+        # Removed: it hears nothing more from the slave.
+        manager.remote_devices.get_device("salon").unregister_cover_callback("salon_blind")
+        manager.remote_devices.get_device("salon").set_online(True)
+        blind.current_operation, blind.position = "closing", 10
+        slave._on_cover_event(SimpleNamespace(entity_id="salon_blind"))
+        await asyncio.sleep(0.2)
+        assert remote.available is False and remote.position == 55
+    finally:
+        await slave.stop()
+        if manager.canopen is not None:
+            await manager.canopen.stop()

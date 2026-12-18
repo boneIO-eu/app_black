@@ -16,7 +16,7 @@ from boneio.core.remote.base import (
     RemoteDeviceProtocol,
     RemoteDeviceType,
 )
-from boneio.hardware.can.client import COVER_COMMANDS, OUTPUT_TOGGLE
+from boneio.hardware.can.client import COVER_COMMANDS, NO_TILT, OUTPUT_TOGGLE
 
 if TYPE_CHECKING:
     from boneio.core.manager.canopen import CANopenManager
@@ -364,6 +364,40 @@ class BlackDevice(CANInputDevice):
         super().__init__(id=id, name=name, serial=serial)
         self.canopen: CANopenManager | None = None
         self.description: SlaveDescription | None = None
+        # Remote covers on this slave: its cover states and whether it is on the bus.
+        self._cover_callbacks: dict[str, Callable[[dict[str, Any]], None]] = {}
+        self._availability_callbacks: dict[str, Callable[[bool], None]] = {}
+        self._cover_states: dict[str, dict[str, Any]] = {}
+
+    def register_cover_callback(self, cover_id: str, cb: Callable[[dict[str, Any]], None]) -> None:
+        """``cb`` gets position and tilt as 0.0-1.0 and current_operation 0/1/2, as from ESPHome."""
+        self._cover_callbacks[cover_id] = cb
+
+    def unregister_cover_callback(self, cover_id: str) -> None:
+        """A remote cover on this slave was removed: no states, no availability for it."""
+        self._cover_callbacks.pop(cover_id, None)
+        self._availability_callbacks.pop(cover_id, None)
+
+    def register_availability_callback(self, cover_id: str, cb: Callable[[bool], None]) -> None:
+        """``cb`` gets whether the slave is on the bus: now, and on every change."""
+        self._availability_callbacks[cover_id] = cb
+        cb(self.is_online)
+
+    def set_online(self, online: bool) -> None:
+        changed = online != self.is_online
+        super().set_online(online)
+        if changed:
+            for cb in list(self._availability_callbacks.values()):
+                cb(online)
+
+    def feed_cover(self, cover_id: str, operation: int, position: int, tilt: int) -> None:
+        """A cover state from the slave's TPDO: operation 0/1/2, position and tilt 0-100."""
+        state = {"position": position / 100, "tilt": None if tilt == NO_TILT else tilt / 100,
+                 "current_operation": operation}
+        self._cover_states[cover_id] = state
+        cb = self._cover_callbacks.get(cover_id)
+        if cb is not None:
+            cb(dict(state))
 
     def _node(self) -> BoneIOCANNode | None:
         if self.canopen is None or self.node_id is None:
