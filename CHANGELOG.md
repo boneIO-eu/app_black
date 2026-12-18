@@ -6,6 +6,159 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+## v1.7.0.dev3 (2026-12-18) — 1.7 development line
+
+Third build of the 1.7 line, cut from `dev-1.7`: groups of covers, inputs from
+MQTT devices such as an alarm panel, safer handling of the configuration file,
+three paths to root closed by system migration 1.6.47, and a faster start and
+restart. Still
+a beta. See RELEASE_NOTES.md before installing anything.
+
+### 🪟 Cover groups
+
+- **A group of covers moves as one.** The new `cover_group` section lists
+  members (local covers and remote ones: CAN slaves, ESPHome, MQTT,
+  Zigbee2MQTT); the group shows a common state and position, and its open,
+  close, stop, position and toggle work from the panel, MQTT, actions and
+  Loxone. Home Assistant and the native API get it as one cover. The panel
+  has a tile for the group with a compact list of its members, and groups can
+  be picked in actions.
+- **Tilt is offered only where a member has slats.** It is read from the
+  device's description, not from a reported 0 %, which ESPHome sends for
+  covers with no slats too. `restore_tilt` from an action now works for local
+  blinds.
+- **A member or a group that cannot be reached shows as unavailable.** A
+  remote cover on a CAN slave now gets its state and availability; the panel
+  tile is greyed out and blocked, and a group with no reachable member
+  publishes `availability: offline` to Home Assistant instead of leaving its
+  last retained state (opening, forever).
+- Local and remote covers now run a command through one code path.
+
+### 🤖 AI and usage history
+
+- **Usage history is on unless turned off.** A controller without a
+  `usage_history` section, one updated from 1.6 included, counts outputs,
+  covers and clicks by the hour. It stays on the controller, and an AI reads it
+  only with a key that may propose. Outputs, covers and inputs can each be
+  turned off; what was counted of a kind that is turned off is deleted.
+- **MCP changes some entries of a section by id.** Save and propose take
+  `changes` (entries by id, fields to set and unset) and check the section
+  themselves, so removing one field of one output out of 32 no longer means
+  sending the whole section twice (70 s down to a few seconds).
+- **The panel's setup snippets name each controller's server apart**
+  (the label and serial, e.g. `black2-blk3361e9`), so a second controller
+  joins the same client instead of being refused or overwriting the first.
+
+### 🧮 Modbus
+
+- **A writeable number without min/max is no longer limited to 0..100 in Home
+  Assistant.** Without a range Home Assistant took only 0–100 while the panel
+  accepted any value; the missing end now gets the range of the 32-bit
+  register.
+
+### 📡 Remote inputs from MQTT and ESPHome
+
+- **An MQTT input can read one field of a JSON message and use the device's
+  own on/off words.** `value_key` names the field (dots and list positions
+  such as `status.zones.0` work), `payload_on` / `payload_off` the values; one
+  of them alone makes every other value the opposite. An alarm panel's
+  `{"val":1,"tmp":0}` or its "disarmed" and "triggered" no longer need
+  Node-RED in between. The panel's MQTT input form has the same fields.
+- **Several inputs may read one topic, and so may other components.** The
+  message bus kept one listener per topic, so of several inputs on a topic
+  (an alarm partition's "armed" and "alarm", zones from one status message)
+  only the last one ever changed, and an input on a gate's, thermostat's,
+  alarm panel's or irrigation command topic took the topic from that
+  component. Every listener now gets every message.
+- **A repeated state does not run the actions again.** Devices that publish
+  on a timer ran the input's pressed or released actions with every message,
+  and Zigbee2MQTT did the same for a contact sensor that only reported a new
+  battery level. Only a change runs them now; every button press still does.
+  A rebuilt MQTT or Zigbee2MQTT input keeps the state it had across a reload
+  of its section, so saving the configuration no longer switches lights on.
+- **An ESPHome input learns its first state without running actions.** What a
+  device reports right after the controller connects is the state it is in,
+  not a change; it is published, and a change on a live connection runs
+  actions as before.
+- **Import the inputs of a Ropam NeoGSM-IP-64 alarm panel.** Settings →
+  Remote devices has "Import from a Ropam panel": it reads the Home Assistant
+  file the panel's program writes, shows a preview and adds what is ticked as
+  MQTT remote inputs, with the panel as a generic MQTT device: lines are
+  ticked to begin with, output states and zones are not. An input already
+  configured is never added again. The MCP server offers the same as
+  `boneio_import_ropam`.
+- **Adding a discovered device or importing inputs leaves existing entries
+  alone.** Both read the sections as the running configuration serves them and
+  wrote every entry back with the schema's defaults filled in. Only the new
+  entries are appended now, after the last line of their section; the lines
+  already there stay as they are, comments and `!secret` references included.
+
+### 🔐 Configuration file and secrets
+
+- **Saving a list section keeps `!secret` references inside its entries.**
+  A remote device's `password: !secret name` was written to `config.yaml` as
+  the password itself whenever the whole section was written: a save from the
+  panel, an approved proposal. References are now written back as references;
+  a password changed in an entry that has an id goes to `secrets.yaml` under
+  the same name.
+- **A masked password in a list entry comes from the entry with the same id.**
+  The panel is shown a placeholder and posts the section back whole; the
+  placeholder was resolved by position, so deleting a remote device gave its
+  password to the next one. It is now matched by id.
+- **The support bundle masks more.** ESPHome encryption keys and alarm codes
+  in the configuration files, and an alarm code inside the JSON of an `mqtt`
+  action, are masked; the rest stays readable.
+
+### 🛡️ Hardening
+
+- **System migration 1.6.47 closes three paths from the `boneio` account to
+  root.** The container helper runs Docker Compose on a copy of the compose
+  file it checked, not on the path it checked; Caddy's container mounts its
+  init scripts and error page from a root-owned directory instead of one
+  `boneio` owns; the migration helper's Python check can no longer be
+  shadowed from the caller's directory. Smaller fixes with them: the compose
+  file and its backup are written by file descriptor, a command run as the
+  account gets the account's groups, and an NTP address with an IPv6 zone that
+  is not an interface name is refused. A controller whose migrations stopped
+  half way can still stop, start and update Node-RED.
+- **A panel WebSocket closes when its session ends** (account deleted,
+  password changed, signed out), instead of staying open and receiving
+  every state.
+- **Routes that take no login read at most 64 KiB**, and an oversized chunked
+  body is answered 413 instead of exhausting memory.
+- **The Modbus bus scan is admin-only and bounded**, and a scan whose client
+  goes away resumes the polling it paused.
+- **MQTT can no longer put a cover's relays or an irrigation setting out of
+  range.** `turn_on` from MQTT or the panel is refused for a cover output, and
+  a multiplier, repeat or zone duration outside what Home Assistant offers is
+  refused.
+
+### ⚡ Faster start, restart and panel
+
+- **A restart is about five seconds shorter.** The process leaves without
+  freeing the interpreter, and `boneio.service` restarts after one second
+  with no start limit (1.6.47 installs the unit; it applies from the next
+  restart).
+- **Inputs go live sooner.** Inputs of CAN and MQTT remote devices start right
+  after the first discovery (16 s after the process starts instead of 43–46 s
+  on a controller with 38 of them); the log says how long it took. A controller
+  without Modbus no longer imports the Modbus stack, certificate parsing is
+  loaded when a certificate is read, and cloud registration runs in a worker
+  thread after the first discovery.
+- **CAN is ready 14 s after the start instead of 22 s**: an interface that is
+  up, error-active and at the right bitrate is not brought down and up again.
+- **Settings opens and saves with less waiting.** The schema is fetched with
+  the config, the output pages stop asking for interlock groups on every
+  render, the update, tools and errors pages ask only for what they show, the
+  containers helper's verbs and the timezone list are remembered, and
+  responses are compressed at gzip level 6 (60 ms instead of 150 ms for the
+  schema).
+- **An output's saved state is never lost to a save in progress.** A toggle
+  during a write could abort the save, and a save asked for during a write was
+  dropped; the same race killed the hourly usage history write.
+
+- **System migrations 1.6.1–1.6.47**, signed; 1.6.47 is new in this build.
+
 ## v1.7.0.dev2 (2026-12-16) — 1.7 development line
 
 Second build of the 1.7 line, cut from `dev-1.7`: one permission fix for new

@@ -2,7 +2,7 @@
 
 **This is a beta. Please do not use this version.**
 
-`1.7.0.dev2` is the second build of the 1.7 line. It exists so that we can
+`1.7.0.dev3` is the third build of the 1.7 line. It exists so that we can
 test the native Home Assistant API, per-key permissions, the Pydantic-checked
 configuration and the new Modbus, CAN and Zigbee2MQTT work on development
 controllers. It has not been run for long on any controller, and several
@@ -26,6 +26,63 @@ been tried on real hardware at all.
 
 Stay on the latest stable release. A version of this work that is meant for you
 will be announced as such, and it will not look like this notice.
+
+---
+
+# v1.7.0.dev3 — internal test build
+
+## Since dev2
+
+**Cover groups.** A new `cover_group` section moves several covers as one,
+local or remote (CAN slave, ESPHome, MQTT, Zigbee2MQTT). The group has a
+tile in the panel, one cover in Home Assistant and the native API, and works
+from MQTT, actions and Loxone. Slats are offered only where a member has
+them. When a member or the whole group cannot be reached, the panel shows it
+as unavailable and Home Assistant stops showing its last state.
+
+**AI and usage history.** Usage history is on by default now, with outputs,
+covers and inputs each switchable, and what was counted of a kind turned off
+is deleted. MCP can change single entries of a section by id, much faster than
+rewriting the section, and the panel names each controller's MCP server apart
+so two controllers can share one client.
+
+**Modbus.** A writeable number with no min/max is no longer limited to
+0..100 in Home Assistant.
+
+**Inputs from MQTT devices.** An MQTT remote input can now read one field of
+a JSON message and use the device's own on and off values, so an alarm panel
+that publishes `{"val":1}` is set up in the panel, without Node-RED. Several
+inputs can read the same topic, and an input no longer takes a topic from the
+gate, thermostat or irrigation component that listens on it. A state that is
+only repeated does not run the actions again, and a saved configuration no
+longer switches lights on because a timer-driven device sent its state once
+more. An ESPHome input takes the state a device reports on connecting without
+running actions. Settings → Remote devices can import the inputs of a Ropam
+NeoGSM-IP-64 alarm panel from the file its program writes for Home Assistant.
+
+**The configuration file.** Adding a discovered device or importing inputs
+changes only the new entries; before, every existing remote entry was written
+back with defaults filled in. Saving a list section keeps `!secret`
+references instead of writing the password into `config.yaml`, and a masked
+password is matched to its device by id, so deleting one remote device no
+longer gives its password to the next. The support bundle masks ESPHome
+encryption keys and alarm codes.
+
+**Security.** System migration 1.6.47 closes three paths from the `boneio`
+account to root in the container and migration helpers, and a number of
+smaller holes: panel sockets close when the session ends, routes that need
+no login accept only small bodies, the Modbus scan is admin-only, and MQTT cannot
+switch a cover's relays or push an irrigation setting out of range.
+
+**Speed.** A restart is about five seconds shorter, CAN is ready 14 s after
+the start instead of 22 s, inputs of CAN and MQTT remote devices go live
+16 s after the start instead of 43–46 s on a controller with 38 of them, and
+Settings opens and saves with less waiting. An output's saved state can no
+longer be lost to a save that is still running.
+
+This build adds system migration 1.6.47. Its plan is new and signed; the
+older plans that install a helper were signed again because the helpers
+changed, and the manifest, which names the release, is signed again.
 
 ---
 
