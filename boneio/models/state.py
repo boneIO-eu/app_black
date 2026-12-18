@@ -67,6 +67,8 @@ class CoverState(BaseModel):
     remote_target: str | None = None
     # ids of the member covers when this entity is a cover group
     members: list[str] | None = None
+    # False while a remote cover's device, or every member of a group, is out of reach
+    available: bool | None = None
 
 
 class SensorState(BaseModel):

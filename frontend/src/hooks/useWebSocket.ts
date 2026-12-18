@@ -71,6 +71,8 @@ export interface CoverState {
   remote_target?: string | null;
   /** Ids of the covers a cover group drives; absent on a plain cover. */
   members?: string[] | null;
+  /** False while a remote cover's device or every member of a group is out of reach. */
+  available?: boolean | null;
 }
 
 export interface CoverEvent {

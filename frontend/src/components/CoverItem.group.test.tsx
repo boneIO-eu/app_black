@@ -28,6 +28,8 @@ describe('CoverItem for a cover group', () => {
     fireEvent.click(screen.getByRole('button', { name: 'covers.show_members' }));
     expect(screen.getByText('Salon')).toBeTruthy();
     expect(screen.getByText('kuchnia')).toBeTruthy();
+    // At rest a member shows its position alone.
+    expect(screen.getByTestId('cover-member-salon').textContent).toBe('Salon100%');
   });
 
   it('greys out a member without a state', () => {
@@ -35,6 +37,25 @@ describe('CoverItem for a cover group', () => {
     fireEvent.click(screen.getByRole('button', { name: 'covers.show_members' }));
     expect(screen.getByTestId('cover-member-kuchnia').className).toContain('opacity-50');
     expect(screen.getByTestId('cover-member-salon').className).not.toContain('opacity-50');
+  });
+
+  it('greys out a member its device reports unavailable', () => {
+    render(<CoverItem cover={group()} action={vi.fn()} isGrid error={null}
+      memberStates={[cover({ id: 'salon', name: 'Salon', available: false })]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'covers.show_members' }));
+    expect(screen.getByTestId('cover-member-salon').className).toContain('opacity-50');
+    expect(screen.getAllByText('covers.unavailable').length).toBe(2);
+  });
+
+  it('shows an unavailable group greyed out and blocks its controls', () => {
+    render(<CoverItem cover={group({ available: false, current_operation: 'idle', position: 50 })}
+      action={vi.fn()} isGrid error={null} memberStates={states} />);
+    expect(screen.getByText('covers.unavailable')).toBeTruthy();
+    const controls = screen.getAllByRole('button').filter((b) => !b.getAttribute('aria-label'));
+    expect(controls.length).toBeGreaterThan(0);
+    controls.forEach((b) => expect((b as HTMLButtonElement).disabled).toBe(true));
+    // The members can still be looked at.
+    expect((screen.getByRole('button', { name: 'covers.show_members' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('has no members toggle on a plain cover', () => {

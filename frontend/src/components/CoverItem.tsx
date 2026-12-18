@@ -55,6 +55,9 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
   // Main position slider
   const Icon = cover.state === 'open' ? MdBlinds : MdBlindsClosed;
   const isVenetian = cover.kind === 'venetian';
+  // A remote cover whose device is off the bus, or a group with no member to reach.
+  const unavailable = cover.available === false;
+  const blocked = error !== null || unavailable;
 
   const handlePositionChange = useCallback((value: number) => {
     axios.post(`/api/covers/${cover.id}/set_position`, { position: value })
@@ -74,9 +77,8 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
 
 
   return (
-    <div>
     <div
-      className={`stg-inset ${onLongPress ? 'stg-inset-interactive cursor-pointer select-none' : ''} p-4 ${isGrid ? '' : 'flex justify-between items-center'}`}
+      className={`stg-inset ${onLongPress ? 'stg-inset-interactive cursor-pointer select-none' : ''} p-4 ${isGrid ? '' : 'flex justify-between items-center'} ${unavailable ? 'opacity-60' : ''}`}
       onMouseDown={handlePressStart}
       onMouseUp={handlePressEnd}
       onMouseLeave={handlePressEnd}
@@ -100,14 +102,14 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
           <button
             className="px-3 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
             onClick={() => action(cover.id, cover.name, 'open')}
-            disabled={error !== null || cover.current_operation === 'opening' || (cover.state === 'open' && cover.position === 100)}
+            disabled={blocked || cover.current_operation === 'opening' || (cover.state === 'open' && cover.position === 100)}
           >
             <LuArrowUpNarrowWide />
           </button>
           <button
             className="px-3 py-1 bg-gray-500 hover:bg-gray-600 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
             onClick={() => action(cover.id, cover.name, 'stop')}
-            disabled={error !== null || cover.current_operation === 'idle'}
+            disabled={blocked || cover.current_operation === 'idle'}
           >
             <FaStop />
           </button>
@@ -115,7 +117,7 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
             className="px-3 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
             onClick={() => action(cover.id, cover.name, 'close')}
             // A venetian down at 0% with open slats can still close them.
-            disabled={error !== null || cover.current_operation === 'closing' || (cover.state === 'closed' && cover.position === 0 && !cover.tilt)}
+            disabled={blocked || cover.current_operation === 'closing' || (cover.state === 'closed' && cover.position === 0 && !cover.tilt)}
           >
             <LuArrowDownNarrowWide />
           </button>
@@ -124,7 +126,7 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
               <button
                 className="px-3 py-1 bg-purple-500 hover:bg-purple-600 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => handleTiltStep(0)}
-                disabled={error !== null || cover.current_operation !== 'idle'}
+                disabled={blocked || cover.current_operation !== 'idle'}
                 title={t('covers.tilt_down')}
               >
                 <LuArrowDownLeft />
@@ -132,7 +134,7 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
               <button
                 className="px-3 py-1 bg-purple-500 hover:bg-purple-600 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => handleTiltStep(100)}
-                disabled={error !== null || cover.current_operation !== 'idle'}
+                disabled={blocked || cover.current_operation !== 'idle'}
                 title={t('covers.tilt_up')}
               >
                 <LuArrowUpRight />
@@ -147,7 +149,7 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
           min={0}
           max={100}
           onChange={handlePositionChange}
-          disabled={error !== null || cover.current_operation !== 'idle'}
+          disabled={blocked || cover.current_operation !== 'idle'}
           variant="primary"
           size="sm"
           showEdgeLabels
@@ -164,7 +166,7 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
             min={0}
             max={100}
             onChange={handleTiltChange}
-            disabled={error !== null || cover.current_operation !== 'idle'}
+            disabled={blocked || cover.current_operation !== 'idle'}
             variant="accent"
             size="xs"
             formatValue={(v) => `${t('covers.tilt')}: ${v}%`}
@@ -189,44 +191,58 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
           </p>
           <div className={cn(isGrid ? "shrink-0 flex flex-col items-end gap-0.5" : "shrink-0 flex flex-row items-end gap-0.5")}>
             <span className="text-xs whitespace-nowrap bg-gray-200 text-gray-700 px-2 py-0.5 rounded-full">
-              {cover.current_operation ? t(`covers.${cover.current_operation}`) : t('covers.idle')} ({cover.position ?? 0}%)
+              {unavailable
+                ? t('covers.unavailable')
+                : `${cover.current_operation ? t(`covers.${cover.current_operation}`) : t('covers.idle')} (${cover.position ?? 0}%)`}
             </span>
             {isVenetian && <span className="text-xs whitespace-nowrap bg-gray-200 text-gray-700 px-2 py-0.5 rounded-full">
               {t('covers.tilt')} ({cover.tilt}%)
             </span>}
           </div>
         </div>
+        {cover.members && (
+          <button
+            type="button"
+            className="btn btn-outline btn-sm mt-3"
+            aria-expanded={showMembers}
+            aria-label={t('covers.show_members')}
+            onMouseDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.stopPropagation()}
+            onClick={() => setShowMembers((v) => !v)}
+          >
+            {showMembers ? <FaChevronUp /> : <FaChevronDown />}
+            {t('covers.members', { count: cover.members.length })}
+          </button>
+        )}
+        {cover.members && showMembers && (
+          // Compact rows: each member also has its own tile to drive it from.
+          <ul className="mt-2 space-y-1 w-full">
+            {cover.members.map((id) => {
+              const member = memberStates.find((m) => m.id === id);
+              // No state: the member is offline or unknown to the controller.
+              const off = !member || member.available === false;
+              return (
+                <li
+                  key={id}
+                  data-testid={`cover-member-${id}`}
+                  className={cn('flex items-center justify-between gap-2 text-sm', off && 'opacity-50')}
+                >
+                  <span className="truncate" title={member?.name ?? id}>{member?.name ?? id}</span>
+                  <span className="text-xs whitespace-nowrap bg-gray-200 text-gray-700 px-2 py-0.5 rounded-full">
+                    {off
+                      ? t('covers.unavailable')
+                      // At rest the position alone, to leave the name room in a narrow tile.
+                      : !member.current_operation || member.current_operation === 'idle'
+                        ? `${member.position ?? 0}%`
+                        : `${t(`covers.${member.current_operation}`)} (${member.position ?? 0}%)`}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
-    </div>
-    {cover.members && (
-      <button
-        type="button"
-        className="btn btn-outline btn-sm mt-2"
-        aria-expanded={showMembers}
-        aria-label={t('covers.show_members')}
-        onClick={() => setShowMembers((v) => !v)}
-      >
-        {showMembers ? <FaChevronUp /> : <FaChevronDown />}
-        {t('covers.members', { count: cover.members.length })}
-      </button>
-    )}
-    {cover.members && showMembers && (
-      <div className="mt-2 ml-3 space-y-2">
-        {cover.members.map((id) => {
-          const member = memberStates.find((m) => m.id === id);
-          return member ? (
-            <div key={id} data-testid={`cover-member-${id}`}>
-              <CoverItem cover={member} action={action} isGrid error={error} />
-            </div>
-          ) : (
-            // No state yet: the member is offline or unknown to the controller.
-            <div key={id} data-testid={`cover-member-${id}`} className="stg-inset p-4 opacity-50 text-lg">
-              {id}
-            </div>
-          );
-        })}
-      </div>
-    )}
     </div>
   );
 });

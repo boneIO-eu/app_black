@@ -557,6 +557,7 @@ async def send_initial_states(
                     current_operation=cover.current_operation,
                     area=getattr(cover, "area", None),
                     remote_target=getattr(cover, "remote_target", None),
+                    available=getattr(cover, "available", None),
                 )
                 if getattr(cover, "kind", None) == "venetian":
                     cover_state.tilt = getattr(cover, "tilt", 0)
@@ -567,12 +568,10 @@ async def send_initial_states(
                 _LOGGER.error(f"Error preparing cover state: {type(e).__name__} - {e}")
 
         # Send cover groups: they are not in get_all_covers, and a group nobody
-        # moves would have no tile until a member does. An unavailable one has no
-        # state to show.
+        # moves would have no tile until a member does. An unavailable one shows
+        # greyed out.
         for group in boneio_manager.covers.get_all_cover_groups().values():
             try:
-                if not group.available:
-                    continue
                 update = CoverEvent(entity_id=group.id, state=group.cover_state())
                 if not await send_state_update(update):
                     return False

@@ -158,11 +158,17 @@ def test_group_whose_members_all_drop_goes_offline_and_keeps_its_last_state():
     mgr._configure_cover_groups()
     group = mgr.get_cover_group("g")
     manager._message_bus.send_message.reset_mock()
+    events = []
+    manager._event_bus.trigger_event = events.append
     a.available = b.available = False
     group.recompute()
     sent = [(c.kwargs["topic"], c.kwargs["payload"], c.kwargs["retain"])
             for c in manager._message_bus.send_message.call_args_list]
     assert sent == [("boneio/cover/g/availability", "offline", True)]
+    # The panel still gets the group, greyed out where its members were last seen.
+    (event,) = events
+    assert event.state.available is False and event.state.position == 50
+    assert event.state.current_operation == "idle"
 
 
 def test_group_discovery_needs_the_controller_and_the_group_available():

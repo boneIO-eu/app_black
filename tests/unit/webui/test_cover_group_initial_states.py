@@ -49,7 +49,8 @@ async def test_dump_sends_group_state_with_members_and_tilt_before_states_sent()
     assert sent.index(states[0]) < sent.index({"event_type": "states_sent"})
 
 
-async def test_dump_skips_unavailable_group():
-    group = make_group({"a": member(available=False), "b": member(available=False)})
+async def test_dump_sends_unavailable_group_at_its_members_last_position():
+    group = make_group({"a": member(40, available=False), "b": member(60, available=False)})
     sent = await dump({"g": group})
-    assert not [p for p in sent if p.get("state", {}).get("id") == "g"]
+    (state,) = [p["state"] for p in sent if p.get("state", {}).get("id") == "g"]
+    assert state["available"] is False and state["position"] == 50 and state["current_operation"] == "idle"

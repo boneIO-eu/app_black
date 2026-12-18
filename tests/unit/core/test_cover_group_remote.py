@@ -117,6 +117,7 @@ def test_remote_going_offline_recomputes_its_group():
     bus.trigger_event = events.append
     r.on_device_availability_change(False)
     assert [e.entity_id for e in events] == ["r"]
+    assert events[-1].state.available is False
     assert "g" in bus._event_listeners["cover"]["r"]  # the group listens for exactly this event
     g.recompute()
     assert g.current_operation == IDLE

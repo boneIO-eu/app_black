@@ -240,6 +240,7 @@ class RemoteCoverOutput:
             tilt=self._tilt,
             area=self.area,
             remote_target=self.remote_target,
+            available=self._available,
         )
         self._event_bus.trigger_event(CoverEvent(entity_id=self._id, state=event))
 

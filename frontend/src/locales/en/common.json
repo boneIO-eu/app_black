@@ -602,7 +602,8 @@
     "facade_w": "West",
     "facade_nw": "North-west",
     "show_members": "Show group members",
-    "members": "Members: {{count}}"
+    "members": "Members: {{count}}",
+    "unavailable": "Unavailable"
   },
   "software_update": {
     "title": "Software Update",

@@ -71,6 +71,10 @@ class CoverGroup(BasicMqtt):
     def _available(self) -> list[Any]:
         return [m for m in self._resolved() if getattr(m, "available", True)]
 
+    def _shown(self) -> list[Any]:
+        """Members to take position from: the reachable ones, or with none, where all were last seen."""
+        return self._available() or self._resolved()
+
     @property
     def has_tilt(self) -> bool:
         resolved = self._resolved()
@@ -91,11 +95,11 @@ class CoverGroup(BasicMqtt):
 
     @property
     def position(self) -> int:
-        return self._mean([m.position for m in self._available()])
+        return self._mean([m.position for m in self._shown()])
 
     @property
     def tilt_position(self) -> int:
-        return self._mean([getattr(m, "tilt_position", None) or getattr(m, "tilt", 0) for m in self._available()])
+        return self._mean([getattr(m, "tilt_position", None) or getattr(m, "tilt", 0) for m in self._shown()])
 
     @property
     def available(self) -> bool:
@@ -103,7 +107,7 @@ class CoverGroup(BasicMqtt):
 
     @property
     def is_open(self) -> bool:
-        return any(m.is_open for m in self._available())
+        return any(m.is_open for m in self._shown())
 
     @property
     def current_operation(self) -> str:
@@ -158,6 +162,7 @@ class CoverGroup(BasicMqtt):
             current_operation=self.current_operation,
             area=self.area,
             members=self.members,
+            available=self.available,
             **self.json_position,
         )
 
@@ -170,12 +175,13 @@ class CoverGroup(BasicMqtt):
         which could be a movement that a slave going offline cut short.
         """
         available = self.available
+        # The panel greys the tile out; MQTT keeps the last state, shown unavailable.
+        self._event_bus.trigger_event(CoverEvent(entity_id=self.id, state=self.cover_state()))
         self._message_bus.send_message(
             topic=f"{self._send_topic}/availability", payload="online" if available else "offline", retain=True
         )
         if not available:
             return
-        self._event_bus.trigger_event(CoverEvent(entity_id=self.id, state=self.cover_state()))
         self._message_bus.send_message(topic=f"{self._send_topic}/state", payload=state, retain=True)
         self._message_bus.send_message(topic=f"{self._send_topic}/pos", payload=json.dumps(json_position), retain=True)
 
