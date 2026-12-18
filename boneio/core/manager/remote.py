@@ -299,13 +299,23 @@ class RemoteDeviceManager:
         outputs = mqtt_config.get("outputs", [])
         covers = mqtt_config.get("covers", [])
 
-        return MQTTRemoteDevice(
+        device = MQTTRemoteDevice(
             id=device_id,
             name=name,
             device_type=device_type,
             outputs=outputs,
             covers=covers,
         )
+        # Discovery is retained and came once, before this device was
+        # configured (adding it reloads the section): start from what it told.
+        # Set after construction, so discovery keeps refilling these lists.
+        discovered = self._autodiscovered_devices.get(device_id)
+        if discovered:
+            if not outputs:
+                device.set_outputs(discovered.outputs)
+            if not covers:
+                device.set_covers(discovered.covers)
+        return device
 
     def _create_esphome_device(
         self,
