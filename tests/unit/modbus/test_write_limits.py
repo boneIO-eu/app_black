@@ -131,6 +131,18 @@ def test_number_discovery_carries_min_and_max():
     assert (payload["min"], payload["max"]) == (20, 60)
 
 
+def test_number_discovery_without_limits_is_not_capped_at_100():
+    # Home Assistant defaults a number to 0..100 when min/max are missing.
+    coordinator = _coordinator(min=None, max=None)
+    coordinator.manager.config_helper = ConfigHelper(name="black", serial_override="blk0001")
+    entity = _entity(coordinator)
+    entity._config_helper = coordinator.manager.config_helper
+
+    payload = entity.discovery_message()
+
+    assert payload["min"] < 0 and payload["max"] >= 65535
+
+
 def _with_controls(read_only: bool):
     config_helper = ConfigHelper(name="black", serial_override="blk0001")
     coordinator = _coordinator(read_only=read_only)

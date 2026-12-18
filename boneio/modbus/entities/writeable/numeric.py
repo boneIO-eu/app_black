@@ -11,6 +11,9 @@ if TYPE_CHECKING:
 
 from boneio.modbus.entities.sensor.numeric import ModbusNumericSensor
 
+UNSET_MIN = -(2**31)
+UNSET_MAX = 2**32 - 1
+
 
 class ModbusNumericWriteableEntityDiscrete(ModbusNumericSensor):
 
@@ -76,8 +79,11 @@ class ModbusNumericWriteableEntity(ModbusNumericWriteableEntityDiscrete):
             "value_template": value_template,
             "mode": "box",
             "step": self.step,
-            **({"min": self.min_value} if self.min_value is not None else {}),
-            **({"max": self.max_value} if self.max_value is not None else {}),
+            # Without min/max Home Assistant falls back to 0..100 and refuses
+            # anything outside it, while the panel and the bus take any value.
+            # An unset end gets the 32-bit register range instead.
+            "min": UNSET_MIN if self.min_value is None else self.min_value,
+            "max": UNSET_MAX if self.max_value is None else self.max_value,
             "command_topic": f"{self._config_helper.topic_prefix}/cmd/modbus/{self._parent[ID].lower()}/set",
             "command_template": '{"device": "' + self.decoded_name + '", "value": "{{ value }}"}',
         }
