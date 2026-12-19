@@ -19,6 +19,7 @@ import type { Action, AreaEntity, RemoteDeviceEntity } from '@/types/config';
 import type { ConfigRecord, JsonSchema } from '@/types/jsonSchema';
 import type { OutputGroupRecord } from './ActionFields/types';
 import { remoteOutputId } from './ActionFields/helpers';
+import { normalizeCover, normalizeCovers } from './helpers/coverUtils';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -38,6 +39,8 @@ interface InputRow {
   name: string;
   area?: string;
   type: 'local' | 'remote';
+  /** Position in local_inputs / remote_inputs, where the editor finds the entry. */
+  index: number;
   /** Distinguishes event (single/double/triple/long) from binary_sensor (pressed/released). */
   inputKind: 'event' | 'binary_sensor';
   remoteDevice?: string;
@@ -50,7 +53,10 @@ interface OutputColumn {
   name: string;
   area?: string;
   /** A remote output that is not a cover is 'remote'; a remote cover is a 'cover' with a remoteDevice. */
-  type: 'output' | 'cover' | 'remote';
+  type: 'output' | 'cover' | 'remote' | 'group';
+  /** The settings section holding the entry, and its position there. */
+  section: string;
+  index: number;
   remoteDevice?: string;
   outputType?: string; // 'light' | 'switch' | 'valve' | 'cover' | 'none'
 }
@@ -84,12 +90,12 @@ interface RawInput {
   pin?: string;
   name?: string;
   area?: string;
-  /** Remote inputs: owning device. */
-  boneio_id?: string;
-  remote_device?: string;
-  entity_id?: string;
+  /** Remote inputs: owning device, the input on it, and binary_sensor (default) or event. */
+  device_id?: string;
+  input_id?: string;
+  mode?: string;
+  /** Local inputs: the yaml section the entry came from (binary_sensor / event). */
   _type?: string;
-  _inputType?: string;
   /** Keyed by click type (single, pressed, double_then_long, ...). */
   actions?: Record<string, Action[] | undefined>;
 }
@@ -103,6 +109,8 @@ interface RawOutput {
   device_class?: string;
   device_id?: string;
   output_id?: string;
+  open_relay?: string;
+  close_relay?: string;
 }
 
 /** Settings form data, keyed by section name. */
@@ -281,6 +289,7 @@ export function extractInputs(formData: BindingFormData): InputRow[] {
       name: input.name || input.id || input.boneio_input || input.pin || id,
       area: input.area || undefined,
       type: 'local',
+      index: i,
       inputKind: input._type === 'binary_sensor' ? 'binary_sensor' : 'event',
       bindings,
     });
@@ -290,8 +299,8 @@ export function extractInputs(formData: BindingFormData): InputRow[] {
   const remoteInputs = formData.remote_inputs || [];
   for (let i = 0; i < remoteInputs.length; i++) {
     const input = remoteInputs[i];
-    const device = input.boneio_id || input.remote_device || '';
-    const inputId = input.id || input.entity_id || '';
+    const device = input.device_id || '';
+    const inputId = input.id || input.input_id || '';
     const id = device ? `${device}/${inputId}` : (inputId || `remote_${i}`);
     const bindings: Binding[] = [];
     for (const ct of clickTypes) {
@@ -305,10 +314,11 @@ export function extractInputs(formData: BindingFormData): InputRow[] {
     }
     rows.push({
       id,
-      name: input.name || input.id || inputId,
+      name: input.name || inputId || id,
       area: input.area || undefined,
       type: 'remote',
-      inputKind: input._type === 'binary_sensor' ? 'binary_sensor' : 'event',
+      index: i,
+      inputKind: input.mode === 'event' ? 'event' : 'binary_sensor',
       remoteDevice: device,
       bindings,
     });
@@ -334,20 +344,25 @@ export function extractOutputs(formData: BindingFormData): OutputColumn[] {
       name: o.name || o.id || id,
       area: o.area || undefined,
       type: 'output',
+      section: 'output',
+      index: i,
       outputType: o.output_type,
     });
   }
 
-  // Local covers (always type 'cover'; use device_class for sub-icon)
+  // Local covers (always type 'cover'; use device_class for sub-icon), under
+  // the id actions use: cover_<open>_<close> when none is set
   const covers = formData.cover || [];
   for (let i = 0; i < covers.length; i++) {
     const c = covers[i];
-    const id = c.id || `cover_${i}`;
+    const id = normalizeCover(c, i).id;
     cols.push({
       id,
-      name: c.name || c.id || id,
+      name: c.name || id,
       area: c.area || undefined,
       type: 'cover',
+      section: 'cover',
+      index: i,
       outputType: c.device_class || 'cover',
     });
   }
@@ -362,8 +377,27 @@ export function extractOutputs(formData: BindingFormData): OutputColumn[] {
       name: ro.name || id,
       area: ro.area || undefined,
       type: (ro.output_type || '').toLowerCase() === 'cover' ? 'cover' : 'remote',
+      section: 'remote_outputs',
+      index: i,
       remoteDevice: ro.device_id || '',
       outputType: ro.output_type,
+    });
+  }
+
+  // Output and cover groups: an action on a group binds the input as much as one on an output
+  for (const section of ['output_group', 'cover_group'] as const) {
+    const groups = (formData[section] || []) as RawOutput[];
+    groups.forEach((g, i) => {
+      if (!g.id) return;
+      cols.push({
+        id: g.id,
+        name: g.name || g.id,
+        area: g.area || undefined,
+        type: 'group',
+        section,
+        index: i,
+        outputType: section === 'cover_group' ? (g.device_class || 'cover') : g.output_type,
+      });
     });
   }
 
@@ -383,8 +417,10 @@ function StatsBanner({ inputs, outputs, t }: {
   const localInputs = inputs.filter(i => i.type === 'local');
   const remoteInputs = inputs.filter(i => i.type === 'remote');
   const localOutputs = outputs.filter(o => o.type === 'output');
-  const localCovers = outputs.filter(o => o.type === 'cover');
+  // A remote cover is a 'cover' column too; remoteDevice tells it apart
+  const localCovers = outputs.filter(o => o.type === 'cover' && o.remoteDevice === undefined);
   const remoteOutputs = outputs.filter(o => o.type === 'remote');
+  const remoteCovers = outputs.filter(o => o.type === 'cover' && o.remoteDevice !== undefined);
 
   const boundLocalInputs = localInputs.filter(i => i.bindings.length > 0);
   const boundRemoteInputs = remoteInputs.filter(i => i.bindings.length > 0);
@@ -394,6 +430,7 @@ function StatsBanner({ inputs, outputs, t }: {
   const boundLocalOutputs = localOutputs.filter(o => allTargetIds.has(o.id));
   const boundLocalCovers = localCovers.filter(o => allTargetIds.has(o.id));
   const boundRemoteOutputs = remoteOutputs.filter(o => allTargetIds.has(o.id));
+  const boundRemoteCovers = remoteCovers.filter(o => allTargetIds.has(o.id));
 
   const totalBindings = inputs.reduce((sum, i) => sum + i.bindings.length, 0);
 
@@ -420,7 +457,7 @@ function StatsBanner({ inputs, outputs, t }: {
       </div>
 
       {/* Remote */}
-      {(remoteInputs.length > 0 || remoteOutputs.length > 0) && (
+      {(remoteInputs.length > 0 || remoteOutputs.length > 0 || remoteCovers.length > 0) && (
         <div className="space-y-1 rounded-xl border border-info/25 bg-info/8 p-3">
           <h4 className="font-semibold text-[11px] text-info uppercase tracking-[0.08em]">{t('binding_matrix.remote')}</h4>
           <p className="text-xs text-base-content/70">
@@ -433,6 +470,13 @@ function StatsBanner({ inputs, outputs, t }: {
             <span className="ml-1 text-success">({boundRemoteOutputs.length} ✓)</span>
             <span className="ml-1 text-warning">({remoteOutputs.length - boundRemoteOutputs.length} ○)</span>
           </p>
+          {remoteCovers.length > 0 && (
+            <p className="text-xs text-base-content/70">
+              🚪 {t('binding_matrix.covers')}: {remoteCovers.length}
+              <span className="ml-1 text-success">({boundRemoteCovers.length} ✓)</span>
+              <span className="ml-1 text-warning">({remoteCovers.length - boundRemoteCovers.length} ○)</span>
+            </p>
+          )}
         </div>
       )}
 
@@ -508,13 +552,14 @@ function UnconfiguredSection({ inputs, outputs, t }: {
 
   const freeLocalInputs = inputs.filter(i => i.type === 'local' && i.bindings.length === 0);
   const freeLocalOutputs = outputs.filter(o => o.type === 'output' && !allTargetIds.has(o.id));
-  const freeLocalCovers = outputs.filter(o => o.type === 'cover' && !allTargetIds.has(o.id));
+  const freeLocalCovers = outputs.filter(o => o.type === 'cover' && o.remoteDevice === undefined && !allTargetIds.has(o.id));
 
   const freeRemoteInputs = inputs.filter(i => i.type === 'remote' && i.bindings.length === 0);
   const freeRemoteOutputs = outputs.filter(o => o.type === 'remote' && !allTargetIds.has(o.id));
+  const freeRemoteCovers = outputs.filter(o => o.type === 'cover' && o.remoteDevice !== undefined && !allTargetIds.has(o.id));
 
   const hasLocalFree = freeLocalInputs.length > 0 || freeLocalOutputs.length > 0 || freeLocalCovers.length > 0;
-  const hasRemoteFree = freeRemoteInputs.length > 0 || freeRemoteOutputs.length > 0;
+  const hasRemoteFree = freeRemoteInputs.length > 0 || freeRemoteOutputs.length > 0 || freeRemoteCovers.length > 0;
 
   if (!hasLocalFree && !hasRemoteFree) return null;
 
@@ -583,6 +628,12 @@ function UnconfiguredSection({ inputs, outputs, t }: {
                 <FreeItemList
                   title={`📡 ${t('binding_matrix.free_remote_outputs')} (${freeRemoteOutputs.length})`}
                   items={freeRemoteOutputs.map(o => ({ id: o.id, name: o.name, area: o.area, badge: o.remoteDevice }))}
+                />
+              )}
+              {freeRemoteCovers.length > 0 && (
+                <FreeItemList
+                  title={`🚪 ${t('binding_matrix.free_covers')} (${freeRemoteCovers.length})`}
+                  items={freeRemoteCovers.map(o => ({ id: o.id, name: o.name, area: o.area, badge: o.remoteDevice }))}
                 />
               )}
             </div>
@@ -1057,8 +1108,8 @@ function MobileAccordion({ inputs, areaFilter, hideEmpty, t, onEditInput }: {
           >
             <button
               className="flex justify-between items-center hover:bg-base-200/30 p-3 w-full text-sm transition-colors"
-              onClick={() => hasBind && toggleExpand(input.id)}
-              disabled={!hasBind}
+              // With nothing bound there is nothing to expand: open the editor to add the first action
+              onClick={() => (hasBind ? toggleExpand(input.id) : onEditInput(input))}
             >
               <div className="flex items-center gap-2 min-w-0">
                 {hasBind ? (
@@ -1160,19 +1211,8 @@ const BindingMatrix: React.FC<BindingMatrixProps> = ({ formData, sections, onSav
     // Find the raw item in formData
     const section = input.type === 'remote' ? 'remote_inputs' : 'local_inputs';
     const items: RawInput[] = formData[section] || [];
-    const idx = items.findIndex((item, i) => {
-      if (input.type === 'remote') {
-        // Remote inputs: reconstruct composite id (device/inputId)
-        const device = item.boneio_id || item.remote_device || '';
-        const inputId = item.id || item.entity_id || '';
-        const compositeId = device ? `${device}/${inputId}` : (inputId || `remote_${i}`);
-        return compositeId === input.id;
-      }
-      // Local inputs
-      const itemId = item.id || item.boneio_input || item.pin || `local_${i}`;
-      return itemId === input.id;
-    });
-    if (idx < 0) return;
+    const idx = input.index;
+    if (!items[idx]) return;
 
     setEditingSection(section);
     setEditingIndex(idx);
@@ -1225,19 +1265,25 @@ const BindingMatrix: React.FC<BindingMatrixProps> = ({ formData, sections, onSav
   }, [inputs, outputs]);
 
   // Collect data needed by EventForm
-  const allOutputs = useMemo(() => formData.output || [], [formData.output]);
+  // Local and remote outputs, as the settings sections pass them: action and group pickers offer both
+  const allOutputs = useMemo(
+    () => [...(formData.output || []), ...(formData.remote_outputs || [])],
+    [formData.output, formData.remote_outputs],
+  );
   const allCovers = useMemo(
     () => [...(formData.cover || []), ...(formData.cover_group || [])],
     [formData.cover, formData.cover_group],
   );
+  // Under the ids actions use, so an id-less cover counts as saved
+  const savedCovers = useMemo(() => normalizeCovers(allCovers), [allCovers]);
   const allOutputGroups = useMemo(() => formData.output_group || [], [formData.output_group]);
   const allRemoteDevices = useMemo(() => formData.remote_devices || [], [formData.remote_devices]);
   const allRemoteInputs = useMemo(() => formData.remote_inputs || [], [formData.remote_inputs]);
   const allBinarySensors = useMemo(() => {
-    return (formData.local_inputs || []).filter((i) => i._inputType === 'binary_sensor');
+    return (formData.local_inputs || []).filter((i) => i._type === 'binary_sensor');
   }, [formData.local_inputs]);
   const allEvents = useMemo(() => {
-    return (formData.local_inputs || []).filter((i) => i._inputType !== 'binary_sensor');
+    return (formData.local_inputs || []).filter((i) => i._type === 'event');
   }, [formData.local_inputs]);
   const allAreasData = useMemo(() => formData.areas || [], [formData.areas]);
 
@@ -1247,32 +1293,22 @@ const BindingMatrix: React.FC<BindingMatrixProps> = ({ formData, sections, onSav
     return localInputsSection?.schema || localInputsSection?.normalizedSchema || {};
   }, [sections]);
 
-  // Get the output schema for OutputForm
-  const outputSchema = useMemo(() => {
-    const outputSection = sections.find(s => s.name === 'output');
-    return outputSection?.schema || outputSection?.normalizedSchema || {};
-  }, [sections]);
+  // The schema of whichever section the output dialog edits (output, cover, remote_outputs, groups)
+  const outputDialogSchema = useMemo(() => {
+    const section = sections.find(s => s.name === editingOutputSection);
+    return section?.schema || section?.normalizedSchema || {};
+  }, [sections, editingOutputSection]);
 
   const outputUiSchema = useMemo(() => {
     const outputSection = sections.find(s => s.name === 'output');
     return outputSection?.uiSchema || {};
   }, [sections]);
 
-  const coverSchema = useMemo(() => {
-    const coverSection = sections.find(s => s.name === 'cover');
-    return coverSection?.schema || coverSection?.normalizedSchema || {};
-  }, [sections]);
-
   /** Open inline edit dialog for an output. */
   const handleEditOutput = useCallback((output: OutputColumn) => {
-    // A remote output or cover lives in remote_outputs, under its registered id
-    const section = output.remoteDevice !== undefined ? 'remote_outputs' : output.type;
+    const { section, index: idx } = output;
     const items = (formData[section] || []) as RawOutput[];
-    const idx = items.findIndex((item, i) => {
-      if (section === 'remote_outputs') return (remoteOutputId(item) || `remote_out_${i}`) === output.id;
-      return (item.id || '') === output.id;
-    });
-    if (idx < 0) return;
+    if (!items[idx]) return;
 
     setEditingOutputSection(section);
     setEditingOutputIndex(idx);
@@ -1452,7 +1488,7 @@ const BindingMatrix: React.FC<BindingMatrixProps> = ({ formData, sections, onSav
         allRemoteInputs={allRemoteInputs}
         savedOutputs={allOutputs}
         savedOutputGroups={allOutputGroups}
-        savedCovers={allCovers}
+        savedCovers={savedCovers}
         onChange={setEditingItem}
         onSave={handleSaveEdit}
         onCancel={handleCancelEdit}
@@ -1470,11 +1506,12 @@ const BindingMatrix: React.FC<BindingMatrixProps> = ({ formData, sections, onSav
         editingItem={editingOutput}
         editingIndex={editingOutputIndex}
         sectionType={editingOutputSection}
-        schema={editingOutputSection === 'cover' ? coverSchema : outputSchema}
-        uiSchema={editingOutputSection === 'cover' ? undefined : outputUiSchema}
+        schema={outputDialogSchema}
+        uiSchema={editingOutputSection === 'output' ? outputUiSchema : undefined}
         allOutputs={allOutputs}
         allCovers={allCovers}
         allAreas={allAreasData}
+        allRemoteDevices={allRemoteDevices}
         onChange={setEditingOutput}
         onSave={handleSaveOutput}
         onCancel={handleCancelOutputEdit}
