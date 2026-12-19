@@ -2,7 +2,7 @@
 
 **This is a beta. Please do not use this version.**
 
-`1.7.0.dev5` is the fifth build of the 1.7 line. It exists so that we can
+`1.7.0.dev6` is the sixth build of the 1.7 line. It exists so that we can
 test the native Home Assistant API, per-key permissions, the Pydantic-checked
 configuration and the new Modbus, CAN and Zigbee2MQTT work on development
 controllers. It has not been run for long on any controller, and several
@@ -26,6 +26,45 @@ been tried on real hardware at all.
 
 Stay on the latest stable release. A version of this work that is meant for you
 will be announced as such, and it will not look like this notice.
+
+---
+
+# v1.7.0.dev6 — internal test build
+
+## Since dev5
+
+This build adds the outputs of other devices to the templates and the
+documentation next to the settings; everything else is as in dev5 (below).
+
+**Outputs of other devices in templates.** The thermostat, the alarm panel,
+irrigation and the virtual energy sensor list what remote devices report (a
+boneIO Black over MQTT or CAN, ESPHome, Zigbee) next to local outputs, as the
+action form does; the entry in `remote_outputs` is made when you save. An OFF
+sent to a device that was out of reach used to be lost; for Zigbee and a
+boneIO Black over CAN it is now sent when the device returns. The energy
+sensor does not count while that device is unreachable, and a thermostat
+repeats its command until the output reports the requested state. A virtual
+energy sensor added in the panel now counts without a restart.
+
+**Documentation in the panel.** "How it works" in a settings section opens the
+matching boneio.eu page beside it, for every section.
+
+**Supply voltage.** A controller powered from 12 V instead of 24 V now reports
+it: a warning in the log, an entry in the hardware errors, a "Supply voltage"
+sensor in Home Assistant and a line in the diagnostic bundle.
+
+**API keys.** With the MCP server off, agent keys no longer work on plain HTTP
+either, and usage history can no longer be proposed or approved from
+proposals.
+
+**Panel and time zone.** The binding matrix shows remote inputs, remote covers
+and groups; the thresholds list shows the return threshold; the dashboard
+wizard skips an empty step; panel texts say "controller". A changed time zone
+takes effect without a restart, and sun times follow it after a restart.
+Node-RED backups obey their limit when restoring from a file.
+
+There is no system migration in this build and no plan changed; only the
+manifest, which names the release, is re-signed.
 
 ---
 

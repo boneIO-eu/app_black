@@ -1,2 +1,2 @@
 # flake8: noqa
-__version__ = "1.7.0.dev5"
+__version__ = "1.7.0.dev6"

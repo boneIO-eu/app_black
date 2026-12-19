@@ -6,6 +6,118 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+## v1.7.0.dev6 (2026-12-19) — 1.7 development line
+
+Sixth build of the 1.7 line, cut from `dev-1.7`: outputs of other devices in
+templates and virtual energy sensors, documentation next to the settings, a
+low supply voltage warning, and a round of fixes found while going through the
+panel. Still a beta. See RELEASE_NOTES.md before installing anything.
+
+### 🔌 Outputs of other devices in templates and energy sensors
+
+- **The thermostat, the alarm panel, irrigation (valves and water sources)
+  and the virtual energy sensor can use outputs of other devices.** Their
+  output lists show what a remote device reports (a boneIO Black over MQTT or
+  CAN, ESPHome, Zigbee) under the device's name, the same list as in the
+  action editor. Picking one creates the `remote_outputs` entry when the
+  section is saved. The gate is unchanged.
+- **An OFF that did not reach a device is sent when the device comes back.**
+  A command to an unreachable remote device used to be lost and nobody
+  repeated it. It is now remembered and sent on return (Zigbee, boneIO Black
+  over CAN). The state stays as the device reported it, so the panel and Home
+  Assistant do not show an OFF that never happened. A later ON, or the device
+  reporting that it is off, cancels the debt; it survives a reload of
+  `remote_outputs`. A device that does not report availability (ESPHome,
+  boneIO Black over MQTT, WLED) counts as available.
+- **A virtual energy sensor does not count time while its remote output's
+  device is unreachable**, and its instantaneous power and flow are 0 then. A
+  thermostat with a remote output repeats its command on every temperature
+  reading while the output reports a state other than the requested one. Local
+  outputs are unchanged: a relay switched by hand stays as it is.
+- **A virtual energy sensor added or changed in the panel counts without a
+  restart.** A power written as "60W" or a flow as "5L/min" reached the sensor
+  as text, the counting loop failed on its first multiplication and the meter
+  stayed at zero until the service was restarted.
+
+### 📖 Documentation next to the settings
+
+- **"How it works" in a settings section opens the matching boneio.eu page on
+  the right.** From 1280 px it stands next to the content with an adjustable
+  width, below that it is a drawer, on a phone a plain link; it follows you
+  when you change the section. The frame is created only when the panel is
+  opened, with no Referer and in a sandbox, and the page can only tell the
+  panel that it has loaded. If it does not within 6 s, a message with a link
+  appears instead, and "Try again" is no longer needed for a page that was
+  just slow. The CSP allows a frame from one host, https://boneio.eu.
+- **All sections have a page**, including cover groups, thresholds, the link
+  matrix, sensors, API access, the Home Assistant dashboard, hostname, time
+  zone, the MQTT broker and the Node-RED service.
+
+### ⚡ Supply voltage
+
+- **A controller powered from 12 V instead of 24 V is reported.** On 12 V
+  everything but the relays seems to work: the output shows ON, but the coil
+  gets half the voltage, clicks quieter and does not close the contacts. The
+  voltage from the controller's own INA, visible before only in the DEBUG log,
+  now raises an alarm after two readings below 20 V and clears it from 21.5 V.
+  The alarm is a WARNING in the log, an entry in the hardware errors in the
+  panel, a "Supply voltage" binary sensor (problem, diagnostic) in Home
+  Assistant and the native API, and a line in the diagnostic bundle summary. A
+  configuration with `ina219` on a controller that has an INA226 (reading ×0.4)
+  turns the alarm off and reports the mismatch instead of a false warning.
+
+### 🔑 API keys and AI proposals
+
+- **A disabled MCP server cuts off agent keys on plain HTTP too.** The switch
+  closed only `/api/mcp`; a Read, Proposals or Write key could still read the
+  configuration and file proposals through the routes the MCP tools stand on,
+  and a Write key could save sections, although the panel says keys can do
+  nothing while the server is off. Every request with a key now gets 403
+  `mcp_disabled` until a person turns the server on.
+- **Usage history cannot be proposed or approved from proposals.** The HTTP
+  route rejected the access sections but not the whole list of sections only a
+  person sets in the panel; MCP rejected `usage_history`, plain HTTP and
+  pasting did not.
+
+### 🧭 Panel
+
+- **The binding matrix sees remote inputs, remote covers and groups.** Remote
+  inputs read fields the model does not have: they had no device name, always
+  looked like events and did not open the editor. Remote covers were counted
+  as local, covers without their own ID had no cells, and output and cover
+  groups had no columns although actions on them were counted. The editor
+  opened from the matrix did not see binary sensors in conditions. On a phone
+  an input with nothing bound opens the editor.
+- **A cover group lists covers without their own ID too.**
+- **The thresholds list shows the return threshold** instead of ± hysteresis.
+- **The Home Assistant dashboard wizard no longer gets stuck on an empty
+  "Area" step.** With only irrigation or Modbus the step was empty and "Next"
+  inactive; the wizard now skips it when there is nothing to choose. An
+  irrigation controller that was unticked no longer ends up in the export.
+- **Panel texts say "controller", not "board".** "Board" and "BeagleBone
+  Black" are replaced, the sensors description names the INA226, the broker
+  TLS message points to the system migrations, the dashboard wizard has its
+  English texts in English, and the Write key's description lists adding a
+  discovered device. R4DCB08 and N4DSC08 are described as temperature
+  modules, not relay modules.
+
+### 🕒 Time zone
+
+- **Changing the time zone works without restarting the application.** The
+  process read the zone once, at start, so "at a given hour" schedules and log
+  times stayed in the old zone until a restart.
+- **Sun times and schedules follow the zone that was set.** A change from the
+  panel moves `/etc/localtime`, while `/etc/timezone` stays as it was in the
+  image. The application read the latter first, so sun times and schedules
+  were counted in the old zone even after a restart.
+
+### 🔴 Node-RED
+
+- **The backup limit holds for the copy made before a restore from a file
+  too.** That copy bypassed the limit, so there could be more copies than the
+  panel states. The oldest copies are also picked by file time, not by a name
+  that starts with the version.
+
 ## v1.7.0.dev5 (2026-12-19) — 1.7 development line
 
 Fifth build of the 1.7 line, cut from `dev-1.7`: delayed actions on clicks and
