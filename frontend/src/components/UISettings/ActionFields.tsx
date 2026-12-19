@@ -380,8 +380,8 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
         </div>
       )}
 
-      {/* Repeat on hold - only for long press actions, hidden when duration thresholds are set */}
-      {isLongPress && !hasDurationThresholds && (
+      {/* Repeat on hold - only for long press actions, hidden when duration thresholds or a delay are set */}
+      {isLongPress && !hasDurationThresholds && !action.delay && (
         <div className="form-control mb-3">
           <label className="label cursor-pointer justify-start gap-3">
             <input

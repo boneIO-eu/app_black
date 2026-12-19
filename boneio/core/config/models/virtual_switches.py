@@ -57,9 +57,54 @@ class VirtualSwitch(Model):
         return self
 
 
+def _no_delayed_loop(switches: list[VirtualSwitch]) -> list[VirtualSwitch]:
+    """Refuse switches that would set each other back and forth for ever.
+
+    A change of a switch to a state runs actions that set switches to states;
+    those are the edges of a graph of (switch, state). A loop in it with a
+    delayed step never ends: each step runs after the previous change has
+    finished, where the guard against a switch setting itself mid-change no
+    longer sees it. A loop with no delay is stopped by that guard.
+    """
+    edges: dict[tuple[str, str], list[tuple[tuple[str, str], bool]]] = {}
+    for switch in switches:
+        switch_id = resolve_id({"id": switch.id, "name": switch.name})
+        if not switch_id or switch.actions is None:
+            continue
+        for key, state in (("on_turn_on", "ON"), ("on_turn_off", "OFF")):
+            for action in getattr(switch.actions, key) or []:
+                if action.action != "virtual_switch" or not action.boneio_virtual_switch:
+                    continue
+                delayed = bool(action.delay and action.delay.total_in_seconds > 0)
+                targets = ("ON", "OFF") if action.action_output == "TOGGLE" else (action.action_output,)
+                for target in targets:
+                    edges.setdefault((switch_id, state), []).append(((action.boneio_virtual_switch, target), delayed))
+
+    def reaches(start: tuple[str, str], goal: tuple[str, str]) -> bool:
+        seen, todo = set(), [start]
+        while todo:
+            node = todo.pop()
+            if node == goal:
+                return True
+            if node not in seen:
+                seen.add(node)
+                todo.extend(target for target, _ in edges.get(node, []))
+        return False
+
+    for source, targets in edges.items():
+        for target, delayed in targets:
+            if delayed and reaches(target, source):
+                raise ValueError(
+                    f"virtual switch '{source[0]}' turned {source[1]} sets '{target[0]}' {target[1]} "
+                    f"after a delay, which leads back to '{source[0]}' {source[1]}: the switches "
+                    "would set each other for ever"
+                )
+    return switches
+
+
 SECTION_ADAPTERS = {
     "virtual_switch": section(
-        Annotated[list[VirtualSwitch], AfterValidator(unique_resolved_ids)],
+        Annotated[list[VirtualSwitch], AfterValidator(unique_resolved_ids), AfterValidator(_no_delayed_loop)],
         "Virtual switches — an on/off flag with no relay behind it.",
     ),
 }

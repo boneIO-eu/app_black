@@ -201,6 +201,17 @@ class _Action(Model):
     condition: ShapedCondition | None = None
     conditions: Conditions | None = None
 
+    @model_validator(mode="after")
+    def _delay_fits(self) -> _Action:
+        seconds = self.delay.total_in_seconds if self.delay is not None else 0
+        if seconds < 0:
+            raise ValueError("delay cannot be negative")
+        if seconds > 0 and self.repeat:
+            # A delayed step is scheduled once per hold; one that repeats
+            # would be scheduled again on every tick of it.
+            raise ValueError("an action that repeats on hold cannot have a delay")
+        return self
+
 
 class OutputAction(_Action):
     forbidden = frozenset({"topic", "action_cover", "action_mqtt_msg"})

@@ -476,6 +476,45 @@ def test_a_switch_may_only_turn_itself_back_later(edge, output, delay, ok):
     assert (errors == []) is ok, errors
 
 
+def _vs_step(target, output, delay=None):
+    step = {"action": "virtual_switch", "boneio_virtual_switch": target, "action_output": output}
+    return {**step, "delay": delay} if delay else step
+
+
+def test_a_switch_turning_itself_back_both_ways_is_refused():
+    """Off later from on, on later from off: it would blink for ever."""
+    entry = {"name": "Blink", "actions": {
+        "on_turn_on": [_vs_step("blink", "OFF", "1s")], "on_turn_off": [_vs_step("blink", "ON", "1s")]}}
+    assert validate_section("virtual_switch", [entry], BONEIO)
+
+
+def test_two_switches_setting_each_other_with_a_delay_are_refused():
+    a = {"name": "A", "actions": {"on_turn_on": [_vs_step("b", "ON", "2s")], "on_turn_off": [_vs_step("b", "OFF", "2s")]}}
+    b = {"name": "B", "actions": {"on_turn_on": [_vs_step("a", "OFF")], "on_turn_off": [_vs_step("a", "ON")]}}
+    errors = validate_section("virtual_switch", [a, b], BONEIO)
+    assert errors and "for ever" in errors[0], errors
+
+
+def test_a_chain_of_switches_that_ends_is_accepted():
+    """B on two seconds after A; when B goes off, A follows: no loop."""
+    a = {"name": "A", "actions": {"on_turn_on": [_vs_step("b", "ON", "2s")]}}
+    b = {"name": "B", "actions": {"on_turn_off": [_vs_step("a", "OFF")]}}
+    assert validate_section("virtual_switch", [a, b], BONEIO) == []
+
+
+@pytest.mark.parametrize("extra,ok", [
+    ({"delay": "-5s"}, False),
+    ({"delay": "2s", "repeat": True}, False),
+    ({"repeat": True}, True),
+    ({"delay": "0s"}, True),
+])
+def test_a_delay_is_not_negative_nor_on_a_repeating_action(extra, ok):
+    click = {"id": "btn", "pin": "P8_7", "actions": {"long": [
+        {"action": "output", "boneio_output": "lamp", "action_output": "ON", **extra}]}}
+    errors = validate_section("event", [click], BONEIO)
+    assert (errors == []) is ok, errors
+
+
 def test_virtual_switches_resolving_to_one_id_are_refused():
     assert validate_section("virtual_switch", [{"name": "Salon"}, {"name": "salon!"}], BONEIO)
 
