@@ -1202,6 +1202,15 @@
     "map_tiles": "Show a map on the Location page",
     "map_tiles_help": "Lets the Location page show an OpenStreetMap map to pick coordinates from. The tiles are loaded by your browser, and the panel's Content-Security-Policy gains the OpenStreetMap tile servers in img-src — an image URL can carry data out of the panel, so this is off by default. Takes effect after a restart."
   },
+  "docs_dock": {
+    "button": "How it works",
+    "title": "Documentation",
+    "open_in_tab": "Open in new tab",
+    "close": "Close",
+    "no_page": "There is no description for this section yet.",
+    "offline": "Could not load the documentation. This computer may have no internet access.",
+    "retry": "Try again"
+  },
   "common": {
     "group_by_area": "Group by area",
     "without_area": "No area",

@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "sections": {
+    "areas": {
+      "path": "current/configuration/areas"
+    },
+    "location": {
+      "path": "current/configuration/location"
+    },
+    "oled": {
+      "path": "current/configuration/oled"
+    },
+    "local_inputs": {
+      "path": "current/configuration/inputs_local"
+    },
+    "output": {
+      "path": "current/configuration/outputs_local"
+    },
+    "output_group": {
+      "path": "current/configuration/output_group"
+    },
+    "cover": {
+      "path": "current/configuration/cover"
+    },
+    "adc": {
+      "path": "current/configuration/adc"
+    },
+    "virtual_energy_sensor": {
+      "path": "current/configuration/virtual_energy_sensor"
+    },
+    "template": {
+      "path": "current/configuration/template"
+    },
+    "virtual_switch": {
+      "path": "current/configuration/virtual_switch"
+    },
+    "schedule": {
+      "path": "current/configuration/schedule"
+    },
+    "modbus": {
+      "path": "current/configuration/modbus"
+    },
+    "modbus_devices": {
+      "path": "current/configuration/modbus-devices"
+    },
+    "remote_devices": {
+      "path": "current/configuration/remote-devices"
+    },
+    "remote_inputs": {
+      "path": "current/configuration/inputs_remote"
+    },
+    "remote_outputs": {
+      "path": "current/configuration/outputs_remote"
+    },
+    "can": {
+      "path": "current/configuration/canbus"
+    },
+    "web": {
+      "path": "current/configuration/web"
+    },
+    "mcp23017": {
+      "path": "current/configuration/mcp23017"
+    },
+    "logger": {
+      "path": "current/configuration/logger"
+    },
+    "boneio": {
+      "path": "current/configuration/boneio"
+    },
+    "mqtt": {
+      "path": "current/configuration/communication",
+      "anchor": "mqtt"
+    },
+    "lox_udp": {
+      "path": "current/configuration/communication",
+      "anchor": "loxone-udp"
+    },
+    "home_assistant": {
+      "path": "current/install/home-assistant-integration"
+    },
+    "security": {
+      "path": "current/basic/security"
+    },
+    "accounts": {
+      "path": "current/basic/accounts"
+    },
+    "yaml_editor": {
+      "path": "current/basic/yaml"
+    },
+    "update": {
+      "path": "current/basic/system",
+      "anchor": "software-update"
+    },
+    "backup": {
+      "path": "current/basic/system",
+      "anchor": "backups"
+    },
+    "migrations": {
+      "path": "current/basic/system",
+      "anchor": "system-migrations"
+    },
+    "power": {
+      "path": "current/basic/system",
+      "anchor": "restart-and-shutdown"
+    },
+    "device_tools": {
+      "path": "current/basic/system",
+      "anchor": "device-tools"
+    },
+    "hardware_errors": {
+      "path": "current/basic/system",
+      "anchor": "hardware-errors"
+    },
+    "factory_reset": {
+      "path": "current/basic/system",
+      "anchor": "factory-reset"
+    }
+  },
+  "fields": {}
+}

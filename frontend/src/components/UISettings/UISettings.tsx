@@ -27,6 +27,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { useConfig } from '@/contexts/ConfigContext';
 import { SectionContent, SettingsSidebar, SectionHeader } from './components';
+import { DocsDock, DocsHelpButton, useDocsDock } from '@/docs/DocsDock';
 import {
   SettingsActionBar,
   SectionSaveContext,
@@ -1524,6 +1525,8 @@ export default function UISettings() {
   const restoreActiveSection = () => {
     restoreSection(activeSection);
   };
+  const docsDock = useDocsDock();
+
   return (
     <div className="settings-scope flex flex-col lg:flex-row h-full relative">
       {confirmDialog}
@@ -1645,7 +1648,9 @@ export default function UISettings() {
             sectionTitle={activeSectionTitle}
             sectionDescription={activeSectionDescription}
             width={sectionWidth}
-          />
+          >
+            <DocsHelpButton section={activeSection} open={docsDock.open} onToggle={docsDock.toggle} />
+          </SectionHeader>
         )}
 
         {/* Content area */}
@@ -1776,6 +1781,7 @@ export default function UISettings() {
       </div>
       </ThresholdsContext.Provider>
       </SectionColumnContext.Provider>
+      <DocsDock section={activeSection} open={docsDock.open} onClose={docsDock.close} />
     </div>
   );
 }

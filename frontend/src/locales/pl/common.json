@@ -1202,6 +1202,15 @@
     "map_tiles": "Mapa na stronie Lokalizacja",
     "map_tiles_help": "Pozwala wybrać współrzędne z mapy OpenStreetMap na stronie Lokalizacja. Kafelki pobiera Twoja przeglądarka, a nagłówek CSP panelu dopuszcza serwery kafelków OpenStreetMap w img-src — adres obrazka może wynieść dane z panelu, dlatego domyślnie jest wyłączone. Działa po restarcie."
   },
+  "docs_dock": {
+    "button": "Jak to działa",
+    "title": "Dokumentacja",
+    "open_in_tab": "Otwórz w nowej karcie",
+    "close": "Zamknij",
+    "no_page": "Ta sekcja nie ma jeszcze opisu.",
+    "offline": "Nie udało się wczytać dokumentacji. Ten komputer może nie mieć dostępu do internetu.",
+    "retry": "Spróbuj ponownie"
+  },
   "common": {
     "group_by_area": "Grupuj wg obszarów",
     "without_area": "Bez obszaru",

@@ -77,6 +77,7 @@ def test_csp_still_allows_what_the_panel_needs():
     csp = build_csp()
     # Monaco runs its workers from blob: URLs.
     assert "worker-src 'self' blob:" in csp
+    assert "frame-src https://boneio.eu;" in csp
     # The WebSocket carries every state update.
     assert "connect-src 'self' ws: wss:" in csp
     # A reverse proxy injects the base path as an inline script.
