@@ -342,6 +342,67 @@ def _read_sha256_sidecar(archive_path: Path) -> str | None:
         return None
 
 
+def _write_backup() -> tuple[str, str]:
+    """Archive the Node-RED data directory, keeping at most MAX_BACKUPS archives.
+
+    Every backup goes through here, so the limit the panel shows holds whichever
+    flow made the archive. node_modules is left out; a metadata file and a
+    SHA256 sidecar go with it.
+
+    Returns:
+        The archive's file name and its SHA256.
+    """
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+
+    # Enforce max backup limit (remove oldest including sidecar)
+    backup_path_obj = Path(BACKUP_DIR)
+    # Newest first by file time: the name starts with the version, and
+    # "v4.1.2" sorts above "v4.1.15".
+    existing_backups = sorted(
+        backup_path_obj.glob("nodered_backup_*.tar.gz"), key=lambda p: p.stat().st_mtime, reverse=True
+    )
+    if len(existing_backups) >= MAX_BACKUPS:
+        to_remove = existing_backups[MAX_BACKUPS - 1:]
+        for old_backup in to_remove:
+            try:
+                old_backup.unlink()
+                # Also remove sidecar
+                sidecar = old_backup.with_suffix(old_backup.suffix + ".sha256")
+                if sidecar.exists():
+                    sidecar.unlink()
+                _LOGGER.info("Removed old Node-RED backup: %s", old_backup.name)
+            except Exception as e:
+                _LOGGER.warning("Failed to remove old backup %s: %s", old_backup, e)
+
+    version = _get_current_image_version()
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    backup_filename = f"nodered_backup_v{version}_{timestamp}.tar.gz"
+    backup_file_path = Path(BACKUP_DIR) / backup_filename
+
+    with tarfile.open(str(backup_file_path), mode="w:gz") as tar:
+        data_path_obj = Path(DATA_DIR)
+        for file_path in data_path_obj.rglob("*"):
+            # Exclude node_modules directory
+            if "node_modules" in file_path.parts:
+                continue
+            if file_path.is_file():
+                arcname = file_path.relative_to(data_path_obj)
+                tar.add(str(file_path), arcname=str(arcname))
+
+        # Add metadata file inside the same archive
+        meta = {
+            "version": version,
+            "created_at": datetime.now().isoformat(),
+        }
+        meta_bytes = json.dumps(meta, indent=2).encode("utf-8")
+        tarinfo = tarfile.TarInfo(name="_nodered_backup_meta.json")
+        tarinfo.size = len(meta_bytes)
+        tarinfo.mtime = int(datetime.now().timestamp())
+        tar.addfile(tarinfo, io.BytesIO(meta_bytes))
+
+    return backup_filename, _write_sha256_sidecar(backup_file_path)
+
+
 @router.post("/backup/create")
 async def create_backup() -> dict[str, str | int]:
     """Create a new backup of Node-RED data directory with SHA256 checksum."""
@@ -349,53 +410,7 @@ async def create_backup() -> dict[str, str | int]:
         raise HTTPException(status_code=400, detail="Node-RED data directory does not exist")
 
     try:
-        os.makedirs(BACKUP_DIR, exist_ok=True)
-        
-        # Enforce max backup limit (remove oldest including sidecar)
-        backup_path_obj = Path(BACKUP_DIR)
-        existing_backups = sorted(backup_path_obj.glob("nodered_backup_*.tar.gz"), reverse=True)
-        if len(existing_backups) >= MAX_BACKUPS:
-            to_remove = existing_backups[MAX_BACKUPS - 1:]
-            for old_backup in to_remove:
-                try:
-                    old_backup.unlink()
-                    # Also remove sidecar
-                    sidecar = old_backup.with_suffix(old_backup.suffix + ".sha256")
-                    if sidecar.exists():
-                        sidecar.unlink()
-                    _LOGGER.info("Removed old Node-RED backup: %s", old_backup.name)
-                except Exception as e:
-                    _LOGGER.warning("Failed to remove old backup %s: %s", old_backup, e)
-
-        version = _get_current_image_version()
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        backup_filename = f"nodered_backup_v{version}_{timestamp}.tar.gz"
-        backup_file_path = Path(BACKUP_DIR) / backup_filename
-
-        with tarfile.open(str(backup_file_path), mode="w:gz") as tar:
-            data_path_obj = Path(DATA_DIR)
-            for file_path in data_path_obj.rglob("*"):
-                # Exclude node_modules directory
-                if "node_modules" in file_path.parts:
-                    continue
-                if file_path.is_file():
-                    arcname = file_path.relative_to(data_path_obj)
-                    tar.add(str(file_path), arcname=str(arcname))
-
-            # Add metadata file inside the same archive
-            meta = {
-                "version": version,
-                "created_at": datetime.now().isoformat(),
-            }
-            meta_bytes = json.dumps(meta, indent=2).encode("utf-8")
-            tarinfo = tarfile.TarInfo(name="_nodered_backup_meta.json")
-            tarinfo.size = len(meta_bytes)
-            tarinfo.mtime = int(datetime.now().timestamp())
-            tar.addfile(tarinfo, io.BytesIO(meta_bytes))
-
-        # Compute and write SHA256 sidecar
-        file_hash = _write_sha256_sidecar(backup_file_path)
-
+        backup_filename, file_hash = _write_backup()
         _LOGGER.info("Created Node-RED backup: %s (sha256: %s)", backup_filename, file_hash)
         return {
             "status": "success",
@@ -641,32 +656,7 @@ async def upload_restore(
         # Step 1: Create safety backup of current state
         if os.path.exists(DATA_DIR):
             _LOGGER.info("Creating safety backup before upload restore...")
-            os.makedirs(BACKUP_DIR, exist_ok=True)
-            version = _get_current_image_version()
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            safety_filename = f"nodered_backup_v{version}_{timestamp}.tar.gz"
-            safety_path = Path(BACKUP_DIR) / safety_filename
-
-            with tarfile.open(str(safety_path), mode="w:gz") as tar:
-                data_path_obj = Path(DATA_DIR)
-                for file_path in data_path_obj.rglob("*"):
-                    if "node_modules" in file_path.parts:
-                        continue
-                    if file_path.is_file():
-                        arcname = file_path.relative_to(data_path_obj)
-                        tar.add(str(file_path), arcname=str(arcname))
-
-                meta = {
-                    "version": version,
-                    "created_at": datetime.now().isoformat(),
-                }
-                meta_bytes = json.dumps(meta, indent=2).encode("utf-8")
-                tarinfo = tarfile.TarInfo(name="_nodered_backup_meta.json")
-                tarinfo.size = len(meta_bytes)
-                tarinfo.mtime = int(datetime.now().timestamp())
-                tar.addfile(tarinfo, io.BytesIO(meta_bytes))
-
-            _write_sha256_sidecar(safety_path)
+            safety_filename, _ = _write_backup()
             _LOGGER.info("Safety backup created: %s", safety_filename)
 
         # Step 2: Stop Node-RED container

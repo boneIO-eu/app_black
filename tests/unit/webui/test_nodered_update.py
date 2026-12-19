@@ -207,3 +207,33 @@ def test_the_size_is_taken_for_this_machine(monkeypatch):
         {"architecture": "arm", "variant": "v7", "size": 2},
     ]
     assert nodered._size_here(images) == 2
+
+
+async def test_the_safety_backup_of_an_upload_restore_keeps_the_limit(tmp_path, monkeypatch):
+    """The panel promises at most MAX_BACKUPS archives, whichever flow made them."""
+    import io
+    import tarfile
+
+    from starlette.datastructures import UploadFile
+
+    data, backups = tmp_path / "data", tmp_path / "backups"
+    data.mkdir()
+    (data / "flows.json").write_text("[]")
+    backups.mkdir()
+    for n in range(nodered.MAX_BACKUPS):
+        (backups / f"nodered_backup_v4_2026010{n}_000000.tar.gz").write_bytes(b"")
+    monkeypatch.setattr(nodered, "DATA_DIR", str(data))
+    monkeypatch.setattr(nodered, "BACKUP_DIR", str(backups))
+    monkeypatch.setattr(nodered, "_get_current_image_version", lambda: "4")
+    monkeypatch.setattr(
+        containers, "run", lambda verb, timeout=30: containers.Result(0, "", "", True)
+    )
+
+    upload = io.BytesIO()
+    with tarfile.open(fileobj=upload, mode="w:gz") as tar:
+        tar.addfile(tarfile.TarInfo("flows.json"), io.BytesIO(b""))
+    upload.seek(0)
+
+    await nodered.upload_restore(UploadFile(upload, filename="b.tar.gz"), sha256="")
+
+    assert len(list(backups.glob("nodered_backup_*.tar.gz"))) == nodered.MAX_BACKUPS
