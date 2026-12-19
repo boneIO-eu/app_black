@@ -102,6 +102,7 @@ async def test_a_sensor_event_feeds_the_value():
 async def test_a_condition_on_the_threshold_reads_it_as_a_binary_sensor():
     threshold, _ = make(above=25)
     manager = Manager.__new__(Manager)
+    manager._pending_delayed_actions = {}
     manager.inputs = SimpleNamespace(get_input={"salon_za_cieplo": threshold}.get)
     compiled = precompile_conditions({"condition": {
         "type": "state", "entity": "binary_sensor", "entity_id": "salon_za_cieplo", "state": "is_on"}})
@@ -182,6 +183,7 @@ async def test_threshold_reloads_after_the_outputs_its_actions_target():
     from unittest.mock import AsyncMock
 
     manager = Manager.__new__(Manager)
+    manager._pending_delayed_actions = {}
     manager._reload_lock = asyncio.Lock()
     manager._config_helper = MagicMock()
     for name in ("outputs", "covers", "inputs", "modbus", "sensors", "irrigation", "display", "usage_history"):

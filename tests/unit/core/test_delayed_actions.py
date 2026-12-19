@@ -359,7 +359,7 @@ class TestRunDelayedAction:
 
         await asyncio.sleep(0.1)
 
-        manager._execute_single_action.assert_awaited_once_with(action_def)
+        manager._execute_single_action.assert_awaited_once_with(action_def, 0)
 
     @pytest.mark.asyncio
     async def test_cleanup_removes_done_tasks(self, manager):
@@ -373,6 +373,63 @@ class TestRunDelayedAction:
 
         # Should have been cleaned up
         assert "in_01" not in manager._pending_delayed_actions
+
+
+class TestCancelOnlyWhileWaiting:
+    """A cancel stops the wait, never an action already running."""
+
+    @pytest.mark.asyncio
+    async def test_a_cancel_during_the_action_lets_it_finish(self):
+        from boneio.core.manager.manager import Manager
+
+        mgr = MagicMock(spec=Manager)
+        mgr._pending_delayed_actions = {}
+        finished = []
+
+        async def slow_action(action, idx=0):
+            await asyncio.sleep(0.05)
+            finished.append(idx)
+
+        mgr._execute_single_action = slow_action
+        mgr._run_delayed_action = Manager._run_delayed_action.__get__(mgr, Manager)
+        mgr.cancel_delayed_actions = Manager.cancel_delayed_actions.__get__(mgr, Manager)
+
+        task = asyncio.create_task(mgr._run_delayed_action("sw", {"action": "virtual_switch"}, 0.01, 3))
+        mgr._pending_delayed_actions["sw"] = [task]
+        await asyncio.sleep(0.03)  # the wait is over, the action is running
+        assert mgr.cancel_delayed_actions("sw") == 0
+        await task
+        assert finished == [3]
+
+
+class TestReloadCancelsDelaysOfChangedInputs:
+    """A reload cancels what an input scheduled once it is gone or its actions changed."""
+
+    def _manager(self, inputs):
+        from boneio.core.manager.manager import Manager
+
+        mgr = MagicMock(spec=Manager)
+        mgr.inputs = MagicMock()
+        mgr.inputs._inputs = inputs
+        mgr._pending_delayed_actions = {"kept": [MagicMock()], "changed": [MagicMock()], "gone": [MagicMock()]}
+        mgr._actions_of_inputs_with_delays = Manager._actions_of_inputs_with_delays.__get__(mgr, Manager)
+        return mgr
+
+    def test_only_gone_and_changed_inputs_are_compared_as_different(self):
+        from boneio.core.manager.manager import _plain_actions
+
+        same = {"single": [{"action": "output", "delay": 3, "_compiled_conditions": object()}]}
+        before = self._manager({
+            "kept": MockInput("kept", "K", same),
+            "changed": MockInput("changed", "C", same),
+            "gone": MockInput("gone", "G", same),
+        })._actions_of_inputs_with_delays()
+        after = {
+            "kept": {"single": [{"action": "output", "delay": 3, "_compiled_conditions": object()}]},
+            "changed": {"single": [{"action": "output", "delay": 5}]},
+        }
+        differ = sorted(k for k, v in before.items() if _plain_actions(after.get(k)) != v)
+        assert differ == ["changed", "gone"]
 
 
 # ---------------------------------------------------------------------------

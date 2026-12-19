@@ -37,6 +37,7 @@ CONFIG = {
 
 def _manager() -> tuple[Manager, dict]:
     manager = Manager.__new__(Manager)
+    manager._pending_delayed_actions = {}
     manager.sun = None
     manager.canopen = None
     manager._event_bus = MagicMock()
@@ -85,6 +86,7 @@ async def test_remote_input_action_on_remote_output_survives_a_remote_devices_re
 
 async def test_a_reload_of_several_sections_brings_the_targets_back_first() -> None:
     manager = Manager.__new__(Manager)
+    manager._pending_delayed_actions = {}
     manager._reload_lock = asyncio.Lock()
     manager._config_helper = MagicMock()
     for name in ("outputs", "covers", "inputs", "modbus", "sensors", "irrigation", "display", "usage_history"):
@@ -424,6 +426,7 @@ def test_an_output_group_finds_a_member_by_its_id_as_written_or_by_its_name() ->
 
 async def test_a_reload_without_sections_includes_cover_groups() -> None:
     manager = Manager.__new__(Manager)
+    manager._pending_delayed_actions = {}
     manager._reload_lock = asyncio.Lock()
     manager._config_helper = MagicMock()
     for name in ("outputs", "covers", "inputs", "modbus", "sensors", "irrigation", "display", "usage_history"):

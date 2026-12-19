@@ -93,6 +93,16 @@ def _remote_light_dims(config: dict, device_id: str, output_id: str) -> bool:
     return False
 
 
+def _plain_actions(value: Any) -> Any:
+    """Actions without what parsing adds (keys starting with ``_``, such as
+    compiled conditions), so two parses of the same config compare equal."""
+    if isinstance(value, dict):
+        return {k: _plain_actions(v) for k, v in value.items() if not str(k).startswith("_")}
+    if isinstance(value, list):
+        return [_plain_actions(v) for v in value]
+    return value
+
+
 class Manager:
     """Main application manager - orchestrates all subsystems.
 
@@ -410,6 +420,9 @@ class Manager:
         - Other async tasks
         """
         _LOGGER.info("Stopping manager async tasks")
+
+        for key in list(self._pending_delayed_actions):
+            self.cancel_delayed_actions(key)
 
         # Stop CANopen manager
         if self.canopen is not None:
@@ -1068,7 +1081,7 @@ class Manager:
                     delay_seconds,
                 )
                 task = asyncio.create_task(
-                    self._run_delayed_action(input_id, action_definition, delay_seconds)
+                    self._run_delayed_action(input_id, action_definition, delay_seconds, idx)
                 )
                 self._pending_delayed_actions.setdefault(input_id, []).append(task)
                 # Counted as executed once scheduled: a held button sends a
@@ -1328,47 +1341,48 @@ class Manager:
             )
 
     async def _run_delayed_action(
-        self, input_id: str, action_definition: dict, delay_seconds: float
+        self, input_id: str, action_definition: dict, delay_seconds: float, idx: int = 0
     ) -> None:
-        """Execute an action after a delay, unless cancelled.
+        """Execute an action after a delay, unless cancelled while it waits.
 
-        This coroutine sleeps for the specified delay and then executes
-        the action. It is wrapped in an asyncio.Task so it can be
-        cancelled by :meth:`cancel_delayed_actions`.
+        Wrapped in an asyncio.Task so :meth:`cancel_delayed_actions` can stop
+        the wait. Once the wait is over the task leaves the pending list: a
+        cancel event then no longer reaches it, so an action already running
+        (a virtual switch's whole chain of actions) is never cut off half-way.
 
         Args:
-            input_id: Input entity ID that triggered this delayed action
+            input_id: Input entity ID (or switch key) the action is pending under
             action_definition: Parsed action dictionary to execute
             delay_seconds: Number of seconds to wait before executing
+            idx: The action's index in its list, which keeps its own cycle state
         """
         try:
-            _LOGGER.debug(
-                "Delayed action for input '%s': waiting %.1fs before executing",
-                input_id,
-                delay_seconds,
-            )
+            _LOGGER.debug("Delayed action for '%s': waiting %.1fs before executing", input_id, delay_seconds)
             await asyncio.sleep(delay_seconds)
-            _LOGGER.info(
-                "Delayed action for input '%s': timer expired, executing action",
-                input_id,
-            )
-            await self._execute_single_action(action_definition)
         except asyncio.CancelledError:
-            _LOGGER.info(
-                "Delayed action for input '%s' was cancelled (motion re-detected?)",
-                input_id,
-            )
+            _LOGGER.info("Delayed action for '%s' was cancelled before it ran", input_id)
+            return
         finally:
-            # Clean up: remove this task from the pending list.
-            # Note: asyncio tasks report done()=False inside their own finally,
-            # so we filter by identity (current_task) instead of done() state.
+            # Asyncio tasks report done()=False inside their own finally, so
+            # this one is filtered out by identity.
             current = asyncio.current_task()
-            tasks = self._pending_delayed_actions.get(input_id, [])
-            self._pending_delayed_actions[input_id] = [
-                t for t in tasks if t is not current and not t.done()
+            remaining = [
+                t for t in self._pending_delayed_actions.get(input_id, []) if t is not current and not t.done()
             ]
-            if not self._pending_delayed_actions[input_id]:
+            if remaining:
+                self._pending_delayed_actions[input_id] = remaining
+            else:
                 self._pending_delayed_actions.pop(input_id, None)
+        _LOGGER.info("Delayed action for '%s': timer expired, executing action", input_id)
+        await self._execute_single_action(action_definition, idx)
+
+    def _actions_of_inputs_with_delays(self) -> dict[str, Any]:
+        """The actions of each input with a delayed action pending, to compare after a reload."""
+        return {
+            key: _plain_actions(getattr(self.inputs._inputs[key], "_actions", None))
+            for key in self._pending_delayed_actions
+            if key in self.inputs._inputs
+        }
 
     def cancel_delayed_actions(self, input_id: str) -> int:
         """Cancel all pending delayed actions for a given input.
@@ -2136,6 +2150,8 @@ class Manager:
             sections_to_reload.items(), key=lambda item: first.index(item[0]) if item[0] in first else len(first)
         ))
 
+        delayed_before = self._actions_of_inputs_with_delays()
+
         # Execute reloads (handle both sync and async functions)
         for section, reload_func in sections_to_reload.items():
             try:
@@ -2148,6 +2164,12 @@ class Manager:
             except Exception as e:
                 _LOGGER.error(f"Failed to reload section {section}: {e}", exc_info=True)
                 failed_sections.append({"section": section, "error": str(e)})
+
+        # A delayed action scheduled by an input that is gone, or whose
+        # actions changed, belongs to a config that no longer exists.
+        for key, actions in delayed_before.items():
+            if _plain_actions(getattr(self.inputs._inputs.get(key), "_actions", None)) != actions:
+                self.cancel_delayed_actions(key)
 
         # Determine status
         if failed_sections:

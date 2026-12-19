@@ -587,6 +587,8 @@ def _hot_update_input(app_state, section: str, entry: dict, entity_id: str) -> N
             getattr(input_device, "pin", entity_id), entry.get("actions") or {}
         )
         input_device.set_actions(actions=parsed)
+        # What its old actions scheduled is not what the input does now.
+        manager.cancel_delayed_actions(entity_id.lower())
         _LOGGER.info("Hot-updated actions for input %s", entity_id)
     except Exception as hot_err:
         _LOGGER.warning("Quick action saved but hot-update failed: %s", hot_err)
