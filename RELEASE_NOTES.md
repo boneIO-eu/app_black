@@ -2,7 +2,7 @@
 
 **This is a beta. Please do not use this version.**
 
-`1.7.0.dev3` is the third build of the 1.7 line. It exists so that we can
+`1.7.0.dev4` is the fourth build of the 1.7 line. It exists so that we can
 test the native Home Assistant API, per-key permissions, the Pydantic-checked
 configuration and the new Modbus, CAN and Zigbee2MQTT work on development
 controllers. It has not been run for long on any controller, and several
@@ -26,6 +26,35 @@ been tried on real hardware at all.
 
 Stay on the latest stable release. A version of this work that is meant for you
 will be announced as such, and it will not look like this notice.
+
+---
+
+# v1.7.0.dev4 — internal test build
+
+## Since dev3
+
+This build answers the first reports from testing dev3; everything else is as
+in dev3 (below).
+
+**Outputs of other devices in an action.** The action form used to offer only
+an output that already had an entry in the remote outputs, and without one,
+only Zigbee entities. Now the outputs and covers that another boneIO Black
+(over MQTT or CAN), an ESPHome device or a CAN slave reports are listed under
+that device, and you pick one directly. The entry in `remote_outputs` is made
+for you when the action is saved. A lighting output of a CAN slave is saved as
+a light, not a switch. WLED is as before. The ESPHome part has been covered by
+automated tests only, not tried on a real device.
+
+**A boneIO Black added over MQTT.** Right after you added one from the
+discovered devices, the panel showed it with no outputs and no covers, and
+you could not pick them in actions until the controller was restarted. It now
+has them at once.
+
+**Thresholds.** "Go to settings" on a threshold opens Thresholds instead of
+Remote inputs, where there is nothing to find.
+
+There is no system migration in this build and no plan changed; only the
+manifest, which names the release, is re-signed.
 
 ---
 

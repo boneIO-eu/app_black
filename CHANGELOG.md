@@ -6,6 +6,37 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+## v1.7.0.dev4 (2026-12-19) — 1.7 development line
+
+Fourth build of the 1.7 line, cut from `dev-1.7`: answers to the first reports
+from testing dev3, about picking the outputs of other devices in an action and
+about a newly added boneIO Black over MQTT. Still a beta. See RELEASE_NOTES.md
+before installing anything.
+
+### 🔌 Outputs of other devices in actions
+
+- **The outputs and covers a remote device reports can be picked straight in
+  an action.** Before, an action could offer only an output that already had a
+  `remote_outputs` entry (and, without one, only Zigbee entities). Now the
+  outputs and covers of another boneIO Black (over MQTT or CAN), of an ESPHome
+  device and of a CAN slave are listed under their device, and picking one
+  creates the `remote_outputs` entry when the action is saved, as it already
+  did for Zigbee. WLED is unchanged.
+- **A lighting output of a CAN slave picked in an action gets the type
+  `light`.** It was saved as a `switch`, so an ordinary lamp showed up as a
+  switch.
+- **A boneIO Black added over MQTT has its outputs and covers at once.** The
+  discovery message arrives once, before the device is in the configuration;
+  adding the device reloaded the remote devices and built it with empty lists,
+  so the panel could not offer its outputs or let you pick them in actions
+  until a restart. A new device now starts from what was discovered.
+
+### 🛠️ Panel
+
+- **"Go to settings" on a threshold opens Thresholds**, not Remote inputs,
+  where a threshold is not kept. One helper now picks the section, the same
+  way the backend does, for the Inputs view and for learning mode.
+
 ## v1.7.0.dev3 (2026-12-18) — 1.7 development line
 
 Third build of the 1.7 line, cut from `dev-1.7`: groups of covers, inputs from
