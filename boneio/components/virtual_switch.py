@@ -93,6 +93,11 @@ class VirtualSwitch(BasicMqtt):
         # actions set this one back. Blocking the second entry breaks the ring
         # at its first repeat instead of recursing until the stack gives out.
         self._running_actions = False
+        # The task running them: only a set from that same task is the ring.
+        # A delayed step runs in a task of its own and waits for them instead.
+        self._running_task: asyncio.Task | None = None
+        self._idle = asyncio.Event()
+        self._idle.set()
         self._state = ON if restored_state else OFF
         self._last_timestamp = 0.0
 
@@ -117,6 +122,10 @@ class VirtualSwitch(BasicMqtt):
     def actions(self) -> dict[str, list]:
         """Parsed actions, keyed by ``on_turn_on`` / ``on_turn_off``."""
         return self._actions
+
+    def actions_of_current_state(self) -> list:
+        """The parsed actions of the state the switch is in."""
+        return self._actions.get(TURN_ON if self.is_active else TURN_OFF) or []
 
     def set_actions(self, actions: dict[str, list]) -> None:
         """Attach parsed actions.
@@ -239,21 +248,31 @@ class VirtualSwitch(BasicMqtt):
         if not actions or self._action_runner is None:
             return
 
-        if self._running_actions:
-            _LOGGER.error(
-                "Virtual switch '%s' was set again while its own actions were "
-                "still running — a loop between switches. Not running them twice.",
-                self.id,
-            )
-            return
+        while self._running_actions:
+            if self._running_task is asyncio.current_task():
+                _LOGGER.error(
+                    "Virtual switch '%s' was set again while its own actions were "
+                    "still running — a loop between switches. Not running them twice.",
+                    self.id,
+                )
+                return
+            # A delayed step (an auto-off) fired while the previous change's
+            # actions still run: this change's actions run after them.
+            await self._idle.wait()
+        if self._state != state:
+            return  # changed again meanwhile; that change runs its own actions
 
         self._running_actions = True
+        self._running_task = asyncio.current_task()
+        self._idle.clear()
         try:
             await self._action_runner(actions)
         except Exception as err:  # noqa: BLE001 - a bad action must not wedge the flag
             _LOGGER.error("Virtual switch '%s' actions failed: %s", self.id, err, exc_info=True)
         finally:
             self._running_actions = False
+            self._running_task = None
+            self._idle.set()
 
     async def async_send_state(self) -> None:
         """Re-publish the current state without changing it."""

@@ -123,7 +123,10 @@ fields:
     pending actions of the state it left. A switch may set itself only with a
     delay and to the other state: on_turn_on turns it OFF later, on_turn_off
     turns it ON later (an auto-off). Schedules ignore the delay and run
-    the action at once.
+    the action at once. Pending delays do not survive a restart; a virtual
+    switch that comes back in a state with such a step back gets it again,
+    counted in full from the start. A config change cancels what the changed
+    input or switch had pending.
     Useful for motion sensors: turn OFF after 2 minutes of no motion,
     but cancel if motion is re-detected (see delay_cancel_on).
     Example: 2s, 30s, 2min, 1h

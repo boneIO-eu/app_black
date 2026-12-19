@@ -611,3 +611,52 @@ async def test_reload_cancels_the_delays_of_a_changed_switch_only(manager):
 
     pins = [call.args[0] for call in manager.outputs.get_output.call_args_list]
     assert pins == ["B"]
+
+
+def _off_later(switch_id, delay):
+    return {"action": "virtual_switch", "boneio_virtual_switch": switch_id,
+            "action_to_execute": "async_turn_off", "delay": delay}
+
+
+@pytest.mark.asyncio
+async def test_an_auto_off_sooner_than_the_on_actions_still_runs_the_off_actions(manager):
+    """The step back fires while the ON actions still run: the OFF actions
+    wait for them instead of being dropped as a loop."""
+    slow_on = {"action": "output", "pin": "B", "action_to_execute": "turn_on"}
+    switches = build_with_real_delays(manager, [{"id": "timer", "actions": {
+        "on_turn_on": [_off_later("timer", 0.01), slow_on], "on_turn_off": [LAMP_OFF]}}])
+    order: list[str] = []
+
+    async def on(*args, **kwargs):
+        await asyncio.sleep(0.05)
+        order.append("on")
+
+    async def off(*args, **kwargs):
+        order.append("off")
+
+    manager.lamp.turn_on, manager.lamp.turn_off = on, off
+    await switches.get("timer").async_turn_on()
+    await asyncio.sleep(0.1)
+    assert switches.get("timer").is_active is False
+    assert order == ["on", "off"]
+
+
+@pytest.mark.asyncio
+async def test_a_switch_restored_on_gets_its_auto_off_again(manager):
+    """After a restart nothing ran the ON actions, so the step back is armed again."""
+    manager._state_manager.save_attribute(attr_type="virtual_switch", attribute="timer", value=True)
+    switches = build_with_real_delays(manager, [{"id": "timer", "actions": {
+        "on_turn_on": [_off_later("timer", 0.03)], "on_turn_off": [LAMP_OFF]}}])
+    assert switches.get("timer").is_active is True
+    await switches.arm_returns(["timer"])
+    await asyncio.sleep(0.08)
+    assert switches.get("timer").is_active is False
+    manager.lamp.turn_off.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_switch_that_is_off_arms_nothing(manager):
+    switches = build_with_real_delays(manager, [{"id": "timer", "actions": {
+        "on_turn_on": [_off_later("timer", 0.03)]}}])
+    await switches.arm_returns(["timer"])
+    assert manager._pending_delayed_actions == {}

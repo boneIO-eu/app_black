@@ -307,6 +307,7 @@ class Manager:
         # and covers, both built above. Bound before it is configured, because
         # one switch's action may target another and that lookup goes through
         # self.virtual_switches.
+        self._switch_returns_armed = False
         self.virtual_switches = VirtualSwitchManager(manager=self)
         self.virtual_switches.configure(virtual_switch or [])
 
@@ -2235,6 +2236,10 @@ class Manager:
         """
         await self.templates.start()
         await self.irrigation.reconnect()
+        if not self._switch_returns_armed:
+            # Once per process: a repeat must not push an auto-off further away.
+            self._switch_returns_armed = True
+            await self.virtual_switches.arm_returns(list(self.virtual_switches._switches))
 
     async def resend_states(self) -> None:
         """Say the controller is online, then send every entity's state again.

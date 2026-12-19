@@ -167,6 +167,29 @@ class VirtualSwitchManager:
                 id=switch.id, ha_type="switch", payload=payload
             )
 
+    async def arm_returns(self, switch_ids) -> None:
+        """Schedule again each switch's delayed step back to the other state.
+
+        A switch restored ON after a restart, or rebuilt by a reload, would
+        otherwise stay in a state its actions meant to leave after a while:
+        nothing ran the actions of that state in this process. The delay
+        counts again in full, from now.
+        """
+        for switch_id in switch_ids:
+            switch = self._switches.get(switch_id)
+            if switch is None:
+                continue
+            back = [
+                action for action in switch.actions_of_current_state()
+                if action.get("action") == VIRTUAL_SWITCH
+                and action.get("boneio_virtual_switch") == switch_id
+                and action.get("delay")
+            ]
+            if back:
+                _LOGGER.info("Virtual switch '%s' is %s: its delayed return is set again",
+                             switch_id, "ON" if switch.is_active else "OFF")
+                await self._manager.execute_actions(back, input_id=delay_key(switch_id))
+
     async def republish_states(self) -> None:
         """Re-publish every state.
 
@@ -208,6 +231,13 @@ class VirtualSwitchManager:
             kept = previous.get(switch_id)
             if kept is not None and kept.is_active != switch.is_active:
                 await switch.async_adopt_state(kept.is_active)
+
+        # A changed switch lost its pending step above; one that turns it back
+        # later (an auto-off) is set again, from now.
+        await self.arm_returns(
+            switch_id for switch_id, entry in previous_entries.items()
+            if switch_id in self._entries and self._entries[switch_id] != entry
+        )
 
         self.publish_discovery()
         await self.republish_states()
