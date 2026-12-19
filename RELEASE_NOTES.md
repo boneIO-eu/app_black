@@ -47,6 +47,12 @@ the input or switch they belong to, and they do not survive a restart.
 Schedules ignore the delay, and the threshold form has no delay field yet.
 Tried on a boneIO Black over MQTT; ESPHome devices only in automated tests.
 
+**Covers of a remote boneIO Black over MQTT.** Tilting by a step and tilting
+to a position now reach the other controller; before, the step was lost and a
+tilt to a position did nothing. A venetian blind added from the discovered
+devices stays a venetian blind, so its tilt actions are offered in the action
+form.
+
 There is no system migration in this build and no plan changed; only the
 manifest, which names the release, is re-signed.
 

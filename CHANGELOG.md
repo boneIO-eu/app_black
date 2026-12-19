@@ -35,6 +35,19 @@ anything.
 - Schedules accept `delay` but ignore it. The threshold form has no delay
   field yet.
 
+### 🪟 Covers of a remote boneIO Black over MQTT
+
+- **Tilt step and tilt position reach the other controller.** "Tilt by a step"
+  sent only the action's name, so the panel hid the step field and the other
+  side turned the default 10%; the step now travels with it
+  (`TILT_STEP_OPEN 25` on `cmd/cover/<id>/set`, 1–100). Tilt to a position is
+  sent on `cmd/cover/<id>/tilt`; before, the other side got a bare `TILT` and
+  did nothing.
+- **The cover's kind is kept in the configuration.** Adding a boneIO Black
+  from the discovered devices saved `kind` and `supports_tilt` with its
+  covers, but reading the configuration back dropped them, so the action
+  editor did not know a cover was a venetian blind and hid the tilt actions.
+
 ## v1.7.0.dev4 (2026-12-19) — 1.7 development line
 
 Fourth build of the 1.7 line, cut from `dev-1.7`: answers to the first reports
