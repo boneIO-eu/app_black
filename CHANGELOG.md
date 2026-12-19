@@ -6,6 +6,35 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+## v1.7.0.dev5 (2026-12-19) — 1.7 development line
+
+Fifth build of the 1.7 line, cut from `dev-1.7`: delayed actions on clicks and
+on virtual switches. Still a beta. See RELEASE_NOTES.md before installing
+anything.
+
+### ⏱️ Delayed actions
+
+- **An action of a click or of a virtual switch can wait before it runs.**
+  `delay` on the action ("2s", "500ms"; a bare number is milliseconds) turns
+  "switch A on, then B two seconds later" into one press. `delay_cancel_on`
+  lists the clicks (single, double, triple, long) that cancel what is still
+  waiting; a long press cancels once per hold, and a hold's own delayed
+  action runs once, not on every repeat of the long event.
+- **A virtual switch cancels its waiting steps when it changes state**, and
+  may turn itself back after a delay (an auto-off), only to the opposite
+  state. A switch that is ON when the controller starts gets its auto-off
+  again, counted in full from the start. An auto-off sooner than the ON
+  actions waits for them, so the OFF actions still run.
+- **Configurations that would never stop are refused**: a switch, or two
+  switches, setting each other back and forth with a delay; `repeat` together
+  with a delay (the panel hides repeat when a delay is set); a negative delay.
+- **A config change cancels what it made obsolete.** A reload cancels the
+  waiting steps of an input, threshold or switch that is gone or whose actions
+  changed, and a quick action from the panel those of its input. A step that
+  has already started runs to the end. Waiting steps do not survive a restart.
+- Schedules accept `delay` but ignore it. The threshold form has no delay
+  field yet.
+
 ## v1.7.0.dev4 (2026-12-19) — 1.7 development line
 
 Fourth build of the 1.7 line, cut from `dev-1.7`: answers to the first reports

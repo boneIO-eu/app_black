@@ -2,7 +2,7 @@
 
 **This is a beta. Please do not use this version.**
 
-`1.7.0.dev4` is the fourth build of the 1.7 line. It exists so that we can
+`1.7.0.dev5` is the fifth build of the 1.7 line. It exists so that we can
 test the native Home Assistant API, per-key permissions, the Pydantic-checked
 configuration and the new Modbus, CAN and Zigbee2MQTT work on development
 controllers. It has not been run for long on any controller, and several
@@ -26,6 +26,29 @@ been tried on real hardware at all.
 
 Stay on the latest stable release. A version of this work that is meant for you
 will be announced as such, and it will not look like this notice.
+
+---
+
+# v1.7.0.dev5 — internal test build
+
+## Since dev4
+
+This build adds delayed actions; everything else is as in dev4 (below).
+
+**Delayed actions.** An action of a click or of a virtual switch can wait
+before it runs: set its delay in the action form, for example "switch the hall
+lamp on, and the stairs two seconds later". You can choose which clicks cancel
+what is still waiting. A virtual switch cancels its waiting steps whenever it
+is switched, and it can turn itself back after a while (an auto-off); after a
+restart, a switch that is on starts that wait again from the beginning.
+Settings that would never stop, such as two switches turning each other on and
+off, are refused when you save. Waiting steps are cancelled when you change
+the input or switch they belong to, and they do not survive a restart.
+Schedules ignore the delay, and the threshold form has no delay field yet.
+Tried on a boneIO Black over MQTT; ESPHome devices only in automated tests.
+
+There is no system migration in this build and no plan changed; only the
+manifest, which names the release, is re-signed.
 
 ---
 
