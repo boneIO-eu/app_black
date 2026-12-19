@@ -252,3 +252,17 @@ def test_removing_the_location_section_disables_sun_features(monkeypatch):
 
     Manager._reload_location(fake_manager)
     assert provider.configured is False
+
+
+def test_the_zone_the_clock_follows_wins_over_a_stale_etc_timezone(tmp_path, monkeypatch):
+    """timedatectl moves /etc/localtime and can leave /etc/timezone as the image had it."""
+    from boneio.core.manager import sun
+
+    stale = tmp_path / "timezone"
+    stale.write_text("Europe/Warsaw\n", encoding="utf-8")
+    link = tmp_path / "localtime"
+    link.symlink_to(sun._ZONEINFO_ROOT / "Asia" / "Tokyo")
+    monkeypatch.setattr(sun, "_ETC_TIMEZONE", stale)
+    monkeypatch.setattr(sun, "_ETC_LOCALTIME", link)
+
+    assert str(sun.local_timezone()) == "Asia/Tokyo"

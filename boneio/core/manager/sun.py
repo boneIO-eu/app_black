@@ -58,17 +58,20 @@ def local_timezone() -> tzinfo:
         The system's IANA zone, or its current fixed offset if the zone cannot
         be identified.
     """
-    try:
-        name = _ETC_TIMEZONE.read_text(encoding="utf-8").strip()
-        if name:
-            return ZoneInfo(name)
-    except (OSError, ZoneInfoNotFoundError, ValueError):
-        pass
-
+    # /etc/localtime first: it is what the clock follows, and the only one
+    # timedatectl moves. /etc/timezone can keep the zone the image was built
+    # with, and serves where localtime is a copy rather than a link.
     try:
         resolved = _ETC_LOCALTIME.resolve()
         if resolved.is_relative_to(_ZONEINFO_ROOT):
             return ZoneInfo(str(resolved.relative_to(_ZONEINFO_ROOT)))
+    except (OSError, ZoneInfoNotFoundError, ValueError):
+        pass
+
+    try:
+        name = _ETC_TIMEZONE.read_text(encoding="utf-8").strip()
+        if name:
+            return ZoneInfo(name)
     except (OSError, ZoneInfoNotFoundError, ValueError):
         pass
 
