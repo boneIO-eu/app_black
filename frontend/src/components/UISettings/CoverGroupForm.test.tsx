@@ -43,3 +43,21 @@ describe('CoverGroupForm', () => {
     expect(screen.queryByText('other_group')).toBeNull();
   });
 });
+
+describe('CoverGroupForm - cover without its own id', () => {
+  afterEach(() => cleanup());
+
+  it('offers it under cover_<open>_<close>, the id the controller gives it', () => {
+    const onChange = vi.fn();
+    render(
+      <CoverGroupForm
+        data={{ id: 'g', covers: [] }}
+        onChange={onChange}
+        allCovers={[...locals, { open_relay: 'OUT_01', close_relay: 'OUT_02', name: 'Taras' }] as never}
+      />,
+    );
+    fireEvent.click(screen.getByText('groups.select_covers'));
+    fireEvent.click(screen.getByText('Taras'));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ covers: ['cover_out_01_out_02'] }));
+  });
+});

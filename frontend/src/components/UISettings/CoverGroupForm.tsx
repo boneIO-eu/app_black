@@ -4,6 +4,7 @@ import SettingsToggleGroup from './widgets/SettingsToggleGroup';
 import SearchableMultiEntityPicker from './SearchableMultiEntityPicker';
 import { sanitizeId } from './helpers/idValidation';
 import { remoteCoverEntities } from './ActionFields/helpers';
+import { normalizeCovers } from './helpers/coverUtils';
 import { useTranslation } from '@/hooks/useTranslation';
 import type { AreaEntity, CoverEntity, OutputEntity } from '@/types/config';
 import type { RemoteDevice } from './ActionFields/types';
@@ -38,9 +39,10 @@ const CoverGroupForm: React.FC<CoverGroupFormProps> = ({
 }) => {
   const { t } = useTranslation();
 
-  // Local covers plus remote ones, under the ids actions use; never another group.
+  // Local covers plus remote ones, under the ids actions use (cover_<open>_<close>
+  // for a cover without its own id); never another group.
   const availableCovers = useMemo(() => {
-    const local = allCovers.filter((c) => !Array.isArray(c.covers));
+    const local = normalizeCovers(allCovers.filter((c) => !Array.isArray(c.covers)));
     const remote = remoteCoverEntities(allOutputs, allRemoteDevices);
     return [...local.map((c) => ({ ...c, remote: false })), ...remote.map((c) => ({ ...c, remote: true }))]
       .filter((c) => !!c.id)
