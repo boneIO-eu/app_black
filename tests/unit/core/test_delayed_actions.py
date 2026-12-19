@@ -26,7 +26,7 @@ mock_gpiod.LineRequest = MagicMock()
 sys.modules.setdefault("gpiod", mock_gpiod)
 sys.modules.setdefault("gpiod.line", mock_gpiod.line)
 
-from boneio.const import INPUT_SENSOR, PRESSED, RELEASED
+from boneio.const import INPUT_SENSOR, LONG, PRESSED, RELEASED, SINGLE
 from boneio.models import InputState
 from boneio.models.events import InputEvent
 
@@ -495,6 +495,28 @@ class TestHandleInputEventDelayIntegration:
                 im._holds = {}
                 im._muted_until = {}
                 return im
+
+    @pytest.mark.asyncio
+    async def test_a_hold_cancels_once_not_on_every_tick(self, input_manager, mock_manager):
+        """With delay_cancel_on [long], the first long event of a hold cancels;
+        the ticks after it must not cancel what that first event scheduled."""
+        button = MockInput(
+            id="btn",
+            name="Button",
+            actions={
+                SINGLE: [{"action": "output", "pin": "OUT_02", "delay": 3, "delay_cancel_on": ["long"]}],
+                LONG: [{"action": "output", "pin": "OUT_03", "delay": 2}],
+            },
+        )
+        input_manager._inputs["btn"] = button
+        mock_manager._pending_delayed_actions["btn"] = [MagicMock()]
+
+        for duration in (1.0, 1.2, 1.4):
+            event = _make_event("btn", LONG)
+            event.duration = duration
+            await input_manager.handle_input_event(event)
+
+        mock_manager.cancel_delayed_actions.assert_called_once_with("btn")
 
     @pytest.mark.asyncio
     async def test_pressed_event_passes_input_id(self, input_manager, mock_manager):

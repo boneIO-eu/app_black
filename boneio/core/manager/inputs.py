@@ -869,7 +869,7 @@ class InputManager:
         if event.click_type == LONG and hold is not None and duration > hold[0]:
             self._holds[event.entity_id] = (duration, hold[1])
             with resumed(hold[1]):
-                await self._handle_input_event(event)
+                await self._handle_input_event(event, continued_hold=True)
             return
         input_instance = self._inputs.get(event.entity_id)
         name = getattr(input_instance, "name", None)
@@ -885,8 +885,12 @@ class InputManager:
                 self._holds.pop(event.entity_id, None)
             await self._handle_input_event(event)
 
-    async def _handle_input_event(self, event: InputEvent) -> None:
+    async def _handle_input_event(self, event: InputEvent, continued_hold: bool = False) -> None:
         """Handle input event from EventBus.
+
+        A long event that continues a hold does not cancel delayed actions:
+        the hold cancelled them once, on its first long event, and what that
+        event scheduled belongs to the same hold.
 
         Called when an input (event or binary_sensor) triggers.
         This is the central handler for all input events.
@@ -944,7 +948,8 @@ class InputManager:
 
         # Cancel pending delayed actions if this event matches delay_cancel_on
         # Check ALL click types' actions for delay_cancel_on (not just current click_type)
-        self._cancel_delayed_if_matching(input_instance, event.entity_id, event.click_type)
+        if not continued_hold:
+            self._cancel_delayed_if_matching(input_instance, event.entity_id, event.click_type)
 
         # Execute actions with duration threshold support
         if actions and event.click_type == LONG:
