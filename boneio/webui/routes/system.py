@@ -11,6 +11,7 @@ from pathlib import Path
 from boneio.core import system_ops
 import re
 import subprocess
+import time
 from datetime import datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
@@ -1053,6 +1054,10 @@ async def set_timezone(request: TimezoneRequest):
             capture_output=True,
             text=True,
         )
+        # The process reads /etc/localtime once at start; without this, local
+        # times (schedules at HH:MM, log timestamps) keep the old zone until a
+        # restart. Only works with TZ unset, which is how boneio.service runs.
+        time.tzset()
         _LOGGER.info("Timezone changed to: %s", tz)
         _invalidate_sun(f"timezone changed to {tz}")
         return {"status": "success", "timezone": tz}

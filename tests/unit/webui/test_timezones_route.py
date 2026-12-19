@@ -41,3 +41,18 @@ async def test_a_failure_is_not_remembered(timedatectl):
     answer["rc"] = 0
     assert await system.list_timezones() == {"timezones": ["Europe/Warsaw", "UTC"]}
     assert len(calls) == 2
+
+
+async def test_setting_the_zone_reloads_it_in_this_process(monkeypatch):
+    """Schedules and log times follow the new zone without a restart."""
+    order = []
+    monkeypatch.setattr(system, "_is_known_timezone", lambda tz: True)
+    monkeypatch.setattr(
+        system.subprocess, "run", lambda argv, **kw: order.append("timedatectl")
+    )
+    monkeypatch.setattr(system.time, "tzset", lambda: order.append("tzset"))
+    monkeypatch.setattr(system, "_invalidate_sun", lambda reason: order.append("sun"))
+
+    await system.set_timezone(system.TimezoneRequest(timezone="Asia/Tokyo"))
+
+    assert order == ["timedatectl", "tzset", "sun"]
