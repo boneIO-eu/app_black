@@ -3,7 +3,7 @@
  */
 
 import type { JsonSchema } from '@/types/jsonSchema';
-import type { OutputEntity } from '@/types/config';
+import type { OutputEntity, RemoteDeviceEntity } from '@/types/config';
 import type { SensorConfigEntry, ModbusDeviceEntry } from '../helpers/thermostatHelpers';
 
 export interface Area {
@@ -103,6 +103,8 @@ export interface TemplateSubFormProps<D = TemplateData> {
   onChange: (data: D) => void;
   onValidationChange?: (valid: boolean) => void;
   allOutputs: OutputEntity[];
+  /** Devices whose outputs the output pickers also offer. */
+  allRemoteDevices?: RemoteDeviceEntity[];
   allAreas: Area[];
   allSensors: SensorConfigEntry[];
   allInputs: TemplateInputEntry[];

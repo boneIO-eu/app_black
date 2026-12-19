@@ -1940,6 +1940,7 @@
     "output_id": "Heating Output",
     "select_output": "Select output...",
     "output_id_hint": "Relay output that controls the heater.",
+    "remote_output_hint": "This output is on another device. If that device drops off the network, switching it off reaches it only once it is back.",
     "target_temperature": "Target Temperature",
     "initial_mode": "Initial Mode",
     "hysteresis": "Hysteresis",

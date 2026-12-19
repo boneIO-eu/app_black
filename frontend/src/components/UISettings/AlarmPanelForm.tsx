@@ -4,6 +4,8 @@ import SimpleTimePeriodInput from './widgets/SimpleTimePeriodInput';
 import AreaSelect from './widgets/AreaSelect';
 import SearchableMultiEntityPicker from './SearchableMultiEntityPicker';
 import { buildOutputItems } from './helpers/thermostatHelpers';
+import { useZigbeeBridges } from '@/api/zigbee';
+import { SWITCHED_KINDS, useRemoteOutputPicker } from './helpers/outputPicker';
 import type { OutputConfigEntry } from './helpers/thermostatHelpers';
 import { sanitizeId } from './helpers/idValidation';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -30,6 +32,7 @@ const AlarmPanelForm: React.FC<TemplateSubFormProps<AlarmPanelData>> = ({
   data,
   onChange,
   allOutputs,
+  allRemoteDevices = [],
   allAreas,
   allInputs,
   allRemoteInputs,
@@ -204,9 +207,10 @@ const AlarmPanelForm: React.FC<TemplateSubFormProps<AlarmPanelData>> = ({
     });
 
   /** Convert allOutputs to EntityItem[] for SearchableMultiEntityPicker. */
+  const picker = useRemoteOutputPicker(allOutputs, alarmOutputs.map((o) => o.id), allRemoteDevices, useZigbeeBridges(), t, SWITCHED_KINDS);
   const outputItems = useMemo(
-    () => buildOutputItems(allOutputs as OutputConfigEntry[]),
-    [allOutputs]
+    () => [...buildOutputItems(picker.outputs as OutputConfigEntry[]), ...picker.items],
+    [picker.outputs, picker.items]
   );
 
   /** Combine local + remote inputs into EntityItem[] for SearchableMultiEntityPicker. */
@@ -287,7 +291,7 @@ const AlarmPanelForm: React.FC<TemplateSubFormProps<AlarmPanelData>> = ({
                   onChange={(selectedIds: string[]) => {
                     // Sync AlarmOutput[] with selected IDs, preserving existing types
                     const existingMap = new Map(alarmOutputs.map((o) => [o.id, o.type || 'siren']));
-                    const newOutputs: AlarmOutput[] = selectedIds.map((id) => ({
+                    const newOutputs: AlarmOutput[] = selectedIds.map((id) => picker.pick(id)).map((id) => ({
                       id,
                       type: existingMap.get(id) || 'siren',
                     }));

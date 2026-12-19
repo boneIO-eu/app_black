@@ -81,6 +81,7 @@ const SearchableMultiEntityPicker: React.FC<SearchableMultiEntityPickerProps> = 
         item.name.toLowerCase().includes(q) ||
         item.id.toLowerCase().includes(q) ||
         (item.area && getAreaName(item.area).toLowerCase().includes(q)) ||
+        (item.group && item.group.toLowerCase().includes(q)) ||
         (item.badge && item.badge.toLowerCase().includes(q))
     );
   }, [filteredItems, search, getAreaName]);
@@ -89,9 +90,13 @@ const SearchableMultiEntityPicker: React.FC<SearchableMultiEntityPickerProps> = 
   const grouped = useMemo(() => {
     const groups = new Map<string, EntityItem[]>();
     const noArea: EntityItem[] = [];
+    const ownGroups = new Map<string, EntityItem[]>();
 
     for (const item of searchFiltered) {
-      if (item.area) {
+      if (item.group) {
+        if (!ownGroups.has(item.group)) ownGroups.set(item.group, []);
+        ownGroups.get(item.group)!.push(item);
+      } else if (item.area) {
         const areaName = getAreaName(item.area);
         const key = areaName || item.area;
         if (!groups.has(key)) groups.set(key, []);
@@ -114,7 +119,7 @@ const SearchableMultiEntityPicker: React.FC<SearchableMultiEntityPickerProps> = 
       }
       return a.localeCompare(b);
     });
-    return { sorted, noArea };
+    return { sorted, noArea, own: [...ownGroups.entries()] };
   }, [searchFiltered, getAreaName, preferredArea]);
 
   // Focus search on open, reset search
@@ -149,9 +154,12 @@ const SearchableMultiEntityPicker: React.FC<SearchableMultiEntityPickerProps> = 
     onChange(next);
   };
 
+  // "All" leaves out the remote candidates: selecting one makes an entry for it.
+  const selectable = searchFiltered.filter((i) => !i.group);
+
   /** Select all currently visible (search-filtered) items. */
   const selectAllVisible = () => {
-    const visibleIds = searchFiltered.map((i) => i.id);
+    const visibleIds = selectable.map((i) => i.id);
     const merged = Array.from(new Set([...value, ...visibleIds]));
     onChange(merged);
   };
@@ -178,7 +186,7 @@ const SearchableMultiEntityPicker: React.FC<SearchableMultiEntityPickerProps> = 
     [value, filteredItems]
   );
 
-  const allVisibleSelected = searchFiltered.length > 0 && searchFiltered.every((i) => value.includes(i.id));
+  const allVisibleSelected = selectable.length > 0 && selectable.every((i) => value.includes(i.id));
   const hasError = required && value.length === 0;
   const hasResults = searchFiltered.length > 0;
 
@@ -417,6 +425,17 @@ const SearchableMultiEntityPicker: React.FC<SearchableMultiEntityPickerProps> = 
                       </div>
                     </div>
                   )}
+
+                  {grouped.own.map(([groupName, groupItems]) => (
+                    <div key={`group:${groupName}`} className="mb-1">
+                      <div className="text-xs font-semibold uppercase tracking-wider text-base-content/40 px-3 py-1.5">
+                        {groupName}
+                      </div>
+                      <div className="space-y-0.5">
+                        {groupItems.map((item) => renderItem(item))}
+                      </div>
+                    </div>
+                  ))}
                 </>
               )}
             </div>

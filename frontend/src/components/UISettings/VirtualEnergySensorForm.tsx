@@ -12,7 +12,9 @@ import SearchableEntityPicker from './SearchableEntityPicker';
 import type { EntityItem } from './EntitySelectDropdown';
 import AreaSelect from './widgets/AreaSelect';
 import type { JsonSchema } from '@/types/jsonSchema';
-import type { OutputEntity } from '@/types/config';
+import type { OutputEntity, RemoteDeviceEntity } from '@/types/config';
+import { useZigbeeBridges } from '@/api/zigbee';
+import { SWITCHED_KINDS, useRemoteOutputPicker } from './helpers/outputPicker';
 
 interface VirtualEnergySensorData {
   id?: string;
@@ -38,6 +40,7 @@ interface VirtualEnergySensorFormProps {
   schema?: JsonSchema;
   allAreas?: Area[];
   allOutputs?: OutputEntity[];
+  allRemoteDevices?: RemoteDeviceEntity[];
   existingSensors?: VirtualEnergySensorData[];
   editingIndex?: number | null;
   onValidationChange?: (hasErrors: boolean) => void;
@@ -48,6 +51,7 @@ const VirtualEnergySensorForm: React.FC<VirtualEnergySensorFormProps> = ({
   onChange,
   allAreas = [],
   allOutputs = [],
+  allRemoteDevices = [],
   existingSensors = [],
   editingIndex,
   onValidationChange
@@ -132,9 +136,10 @@ const VirtualEnergySensorForm: React.FC<VirtualEnergySensorFormProps> = ({
   };
 
   /** Convert allOutputs to EntityItem[] for SearchableEntityPicker. */
+  const picker = useRemoteOutputPicker(allOutputs, [data.output_id || ''], allRemoteDevices, useZigbeeBridges(), t, SWITCHED_KINDS);
   const outputItems: EntityItem[] = useMemo(
-    () =>
-      allOutputs
+    () => [
+      ...picker.outputs
         .filter((o) => o && (o.id || o.boneio_output))
         .map((output) => {
           // The filter above guarantees one of the two is set.
@@ -147,7 +152,9 @@ const VirtualEnergySensorForm: React.FC<VirtualEnergySensorFormProps> = ({
             badgeClass: 'badge-ghost',
           };
         }),
-    [allOutputs]
+      ...picker.items,
+    ],
+    [picker.outputs, picker.items]
   );
 
   return (
@@ -211,7 +218,7 @@ const VirtualEnergySensorForm: React.FC<VirtualEnergySensorFormProps> = ({
         </label>
         <SearchableEntityPicker
           value={data.output_id || ''}
-          onChange={(value: string) => handleChange('output_id', value)}
+          onChange={(value: string) => handleChange('output_id', picker.pick(value))}
           items={outputItems}
           allAreas={allAreas}
           placeholder={t('virtual_energy_sensor.select_output')}

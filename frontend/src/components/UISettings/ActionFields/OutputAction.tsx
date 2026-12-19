@@ -10,11 +10,10 @@ import SearchableEntityPicker from '../SearchableEntityPicker';
 import type { EntityItem } from '../EntitySelectDropdown';
 import type { OutputActionProps, OutputGroupEntity, OutputGroupRecord } from './types';
 import type { OutputEntity } from '@/types/config';
-import { LIGHT_FIELDS, formatActionLabel, remoteOutputId } from './helpers';
+import { LIGHT_FIELDS, formatActionLabel } from './helpers';
 import RemoteOutputFields from './RemoteOutputFields';
-import { OUTPUT_KINDS, candidateId, entityLabel, findZigbeeTarget, outputCandidates } from '../helpers/zigbeeEntries';
-import { pickDeviceTarget, pickZigbeeTarget, usePendingRemoteOutputs } from '../helpers/pendingRemoteOutputs';
-import { deviceCandidateId, deviceOutputCandidates } from '../helpers/deviceEntries';
+import { findZigbeeTarget } from '../helpers/zigbeeEntries';
+import { outputBadgeClass, outputId, outputTypeBadge, useRemoteOutputPicker } from '../helpers/outputPicker';
 
 /** Output actions supported by local light/switch outputs. */
 const OUTPUT_ONLY_ACTIONS = ['TOGGLE', 'ON', 'OFF'];
@@ -22,9 +21,6 @@ const OUTPUT_ONLY_ACTIONS = ['TOGGLE', 'ON', 'OFF'];
 /** An output group the picker can list: an object with an id. */
 const isOutputGroup = (group: OutputGroupRecord): group is OutputGroupRecord & OutputGroupEntity =>
   !!group && typeof group === 'object' && !!group.id;
-
-/** The id an output entry is reached by: its own, or a remote output's registered one. */
-const outputId = (output: OutputEntity): string => output.id || output.boneio_output || remoteOutputId(output);
 
 /**
  * Output Action component - local outputs, output groups and remote outputs.
@@ -48,23 +44,15 @@ const OutputAction: React.FC<OutputActionProps> = ({
   const target = action.boneio_output || action.pin || '';
   // The entry this action picked, written by its save: an output like any
   // other. Picks no action holds any more stay candidates.
-  const known = new Set(allOutputs.map(outputId));
-  const pending = (usePendingRemoteOutputs() as OutputEntity[]).filter((p) => outputId(p) === target && !known.has(target));
-  allOutputs = [...allOutputs, ...pending];
-  if (savedOutputs) savedOutputs = [...savedOutputs, ...pending];
-  const candidates = outputCandidates(zigbeeBridges, OUTPUT_KINDS, allOutputs);
-  const deviceCandidates = deviceOutputCandidates(allRemoteDevices, ['switch', 'light'], allOutputs);
+  const picker = useRemoteOutputPicker(allOutputs, [target], allRemoteDevices, zigbeeBridges, t);
+  allOutputs = picker.outputs;
+  if (savedOutputs) savedOutputs = [...savedOutputs, ...picker.pending];
 
   const remoteEntry = allOutputs.find((o) => !!o.device_id && outputId(o) === target);
 
   /** A new target: drop the deprecated 'pin' and what only the old target took. */
   const selectTarget = (picked: string) => {
-    const candidate = candidates.find((c) => candidateId(c) === picked);
-    const deviceCandidate = deviceCandidates.find((c) => deviceCandidateId(c) === picked);
-    const taken = [...allOutputs.map(outputId), ...allOutputGroups.filter(isOutputGroup).map((g) => g.id)];
-    const value = candidate
-      ? pickZigbeeTarget(candidate, taken)
-      : deviceCandidate ? pickDeviceTarget(deviceCandidate, taken) : picked;
+    const value = picker.pick(picked, allOutputGroups.filter(isOutputGroup).map((g) => g.id));
     const changes: Record<string, unknown> = { pin: undefined, boneio_output: value };
     for (const key of LIGHT_FIELDS) changes[key] = undefined;
     if (action.action_output && !OUTPUT_ONLY_ACTIONS.includes(action.action_output)) {
@@ -83,23 +71,6 @@ const OutputAction: React.FC<OutputActionProps> = ({
     }
     if (!savedOutputs) return true;
     return savedOutputs.some((o) => outputId(o) === id);
-  };
-
-  /** Get short label for output type, using i18n translations. */
-  const getOutputTypeBadge = (outputType?: string): string | undefined => {
-    if (!outputType || outputType === 'none') return undefined;
-    return t(`outputs.output_types.${outputType}`) || outputType;
-  };
-
-  /** Get badge CSS class based on output type. */
-  const getOutputBadgeClass = (outputType?: string): string => {
-    switch (outputType) {
-      case 'light': return 'badge-warning';
-      case 'switch': return 'badge-info';
-      case 'valve': return 'badge-accent';
-      case 'button': return 'badge-secondary';
-      default: return 'badge-ghost';
-    }
   };
 
   /** Convert outputs + groups into EntityItem[] for the dropdown. */
@@ -123,8 +94,8 @@ const OutputAction: React.FC<OutputActionProps> = ({
           id,
           name: output.name || id,
           area: output.area,
-          badge: getOutputTypeBadge(outputType),
-          badgeClass: getOutputBadgeClass(outputType),
+          badge: outputTypeBadge(t, outputType),
+          badgeClass: outputBadgeClass(outputType),
           disabled: !saved,
           disabledLabel: !saved ? t('common.unsaved') : undefined,
         };
@@ -145,26 +116,8 @@ const OutputAction: React.FC<OutputActionProps> = ({
         };
       });
 
-    // Zigbee entities with no entry yet, under their device; picking one makes it.
-    const zigbee = candidates.map((c): EntityItem => ({
-      id: candidateId(c),
-      name: entityLabel(c.entity),
-      group: `${t('zigbee.from_remote_devices')} · ${c.device.friendly_name}`,
-      badge: t(`zigbee.kinds.${c.entity.kind}`),
-      badgeClass: 'badge-ghost',
-    }));
-
-    // Outputs other remote devices report with no entry yet, likewise.
-    const fromDevices = deviceCandidates.map((c): EntityItem => ({
-      id: deviceCandidateId(c),
-      name: c.name,
-      group: `${t('zigbee.from_remote_devices')} · ${c.device.name || c.device.id}`,
-      badge: getOutputTypeBadge(c.kind),
-      badgeClass: getOutputBadgeClass(c.kind),
-    }));
-
-    return [...outputs, ...groups, ...zigbee, ...fromDevices];
-  }, [allOutputs, allOutputGroups, savedOutputs, savedOutputGroups, candidates, deviceCandidates]);
+    return [...outputs, ...groups, ...picker.items];
+  }, [allOutputs, allOutputGroups, savedOutputs, savedOutputGroups, picker.items]);
 
   return (
     <>

@@ -54,20 +54,20 @@ export const pickZigbeeTarget = (target: ZigbeeTarget, takenIds: Iterable<string
 export const pickDeviceTarget = (target: DeviceTarget, takenIds: Iterable<string>): string =>
   pick(target.device.id, target.id, (taken) => draftDeviceOutput(target, taken), takenIds);
 
-/** Every output and cover an action in `data` names. */
+/**
+ * Every string `data` holds. A waiting entry's id is unique among outputs,
+ * covers and groups, so a string equal to it names it, wherever the field
+ * is: an action's `boneio_output`, a template's `output_id`, a list of ids.
+ */
 function referencedTargets(data: unknown, into = new Set<string>()): Set<string> {
-  if (Array.isArray(data)) data.forEach((d) => referencedTargets(d, into));
-  else if (data && typeof data === 'object') {
-    for (const [key, value] of Object.entries(data)) {
-      if ((key === 'boneio_output' || key === 'boneio_cover') && typeof value === 'string') into.add(value);
-      else referencedTargets(value, into);
-    }
-  }
+  if (typeof data === 'string') into.add(data);
+  else if (Array.isArray(data)) data.forEach((d) => referencedTargets(d, into));
+  else if (data && typeof data === 'object') Object.values(data).forEach((v) => referencedTargets(v, into));
   return into;
 }
 
 /**
- * Write the waiting entries that `data` (what is about to be saved) uses.
+ * Write the waiting entries that `data` (what is about to be saved) names.
  * Call before saving it; a throw means nothing was written and the save
  * must not go ahead. One already on the controller as it is (written from
  * another editor or tab) is not written again. Returns the entries `data`

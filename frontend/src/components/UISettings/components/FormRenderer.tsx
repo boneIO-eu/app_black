@@ -316,6 +316,7 @@ const FormRenderer: React.FC<FormRendererProps> = (props) => {
           schema={schema}
           allAreas={props.allAreas}
           allOutputs={props.allOutputs}
+          allRemoteDevices={props.allRemoteDevices}
           existingSensors={value}
           editingIndex={editingIndex}
           onValidationChange={props.onValidationChange}
@@ -332,6 +333,7 @@ const FormRenderer: React.FC<FormRendererProps> = (props) => {
           onChange={props.onChange}
           schema={schema}
           allOutputs={props.allOutputs}
+          allRemoteDevices={props.allRemoteDevices}
           allAreas={props.allAreas}
           allSensors={props.allSensors}
           allModbusDevices={props.allModbusDevices}

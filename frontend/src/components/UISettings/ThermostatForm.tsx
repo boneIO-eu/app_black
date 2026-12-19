@@ -28,6 +28,8 @@ import {
 } from '@/components/ui/select';
 import type { TemplateSubFormProps } from './types/template';
 import axios from '@/api/axios';
+import { useZigbeeBridges } from '@/api/zigbee';
+import { SWITCHED_KINDS, useRemoteOutputPicker } from './helpers/outputPicker';
 
 /**
  * ThermostatForm — configuration form for the thermostat template platform.
@@ -39,6 +41,7 @@ const ThermostatForm: React.FC<TemplateSubFormProps<ThermostatData>> = ({
   data,
   onChange,
   allOutputs,
+  allRemoteDevices = [],
   allAreas,
   allSensors,
   allModbusDevices,
@@ -100,9 +103,10 @@ const ThermostatForm: React.FC<TemplateSubFormProps<ThermostatData>> = ({
   );
 
   /** Output items for the single-select picker. */
+  const picker = useRemoteOutputPicker(allOutputs, [formData.output_id || ''], allRemoteDevices, useZigbeeBridges(), t, SWITCHED_KINDS);
   const outputItems = useMemo(
-    () => buildOutputItems(allOutputs as OutputConfigEntry[]),
-    [allOutputs]
+    () => [...buildOutputItems(picker.outputs as OutputConfigEntry[]), ...picker.items],
+    [picker.outputs, picker.items]
   );
 
   return (
@@ -183,7 +187,7 @@ const ThermostatForm: React.FC<TemplateSubFormProps<ThermostatData>> = ({
                 </label>
                 <SearchableEntityPicker
                   value={data.output_id || ''}
-                  onChange={(value: string) => updateField('output_id', value)}
+                  onChange={(value: string) => updateField('output_id', picker.pick(value))}
                   items={outputItems}
                   allAreas={allAreas}
                   placeholder={t('template.select_output')}
@@ -192,6 +196,11 @@ const ThermostatForm: React.FC<TemplateSubFormProps<ThermostatData>> = ({
                 <label className="label">
                   <span className="label-text-alt text-info">{t('template.output_id_hint')}</span>
                 </label>
+                {picker.isRemote(formData.output_id || '') && (
+                  <label className="label">
+                    <span className="label-text-alt text-warning">{t('template.remote_output_hint')}</span>
+                  </label>
+                )}
               </div>
 
               {/* Target Temperature */}

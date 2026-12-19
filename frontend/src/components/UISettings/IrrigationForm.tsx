@@ -4,7 +4,11 @@ import { NumericInput } from '@/components/ui/NumericInput';
 import { FaChevronUp, FaChevronDown } from 'react-icons/fa';
 import SimpleTimePeriodInput from './widgets/SimpleTimePeriodInput';
 import AreaSelect from './widgets/AreaSelect';
-import OutputSelectDropdown from './OutputSelectDropdown';
+import SearchableEntityPicker from './SearchableEntityPicker';
+import { buildOutputItems } from './helpers/thermostatHelpers';
+import type { OutputConfigEntry } from './helpers/thermostatHelpers';
+import { SWITCHED_KINDS, useRemoteOutputPicker } from './helpers/outputPicker';
+import { useZigbeeBridges } from '@/api/zigbee';
 import { sanitizeId } from './helpers/idValidation';
 import { useTranslation } from '@/hooks/useTranslation';
 import axios from '@/api/axios';
@@ -19,6 +23,20 @@ import {
 import type { OutputEntity } from '@/types/config';
 import type { TemplateSubFormProps, Area } from './types/template';
 import { SCHEDULE_DAY_OPTIONS } from './types/template';
+
+type OutputPicker = ReturnType<typeof useRemoteOutputPicker>;
+
+/** The outputs a row lists, then the remote candidates the picker adds. */
+const pickerItems = (outputs: OutputEntity[], picker: OutputPicker) => [
+  ...buildOutputItems(outputs as OutputConfigEntry[]),
+  ...picker.items,
+];
+
+/** Said under a remote output: switching off needs the device on the network. */
+const RemoteOutputHint: React.FC<{ show: boolean }> = ({ show }) => {
+  const { t } = useTranslation();
+  return show ? <p className="text-xs text-warning mt-1">{t('template.remote_output_hint')}</p> : null;
+};
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -82,11 +100,12 @@ interface ZoneRowProps {
   onMoveUp: (index: number) => void;
   onMoveDown: (index: number) => void;
   allOutputs: OutputEntity[];
+  picker: OutputPicker;
   allAreas: Area[];
   usedValveIds: string[];
 }
 
-function IrrigationZoneRow({ zone, index, totalZones, onChange, onRemove, onMoveUp, onMoveDown, allOutputs, allAreas, usedValveIds }: ZoneRowProps) {
+function IrrigationZoneRow({ zone, index, totalZones, onChange, onRemove, onMoveUp, onMoveDown, allOutputs, picker, allAreas, usedValveIds }: ZoneRowProps) {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(!zone.name && !zone.valve_id);
 
@@ -216,15 +235,16 @@ function IrrigationZoneRow({ zone, index, totalZones, onChange, onRemove, onMove
             <label className="label py-1">
               <span className="label-text text-sm font-semibold">{t('irrigation.valve_output')}</span>
             </label>
-            <OutputSelectDropdown
+            <SearchableEntityPicker
               value={zone.valve_id || ''}
-              onChange={(v) => updateField('valve_id', v)}
-              allOutputs={allOutputs}
+              onChange={(v) => updateField('valve_id', picker.pick(v))}
+              items={pickerItems(allOutputs, picker)}
               allAreas={allAreas}
               placeholder={t('irrigation.select_valve')}
               excludeIds={excludeIds}
-              emptyHint={t('irrigation.no_valve_outputs_hint')}
+              recentKey="irrigation-outputs"
             />
+            <RemoteOutputHint show={picker.isRemote(zone.valve_id || '')} />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -347,12 +367,13 @@ interface WaterSourceRowProps {
   onChange: (index: number, source: WaterSourceData) => void;
   onRemove: (index: number) => void;
   allOutputs: OutputEntity[];
+  picker: OutputPicker;
   allAreas: Area[];
   usedOutputIds: string[];
   hasValveOpenDelay: boolean;
 }
 
-function WaterSourceRow({ source, index, onChange, onRemove, allOutputs, allAreas, usedOutputIds, hasValveOpenDelay }: WaterSourceRowProps) {
+function WaterSourceRow({ source, index, onChange, onRemove, allOutputs, picker, allAreas, usedOutputIds, hasValveOpenDelay }: WaterSourceRowProps) {
   const { t } = useTranslation();
   const [showSequentialDelay, setShowSequentialDelay] = useState(
     () => !!(source.output_start_delay || source.output_stop_delay)
@@ -444,15 +465,16 @@ function WaterSourceRow({ source, index, onChange, onRemove, allOutputs, allArea
         {outputs.map((oid, oidx) => (
           <div key={oidx} className="flex items-center gap-2 mb-1">
             <div className="flex-1">
-              <OutputSelectDropdown
+              <SearchableEntityPicker
                 value={oid}
-                onChange={(v) => updateOutput(oidx, v)}
-                allOutputs={allOutputs}
+                onChange={(v) => updateOutput(oidx, picker.pick(v))}
+                items={pickerItems(allOutputs, picker)}
                 allAreas={allAreas}
                 placeholder={t('irrigation.select_output')}
                 excludeIds={excludeForSource.filter((id) => id !== oid)}
-                emptyHint={t('irrigation.no_valve_outputs_hint')}
+                recentKey="irrigation-outputs"
               />
+              <RemoteOutputHint show={picker.isRemote(oid)} />
             </div>
             <button type="button" className="btn btn-ghost btn-xs text-error" onClick={() => removeOutput(oidx)}>✕</button>
           </div>
@@ -705,15 +727,24 @@ function AdvancedTimingSection({ data, updateField }: { data: IrrigationData; up
 const IrrigationForm: React.FC<TemplateSubFormProps<IrrigationData>> = ({
   data,
   onChange,
-  allOutputs,
+  allOutputs: configuredOutputs,
+  allRemoteDevices = [],
   allAreas,
   onValidationChange,
 }) => {
   const { t } = useTranslation();
 
-  // Only show valve-type outputs in irrigation zone dropdowns
+  // The ids the zones and water sources hold now: an entry picked for one of them stays listed.
+  const heldIds = [
+    ...((data.zones || []) as ZoneData[]).map((z) => z.valve_id || ''),
+    ...((data.water_sources || []) as WaterSourceData[]).flatMap((ws) => ws.outputs || []),
+  ];
+  const picker = useRemoteOutputPicker(configuredOutputs, heldIds, allRemoteDevices, useZigbeeBridges(), t, SWITCHED_KINDS);
+  const allOutputs = picker.outputs;
+
+  // Zone dropdowns show valve-type outputs and outputs on other devices
   const valveOutputs = useMemo(
-    () => allOutputs.filter((o) => o.output_type === 'valve'),
+    () => allOutputs.filter((o) => o.output_type === 'valve' || (!!o.device_id && o.output_type !== 'cover')),
     [allOutputs]
   );
 
@@ -1123,6 +1154,7 @@ Rules:
             onChange={handleWaterSourceChange}
             onRemove={handleWaterSourceRemove}
             allOutputs={switchableOutputs}
+            picker={picker}
             allAreas={allAreas}
             usedOutputIds={usedValveIds}
             hasValveOpenDelay={hasValveOpenDelay}
@@ -1161,6 +1193,7 @@ Rules:
             onMoveUp={(i) => handleZoneMove(i, i - 1)}
             onMoveDown={(i) => handleZoneMove(i, i + 1)}
             allOutputs={valveOutputs}
+            picker={picker}
             allAreas={allAreas}
             usedValveIds={[...usedValveIds, ...allSourceOutputIds]}
           />

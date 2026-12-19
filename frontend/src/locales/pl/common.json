@@ -1941,6 +1941,7 @@
     "output_id": "Wyjście Grzewcze",
     "select_output": "Wybierz wyjście...",
     "output_id_hint": "Wyjście przekaźnikowe sterujące grzejnikiem.",
+    "remote_output_hint": "To wyjście jest na innym urządzeniu. Gdy urządzenie zniknie z sieci, wyłączenie dojdzie do niego dopiero po jego powrocie.",
     "target_temperature": "Temperatura Docelowa",
     "initial_mode": "Tryb Początkowy",
     "hysteresis": "Histereza",

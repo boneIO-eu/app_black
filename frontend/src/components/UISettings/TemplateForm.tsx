@@ -21,6 +21,7 @@ const TemplateForm: React.FC<TemplateFormProps> = ({
   data,
   onChange,
   allOutputs = [],
+  allRemoteDevices = [],
   allAreas = [],
   allSensors = [],
   allInputs = [],
@@ -32,7 +33,7 @@ const TemplateForm: React.FC<TemplateFormProps> = ({
 
   const platform = data.platform || 'thermostat';
 
-  const subFormProps = { data, onChange, allOutputs, allAreas, allSensors, allInputs, allRemoteInputs, allModbusDevices, onValidationChange };
+  const subFormProps = { data, onChange, allOutputs, allRemoteDevices, allAreas, allSensors, allInputs, allRemoteInputs, allModbusDevices, onValidationChange };
 
   return (
     <div className="space-y-4 mt-2">
