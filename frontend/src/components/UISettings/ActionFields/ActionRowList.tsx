@@ -49,6 +49,8 @@ export interface ActionRowListProps {
   /** Id of the entity being edited, kept out of its own condition pickers. */
   excludeEntityId?: string;
   preferredArea?: string;
+  /** Offer a delay on each action; only virtual switches run one. */
+  delayFor?: 'virtual_switch';
 }
 
 /**
@@ -74,6 +76,7 @@ const ActionRowList: React.FC<ActionRowListProps> = ({
   attemptedSubmit = false,
   excludeEntityId,
   preferredArea,
+  delayFor,
 }) => {
   const { t } = useTranslation();
   const [openIndex, setOpenIndex] = useState<number | null>(null);
@@ -158,6 +161,7 @@ const ActionRowList: React.FC<ActionRowListProps> = ({
                   showValidation={attemptedSubmit}
                   excludeEntityId={excludeEntityId}
                   preferredArea={preferredArea}
+                  delayFor={delayFor}
                   {...entities}
                 />
               </div>

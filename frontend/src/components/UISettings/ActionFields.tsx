@@ -87,6 +87,8 @@ export interface ActionFieldsProps {
   excludeEntityId?: string;
   /** Area ID of the input being configured — used to prioritize same-area entities in pickers. */
   preferredArea?: string;
+  /** Offer a delay where there is no click type: a virtual switch's actions. */
+  delayFor?: 'virtual_switch';
 }
 
 /**
@@ -118,6 +120,7 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
   allVirtualSwitches = [],
   excludeEntityId,
   preferredArea,
+  delayFor,
 }) => {
   const { t } = useTranslation();
   // The forms hold actions as plain records; every field they put there is
@@ -148,6 +151,12 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
   };
   const actionType = action.action || 'output';
   const isLongPress = clickType === 'long' || clickType === 'double_then_long' || clickType === 'single_then_long';
+  const isBinary = clickType === 'pressed' || clickType === 'released';
+  // A delayed step is scheduled once per hold, so it makes no sense on an
+  // action that repeats while the button is held.
+  const showDelay = (!!clickType || delayFor === 'virtual_switch') && !(action.repeat && !action.delay);
+  // A switch cancels its pending steps itself, on its next change of state.
+  const delayCancelEvents = isBinary ? ['pressed', 'released'] : clickType ? ['single', 'double', 'triple', 'long'] : [];
   const hasDurationThresholds = !!(action.min_duration || action.max_duration);
   const hasRepeat = !!action.repeat;
 
@@ -408,8 +417,8 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
         </div>
       )}
 
-      {/* Delay before execution — only for pressed/released (binary sensor) actions */}
-      {(clickType === 'pressed' || clickType === 'released') && (
+      {/* Delay before execution — inputs (binary sensor and clicks) and virtual switches */}
+      {showDelay && (
         <div className="form-control mb-3">
           <label className="label cursor-pointer justify-start gap-3">
             <input
@@ -417,16 +426,20 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
               className="checkbox checkbox-primary"
               checked={!!action.delay}
               onChange={(e) => {
-                if (e.target.checked) {
+                if (!e.target.checked) {
+                  onUpdate('__batch', { delay: undefined, delay_cancel_on: undefined });
+                } else if (isBinary) {
                   onUpdate('__batch', { delay: '2min', delay_cancel_on: [clickType === 'released' ? 'pressed' : 'released'] });
                 } else {
-                  onUpdate('__batch', { delay: undefined, delay_cancel_on: undefined });
+                  onUpdate('delay', '2s');
                 }
               }}
             />
             <div>
               <span className="label-text font-medium">{t('actions.delay_execution')}</span>
-              <p className="label-text-alt text-xs opacity-70">{t('actions.delay_execution_hint')}</p>
+              <p className="label-text-alt text-xs opacity-70">
+                {t(isBinary ? 'actions.delay_execution_hint' : delayFor === 'virtual_switch' ? 'actions.delay_switch_hint' : 'actions.delay_click_hint')}
+              </p>
             </div>
           </label>
           {action.delay && (
@@ -438,31 +451,35 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
                 minimum={1}
                 allowedUnits={['s', 'min']}
               />
-              <div>
-                <label className="label py-0">
-                  <span className="label-text text-sm font-medium">{t('actions.delay_cancel_on')}</span>
-                </label>
-                <p className="text-xs opacity-60 mb-2 ml-1">{t('actions.delay_cancel_on_hint')}</p>
-                <div className="flex flex-wrap gap-2 ml-1">
-                  {['pressed', 'released'].map((evt) => (
-                    <label key={evt} className="label cursor-pointer gap-1.5 p-0">
-                      <input
-                        type="checkbox"
-                        className="checkbox checkbox-xs checkbox-primary"
-                        checked={(action.delay_cancel_on || []).includes(evt)}
-                        onChange={(e) => {
-                          const current: string[] = action.delay_cancel_on || [];
-                          const updated = e.target.checked
-                            ? [...current, evt]
-                            : current.filter((v: string) => v !== evt);
-                          onUpdate('delay_cancel_on', updated.length > 0 ? updated : undefined);
-                        }}
-                      />
-                      <span className="label-text text-xs">{t(`actions.event_${evt}`)}</span>
-                    </label>
-                  ))}
+              {delayCancelEvents.length > 0 && (
+                <div>
+                  <label className="label py-0">
+                    <span className="label-text text-sm font-medium">{t('actions.delay_cancel_on')}</span>
+                  </label>
+                  <p className="text-xs opacity-60 mb-2 ml-1">{t('actions.delay_cancel_on_hint')}</p>
+                  <div className="flex flex-wrap gap-2 ml-1">
+                    {delayCancelEvents.map((evt) => (
+                      <label key={evt} className="label cursor-pointer gap-1.5 p-0">
+                        <input
+                          type="checkbox"
+                          className="checkbox checkbox-xs checkbox-primary"
+                          checked={(action.delay_cancel_on || []).includes(evt)}
+                          onChange={(e) => {
+                            const current: string[] = action.delay_cancel_on || [];
+                            const updated = e.target.checked
+                              ? [...current, evt]
+                              : current.filter((v: string) => v !== evt);
+                            onUpdate('delay_cancel_on', updated.length > 0 ? updated : undefined);
+                          }}
+                        />
+                        <span className="label-text text-xs">
+                          {isBinary ? t(`actions.event_${evt}`) : t(`quick_action.click_types.${evt}`)}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
         </div>

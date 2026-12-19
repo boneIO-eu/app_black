@@ -101,9 +101,12 @@ const VirtualSwitchForm: React.FC<VirtualSwitchFormProps> = ({
 
     // The runtime refuses this one at load time, but it is worth saying here:
     // the change that would run the actions is the one they are trying to make.
+    // A delayed step back to the other state is the exception (an auto-off).
     for (const edge of EDGES) {
+      const back = edge === 'on_turn_on' ? 'OFF' : 'ON';
       const sets = (data.actions?.[edge] || []).some(
-        (action) => action.action === 'virtual_switch' && action.boneio_virtual_switch === id,
+        (action) => action.action === 'virtual_switch' && action.boneio_virtual_switch === id
+          && !(action.delay && String(action.action_output ?? '').toUpperCase() === back),
       );
       if (sets) found.push(t('virtual_switch.error_sets_itself'));
     }
@@ -182,6 +185,7 @@ const VirtualSwitchForm: React.FC<VirtualSwitchFormProps> = ({
             attemptedSubmit={attemptedSubmit}
             excludeEntityId={derivedId}
             preferredArea={data.area}
+            delayFor="virtual_switch"
           />
         </CardSection>
       ))}

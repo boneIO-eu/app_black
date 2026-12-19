@@ -25,6 +25,11 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+def delay_key(switch_id: str) -> str:
+    """The key a switch's delayed actions are tracked under, apart from inputs'."""
+    return f"{VIRTUAL_SWITCH}:{switch_id}"
+
+
 class VirtualSwitchManager:
     """Owns every configured virtual switch.
 
@@ -36,6 +41,7 @@ class VirtualSwitchManager:
     def __init__(self, manager: Manager, config: list[dict] | None = None) -> None:
         self._manager = manager
         self._switches: dict[str, VirtualSwitch] = {}
+        self._entries: dict[str, dict] = {}
         if config:
             self.configure(config)
 
@@ -83,9 +89,15 @@ class VirtualSwitchManager:
                 message_bus=self._manager._message_bus,
                 topic_prefix=self._manager._topic_prefix,
                 state_save=self._make_saver(switch_id) if restore else None,
-                action_runner=self._manager.execute_actions,
+                action_runner=lambda actions, key=delay_key(switch_id): (
+                    self._manager.execute_actions(actions, input_id=key)
+                ),
+                cancel_pending=lambda key=delay_key(switch_id): (
+                    self._manager.cancel_delayed_actions(key)
+                ),
             )
             self._switches[switch_id] = switch
+            self._entries[switch_id] = entry
 
         # Second pass: an action may target another virtual switch, and
         # resolving that needs every switch to exist first.
@@ -181,8 +193,16 @@ class VirtualSwitchManager:
         an unrelated edit on this page.
         """
         previous = self._switches
+        previous_entries = self._entries
         self._switches = {}
+        self._entries = {}
         self.configure(config or [])
+
+        # Delayed actions of a switch that is gone, or whose entry changed,
+        # belong to a config that no longer exists.
+        for switch_id, entry in previous_entries.items():
+            if self._entries.get(switch_id) != entry:
+                self._manager.cancel_delayed_actions(delay_key(switch_id))
 
         for switch_id, switch in self._switches.items():
             kept = previous.get(switch_id)

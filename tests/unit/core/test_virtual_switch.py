@@ -8,7 +8,7 @@ Assistant can set it, and that a condition sees the same value the panel does.
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -494,3 +494,120 @@ async def test_republishing_does_not_re_run_the_actions(manager, ran):
     await switches.republish_states()
 
     assert len(manager.ran) == 1
+
+
+# ── delayed actions ──────────────────────────────────────────────────────
+
+
+def build_with_real_delays(manager, config):
+    """Switches wired to the real execute_actions, so delays really wait."""
+    from boneio.core.manager.manager import Manager
+
+    manager._pending_delayed_actions = {}
+    for name in ("execute_actions", "_execute_single_action", "_run_delayed_action", "cancel_delayed_actions"):
+        setattr(manager, name, getattr(Manager, name).__get__(manager, Manager))
+    manager._resolve_entity_state = MagicMock(return_value=None)
+    manager.parse_actions = lambda pin, actions: {k: list(v) for k, v in actions.items()}
+    lamp = MagicMock()
+    lamp.name = "B"
+    lamp.turn_on = AsyncMock()
+    lamp.turn_off = AsyncMock()
+    manager.outputs.get_output.return_value = lamp
+    manager.outputs.get_output_group.return_value = None
+    manager.lamp = lamp
+    manager.virtual_switches = VirtualSwitchManager(manager=manager, config=config)
+    return manager.virtual_switches
+
+
+LAMP_ON_LATER = {"action": "output", "pin": "B", "action_to_execute": "turn_on", "delay": 0.05}
+LAMP_OFF = {"action": "output", "pin": "B", "action_to_execute": "turn_off"}
+
+
+@pytest.mark.asyncio
+async def test_a_delayed_action_runs_after_its_delay(manager):
+    switches = build_with_real_delays(manager, [{"id": "scene", "actions": {"on_turn_on": [LAMP_ON_LATER]}}])
+    await switches.get("scene").async_turn_on()
+    manager.lamp.turn_on.assert_not_awaited()
+    await asyncio.sleep(0.1)
+    manager.lamp.turn_on.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_turning_off_before_the_delay_cancels_it(manager):
+    """OFF has no actions of its own and still stops ON's later step."""
+    switches = build_with_real_delays(manager, [{"id": "scene", "actions": {"on_turn_on": [LAMP_ON_LATER]}}])
+    await switches.get("scene").async_turn_on()
+    await switches.get("scene").async_turn_off()
+    await asyncio.sleep(0.1)
+    manager.lamp.turn_on.assert_not_awaited()
+    assert manager._pending_delayed_actions == {}
+
+
+@pytest.mark.asyncio
+async def test_republishing_does_not_cancel_a_pending_step(manager):
+    switches = build_with_real_delays(manager, [{"id": "scene", "actions": {"on_turn_on": [LAMP_ON_LATER]}}])
+    await switches.get("scene").async_turn_on()
+    await switches.republish_states()
+    await asyncio.sleep(0.1)
+    manager.lamp.turn_on.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_switch_can_turn_itself_off_later(manager):
+    """The delayed step that turns the switch off must not cancel itself
+    halfway: the OFF actions it causes still run."""
+    off_later = {
+        "action": "virtual_switch",
+        "boneio_virtual_switch": "timer",
+        "action_to_execute": "async_turn_off",
+        "delay": 0.05,
+    }
+    switches = build_with_real_delays(
+        manager, [{"id": "timer", "actions": {"on_turn_on": [off_later], "on_turn_off": [LAMP_OFF]}}]
+    )
+    finished: list[str] = []
+
+    async def slow_off(*args, **kwargs):
+        await asyncio.sleep(0.01)  # a real output yields to the loop here
+        finished.append("off")
+
+    manager.lamp.turn_off = slow_off
+    await switches.get("timer").async_turn_on()
+    await asyncio.sleep(0.1)
+    assert switches.get("timer").is_active is False
+    assert finished == ["off"]
+    assert manager._pending_delayed_actions == {}
+
+
+@pytest.mark.asyncio
+async def test_switches_keep_their_delays_apart(manager):
+    switches = build_with_real_delays(
+        manager,
+        [
+            {"id": "one", "actions": {"on_turn_on": [LAMP_ON_LATER]}},
+            {"id": "two", "actions": {}},
+        ],
+    )
+    await switches.get("one").async_turn_on()
+    await switches.get("two").async_turn_on()
+    await switches.get("two").async_turn_off()
+    await asyncio.sleep(0.1)
+    manager.lamp.turn_on.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_reload_cancels_the_delays_of_a_changed_switch_only(manager):
+    config = [
+        {"id": "kept", "actions": {"on_turn_on": [LAMP_ON_LATER]}},
+        {"id": "edited", "actions": {"on_turn_on": [dict(LAMP_ON_LATER, pin="C")]}},
+        {"id": "removed", "actions": {"on_turn_on": [dict(LAMP_ON_LATER, pin="D")]}},
+    ]
+    switches = build_with_real_delays(manager, config)
+    for switch_id in ("kept", "edited", "removed"):
+        await switches.get(switch_id).async_turn_on()
+
+    await switches.reload([config[0], {**config[1], "name": "Edited"}])
+    await asyncio.sleep(0.1)
+
+    pins = [call.args[0] for call in manager.outputs.get_output.call_args_list]
+    assert pins == ["B"]

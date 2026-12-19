@@ -116,15 +116,22 @@ fields:
     Example: [[255, 0, 0], [0, 255, 0], [0, 0, 255]]
   _Action.delay: |
     Wait this amount of time before executing the action.
-    If the same input triggers a cancel event (see delay_cancel_on)
-    during the wait, the action is cancelled.
+    The delay counts from the event, not from the previous action: for
+    "A now, B after 2s, C after 4s" give three actions with no delay, 2s and 4s.
+    Works for input actions (clicks, sequences, binary sensors) and for virtual
+    switch actions. A virtual switch that changes state again cancels the
+    pending actions of the state it left. A switch may set itself only with a
+    delay and to the other state: on_turn_on turns it OFF later, on_turn_off
+    turns it ON later (an auto-off). Schedules ignore the delay and run
+    the action at once.
     Useful for motion sensors: turn OFF after 2 minutes of no motion,
-    but cancel if motion is re-detected.
-    Example: 30s, 2min, 1h
+    but cancel if motion is re-detected (see delay_cancel_on).
+    Example: 2s, 30s, 2min, 1h
   _Action.delay_cancel_on: |
-    List of input events that cancel the pending delayed action.
-    When any of these events occur on the same input, the delayed
-    action timer is cancelled and the action is not executed.
+    List of input events that cancel the pending delayed actions of the same
+    input. When any of these events occur, the delayed action timer is
+    cancelled and the action is not executed. Optional for clicks; not used by
+    virtual switches, which cancel on a state change by themselves.
     Example: ['pressed'] — cancel OFF delay when motion re-detected.
   _Action.presets: |
     List of effect names (ESPHome) or effect IDs (WLED) to cycle through on each press.

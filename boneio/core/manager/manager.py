@@ -1048,17 +1048,15 @@ class Manager:
             # Handle delayed actions
             delay_seconds = action_definition.get("delay")
             if delay_seconds and delay_seconds > 0 and not input_id:
-                # Delayed actions are tracked per input, for the cancel-on
-                # rules; a schedule has no input, so the delay is dropped. It
-                # has always been dropped — silently, which is the part worth
-                # fixing here. A durable delay is a separate piece of work: an
-                # asyncio task does not survive the restart that a schedule's
-                # own plan does.
+                # Delayed actions are tracked per source (an input, a virtual
+                # switch) so a later event can cancel them. A schedule and the
+                # panel's test button have none, and an asyncio task would not
+                # survive the restart a schedule's plan does, so they run now.
                 _LOGGER.warning(
-                    "Action %d has a delay of %.1fs but was fired by something "
-                    "with no input (a schedule or a virtual switch), where "
-                    "delays are not supported. Running it immediately. Use a "
-                    "second schedule for the later step instead.",
+                    "Action %d has a delay of %.1fs but was fired by a schedule "
+                    "or the action test, where delays are not supported. "
+                    "Running it immediately. Use a second schedule for the "
+                    "later step instead.",
                     idx,
                     delay_seconds,
                 )
@@ -1073,7 +1071,10 @@ class Manager:
                     self._run_delayed_action(input_id, action_definition, delay_seconds)
                 )
                 self._pending_delayed_actions.setdefault(input_id, []).append(task)
-                # Don't mark as executed — will be executed after delay
+                # Counted as executed once scheduled: a held button sends a
+                # long event every tick, and each must not schedule it again.
+                if not is_repeat:
+                    executed_actions.add(idx)
                 continue
 
             await self._execute_single_action(action_definition, idx)
@@ -1382,9 +1383,12 @@ class Manager:
             Number of cancelled tasks
         """
         tasks = self._pending_delayed_actions.pop(input_id, [])
+        # A delayed action that itself causes the cancel (a switch's delayed
+        # step turning that switch off) finishes its own run.
+        current = asyncio.current_task()
         cancelled = 0
         for task in tasks:
-            if not task.done():
+            if task is not current and not task.done():
                 task.cancel()
                 cancelled += 1
         if cancelled:
