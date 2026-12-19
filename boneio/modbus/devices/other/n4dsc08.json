@@ -1,7 +1,7 @@
 {
-  "model": "N4DSC08 Relay",
+  "model": "N4DSC08 Temperature",
   "manufacturer": "N4",
-  "description": "N4DSC08 8-channel Modbus relay board",
+  "description": "N4DSC08 8-channel DS18B20 temperature module",
   "category": "other",
   "default_address": 1,
   "default_update_interval": "30s",

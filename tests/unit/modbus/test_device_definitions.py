@@ -153,3 +153,10 @@ def test_unknown_role_is_rejected():
     d["heat_pump"]["roles"]["powr"] = "Power switch"
     with pytest.raises(ValidationError, match="unknown role"):
         DeviceDefinition.model_validate(d)
+
+
+@pytest.mark.parametrize("name", ["r4dcb08", "n4dsc08"])
+def test_a_temperature_module_is_not_described_as_a_relay(name):
+    r4 = load_definition(name)
+    assert {r.device_class for b in r4.registers_base for r in b.registers} == {"temperature"}
+    assert "relay" not in f"{r4.model} {r4.description}".lower()

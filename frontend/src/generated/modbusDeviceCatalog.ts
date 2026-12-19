@@ -246,9 +246,9 @@ export const MODBUS_DEVICE_CATALOG: Record<string, ModbusDeviceInfo> = {
   },
   "n4dsc08": {
     "modelKey": "n4dsc08",
-    "displayName": "N4DSC08 Relay",
+    "displayName": "N4DSC08 Temperature",
     "manufacturer": "N4",
-    "description": "N4DSC08 8-channel Modbus relay board",
+    "description": "N4DSC08 8-channel DS18B20 temperature module",
     "category": "other",
     "defaultAddress": 1,
     "defaultUpdateInterval": "30s",
@@ -256,9 +256,9 @@ export const MODBUS_DEVICE_CATALOG: Record<string, ModbusDeviceInfo> = {
   },
   "r4dcb08": {
     "modelKey": "r4dcb08",
-    "displayName": "R4DCB08 Relay",
+    "displayName": "R4DCB08 Temperature",
     "manufacturer": "R4D",
-    "description": "R4DCB08 8-channel Modbus relay board",
+    "description": "R4DCB08 8-channel DS18B20 temperature module",
     "category": "other",
     "defaultAddress": 1,
     "defaultUpdateInterval": "30s",

@@ -1,7 +1,7 @@
 {
-  "model": "R4DCB08 Relay",
+  "model": "R4DCB08 Temperature",
   "manufacturer": "R4D",
-  "description": "R4DCB08 8-channel Modbus relay board",
+  "description": "R4DCB08 8-channel DS18B20 temperature module",
   "category": "other",
   "default_address": 1,
   "default_update_interval": "30s",
