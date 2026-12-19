@@ -460,6 +460,19 @@ def test_a_key_reads_as_itself_and_never_as_an_admin(client, keys):
     assert response.json() == {"user": "key:Claude (pawel)", "role": "viewer"}
 
 
+@pytest.mark.parametrize("scope", [KeyScope.READ, KeyScope.PROPOSE, KeyScope.WRITE])
+def test_with_the_mcp_server_off_a_key_reaches_nothing(client, keys, monkeypatch, scope):
+    from boneio.webui.routes import mcp
+
+    monkeypatch.setattr(mcp, "mcp_enabled", lambda helper: False)
+    _, secret = keys.create("Claude", "pawel", scope, 30)
+    response = client.get("/api/config", headers=_bearer(secret))
+    assert response.status_code == 403
+    assert response.json()["code"] == "mcp_disabled"
+    if scope is KeyScope.WRITE:
+        assert client.put("/api/config/output", headers=_bearer(secret), json=[]).status_code == 403
+
+
 def test_a_key_does_not_wait_for_the_thread_pool(client, keys, monkeypatch):
     """On one core the default executor can be busy with sudo helpers for tens of seconds."""
     import asyncio

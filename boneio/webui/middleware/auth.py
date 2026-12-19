@@ -553,12 +553,34 @@ async def _dispatch_api_key(request: Request, call_next, secret: str):
     )
     if isinstance(key, JSONResponse):
         return key
+    if path != "/api/mcp" and not _mcp_turned_on():
+        # The switch says who may reach the controller with a key, not which
+        # URL they use: the routes the MCP tools stand on are closed with it.
+        # /api/mcp answers for itself, in the shape its clients read.
+        _LOGGER.warning("Refused %s %s for API key:%s (%s): the MCP server is off",
+                        request.method, path, key.name, key.owner)
+        return JSONResponse(
+            status_code=403,
+            content={
+                "detail": "The MCP server is turned off on this controller, and API keys with it. "
+                "A person turns it on in the panel: Settings > Access > API access.",
+                "code": "mcp_disabled",
+            },
+        )
     request.state.user = f"key:{key.name} ({key.owner})"
     request.state.role = Role.VIEWER
     request.state.api_key = key
     request.state.session_id = f"key:{key.id}"
     request.state.token_exp = int(datetime.fromisoformat(key.expires_at).timestamp())
     return await call_next(request)
+
+
+def _mcp_turned_on() -> bool:
+    """Whether a person turned the MCP server on; off while that cannot be read."""
+    from boneio.webui.routes import config_core, mcp  # the routes import this module
+
+    state = config_core._app_state
+    return mcp.mcp_enabled(getattr(getattr(state, "manager", None), "config_helper", None))
 
 
 class ReauthRequired(Exception):

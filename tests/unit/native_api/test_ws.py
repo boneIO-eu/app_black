@@ -483,7 +483,10 @@ def test_the_entities_route_answers_what_a_client_s_snapshot_holds(native_client
     assert [e["id"] for e in one["entities"]] == [switch]
 
 
-def test_the_entities_route_is_for_the_panel_and_keys_that_read(native_client):
+def test_the_entities_route_is_for_the_panel_and_keys_that_read(native_client, monkeypatch):
+    from boneio.webui.routes import mcp
+
+    monkeypatch.setattr(mcp, "mcp_enabled", lambda helper: True)  # off, it closes every key route
     nc = native_client
     assert nc.tc.get(ENTITIES).status_code == 401
     for headers in (nc.panel.admin, nc.panel.viewer):
