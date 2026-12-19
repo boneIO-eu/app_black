@@ -22,14 +22,24 @@ interface ThresholdTableProps {
 
 const isSet = (v: number | null | undefined): v is number => v !== null && v !== undefined;
 
-/** When the threshold counts as crossed: above, below, or between both. */
-export function conditionText(item: ThresholdEntry): string {
+/** Rounds away float noise, so 21.3 - 0.1 reads 21.2. */
+const round = (v: number) => Math.round(v * 1e6) / 1e6;
+
+/**
+ * When the threshold counts as crossed (above, below, or between both) and,
+ * with a hysteresis, where it counts as back: the hysteresis applies only on
+ * the way back, so the release bound is shown instead of a ±.
+ */
+export function conditionText(item: ThresholdEntry, back = 'back'): string {
   const { above, below, hysteresis } = item;
-  const bound = isSet(above) && isSet(below) ? `${above} … ${below}`
-    : isSet(above) ? `> ${above}`
-    : isSet(below) ? `< ${below}`
-    : '-';
-  return hysteresis ? `${bound} (± ${hysteresis})` : bound;
+  const h = hysteresis || 0;
+  if (isSet(above) && isSet(below)) {
+    const bound = `${above} … ${below}`;
+    return h ? `${bound} (${back} ≤ ${round(above - h)}, ≥ ${round(below + h)})` : bound;
+  }
+  if (isSet(above)) return h ? `> ${above} (${back} ≤ ${round(above - h)})` : `> ${above}`;
+  if (isSet(below)) return h ? `< ${below} (${back} ≥ ${round(below + h)})` : `< ${below}`;
+  return '-';
 }
 
 const ThresholdTable: React.FC<ThresholdTableProps> = ({ items, onEdit, onDelete }) => {
@@ -59,7 +69,7 @@ const ThresholdTable: React.FC<ThresholdTableProps> = ({ items, onEdit, onDelete
             onDelete={() => onDelete(index)}
             fields={[
               { label: t('threshold.sensor'), value: item.sensor_id },
-              { label: t('threshold.condition'), value: conditionText(item) },
+              { label: t('threshold.condition'), value: conditionText(item, t('threshold.back')) },
               { label: t('outputs.actions'), value: actionBadges(item) },
             ]}
           />
@@ -85,7 +95,7 @@ const ThresholdTable: React.FC<ThresholdTableProps> = ({ items, onEdit, onDelete
                   <div className="font-mono text-xs text-base-content/60">{item.id}</div>
                 </Td>
                 <Td className="font-mono text-xs">{item.sensor_id}</Td>
-                <Td className="font-mono text-xs">{conditionText(item)}</Td>
+                <Td className="font-mono text-xs">{conditionText(item, t('threshold.back'))}</Td>
                 <Td>{actionBadges(item)}</Td>
                 <Td>
                   <TableActions
