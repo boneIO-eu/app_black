@@ -14,7 +14,8 @@ import type { CoverActionProps } from './types';
 import { TILT_ACTIONS, coverDataForAction, filterCoverActionsByPosition, formatActionLabel } from './helpers';
 import TiltStepField from './TiltStepField';
 import { candidateId, entityLabel } from '../helpers/zigbeeEntries';
-import { pickZigbeeTarget } from '../helpers/pendingRemoteOutputs';
+import { pickDeviceTarget, pickZigbeeTarget } from '../helpers/pendingRemoteOutputs';
+import { deviceCandidateId } from '../helpers/deviceEntries';
 
 /**
  * Cover Action component - handles local boneIO covers.
@@ -31,6 +32,7 @@ const CoverAction: React.FC<CoverActionProps> = ({
   isCoverSaved,
   preferredArea,
   zigbeeCandidates = [],
+  deviceCandidates = [],
   takenIds = [],
 }) => {
   // Wrapper for onUpdate that removes deprecated 'pin' field
@@ -56,6 +58,12 @@ const CoverAction: React.FC<CoverActionProps> = ({
       name: entityLabel(c.entity),
       group: `${t('zigbee.from_remote_devices')} · ${c.device.friendly_name}`,
     }));
+    // Covers other remote devices report with no entry yet, likewise.
+    const fromDevices = deviceCandidates.map((c): EntityItem => ({
+      id: deviceCandidateId(c),
+      name: c.name,
+      group: `${t('zigbee.from_remote_devices')} · ${c.device.name || c.device.id}`,
+    }));
     return [...normalizeCovers(allCovers).map((cover): EntityItem => {
       const saved = isCoverSaved(cover.id);
       return {
@@ -67,8 +75,8 @@ const CoverAction: React.FC<CoverActionProps> = ({
         disabled: !saved,
         disabledLabel: !saved ? t('common.unsaved') : undefined,
       };
-    }), ...zigbee];
-  }, [allCovers, isCoverSaved, zigbeeCandidates]);
+    }), ...zigbee, ...fromDevices];
+  }, [allCovers, isCoverSaved, zigbeeCandidates, deviceCandidates]);
 
   /** Find the selected cover to determine its platform. */
   const selectedCoverId = action.boneio_cover || action.pin || '';
@@ -94,7 +102,10 @@ const CoverAction: React.FC<CoverActionProps> = ({
           value={selectedCoverId}
           onChange={(picked: string) => {
             const candidate = zigbeeCandidates.find((c) => candidateId(c) === picked);
-            const value = candidate ? pickZigbeeTarget(candidate, takenIds) : picked;
+            const deviceCandidate = deviceCandidates.find((c) => deviceCandidateId(c) === picked);
+            const value = candidate
+              ? pickZigbeeTarget(candidate, takenIds)
+              : deviceCandidate ? pickDeviceTarget(deviceCandidate, takenIds) : picked;
             handleUpdate('boneio_cover', value);
             // A command the new cover does not take (tilt, positioning) goes back to TOGGLE
             const newCover = normalizeCovers(allCovers).find(c => c.id === value);

@@ -16,6 +16,7 @@ import ActionConditions from './ActionFields/ActionConditions';
 import { remoteCoverEntities, remoteOutputId } from './ActionFields/helpers';
 import { useZigbeeBridges } from '@/api/zigbee';
 import { COVER_KINDS, outputCandidates } from './helpers/zigbeeEntries';
+import { deviceOutputCandidates } from './helpers/deviceEntries';
 import { usePendingRemoteOutputs } from './helpers/pendingRemoteOutputs';
 import { normalizeCovers, withGroupPlatform } from './helpers/coverUtils';
 import SimpleTimePeriodInput from './widgets/SimpleTimePeriodInput';
@@ -133,6 +134,7 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
   const pending = (usePendingRemoteOutputs() as OutputEntity[]).filter((p) => remoteOutputId(p) === action.boneio_cover && !known.has(remoteOutputId(p)));
   const withPending = [...allOutputs, ...pending];
   const coverCandidates = outputCandidates(zigbeeBridges, COVER_KINDS, withPending);
+  const deviceCoverCandidates = deviceOutputCandidates(allRemoteDevices, ['cover'], withPending);
   const covers = withGroupPlatform([...allCovers, ...remoteCoverEntities(withPending, allRemoteDevices, zigbeeBridges)]);
   const coversSaved = savedCovers
     && [...savedCovers, ...remoteCoverEntities([...(savedOutputs ?? allOutputs), ...pending], allRemoteDevices, zigbeeBridges)];
@@ -142,7 +144,7 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
   ];
   const targetsExist: Record<string, boolean> = {
     virtual_switch: allVirtualSwitches.length > 0,
-    cover: normalizeCovers(covers).length > 0 || coverCandidates.length > 0,
+    cover: normalizeCovers(covers).length > 0 || coverCandidates.length > 0 || deviceCoverCandidates.length > 0,
   };
   const actionType = action.action || 'output';
   const isLongPress = clickType === 'long' || clickType === 'double_then_long' || clickType === 'single_then_long';
@@ -296,6 +298,7 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
           isCoverSaved={isCoverSaved}
           preferredArea={preferredArea}
           zigbeeCandidates={coverCandidates}
+          deviceCandidates={deviceCoverCandidates}
           takenIds={takenIds}
         />
       )}

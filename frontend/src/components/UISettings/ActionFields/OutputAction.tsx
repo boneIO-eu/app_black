@@ -13,7 +13,8 @@ import type { OutputEntity } from '@/types/config';
 import { LIGHT_FIELDS, formatActionLabel, remoteOutputId } from './helpers';
 import RemoteOutputFields from './RemoteOutputFields';
 import { OUTPUT_KINDS, candidateId, entityLabel, findZigbeeTarget, outputCandidates } from '../helpers/zigbeeEntries';
-import { pickZigbeeTarget, usePendingRemoteOutputs } from '../helpers/pendingRemoteOutputs';
+import { pickDeviceTarget, pickZigbeeTarget, usePendingRemoteOutputs } from '../helpers/pendingRemoteOutputs';
+import { deviceCandidateId, deviceOutputCandidates } from '../helpers/deviceEntries';
 
 /** Output actions supported by local light/switch outputs. */
 const OUTPUT_ONLY_ACTIONS = ['TOGGLE', 'ON', 'OFF'];
@@ -52,15 +53,18 @@ const OutputAction: React.FC<OutputActionProps> = ({
   allOutputs = [...allOutputs, ...pending];
   if (savedOutputs) savedOutputs = [...savedOutputs, ...pending];
   const candidates = outputCandidates(zigbeeBridges, OUTPUT_KINDS, allOutputs);
+  const deviceCandidates = deviceOutputCandidates(allRemoteDevices, ['switch', 'light'], allOutputs);
 
   const remoteEntry = allOutputs.find((o) => !!o.device_id && outputId(o) === target);
 
   /** A new target: drop the deprecated 'pin' and what only the old target took. */
   const selectTarget = (picked: string) => {
     const candidate = candidates.find((c) => candidateId(c) === picked);
+    const deviceCandidate = deviceCandidates.find((c) => deviceCandidateId(c) === picked);
+    const taken = [...allOutputs.map(outputId), ...allOutputGroups.filter(isOutputGroup).map((g) => g.id)];
     const value = candidate
-      ? pickZigbeeTarget(candidate, [...allOutputs.map(outputId), ...allOutputGroups.filter(isOutputGroup).map((g) => g.id)])
-      : picked;
+      ? pickZigbeeTarget(candidate, taken)
+      : deviceCandidate ? pickDeviceTarget(deviceCandidate, taken) : picked;
     const changes: Record<string, unknown> = { pin: undefined, boneio_output: value };
     for (const key of LIGHT_FIELDS) changes[key] = undefined;
     if (action.action_output && !OUTPUT_ONLY_ACTIONS.includes(action.action_output)) {
@@ -150,8 +154,17 @@ const OutputAction: React.FC<OutputActionProps> = ({
       badgeClass: 'badge-ghost',
     }));
 
-    return [...outputs, ...groups, ...zigbee];
-  }, [allOutputs, allOutputGroups, savedOutputs, savedOutputGroups, candidates]);
+    // Outputs other remote devices report with no entry yet, likewise.
+    const fromDevices = deviceCandidates.map((c): EntityItem => ({
+      id: deviceCandidateId(c),
+      name: c.name,
+      group: `${t('zigbee.from_remote_devices')} · ${c.device.name || c.device.id}`,
+      badge: getOutputTypeBadge(c.kind),
+      badgeClass: getOutputBadgeClass(c.kind),
+    }));
+
+    return [...outputs, ...groups, ...zigbee, ...fromDevices];
+  }, [allOutputs, allOutputGroups, savedOutputs, savedOutputGroups, candidates, deviceCandidates]);
 
   return (
     <>

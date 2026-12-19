@@ -8,6 +8,7 @@ import type {
   WLEDSegmentEntity,
 } from '@/types/config';
 import type { ZigbeeBridge, ZigbeeEntity, ZigbeeTarget } from '../helpers/zigbeeEntries';
+import type { DeviceTarget } from '../helpers/deviceEntries';
 
 export type Area = AreaEntity;
 export type RemoteDevice = RemoteDeviceEntity;
@@ -192,6 +193,8 @@ export interface CoverActionProps extends BaseActionProps {
   preferredArea?: string;
   /** Zigbee covers with no remote_outputs entry: offered too, the entry made on save. */
   zigbeeCandidates?: ZigbeeTarget[];
+  /** Covers remote devices report with no entry yet; picking one makes it. */
+  deviceCandidates?: DeviceTarget[];
   /** Every id an output or cover can be reached by, so a new entry's id is free. */
   takenIds?: string[];
 }

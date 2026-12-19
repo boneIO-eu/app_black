@@ -1,0 +1,76 @@
+/**
+ * Outputs and covers a remote device reports (a boneIO Black over MQTT or
+ * CAN, an ESPHome device) that have no `remote_outputs` entry yet, offered in
+ * an action picker the way Zigbee entities are: picking one makes the entry.
+ * Zigbee bridges list theirs in zigbeeEntries; WLED segments are not offered.
+ */
+import type { RemoteDevice } from '../ActionFields/types';
+import { slugifyId } from './slugifyId';
+import { uniqueId } from './zigbeeEntries';
+
+export type DeviceOutputKind = 'switch' | 'light' | 'cover';
+
+/** One output or cover of a remote device. */
+export interface DeviceTarget {
+  device: RemoteDevice;
+  id: string;
+  name: string;
+  kind: DeviceOutputKind;
+}
+
+type Reported = { id?: string; name?: string; type?: string } | null | undefined;
+
+/** What the device reports, by kind. */
+function reportedTargets(device: RemoteDevice): DeviceTarget[] {
+  const list = (items: Reported[] | undefined, kind: (i: Reported) => DeviceOutputKind): DeviceTarget[] =>
+    (items || []).filter((i) => i?.id).map((i) => ({ device, id: i!.id!, name: i!.name || i!.id!, kind: kind(i) }));
+  const as = (kind: DeviceOutputKind) => () => kind;
+  switch (device.protocol) {
+    case 'esphome_api':
+      return [
+        ...list(device.esphome_api?.switches, as('switch')),
+        ...list(device.esphome_api?.lights, as('light')),
+        ...list(device.esphome_api?.covers, as('cover')),
+      ];
+    case 'mqtt':
+      return [...list(device.mqtt?.outputs, as('switch')), ...list(device.mqtt?.covers, as('cover'))];
+    case 'can':
+      return [
+        ...list(device._can_outputs, (i) => (i?.type === 'led' ? 'light' : 'switch')),
+        ...list(device._can_covers, as('cover')),
+      ];
+    default:
+      return [];
+  }
+}
+
+/**
+ * Targets of these kinds with no entry in `outputs` (the configuration as
+ * edited, so an entry still unsaved counts).
+ */
+export function deviceOutputCandidates(
+  devices: RemoteDevice[],
+  kinds: DeviceOutputKind[],
+  outputs: Array<{ device_id?: string; output_id?: string }>,
+): DeviceTarget[] {
+  const used = new Set(outputs.filter((o) => o.device_id).map((o) => `${o.device_id}\n${o.output_id}`));
+  return devices
+    .flatMap(reportedTargets)
+    .filter((t) => kinds.includes(t.kind) && !used.has(`${t.device.id}\n${t.id}`));
+}
+
+/** The picker id of a target that has no entry yet; never a valid entry id. */
+export const deviceCandidateId = (target: DeviceTarget): string => `device:${target.device.id}:${target.id}`;
+
+/** A new `remote_outputs` entry driving this target. */
+export function draftDeviceOutput(target: DeviceTarget, takenIds: Iterable<string>): Record<string, string> {
+  const { device } = target;
+  return {
+    id: uniqueId(slugifyId(`${device.name || device.id} ${target.name}`), takenIds),
+    name: target.name,
+    remote_source: device.protocol || 'mqtt',
+    device_id: device.id,
+    output_id: target.id,
+    output_type: target.kind,
+  };
+}

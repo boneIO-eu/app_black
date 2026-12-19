@@ -1,8 +1,9 @@
 /**
  * remote_outputs entries picked in an action editor and not written yet.
  *
- * Picking a Zigbee entity with no entry points the action at the id its entry
- * will have; the entry itself is written by the save of that action, first,
+ * Picking a Zigbee entity, or an output a remote device reports, with no
+ * entry points the action at the id its entry will have; the entry itself is
+ * written by the save of that action, first,
  * so the action never names an output the controller does not have. One
  * entry per entity: two actions picking the same switch share it. Whether an
  * entry is written is read from the controller at the save, never kept here:
@@ -11,6 +12,7 @@
 import { useSyncExternalStore } from 'react';
 import { EntryClashError, appendSectionEntries } from '@/api/zigbee';
 import { draftRemoteOutput, type ZigbeeTarget } from './zigbeeEntries';
+import { draftDeviceOutput, type DeviceTarget } from './deviceEntries';
 
 type Entry = Record<string, string>;
 
@@ -32,17 +34,25 @@ export function usePendingRemoteOutputs(): Entry[] {
   );
 }
 
+/** The id of the waiting entry on this device's output, made by `draft` when there is none. */
+function pick(deviceId: string, outputId: string, draft: (taken: string[]) => Entry, takenIds: Iterable<string>): string {
+  const found = pending.find((e) => e.device_id === deviceId && e.output_id === outputId);
+  if (found) return found.id;
+  const entry = draft([...takenIds, ...pending.map((e) => e.id)]);
+  changed([...pending, entry]);
+  return entry.id;
+}
+
 /**
  * The entry id an action on this entity uses; the entry waits for the save.
  * @param takenIds ids an output can already be reached by (outputs, groups, covers).
  */
-export function pickZigbeeTarget(target: ZigbeeTarget, takenIds: Iterable<string>): string {
-  const found = pending.find((e) => e.device_id === target.bridgeId && e.output_id === target.entity.key);
-  if (found) return found.id;
-  const entry = draftRemoteOutput(target, [...takenIds, ...pending.map((e) => e.id)]);
-  changed([...pending, entry]);
-  return entry.id;
-}
+export const pickZigbeeTarget = (target: ZigbeeTarget, takenIds: Iterable<string>): string =>
+  pick(target.bridgeId, target.entity.key, (taken) => draftRemoteOutput(target, taken), takenIds);
+
+/** The same for an output or cover a remote device reports. */
+export const pickDeviceTarget = (target: DeviceTarget, takenIds: Iterable<string>): string =>
+  pick(target.device.id, target.id, (taken) => draftDeviceOutput(target, taken), takenIds);
 
 /** Every output and cover an action in `data` names. */
 function referencedTargets(data: unknown, into = new Set<string>()): Set<string> {
