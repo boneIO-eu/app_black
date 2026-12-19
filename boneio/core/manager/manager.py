@@ -1826,6 +1826,7 @@ class Manager:
                 # the previous copy keeps it and turns its own entity back.
                 if (previous.device_id, previous.output_id_on_device) == (device_id, output_id):
                     remote_output.take_over_momentary(previous)
+                    remote_output._forced_off = previous._forced_off
 
             # Register in shared interlock manager
             if interlock_groups:

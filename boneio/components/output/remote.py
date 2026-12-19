@@ -128,7 +128,9 @@ class RemoteOutputBase:
         self._state: str = OFF
         self._last_timestamp: float = 0.0
         self._available: bool = False
-        # Set when the disconnect policy turned the output off here only.
+        # An OFF is owed to the device: the disconnect policy turned the output
+        # off here only, or an OFF command did not reach the device. Sent when
+        # the device is back; a later ON that reaches the device cancels it.
         self._forced_off: bool = False
         self._supports_brightness: bool = supports_brightness
         self._brightness: int | None = None  # 0-255, None if not a dimmable light
@@ -328,6 +330,7 @@ class RemoteOutputBase:
         if not can_turn_on:
             _LOGGER.warning("Interlock active: cannot turn on remote output '%s'", self._id)
             return False
+        self._cancel_owed_off()
 
         if not self._resolve_device_manager():
             _LOGGER.error("Remote output '%s' has no device manager, cannot turn on", self._id)
@@ -339,6 +342,7 @@ class RemoteOutputBase:
             action="ON",
         )
         if success:
+            self._forced_off = False
             self._state = ON
             self._last_timestamp = timestamp or time.time()
             self._emit_state_event()
@@ -352,12 +356,15 @@ class RemoteOutputBase:
         """Turn off the remote output.
 
         After successful OFF, schedules momentary auto-ON if configured.
+        An OFF that does not reach the device leaves the state as the device
+        last reported it and is sent again when the device is back.
 
         Args:
             timestamp: Optional timestamp for state tracking.
         """
         if not self._resolve_device_manager():
             _LOGGER.error("Remote output '%s' has no device manager, cannot turn off", self._id)
+            self._forced_off = True
             return
 
         success = await self._device_manager.control_output(
@@ -366,13 +373,15 @@ class RemoteOutputBase:
             action="OFF",
         )
         if success:
+            self._forced_off = False
             self._state = OFF
             self._last_timestamp = timestamp or time.time()
             self._emit_state_event()
             self._execute_momentary_turn(OFF)
             _LOGGER.debug("Remote output '%s' turned OFF", self._id)
         else:
-            _LOGGER.warning("Failed to turn OFF remote output '%s'", self._id)
+            self._forced_off = True
+            _LOGGER.warning("Failed to turn OFF remote output '%s', will send it when the device is back", self._id)
 
     async def async_toggle(self, timestamp: float | None = None) -> None:
         """Toggle the remote output.
@@ -405,6 +414,7 @@ class RemoteOutputBase:
                 action="TOGGLE",
             ):
                 self._state = OFF if self._state == ON else ON
+                self._forced_off = False
                 self._last_timestamp = timestamp or time.time()
                 self._emit_state_event()
             else:
@@ -434,6 +444,9 @@ class RemoteOutputBase:
             brightness: Optional brightness value (0-255) for dimmable lights.
         """
         new_state_str = ON if new_state else OFF
+        if not new_state:
+            # The device is off already: nothing is owed to it any more.
+            self._forced_off = False
         changed = new_state_str != self._state or brightness != self._brightness
 
         if not changed:
@@ -478,6 +491,8 @@ class RemoteOutputBase:
                 self._id,
             )
             return
+        if brightness > 0:
+            self._cancel_owed_off()
 
         if not self._resolve_device_manager():
             _LOGGER.error("Remote output '%s' has no device manager, cannot set brightness", self._id)
@@ -490,6 +505,8 @@ class RemoteOutputBase:
             brightness=brightness,
         )
         if success:
+            if brightness > 0:
+                self._forced_off = False
             self._state = ON
             self._brightness = brightness
             self._last_timestamp = timestamp or time.time()
@@ -501,10 +518,11 @@ class RemoteOutputBase:
     def on_device_availability_change(self, available: bool) -> None:
         """Handle device connectivity change.
 
-        Called when the remote device connects or disconnects. With the
-        ``turn_off`` policy the device is switched off on reconnect only if
-        this output was forced off while it was away - never on the first
-        time the device is seen.
+        Called when the remote device connects or disconnects. On reconnect
+        the device is switched off if an OFF is owed to it: forced by the
+        ``turn_off`` policy while it was away, or a command that did not reach
+        it. Nothing is sent the first time the device is seen unless an OFF
+        was already owed.
 
         Args:
             available: ``True`` if device is now connected.
@@ -531,29 +549,32 @@ class RemoteOutputBase:
                 self._device_id,
                 self._id,
             )
-            # If disconnect policy was turn_off, enforce OFF on the real device
-            # because during disconnect we only changed local state.
-            if self._forced_off and self._state == OFF:
+            if self._forced_off:
                 asyncio.ensure_future(self._enforce_off_after_reconnect())
-            self._forced_off = False
 
     # ------------------------------------------------------------------
     # Reconnect enforcement
     # ------------------------------------------------------------------
 
-    async def _enforce_off_after_reconnect(self) -> None:
-        """Send OFF command to remote device after reconnection.
+    def _cancel_owed_off(self) -> None:
+        """Drop an owed OFF that did not reach the device, as an ON is asked for.
 
-        During disconnect, we only changed the local state to OFF.
-        Now that the device is back, send the real OFF command to ensure
-        the physical relay matches our local state.
+        It goes whether or not the ON gets through. An OFF the disconnect
+        policy owes (the state here is OFF already) stays until an ON reaches
+        the device.
         """
-        if self._device_manager is None:
+        if self._state == ON:
+            self._forced_off = False
+
+    async def _enforce_off_after_reconnect(self) -> None:
+        """Send the owed OFF to the device that is back.
+
+        The debt stays until the device takes the OFF; once it does, the
+        state here is OFF too, as some devices do not report it back.
+        """
+        if self._device_manager is None or not self._forced_off:
             return
-        _LOGGER.info(
-            "Enforcing OFF on remote output '%s' after reconnect (turn_off policy)",
-            self._id,
-        )
+        _LOGGER.info("Sending the owed OFF to remote output '%s' after reconnect", self._id)
         success = await self._device_manager.control_output(
             output_id=self._output_id,
             message_bus=self._message_bus,
@@ -561,9 +582,17 @@ class RemoteOutputBase:
         )
         if not success:
             _LOGGER.warning(
-                "Failed to enforce OFF on remote output '%s' after reconnect",
+                "Failed to send the owed OFF to remote output '%s' after reconnect",
                 self._id,
             )
+            return
+        if not self._forced_off:  # an ON reached the device meanwhile
+            return
+        self._forced_off = False
+        if self._state == ON:
+            self._state = OFF
+            self._last_timestamp = time.time()
+            self._emit_state_event()
 
     # ------------------------------------------------------------------
     # Event emission
@@ -803,8 +832,8 @@ class RemoteOutputBase:
 
     @property
     def available(self) -> bool:
-        """Whether the remote device is connected."""
-        return self._available
+        """Whether the remote device is connected; one that does not report it counts as connected."""
+        return self._available or not hasattr(self._device_manager, "register_availability_callback")
 
     @property
     def last_timestamp(self) -> float:
