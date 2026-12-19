@@ -300,7 +300,7 @@
     "update_interval_hint": "Jak często odczytywać czujnik (np. 10s, 60s, 5min)",
     "ina_sensors": "Czujniki INA",
     "ina_sensors_hint": "INA mierzy prąd, moc i napięcie. Dostosuj nazwy dla każdego pomiaru.",
-    "no_sensors": "Brak skonfigurowanych czujników płyty. Kliknij +, aby dodać czujnik temperatury LM75, monitor zasilania INA219/INA226 lub czujnik temperatury MCP9808.",
+    "no_sensors": "Brak skonfigurowanych czujników sterownika. Kliknij +, aby dodać czujnik temperatury LM75, monitor zasilania INA219/INA226 lub czujnik temperatury MCP9808.",
     "scan_i2c": "Skanuj magistralę I2C",
     "detected": "wykryto",
     "scan_found_matching": "Znaleziono {{count}} dostępny(ch) adres(ów) na magistrali I2C: {{addresses}}",
@@ -750,7 +750,7 @@
       "adc": "Skonfiguruj czujniki przetwornika analogowo-cyfrowego (ADC) na pinach BeagleBone Black.",
       "virtual_energy_sensor": "Skonfiguruj wirtualne sensory energii i wody powiązane z wyjściami dla panelu Energia w Home Assistant.",
       "template": "Skonfiguruj złożone encje wirtualne, takie jak termostaty i panele alarmowe, łączące czujniki, wejścia i wyjścia.",
-      "mcp23017": "Skonfiguruj adresy I2C ekspanderów MCP23017. Domyślne adresy są ustawiane automatycznie przez konfigurację płytki. Zmień tylko jeśli Twoja płytka ma inne adresy.",
+      "mcp23017": "Skonfiguruj adresy I2C ekspanderów MCP23017. Domyślne adresy są ustawiane automatycznie przez konfigurację sterownika. Zmień tylko jeśli Twój sterownik ma inne adresy.",
       "logger": "Skonfiguruj poziomy logowania dla konkretnych modułów Python (np., boneio.modbus, pymodbus).",
       "boneio": "Tożsamość sterownika: nazwa, typ urządzenia i wersja sprzętowa. Aby wgrać domyślną konfigurację dla wybranego typu, użyj Resetu fabrycznego w Konserwacji.",
       "mqtt": "Połączenie z brokerem MQTT: Home Assistant, Node-RED i inne boneIO.",
@@ -758,10 +758,10 @@
       "web": "Konfiguracja Serwera Web",
       "modbus": "Konfiguracja Modbus",
       "can": "Konfiguracja magistrali CAN do komunikacji między urządzeniami przez protokół CANopen.",
-      "board_sensors": "Konfiguruj czujniki I2C na płytce: czujnik temperatury LM75/PCT2075, monitor zasilania INA219 i czujnik temperatury MCP9808.",
+      "board_sensors": "Konfiguruj czujniki I2C sterownika: czujnik temperatury LM75/PCT2075, monitor zasilania INA219 (sterowniki do wersji 0.8) lub INA226 (sterowniki od wersji 1.0) i czujnik temperatury MCP9808.",
       "oled": "Skonfiguruj wyświetlacz OLED: wybierz ekrany, ustaw kolejność, dodaj dodatkowe czujniki i czas wygaszacza.",
       "hostname": "Zarządzaj nazwą hosta urządzenia w sieci lokalnej (mDNS).",
-      "timezone": "Strefa czasowa i synchronizacja czasu przez NTP.\n\nBeagleBone Black nie ma podtrzymywanego bateryjnie zegara. Po zaniku zasilania wstaje przekonany, że jest 1 stycznia 2000, dopóki nie odpowie NTP — a do tego musi najpierw wstać sieć. Wszystko, co zależy od czasu, czeka na ten moment: harmonogramy słoneczne, warunki z oknem godzinowym, każdy znacznik czasu.\n\nWarto to zabezpieczyć UPS-em. Kilka minut na baterii pokrywa podnapięcia, które odpowiadają za większość restartów, a sterownik ma zegar, którego nie musiał zgadywać.",
+      "timezone": "Strefa czasowa i synchronizacja czasu przez NTP.\n\nSterownik nie ma podtrzymywanego bateryjnie zegara. Po zaniku zasilania wstaje przekonany, że jest 1 stycznia 2000, dopóki nie odpowie NTP — a do tego musi najpierw wstać sieć. Wszystko, co zależy od czasu, czeka na ten moment: harmonogramy słoneczne, warunki z oknem godzinowym, każdy znacznik czasu.\n\nWarto to zabezpieczyć UPS-em. Kilka minut na baterii pokrywa podnapięcia, które odpowiadają za większość restartów, a sterownik ma zegar, którego nie musiał zgadywać.",
       "mosquitto": "Zarządzanie hasłami użytkowników lokalnego brokera Mosquitto MQTT.",
       "nodered_service": "Zarządzanie usługą Node-RED, aktualizacjami i kopiami zapasowymi.",
       "update": "Sprawdzanie dostępności aktualizacji oprogramowania boneIO i instalacja nowych wersji.",
@@ -825,14 +825,14 @@
   },
   "mcp": {
     "info_title": "Konfiguracja MCP23017",
-    "info_description": "Zmień adresy I2C ekspanderów GPIO. Domyślne adresy są ustawiane automatycznie przez konfigurację płytki. Zmień tylko jeśli Twoja płytka ma inne adresy.",
+    "info_description": "Zmień adresy I2C ekspanderów GPIO. Domyślne adresy są ustawiane automatycznie przez konfigurację sterownika. Zmień tylko jeśli Twój sterownik ma inne adresy.",
     "left_description": "Lewy ekspander GPIO (OUT_01-OUT_16 dla 32x10, OUT_01-OUT_12 dla 24x16)",
     "right_description": "Prawy ekspander GPIO (OUT_17-OUT_32 dla 32x10, OUT_13-OUT_24 dla 24x16)",
     "middle_description": "Środkowy ekspander GPIO (48x4: środkowe 16 wyjść)",
     "address": "Adres I2C",
     "address_hint": "Wybierz adres I2C dla tego ekspandera",
     "inverted": "Odwrócona logika (active-LOW)",
-    "inverted_hint": "Włącz dla płytek przekaźnikowych ze sterowaniem stanem niskim (nowe płytki v1.0). Przekaźniki załączają się sygnałem LOW.",
+    "inverted_hint": "Włącz dla płytek przekaźnikowych ze sterowaniem stanem niskim (nowe sterowniki od wersji 1.0). Przekaźniki załączają się sygnałem LOW.",
     "active_low": "Active-LOW",
     "detected_inverted": "Wykryto automatycznie: ten expander używa płytki przekaźnikowej active-LOW (odwrócone). Rozważ włączenie przełącznika powyżej, aby zapisać to w konfiguracji.",
     "detected_normal": "Wykryto automatycznie: ten expander używa standardowej płytki przekaźnikowej active-HIGH.",
@@ -2144,7 +2144,7 @@
     "saving": "Zapisywanie...",
     "save_timezone": "Zapisz strefę czasową",
     "ntp_servers": "Serwery NTP",
-    "ntp_servers_hint": "Skąd urządzenie pobiera czas. W sieci bez dostępu do internetu wskaż własny serwer NTP — inaczej zegar nigdy się nie zsynchronizuje, a płyta nie ma podtrzymywanego RTC.",
+    "ntp_servers_hint": "Skąd urządzenie pobiera czas. W sieci bez dostępu do internetu wskaż własny serwer NTP — inaczej zegar nigdy się nie zsynchronizuje, a sterownik nie ma podtrzymywanego RTC.",
     "ntp_servers_default": "Domyślne serwery systemu",
     "ntp_servers_custom": "Własne serwery",
     "ntp_servers_placeholder": "np. 192.168.1.1 albo ntp.firma.local",
@@ -2531,7 +2531,7 @@
       "description": "Uniwersalny czujnik poziomu cieczy Modbus"
     },
     "n4dsc08": {
-      "description": "8-kanałowy sterownik przekaźników Modbus N4DSC08"
+      "description": "8-kanałowy moduł temperatury DS18B20 N4DSC08"
     },
     "orno-or-we-517": {
       "description": "3-fazowy licznik energii ORNO OR-WE-517"
@@ -2540,7 +2540,7 @@
       "description": "Przetwornik temperatury PT100 na Modbus"
     },
     "r4dcb08": {
-      "description": "8-kanałowy sterownik przekaźników Modbus R4DCB08"
+      "description": "8-kanałowy moduł temperatury DS18B20 R4DCB08"
     },
     "rx910-se21": {
       "description": "Sterownik pompy ciepła RX910-SE21 (RS232)"
@@ -3003,7 +3003,7 @@
     "scope_propose": "Propozycje",
     "scope_propose_hint": "Czyta konfigurację, sprawdza zmiany i je proponuje. Propozycja zapisuje się dopiero po zatwierdzeniu przez administratora w Dostęp → Propozycje AI. Może też czekać na naciśnięcie przycisku, więc na bieżąco widzi, kto co naciska.",
     "scope_write": "Zapis",
-    "scope_write_hint": "Czyta, sprawdza i zapisuje sekcje bez Twojego zatwierdzenia. Nie zmieni ustawień sieci i panelu, MQTT, sterownika, urządzeń zdalnych, szablonów (alarm, brama) ani sekcji wymagających restartu. Może na kilka sekund przełączyć światło albo przełącznik, żeby pokazać, które to wyjście (przełącznik ma najpierw uzgodnić z Tobą); nigdy rolety, zaworu ani wyjścia impulsowego, np. bramy czy dzwonka. Może też na najwyżej minutę wyciszyć akcje jednego przycisku, żeby go poznać bez otwierania bramy czy dzwonienia.",
+    "scope_write_hint": "Czyta, sprawdza i zapisuje sekcje bez Twojego zatwierdzenia. Nie zmieni ustawień sieci i panelu, MQTT, sterownika, urządzeń zdalnych (poza dodaniem takiego, które znalazł wokół sterownika), szablonów (alarm, brama) ani sekcji wymagających restartu. Może na kilka sekund przełączyć światło albo przełącznik, żeby pokazać, które to wyjście (przełącznik ma najpierw uzgodnić z Tobą); nigdy rolety, zaworu ani wyjścia impulsowego, np. bramy czy dzwonka. Może też na najwyżej minutę wyciszyć akcje jednego przycisku, żeby go poznać bez otwierania bramy czy dzwonienia.",
     "scope_integration": "Integracja",
     "scope_integration_hint": "Dla Home Assistant albo innego boneIO Black: stany na żywo i sterowanie każdą encją przez własne API sterownika. Bez dostępu do konfiguracji.",
     "days": "Ważność",
@@ -3221,7 +3221,7 @@
         "title": "Tryb deweloperski",
         "detail": "Ustawione jest BONEIO_DEV: działają trasy deweloperskie, a CORS wpuszcza lokalne serwery dev.",
         "ok": "Tryb deweloperski wyłączony.",
-        "remedy": "Usuń BONEIO_DEV na każdym urządzeniu, które nie jest płytką deweloperską."
+        "remedy": "Usuń BONEIO_DEV na każdym urządzeniu, które nie jest sterownikiem deweloperskim."
       },
       "web_exposed_in_clear": {
         "title": "Panel serwowany otwartym tekstem",
@@ -3234,7 +3234,7 @@
         "ok": "Poprawki bezpieczeństwa są zainstalowane i działają.",
         "detail_reboot": "Aktualizacje są zainstalowane, ale zaczną działać dopiero po restarcie sterownika.",
         "remedy_reboot": "Uruchom ponownie sterownik, gdy krótka przerwa nie przeszkadza.",
-        "detail_kernel": "Kernel, który uruchomi się przy następnym starcie, nie jest gotowy — restart może zostawić sterownik bez działania albo bez overlaya płytki.",
+        "detail_kernel": "Kernel, który uruchomi się przy następnym starcie, nie jest gotowy — restart może zostawić sterownik bez działania albo bez overlaya sterownika.",
         "remedy_kernel": "Nie restartuj. Zgłoś to do wsparcia boneIO.",
         "detail_autoupdate_off": "Automatyczne poprawki bezpieczeństwa są wyłączone, więc poprawki czekają, aż ktoś zainstaluje je ręcznie.",
         "remedy_autoupdate_off": "Włącz z powrotem automatyczne poprawki bezpieczeństwa albo regularnie sprawdzaj aktualizacje systemu.",
@@ -3668,7 +3668,7 @@
     "reboot_now": "Uruchom ponownie",
     "kernel_problem_title": "Nie restartuj sterownika",
     "kernel_problem": "Kernel, który uruchomi się przy następnym starcie, nie jest gotowy — po restarcie sterownik może nie wstać albo działać bez wyjść 1-Wire/CAN. Zgłoś to do wsparcia boneIO.",
-    "kernel_repaired": "Po aktualizacji kernela brakowało overlaya płytki — został skopiowany automatycznie.",
+    "kernel_repaired": "Po aktualizacji kernela brakowało overlaya sterownika — został skopiowany automatycznie.",
     "low_space": "Za mało miejsca na aktualizację: wolne {{free}} MB, potrzeba {{needed}} MB.",
     "low_space_cache": "Wolne {{free}} MB, potrzeba {{needed}} MB. Aktualizacja najpierw usunie {{cache}} MB paczek pobranych wcześniej przez apt — pobierze ponownie tylko te, których potrzebuje.",
     "upgrade_done": "Aktualizacja systemu zakończona ({{when}}). Zaktualizowane pakiety: {{count}}.",
@@ -3820,7 +3820,7 @@
       "badge_off": "TLS wył.",
       "badge_optional": "TLS wł.",
       "badge_required": "Tylko TLS",
-      "unsupported": "Pomocnik systemowy tego sterownika nie obsługuje jeszcze TLS brokera. Zastosuj oczekujące migracje systemowe (Ustawienia → Aktualizacja) i wróć tutaj.",
+      "unsupported": "Pomocnik systemowy tego sterownika nie obsługuje jeszcze TLS brokera. Zastosuj oczekujące migracje systemowe (Ustawienia → Konserwacja → Migracje systemowe) i wróć tutaj.",
       "custom": "Konfiguracja brokera (/etc/mosquitto/conf.d/boneio.conf) została zmieniona ręcznie. boneIO jej nie nadpisze, więc TLS nie da się tu zarządzać, dopóki plik nie wróci do pierwotnej postaci.",
       "missing": "Brakuje pliku konfiguracji brokera. Najpierw zastosuj oczekujące migracje systemowe.",
       "certificate": "Certyfikat",
@@ -4091,6 +4091,7 @@
     "error_bound_required": "Ustaw granicę: powyżej, poniżej albo obie.",
     "error_band": "Przy obu granicach próg działa między nimi, więc „poniżej” musi być większe niż „powyżej”.",
     "error_hysteresis": "Histereza nie może być ujemna.",
+    "back": "powrót",
     "sensor_id": "albo wpisz ID czujnika"
   },
   "api_access": {

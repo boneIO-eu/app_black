@@ -300,7 +300,7 @@
     "update_interval_hint": "How often to read the sensor (e.g. 10s, 60s, 5min)",
     "ina_sensors": "INA Sensors",
     "ina_sensors_hint": "INA measures current, power, and voltage. Customize names for each measurement.",
-    "no_sensors": "No board sensors configured. Click + to add LM75 temperature sensor, INA219/INA226 power monitor, or MCP9808 temperature sensor.",
+    "no_sensors": "No controller sensors configured. Click + to add LM75 temperature sensor, INA219/INA226 power monitor, or MCP9808 temperature sensor.",
     "scan_i2c": "Scan I2C bus",
     "detected": "detected",
     "scan_found_matching": "Found {{count}} available address(es) on I2C bus: {{addresses}}",
@@ -818,10 +818,10 @@
       "web": "Web Server",
       "modbus": "Modbus",
       "can": "CAN bus configuration for inter-device communication via CANopen protocol.",
-      "board_sensors": "Configure I2C sensors on the board: LM75/PCT2075 temperature sensor, INA219 power monitor, and MCP9808 temperature sensor.",
+      "board_sensors": "Configure the controller's I2C sensors: LM75/PCT2075 temperature sensor, INA219 power monitor (controllers up to 0.8) or INA226 power monitor (controllers from 1.0), and MCP9808 temperature sensor.",
       "oled": "Configure the OLED display: choose screens, set order, add extra sensors, and screensaver timeout.",
       "hostname": "Manage the device hostname on the local network (mDNS).",
-      "timezone": "Timezone and NTP time synchronisation.\n\nThe BeagleBone Black has no battery-backed clock. Cut its power and it comes back believing it is 1 January 2000 until NTP answers — which needs the network to be up first. Everything that depends on the time waits for that: sun-based schedules, conditions with a time window, anything with a timestamp.\n\nThis is worth a UPS. A few minutes of battery covers the brownouts that cause most restarts, and the controller keeps a clock it never had to guess at.",
+      "timezone": "Timezone and NTP time synchronisation.\n\nThe controller has no battery-backed clock. Cut its power and it comes back believing it is 1 January 2000 until NTP answers — which needs the network to be up first. Everything that depends on the time waits for that: sun-based schedules, conditions with a time window, anything with a timestamp.\n\nThis is worth a UPS. A few minutes of battery covers the brownouts that cause most restarts, and the controller keeps a clock it never had to guess at.",
       "mosquitto": "Manage user account passwords for the local Mosquitto MQTT broker.",
       "nodered_service": "Manage Node-RED service, updates, and backups.",
       "update": "Check for boneIO software updates and install releases or prereleases.",
@@ -892,7 +892,7 @@
     "address": "I2C Address",
     "address_hint": "Select I2C address for this expander",
     "inverted": "Inverted logic (active-LOW)",
-    "inverted_hint": "Enable for relay boards with active-LOW control (new v1.0 boards). Relays turn ON with LOW signal.",
+    "inverted_hint": "Enable for relay boards with active-LOW control (new controllers from version 1.0). Relays turn ON with LOW signal.",
     "active_low": "Active-LOW",
     "detected_inverted": "Auto-detected: this expander uses active-LOW (inverted) relay board. Consider enabling the toggle above to persist this in config.",
     "detected_normal": "Auto-detected: this expander uses standard active-HIGH relay board.",
@@ -2145,7 +2145,7 @@
     "saving": "Saving...",
     "save_timezone": "Save Timezone",
     "ntp_servers": "NTP servers",
-    "ntp_servers_hint": "Where the device gets the time from. On a network with no route to the internet, point this at your own NTP server — otherwise the clock never synchronises, and this board has no battery-backed RTC.",
+    "ntp_servers_hint": "Where the device gets the time from. On a network with no route to the internet, point this at your own NTP server — otherwise the clock never synchronises, and this controller has no battery-backed RTC.",
     "ntp_servers_default": "System defaults",
     "ntp_servers_custom": "Custom servers",
     "ntp_servers_placeholder": "e.g. 192.168.1.1 or ntp.company.local",
@@ -2416,8 +2416,8 @@
     "quick_setup_hint": "Configure actions for motion sensor, door sensor, doorbell — one click"
   },
   "dashboard_wizard": {
-    "title": "Dashboard HA",
-    "heading": "Sekcje dashboardu HA",
+    "title": "HA dashboard",
+    "heading": "HA dashboard sections",
     "step_types": "Type",
     "step_area": "Area",
     "step_export": "Export",
@@ -2532,7 +2532,7 @@
       "description": "Generic Modbus liquid level sensor"
     },
     "n4dsc08": {
-      "description": "N4DSC08 8-channel Modbus relay board"
+      "description": "N4DSC08 8-channel DS18B20 temperature module"
     },
     "orno-or-we-517": {
       "description": "ORNO OR-WE-517 3-phase energy meter"
@@ -2541,7 +2541,7 @@
       "description": "PT100 RTD temperature transmitter to Modbus"
     },
     "r4dcb08": {
-      "description": "R4DCB08 8-channel Modbus relay board"
+      "description": "R4DCB08 8-channel DS18B20 temperature module"
     },
     "rx910-se21": {
       "description": "RX910-SE21 heat pump controller (RS232)"
@@ -3004,7 +3004,7 @@
     "scope_propose": "Propose",
     "scope_propose_hint": "Reads the configuration, checks changes and proposes them. A proposal is saved only when an administrator approves it under Access → AI proposals. It can also wait for a button press, so it sees live who presses what.",
     "scope_write": "Write",
-    "scope_write_hint": "Reads, checks and saves sections without your approval. It cannot change the network and panel settings, MQTT, the controller, remote devices, templates (alarm, gate) or sections that need a restart. It can switch a light or a switch for a few seconds to show which output it is (a switch it should agree with you first); never a cover, a valve or a pulse output such as a gate or a bell. It can also mute one button's actions for up to a minute, to learn it without opening the gate or ringing the bell.",
+    "scope_write_hint": "Reads, checks and saves sections without your approval. It cannot change the network and panel settings, MQTT, the controller, remote devices (other than adding one it found around the controller), templates (alarm, gate) or sections that need a restart. It can switch a light or a switch for a few seconds to show which output it is (a switch it should agree with you first); never a cover, a valve or a pulse output such as a gate or a bell. It can also mute one button's actions for up to a minute, to learn it without opening the gate or ringing the bell.",
     "scope_integration": "Integration",
     "scope_integration_hint": "For Home Assistant or another boneIO Black: live states and control of every entity over the controller's own API. No access to configuration.",
     "days": "Valid for",
@@ -3821,7 +3821,7 @@
       "badge_off": "TLS off",
       "badge_optional": "TLS on",
       "badge_required": "TLS only",
-      "unsupported": "This controller's system helper does not manage the broker's TLS yet. Apply the pending system migrations (Settings → Update) and come back.",
+      "unsupported": "This controller's system helper does not manage the broker's TLS yet. Apply the pending system migrations (Settings → Maintenance → System migrations) and come back.",
       "custom": "The broker's configuration (/etc/mosquitto/conf.d/boneio.conf) was changed by hand. boneIO will not overwrite it, so TLS cannot be managed here until it is put back.",
       "missing": "The broker's configuration file is missing. Apply the pending system migrations first.",
       "certificate": "Certificate",
@@ -4092,6 +4092,7 @@
     "error_bound_required": "Set a bound: above, below, or both.",
     "error_band": "With both bounds the threshold is on between them, so below must be greater than above.",
     "error_hysteresis": "The hysteresis cannot be negative.",
+    "back": "back",
     "sensor_id": "or type the sensor ID"
   },
   "api_access": {
