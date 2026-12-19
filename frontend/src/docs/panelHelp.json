@@ -114,6 +114,54 @@
     "factory_reset": {
       "path": "current/basic/system",
       "anchor": "factory-reset"
+    },
+    "cover_group": {
+      "path": "current/configuration/cover_group"
+    },
+    "sensor": {
+      "path": "current/configuration/onewire-sensors"
+    },
+    "board_sensors": {
+      "path": "current/configuration/board-sensors"
+    },
+    "threshold": {
+      "path": "current/configuration/threshold"
+    },
+    "binding_matrix": {
+      "path": "current/configuration/binding-matrix"
+    },
+    "api_access": {
+      "path": "current/basic/api-access"
+    },
+    "client_permissions": {
+      "path": "current/basic/api-access",
+      "anchor": "client-permissions"
+    },
+    "proposals": {
+      "path": "current/basic/api-access",
+      "anchor": "ai-proposals"
+    },
+    "usage_history": {
+      "path": "current/basic/api-access",
+      "anchor": "usage-history"
+    },
+    "ha_dashboard": {
+      "path": "current/basic/ha-dashboard"
+    },
+    "hostname": {
+      "path": "current/basic/hostname-time",
+      "anchor": "hostname"
+    },
+    "timezone": {
+      "path": "current/basic/hostname-time",
+      "anchor": "time-zone"
+    },
+    "mosquitto": {
+      "path": "current/basic/mqtt-broker"
+    },
+    "nodered_service": {
+      "path": "current/basic/node-red",
+      "anchor": "service-status"
     }
   },
   "fields": {}
