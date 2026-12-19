@@ -12,6 +12,8 @@ interface HardwareError {
   address?: number;
   error: string;
   message: string;
+  voltage?: number;
+  threshold?: number;
 }
 
 interface HardwareErrorsProps {
@@ -52,6 +54,11 @@ const HardwareErrors: React.FC<HardwareErrorsProps> = ({ errors }) => {
                 <>
                   {err.sensor_type?.toUpperCase()} {err.name} (0x{err.address?.toString(16)}): {err.error}
                 </>
+              ) : err.type === 'power' ? (
+                t('system_update.supply_voltage_low', {
+                  voltage: err.voltage?.toFixed(1) ?? '?',
+                  threshold: err.threshold ?? '?',
+                })
               ) : err.type === 'display' ? (
                 <>
                   {err.name} (0x{err.address?.toString(16)}): {err.error}

@@ -168,6 +168,9 @@ class INA219(AsyncUpdater):
         ... )
     """
 
+    #: The supply monitor's input; set only on the board's own INA.
+    _on_voltage = None
+
     def __init__(
         self, address: int, id: str, sensors: list[dict] = None, **kwargs
     ) -> None:
@@ -260,6 +263,8 @@ class INA219(AsyncUpdater):
         # event bus for as long as the bus is busy. Reading in a worker thread
         # keeps the wait off the loop.
         keys = list(self._sensors)
+        if self._on_voltage is not None and "voltage" not in keys:
+            keys.append("voltage")
         try:
             values = await asyncio.get_running_loop().run_in_executor(
                 None, self._read_values, keys
@@ -292,3 +297,10 @@ class INA219(AsyncUpdater):
                     ))
             except Exception as err:
                 _LOGGER.error("Error reading INA219 %s: %s", k, err)
+
+        voltage = values.get("voltage")
+        if self._on_voltage is not None and voltage is not None:
+            try:
+                self._on_voltage(voltage)
+            except Exception as err:  # noqa: BLE001 - the readings must keep coming
+                _LOGGER.error("Supply monitor failed on INA219 reading: %s", err)

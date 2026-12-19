@@ -697,7 +697,8 @@
   "system_update": {
     "title": "Aktualizacja Systemu",
     "hardware_errors_title": "Błędy Inicjalizacji Sprzętu",
-    "hardware_errors_hint": "Nie udało się zainicjalizować expanderów sprzętowych. Sprawdź adresy I2C w konfiguracji MCP23017/PCF8575/PCA9685 i zweryfikuj połączenia sprzętowe."
+    "hardware_errors_hint": "Sprzęt sterownika zgłasza problemy. Sprawdź połączenia, adresy I2C układów i zasilanie.",
+    "supply_voltage_low": "Zasilanie {{voltage}} V, poniżej {{threshold}} V. Przekaźniki 24 V mogą klikać, nie załączając styków. Sprawdź zasilacz — sterownik wymaga 24 V DC."
   },
   "areas": {
     "import_button": "Importuj obszary z Home Assistant",

@@ -170,7 +170,7 @@ def test_templates_groups_and_irrigation_have_a_device_of_their_own(catalogue, h
 
 def test_the_rest_lies_on_the_controller(catalogue, helper):
     for name in ("adc", "temp", "ina", "cpu", "sun", "sun_up", "energy", "schedule_switch", "schedule_sensor",
-                 "update", "migration", "security", "security_event", "virtual_switch"):
+                 "update", "migration", "security", "security_event", "supply", "virtual_switch"):
         entity = describe(*catalogue[name], helper)
         assert entity.device == controller_device(helper), name
         assert entity.via is None and entity.availability == ()

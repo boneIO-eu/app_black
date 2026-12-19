@@ -207,6 +207,49 @@ class SensorManager:
             if ina219:
                 self._ina219_sensors.append(ina219)
 
+    def _attach_supply(self, ina, address: int, chip: str) -> None:
+        """Feed the supply monitor from the board's own INA, when it reads true.
+
+        A 1.x board whose configuration says ``ina219:`` (an old backup
+        restored, or a board stamped 0.8 for want of its input board) reads its
+        INA226 with the INA219's scale: 24 V shows as about 9.6 V. The monitor
+        would then tell the owner to fix a supply that is fine, so it stays off
+        and the mismatch is reported instead. The reverse needs no check: the
+        INA226 driver refuses an INA219 chip.
+
+        Args:
+            ina: The INA coordinator just configured.
+            address: Its I2C address.
+            chip: ``"ina219"`` or ``"ina226"``, as configured.
+        """
+        from boneio.core.manager.supply_monitor import SUPPLY_INA_ADDRESS
+        from boneio.hardware.i2c.ina226_driver import INA226_I2C
+
+        monitor = getattr(self._manager, "supply_monitor", None)
+        if monitor is None or address != SUPPLY_INA_ADDRESS:
+            return
+        if chip == "ina219" and INA226_I2C.detect(address):
+            _LOGGER.warning(
+                "The configuration has ina219 at 0x%02X, but the chip there is an INA226: "
+                "its readings are about 0.4x the real values. Use 'ina226:' "
+                "(and boneio.version 1.x). Supply voltage alarm is off.",
+                address,
+            )
+            self._manager._hardware_errors.append(
+                {
+                    "type": "sensor",
+                    "sensor_type": "ina219",
+                    "id": str(address),
+                    "name": "supply",
+                    "address": address,
+                    "error": "the chip is an INA226 — configure ina226, not ina219",
+                    "message": f"INA219 configured at 0x{address:02X}, but the chip is an INA226",
+                }
+            )
+            return
+        ina._on_voltage = monitor.observe
+        monitor.attach()
+
     def _create_ina219_sensor(self, config: dict):
         """Create INA219 sensor instance.
 
@@ -231,6 +274,7 @@ class SensorManager:
                 topic_prefix=self._manager._topic_prefix,
                 update_interval=config.get(UPDATE_INTERVAL, TimePeriod(seconds=60)),
             )
+            self._attach_supply(ina219, address, "ina219")
             # Send HA autodiscovery for each sub-sensor
             for sensor in ina219.sensors.values():
                 payload = ha_sensor_ina_availabilty_message(
@@ -302,6 +346,7 @@ class SensorManager:
                 topic_prefix=self._manager._topic_prefix,
                 update_interval=config.get(UPDATE_INTERVAL, TimePeriod(seconds=60)),
             )
+            self._attach_supply(ina226, address, "ina226")
             # Send HA autodiscovery for each sub-sensor
             for sensor in ina226.sensors.values():
                 payload = ha_sensor_ina_availabilty_message(

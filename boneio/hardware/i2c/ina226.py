@@ -153,6 +153,9 @@ class INA226(AsyncUpdater):
         **kwargs: Additional arguments (manager, update_interval, etc.)
     """
 
+    #: The supply monitor's input; set only on the board's own INA.
+    _on_voltage = None
+
     def __init__(
         self,
         address: int,
@@ -257,6 +260,8 @@ class INA226(AsyncUpdater):
         # transfer behind the bus lock, and a relay write holding that lock
         # would otherwise stall every timer and the GPIO reader with it.
         keys = list(self._sensors)
+        if self._on_voltage is not None and "voltage" not in keys:
+            keys.append("voltage")
         try:
             values = await asyncio.get_running_loop().run_in_executor(
                 None, self._read_values, keys
@@ -292,3 +297,10 @@ class INA226(AsyncUpdater):
                     ))
             except Exception as err:
                 _LOGGER.error("Error reading INA226 %s: %s", k, err)
+
+        voltage = values.get("voltage")
+        if self._on_voltage is not None and voltage is not None:
+            try:
+                self._on_voltage(voltage)
+            except Exception as err:  # noqa: BLE001 - the readings must keep coming
+                _LOGGER.error("Supply monitor failed on INA226 reading: %s", err)

@@ -78,6 +78,7 @@ from boneio.integration.homeassistant import (
     ha_sensor_system_availabilty_message,
     ha_sensor_temp_availabilty_message,
     ha_sun_binary_sensor_message,
+    ha_supply_alert_availability_message,
     ha_sun_sensor_message,
     ha_switch_availabilty_message,
     ha_update_availability_message,
@@ -127,6 +128,7 @@ USED_BUILDERS = frozenset({
     "ha_schedule_switch_message",
     "ha_security_alert_availability_message",
     "ha_security_event_message",
+    "ha_supply_alert_availability_message",
     "ha_sensor_ina_availabilty_message",
     "ha_sensor_system_availabilty_message",
     "ha_sensor_temp_availabilty_message",
@@ -350,6 +352,8 @@ def profile(
     add("security", "binary_sensor", "security_alert",
         ha_security_alert_availability_message(config_helper=helper))
     add("security_event", "event", "security_event", ha_security_event_message(config_helper=helper))
+    add("supply", "binary_sensor", "supply_alert",
+        ha_supply_alert_availability_message(config_helper=helper))
 
     # Sensors, as SensorManager announces them.
     add("adc", "sensor", "adc1",
@@ -474,6 +478,7 @@ def initial_states(helper: ConfigHelper) -> list[tuple[str, Any]]:
         }),
         (f"{p}/migration/state", {"state": "OFF"}),
         (f"{p}/security/state", {"state": "OFF"}),
+        (f"{p}/supply/state", {"state": "OFF"}),
         (f"{p}/adc/adc1", str(1.25)),
         (f"{p}/sensor/temp1", {"state": 41.2}),
         (f"{p}/sensor/ina_voltage", {"state": 24.1}),

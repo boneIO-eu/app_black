@@ -1755,6 +1755,45 @@ def ha_security_alert_availability_message(
     return msg
 
 
+def ha_supply_alert_availability_message(
+    config_helper: ConfigHelper,
+    **kwargs,
+) -> HomeAssistantDiscoveryMessage:
+    """Create the Supply voltage binary_sensor (diagnostic) for HA.
+
+    ``device_class: problem``, ON while the supply is too low for the 24 V
+    relays; the last reading and the threshold ride on the attributes topic.
+
+    Args:
+        config_helper: ConfigHelper instance.
+        **kwargs: Additional fields forwarded to ``ha_availabilty_message``.
+
+    Returns:
+        HA discovery message dict for the supply binary_sensor.
+    """
+    topic = config_helper.topic_prefix
+
+    msg = ha_availabilty_message(
+        id="supply_alert",
+        source="system",
+        name="Supply voltage",
+        entity_type="binary_sensor",
+        config_helper=config_helper,
+        device_type="update",
+        **kwargs,
+    )
+    msg["state_topic"] = f"{topic}/supply/state"
+    msg["value_template"] = "{{ value_json.state }}"
+    msg["payload_on"] = "ON"
+    msg["payload_off"] = "OFF"
+    msg["json_attributes_topic"] = f"{topic}/supply/attributes"
+    msg["icon"] = "mdi:power-plug-battery"
+    msg["entity_category"] = "diagnostic"
+    msg["device_class"] = "problem"
+
+    return msg
+
+
 def ha_security_event_message(
     config_helper: ConfigHelper,
     **kwargs,

@@ -58,6 +58,7 @@ from boneio.core.manager.outputs import OutputManager
 from boneio.core.manager.remote import RemoteDeviceManager
 from boneio.core.manager.scheduler import Scheduler
 from boneio.core.manager.security_alert import SecurityAlertPublisher
+from boneio.core.manager.supply_monitor import SupplyMonitor
 from boneio.core.manager.sensors import SensorManager
 from boneio.core.manager.sun import SunProvider
 from boneio.core.manager.templates import TemplateManager
@@ -216,6 +217,9 @@ class Manager:
 
         # Reports outstanding security recommendations to Home Assistant.
         self.security_alert = SecurityAlertPublisher(self)
+
+        # Alarms when the supply is too low for the 24 V relays; fed by the board's INA.
+        self.supply_monitor = SupplyMonitor(self)
 
         # Hardware errors storage for WebUI
         self._hardware_errors: list[dict[str, Any]] = []
@@ -584,6 +588,7 @@ class Manager:
         await self.display.send_ha_autodiscovery()
         await self.update_manager.send_ha_autodiscovery()
         await self.security_alert.send_ha_autodiscovery()
+        await self.supply_monitor.send_ha_autodiscovery()
         await self.templates.send_ha_autodiscovery()
         await self.irrigation.send_ha_autodiscovery()
 

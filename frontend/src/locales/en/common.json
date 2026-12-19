@@ -757,7 +757,8 @@
   "system_update": {
     "title": "System Update",
     "hardware_errors_title": "Hardware Initialization Errors",
-    "hardware_errors_hint": "Failed to initialize hardware expanders. Check I2C addresses in MCP23017/PCF8575/PCA9685 configuration and verify hardware connections."
+    "hardware_errors_hint": "The controller's hardware reports problems. Check the connections, the I2C addresses of its chips and the power supply.",
+    "supply_voltage_low": "Supply {{voltage}} V, below {{threshold}} V. The 24 V relays may click without closing their contacts. Check the power supply — the controller needs 24 V DC."
   },
   "areas": {
     "import_button": "Import areas from Home Assistant",

@@ -216,6 +216,12 @@ def _mqtt_status() -> str:
         return f"[could not read MQTT state: {err}]"
 
 
+def _supply_line() -> str:
+    """The supply voltage as the running process last measured it."""
+    monitor = getattr(getattr(_app_state, "manager", None), "supply_monitor", None)
+    return monitor.describe() if monitor is not None else ""
+
+
 @router.get("/bundle")
 async def get_bundle():
     """Build and return the diagnostic bundle.
@@ -257,6 +263,7 @@ async def get_bundle():
         serial=serial,
         real_serial=real_serial,
         cpu_tasks=cpu_why.task_counts(),
+        supply=_supply_line(),
     )
 
     return Response(

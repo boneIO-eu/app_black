@@ -111,6 +111,7 @@ def _summary(
     capture_started: float | None,
     serial: str | None = None,
     real_serial: str | None = None,
+    supply: str = "",
 ) -> str:
     """The first thing a support engineer reads.
 
@@ -120,6 +121,7 @@ def _summary(
         capture_started: Epoch seconds when a debug capture began, if any.
         serial: Effective serial of the device the bundle came from.
         real_serial: Serial derived from the MAC, when an override is in use.
+        supply: The supply voltage as the running process last measured it.
 
     Returns:
         The summary text.
@@ -148,6 +150,9 @@ def _summary(
             else []
         ),
         f"config file     {config_file}",
+        # Debug-only in the log; a controller on the wrong supply looks fine
+        # everywhere else.
+        f"supply voltage  {supply or '(unknown)'}",
         "",
         f"MQTT broker     {mqtt.get('host', '(not configured)')}:{mqtt.get('port', 1883)}",
         f"MQTT user       {mqtt.get('username', '(none)')}",
@@ -487,6 +492,7 @@ def build(
     serial: str | None = None,
     real_serial: str | None = None,
     cpu_tasks: dict[str, int] | None = None,
+    supply: str = "",
 ) -> tuple[bytes, str]:
     """Assemble the diagnostic bundle.
 
@@ -498,6 +504,7 @@ def build(
         serial: Effective serial of the device, for the summary.
         real_serial: MAC-derived serial, when an override is in use.
         cpu_tasks: asyncio tasks per coroutine, counted on the event loop.
+        supply: The supply voltage line, from the supply monitor.
 
     Returns:
         Tuple of ``(gzipped tar bytes, suggested filename)``.
@@ -510,7 +517,7 @@ def build(
         Section("README.txt", _readme(len(secrets), capture_started)),
         Section(
             "summary.txt",
-            _summary(config, path, capture_started, serial, real_serial),
+            _summary(config, path, capture_started, serial, real_serial, supply),
         ),
         Section("status/mqtt.txt", mqtt_status or "[no MQTT state available]"),
         _log_section(capture_started),
