@@ -89,10 +89,11 @@ def _sensor_manager(outputs: dict) -> tuple[SensorManager, MagicMock]:
     return sm, sensor
 
 
-def _reload_sensors(sm, output_id: str) -> None:
+def _reload_sensors(sm, output_id: str, power_usage: object = 30) -> None:
     config = {
         "virtual_energy_sensor": [
-            {"id": "licznik", "name": "Licznik", "output_id": output_id, "sensor_type": "power", "power_usage": 30}
+            {"id": "licznik", "name": "Licznik", "output_id": output_id, "sensor_type": "power",
+             "power_usage": power_usage}
         ]
     }
     with (
@@ -117,6 +118,14 @@ def test_sensor_follows_a_changed_output_id():
     assert bus.add_event_listener.call_args.kwargs["entity_id"] == "out_02"
     assert bus.add_event_listener.call_args.kwargs["listener_id"] == "virtual_energy_licznik"
     sensor.start_tracking.assert_called_once()
+
+
+def test_power_written_with_its_unit_reaches_the_sensor_as_a_number():
+    sm, sensor = _sensor_manager({"out_01": SimpleNamespace(id="out_01", state=OFF)})
+
+    _reload_sensors(sm, "out_01", power_usage="60W")  # as the panel saves it and the fast reload reads it
+
+    assert sensor._power_usage == 60.0
 
 
 def test_sensor_on_an_output_that_is_off_waits_for_it():

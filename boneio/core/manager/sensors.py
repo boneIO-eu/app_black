@@ -30,6 +30,7 @@ from boneio.const import (
     UPDATE_INTERVAL,
     VIRTUAL_ENERGY_SENSOR,
 )
+from boneio.core.config.yaml_util import normalize_section
 from boneio.core.utils import TimePeriod
 from boneio.exceptions import I2CError
 from boneio.hardware.onewire import DallasSensor
@@ -1238,7 +1239,9 @@ class SensorManager:
 
         # Get config from ConfigHelper (already reloaded by Manager)
         config = self._manager._config_helper.get_config()
-        new_configs = config.get(VIRTUAL_ENERGY_SENSOR, [])
+        # The fast reload reads raw YAML: "60W" has to become the number
+        # startup would have made of it before a sensor multiplies by it.
+        new_configs = normalize_section(VIRTUAL_ENERGY_SENSOR, config.get(VIRTUAL_ENERGY_SENSOR) or [])
 
         # Get current and new sensor IDs, detecting duplicates
         current_ids = {s.id for s in self._virtual_energy_sensors}
