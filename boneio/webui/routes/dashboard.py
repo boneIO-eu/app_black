@@ -791,7 +791,9 @@ async def dashboard_generate(
     if "irrigation" in selected_types and hasattr(manager, "irrigation"):
         from boneio.webui.routes.irrigation import _generate_irrigation_dashboard_cards
 
-        controllers = manager.irrigation.controllers
+        controllers = {
+            k: v for k, v in manager.irrigation.controllers.items() if k not in user_excluded
+        }
         summary["irrigation"] = len(controllers)
         for ctrl in controllers.values():
             irr_cards = _generate_irrigation_dashboard_cards(ctrl, serial)

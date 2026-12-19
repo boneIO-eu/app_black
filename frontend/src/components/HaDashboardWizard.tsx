@@ -187,9 +187,10 @@ export default function HaDashboardWizard() {
       const typeInfo = meta.types[typeKey];
       if (!typeInfo) continue;
       for (const entity of typeInfo.entities) {
-        if (excludedEntities.has(entity.id)) continue;
-        const area = entity.area || 'other';
-        areaCounts[area] = (areaCounts[area] || 0) + 1;
+        // Irrigation and Modbus come without an area: they are exported per
+        // controller and per device whichever areas are chosen.
+        if (!entity.area || excludedEntities.has(entity.id)) continue;
+        areaCounts[entity.area] = (areaCounts[entity.area] || 0) + 1;
       }
     }
     return meta.areas
@@ -265,13 +266,13 @@ export default function HaDashboardWizard() {
   }, []);
 
   const handleGenerate = useCallback(async () => {
-    if (selectedAreas.size === 0) return;
+    if (selectedAreas.size === 0 && filteredAreas.length > 0) return;
     try {
       setGenerating(true);
       const params: Record<string, string> = {
         types: Array.from(selectedTypes).join(','),
       };
-      if (!allAreasSelected) {
+      if (filteredAreas.length > 0 && !allAreasSelected) {
         params.area = Array.from(selectedAreas).join(',');
       }
       if (excludedEntities.size > 0) {
@@ -286,7 +287,7 @@ export default function HaDashboardWizard() {
     } finally {
       setGenerating(false);
     }
-  }, [selectedAreas, selectedTypes, allAreasSelected, excludedEntities]);
+  }, [selectedAreas, selectedTypes, allAreasSelected, excludedEntities, filteredAreas]);
 
   const handleCopy = useCallback(async (idx: number) => {
     const section = sections[idx];
@@ -437,8 +438,8 @@ export default function HaDashboardWizard() {
             <div className="flex justify-end pt-4 border-t border-base-200/80">
               <button
                 className="btn btn-primary btn-sm gap-2"
-                disabled={selectedTypes.size === 0}
-                onClick={() => setStep('area')}
+                disabled={selectedTypes.size === 0 || generating}
+                onClick={() => (filteredAreas.length > 0 ? setStep('area') : handleGenerate())}
               >
                 {t('dashboard_wizard.next')}
                 <FaArrowRight className="text-xs" />
@@ -591,7 +592,7 @@ export default function HaDashboardWizard() {
             <div className="flex justify-between pt-4 border-t border-base-200/80">
               <button
                 className="btn btn-ghost btn-sm gap-2"
-                onClick={() => setStep('area')}
+                onClick={() => setStep(filteredAreas.length > 0 ? 'area' : 'types')}
               >
                 <FaArrowLeft className="text-xs" />
                 {t('dashboard_wizard.back')}
