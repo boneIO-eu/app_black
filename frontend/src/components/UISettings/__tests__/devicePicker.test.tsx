@@ -23,7 +23,9 @@ const esp = {
   esphome_api: { switches: [{ id: 'relay', name: 'Relay' }], lights: [{ id: 'led', name: 'LED' }], covers: [] },
 } as unknown as RemoteDevice;
 const slave = {
-  id: 'salon', name: 'Salon', protocol: 'can', _can_outputs: [{ id: 'strip', name: 'Strip', type: 'led' }],
+  id: 'salon', name: 'Salon', protocol: 'can', _can_outputs: [
+    { id: 'strip', name: 'Strip', type: 'led' }, { id: 'OUT_17', name: 'OUT 17', type: 'light' }, { id: 'OUT_18', name: 'OUT 18', type: 'switch' },
+  ],
 } as unknown as RemoteDevice;
 const wled = { id: 'wled', name: 'WLED', protocol: 'wled' } as unknown as RemoteDevice;
 
@@ -33,6 +35,7 @@ describe('device output candidates', () => {
     const all = deviceOutputCandidates([black, esp, slave, wled], ['switch', 'light'], have);
     expect(all.map((c) => `${c.device.id}/${c.id}:${c.kind}`)).toEqual([
       'blk_x/out_02:switch', 'esp/relay:switch', 'esp/led:light', 'salon/strip:light',
+      'salon/OUT_17:light', 'salon/OUT_18:switch',
     ]);
     expect(deviceOutputCandidates([black], ['cover'], []).map((c) => c.id)).toEqual(['c1']);
   });

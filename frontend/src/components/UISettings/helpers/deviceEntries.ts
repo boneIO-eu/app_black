@@ -36,7 +36,7 @@ function reportedTargets(device: RemoteDevice): DeviceTarget[] {
       return [...list(device.mqtt?.outputs, as('switch')), ...list(device.mqtt?.covers, as('cover'))];
     case 'can':
       return [
-        ...list(device._can_outputs, (i) => (i?.type === 'led' ? 'light' : 'switch')),
+        ...list(device._can_outputs, (i) => (i?.type === 'led' || i?.type === 'light' ? 'light' : 'switch')),
         ...list(device._can_covers, as('cover')),
       ];
     default:
