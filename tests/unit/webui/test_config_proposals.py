@@ -131,6 +131,22 @@ async def test_an_invalid_change_is_refused_with_its_reasons(device):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("section", ["usage_history", "mcp", "client_permissions"])
+async def test_what_only_a_person_sets_cannot_be_proposed(device, section):
+    with pytest.raises(HTTPException) as err:
+        await _propose(section=section, data={})
+    assert err.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_usage_history_proposal_is_not_approved(device):
+    stored = routes._store().add("usage_history", {"enabled": False}, "", "key:x", "abc")
+    with pytest.raises(HTTPException) as err:
+        await routes.approve_proposal(stored.id, MagicMock())
+    assert err.value.status_code == 400
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("section", ["mqtt", "remote_devices", "template", "web"])
 async def test_a_section_holding_a_secret_cannot_be_proposed(device, section):
     with pytest.raises(HTTPException) as err:

@@ -29,7 +29,7 @@ from pydantic import BaseModel
 
 from boneio.core.auth import client_permissions
 from boneio.core.config.proposals import PROPOSALS_FILENAME, ProposalError, ProposalStore
-from boneio.core.config.sections import ACCESS_SECTIONS, RESTART_REQUIRED_SECTIONS, secret_sections
+from boneio.core.config.sections import ACCESS_SECTIONS, PERSON_ONLY_SECTIONS, RESTART_REQUIRED_SECTIONS, secret_sections
 from boneio.core.config.yaml_util import _strip_empty_strings_deep, validate_section
 from boneio.core.utils.timeperiod import plain_time_periods
 from boneio.webui import security_events
@@ -101,16 +101,23 @@ async def file_proposal(section: str, data, rationale: str, request: Request) ->
     return {"id": proposal.id, "section": section, "created_at": proposal.created_at}
 
 
+def _where_a_person_sets(section: str) -> str:
+    """Where in the panel a section no key and no proposal may change is set."""
+    if section in ACCESS_SECTIONS:
+        return ("Who may reach or change the controller is decided in the panel, with the password: "
+                "Settings > Access > API access.")
+    return f"'{section}' is set by a person in the panel, under Settings > Access."
+
+
 @router.post("/config/{section}/proposals")
 async def propose_section(section: str, body: NewProposal, request: Request):
     """File a change for an administrator to approve; refused if a save would be."""
     if not config_core._SECTION_NAME.match(section):
         raise HTTPException(status_code=404, detail=f"Not a configuration section: '{section}'")
-    if section in ACCESS_SECTIONS:
+    if section in PERSON_ONLY_SECTIONS:
         raise HTTPException(
             status_code=403,
-            detail="Who may reach or change the controller is decided in the panel, with the password: "
-            "Settings > Access > API access. It is not proposed.",
+            detail=f"{_where_a_person_sets(section)} It is not proposed.",
         )
     if section in secret_sections():
         raise HTTPException(
@@ -159,11 +166,10 @@ async def approve_proposal(proposal_id: str, request: Request, body: Approval | 
         proposal = await asyncio.to_thread(store.get, proposal_id)
     except ProposalError as err:
         raise HTTPException(status_code=404, detail=str(err)) from err
-    if proposal.section in ACCESS_SECTIONS:
+    if proposal.section in PERSON_ONLY_SECTIONS:
         raise HTTPException(
             status_code=400,
-            detail="Who may reach or change the controller is not approved from a proposal: set it in "
-            "Settings > Access > API access, with the password. Reject this proposal.",
+            detail=f"{_where_a_person_sets(proposal.section)} It is not approved from a proposal: reject this one.",
         )
     if not (body and body.force) and _digest(await _current(proposal.section)) != proposal.base:
         raise HTTPException(
