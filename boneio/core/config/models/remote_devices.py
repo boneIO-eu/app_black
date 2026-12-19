@@ -26,6 +26,8 @@ class Entity(Model):
 class MqttCover(Entity):
     id: str = Field(description="Cover ID")
     name: str | None = Field(None, description="Cover Name (for UI)")
+    kind: str | None = Field(None, description="Cover Kind (from discovery)")
+    supports_tilt: bool | None = Field(None, description="Supports Tilt")
 
 
 class MqttBlock(Model):

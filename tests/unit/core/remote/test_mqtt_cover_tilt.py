@@ -46,3 +46,12 @@ async def test_receiver(message, method, args):
     )
     await manager.receive_message("boneio/cmd/cover/blind/set", message)
     getattr(cover, method).assert_awaited_once_with(*args)
+
+
+def test_config_keeps_what_discovery_says_of_a_cover():
+    """The panel offers tilt actions on a remote Black's cover by its kind, read back from the configuration."""
+    from boneio.core.config.yaml_util import normalize_section
+
+    cover = {"id": "blind", "name": "Blind", "kind": "venetian", "supports_tilt": True}
+    device = {"id": "blk1", "name": "Hall", "protocol": "mqtt", "device_type": "boneio_black", "mqtt": {"covers": [cover]}}
+    assert normalize_section("remote_devices", [device])[0]["mqtt"]["covers"][0] == cover

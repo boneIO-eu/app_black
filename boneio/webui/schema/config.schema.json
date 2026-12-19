@@ -373,6 +373,32 @@
                       "type": "string",
                       "description": "Cover Name (for UI)",
                       "title": "Name"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "description": "Cover Kind (from discovery)",
+                      "title": "Kind"
+                    },
+                    "supports_tilt": {
+                      "oneOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "yes",
+                            "no",
+                            "true",
+                            "false",
+                            "on",
+                            "off"
+                          ],
+                          "x-yaml-boolean": true
+                        }
+                      ],
+                      "description": "Supports Tilt",
+                      "title": "Supports tilt"
                     }
                   },
                   "required": [
