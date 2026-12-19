@@ -179,8 +179,8 @@ def _build_cover_reference(
             publish.append({
                 "action": payload.lower(),
                 "topic": f"{topic_prefix}/cmd/cover/{entity_id}/set",
-                "payload": payload,
-                "description": f"Turn the slats {DEFAULT_TILT_STEP}% further {way}",
+                "payload": f"{payload} | {payload} 1-100",
+                "description": f"Turn the slats further {way}, by the given percent ({DEFAULT_TILT_STEP}% without one)",
             })
 
     subscribe: list[dict[str, str]] = [

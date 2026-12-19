@@ -197,14 +197,21 @@ class MQTTRemoteDevice(RemoteDevice):
             _LOGGER.error("Cannot control remote cover without message_bus")
             return False
         
-        # Handle position setting
         position = kwargs.get("position")
+        tilt = kwargs.get("tilt_position")
+        step = kwargs.get("tilt_step")
         if position is not None:
             topic = self._get_cover_position_topic(cover_id)
             payload = str(position)
+        elif tilt is not None and self._device_type != RemoteDeviceType.ESPHOME:
+            topic = f"{self._topic_prefix}/cmd/cover/{cover_id}/tilt"
+            payload = str(tilt)
         else:
             topic = self._get_cover_command_topic(cover_id)
             payload = action.upper()
+            # Another Black reads the step after the action name: "TILT_STEP_OPEN 25"
+            if step and payload in ("TILT_STEP_OPEN", "TILT_STEP_CLOSE"):
+                payload = f"{payload} {int(step)}"
         
         _LOGGER.debug(
             "Sending remote cover command: device='%s', cover='%s', action='%s', topic='%s'",

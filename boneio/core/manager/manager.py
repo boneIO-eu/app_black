@@ -2493,9 +2493,15 @@ class Manager:
                     else:
                         _LOGGER.debug("Cover %s does not support tilt control", device_id)
                 else:
-                    # Handle open/close/stop/toggle actions
-                    action = cover_actions.get(message.upper())
-                    if action:
+                    # Handle open/close/stop/toggle actions; a tilt step may follow: "TILT_STEP_OPEN 25"
+                    name, _, step = message.strip().partition(" ")
+                    action = cover_actions.get(name.upper())
+                    if action in ("tilt_step_open", "tilt_step_close") and step:
+                        try:
+                            await getattr(cover, action)(max(1, min(100, int(step))))
+                        except ValueError:
+                            _LOGGER.warning("Invalid cover tilt step value: %s", message)
+                    elif action:
                         _f = getattr(cover, action)
                         await _f()
                     else:

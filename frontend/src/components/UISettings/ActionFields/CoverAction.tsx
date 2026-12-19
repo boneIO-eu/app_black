@@ -195,9 +195,7 @@ const CoverAction: React.FC<CoverActionProps> = ({
         </div>
       )}
 
-      {/* MQTT sends another boneIO Black only the action name, which then turns its own default step */}
-      {(action.action_cover === 'TILT_STEP_OPEN' || action.action_cover === 'TILT_STEP_CLOSE')
-        && selectedCover?.protocol !== 'mqtt' && (
+      {(action.action_cover === 'TILT_STEP_OPEN' || action.action_cover === 'TILT_STEP_CLOSE') && (
         <TiltStepField data={action.data} onChange={(data) => onUpdate('data', data)} t={t} />
       )}
 

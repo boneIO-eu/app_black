@@ -88,13 +88,8 @@ function renderRemote(protocol: string) {
 describe('CoverAction on a remote cover - tilt step', () => {
   afterEach(() => cleanup());
 
-  it.each(['esphome_api', 'can'])('over %s asks for the step', (protocol) => {
+  it.each(['esphome_api', 'can', 'mqtt'])('over %s asks for the step', (protocol) => {
     renderRemote(protocol);
     expect(screen.getByText('event_form.tilt_step')).toBeTruthy();
-  });
-
-  it('over MQTT asks none: only the action name goes to the other boneIO', () => {
-    renderRemote('mqtt');
-    expect(screen.queryByText('event_form.tilt_step')).toBeNull();
   });
 });
