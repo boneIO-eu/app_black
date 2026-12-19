@@ -19,8 +19,8 @@
             "title": "Name"
           },
           "output_id": {
-            "description": "Output ID",
-            "markdownDescription": "Output ID\n\nID of the output to track. The sensor will measure energy/water consumption when this output is ON.",
+            "description": "ID of the tracked output: a local output or a remote_outputs entry.",
+            "markdownDescription": "ID of the tracked output: a local output or a remote_outputs entry.\n\nID of the output to track. The sensor will measure energy/water consumption when this output is ON.",
             "type": "string",
             "title": "Output id"
           },

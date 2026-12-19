@@ -20,7 +20,7 @@ _ID = "Id of I2C to use in pin config"
 class Zone(Model):
     id: str | None = Field(None, description=_ID)
     name: str | None = Field(None, description="Display name for the zone.")
-    valve_id: str = Field(description="Output ID of the valve relay to control.")
+    valve_id: str = Field(description="ID of the valve output: a local output or a remote_outputs entry.")
     run_duration: StrPeriod = Field(
         description="How long to run this zone, at least 1min. Example 5min or 300s."
     )

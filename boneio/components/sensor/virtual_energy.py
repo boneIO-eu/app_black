@@ -1,8 +1,8 @@
 """Virtual Energy Sensor module.
 
 Creates virtual power/energy or water flow sensors linked to outputs.
-When the linked output is ON, the sensor calculates consumption based on
-configured power_usage or flow_rate.
+When the linked output is ON and available, the sensor calculates
+consumption based on configured power_usage or flow_rate.
 """
 
 from __future__ import annotations
@@ -189,13 +189,22 @@ class VirtualEnergySensor:
         except asyncio.CancelledError:
             pass
 
+    def _running(self) -> bool:
+        """Whether the output is on and reachable; a local output always is."""
+        return self._output.state == ON and getattr(self._output, "available", True)
+
     def _update_consumption(self):
-        """Update consumption counters based on elapsed time."""
+        """Update consumption counters based on elapsed time.
+
+        A stretch that ends with the output unavailable is not counted: the
+        output is seen at each update, so a change of availability moves the
+        count by at most one update interval.
+        """
         now = time.time()
         # Not the output's state: by the time OFF is handled it is already
         # off, and the stretch since the last update would be lost.
         if self._last_on_timestamp is not None:
-            elapsed = now - self._last_on_timestamp
+            elapsed = now - self._last_on_timestamp if getattr(self._output, "available", True) else 0.0
 
             if self._sensor_type == "power" and self._power_usage is not None:
                 self._energy_consumed_Wh += (self._power_usage * elapsed) / 3600.0
@@ -249,20 +258,20 @@ class VirtualEnergySensor:
             self._restore_task = asyncio.create_task(restore())
 
     def get_current_power(self) -> float:
-        """Get current power usage in W (0 if output is OFF)."""
+        """Get current power usage in W (0 if output is OFF or unavailable)."""
         if self._sensor_type != "power":
             return 0.0
-        return (self._power_usage or 0.0) if self._output.state == ON else 0.0
+        return (self._power_usage or 0.0) if self._running() else 0.0
 
     def get_total_energy(self) -> float:
         """Get total energy consumed in Wh."""
         return round(self._energy_consumed_Wh, 3)
 
     def get_current_flow_rate(self) -> float:
-        """Get current flow rate in L/h (0 if output is OFF)."""
+        """Get current flow rate in L/h (0 if output is OFF or unavailable)."""
         if self._sensor_type != "water":
             return 0.0
-        return (self._flow_rate or 0.0) if self._output.state == ON else 0.0
+        return (self._flow_rate or 0.0) if self._running() else 0.0
 
     def get_total_water(self) -> float:
         """Get total water consumed in L."""

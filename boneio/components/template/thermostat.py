@@ -97,6 +97,8 @@ class BoneIOThermostat:
 
         # Periodic evaluation task
         self._eval_task: asyncio.Task | None = None
+        # Last command sent to the output by the control logic
+        self._command: asyncio.Future | None = None
 
         _LOGGER.info(
             "Initialized BoneIOThermostat: id=%s, sensors=%s, output=%s, "
@@ -229,11 +231,16 @@ class BoneIOThermostat:
         Uses bang-bang (hysteresis) control:
         - Turn ON when temp drops below (target - hysteresis)
         - Turn OFF when temp rises above (target + hysteresis)
+
+        A command is sent when the action changes; a remote output is also
+        sent its command again whenever it reports another state.
         """
         if self._mode == MODE_OFF:
             if self._action != ACTION_OFF:
                 self._action = ACTION_OFF
-                asyncio.ensure_future(self._turn_output_off())
+                self._command = asyncio.ensure_future(self._turn_output_off())
+            else:
+                self._resend_to_remote_output()
             return
 
         if self._current_temperature is None:
@@ -245,18 +252,43 @@ class BoneIOThermostat:
         if self._current_temperature <= low:
             if self._action != ACTION_HEATING:
                 self._action = ACTION_HEATING
-                asyncio.ensure_future(self._turn_output_on())
+                self._command = asyncio.ensure_future(self._turn_output_on())
                 _LOGGER.debug(
                     "Thermostat %s: %.1f°C <= %.1f°C (low), heating ON",
                     self._id, self._current_temperature, low,
                 )
+                return
         elif self._current_temperature >= high and self._action != ACTION_IDLE:
             self._action = ACTION_IDLE
-            asyncio.ensure_future(self._turn_output_off())
+            self._command = asyncio.ensure_future(self._turn_output_off())
             _LOGGER.debug(
                 "Thermostat %s: %.1f°C >= %.1f°C (high), heating OFF",
                 self._id, self._current_temperature, high,
             )
+            return
+        self._resend_to_remote_output()
+
+    def _resend_to_remote_output(self) -> None:
+        """Send a remote output the state the action wants when it reports another.
+
+        A command to a remote device can be lost on the way; a local relay
+        switched by hand keeps its state. Nothing is sent while a command is
+        still on its way or the device is away: its return pays an owed OFF.
+        """
+        if not getattr(self._output, "is_remote", False) or not getattr(self._output, "available", True):
+            return
+        if self._command is not None and not self._command.done():
+            return
+        want_on = self._action == ACTION_HEATING
+        if (self._output.state == ON) == want_on:
+            return
+        _LOGGER.info(
+            "Thermostat %s: remote output %s is %s, sending it %s again",
+            self._id, self._output.id, self._output.state, ON if want_on else OFF,
+        )
+        self._command = asyncio.ensure_future(
+            self._turn_output_on() if want_on else self._turn_output_off()
+        )
 
     async def _turn_output_on(self) -> None:
         """Turn the heating output ON."""

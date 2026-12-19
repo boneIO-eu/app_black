@@ -27,7 +27,7 @@ class Code(Model):
 
 
 class AlarmOutput(Model):
-    id: str = Field(description="Output relay ID.")
+    id: str = Field(description="ID of a local output or of a remote_outputs entry.")
     type: Literal["siren", "notification", "light", "custom"] = Field(
         "siren", description="Output type (siren, notification, light, custom)."
     )
@@ -43,7 +43,9 @@ class Zone(Model):
         False, description="Whether this zone uses entry delay before triggering (alarm_control_panel only)."
     )
     id: str | None = Field(None, description="Id of I2C to use in pin config")
-    valve_id: str | None = Field(None, description="Output ID of the valve relay to control (irrigation only).")
+    valve_id: str | None = Field(
+        None, description="ID of the valve output: a local output or a remote_outputs entry (irrigation only)."
+    )
     run_duration: StrPeriod | None = Field(
         None, description="How long to run this zone (irrigation only). Example 5min."
     )
@@ -56,7 +58,10 @@ class Zone(Model):
 class WaterSource(Model):
     id: str | None = Field(None, description="Id of I2C to use in pin config")
     name: str | None = Field(None, description="Display name for the water source.")
-    outputs: list = Field(description="Output IDs to activate when this water source is used.")
+    outputs: list = Field(
+        description="IDs of the outputs to activate when this water source is used: local outputs or "
+        "remote_outputs entries."
+    )
     output_start_delay: StrPeriod | None = Field(
         None, description="Delay between activating each output (sequential ON, in order)."
     )
@@ -89,7 +94,9 @@ class Template(Model):
     sensor_ids: list | None = Field(
         None, description="List of temperature sensor IDs. Average of available readings is used (thermostat only)."
     )
-    output_id: str | None = Field(None, description="ID of the output (relay) to control (thermostat only).")
+    output_id: str | None = Field(
+        None, description="ID of the output to control: a local output or a remote_outputs entry (thermostat only)."
+    )
     mode: Literal["heat", "off"] = Field("heat", description="Initial climate mode (thermostat only).")
     target_temperature: Number = Field(21.0, description="Initial target temperature in °C (thermostat only).")
     hysteresis: Number = Field(0.5, description="Temperature hysteresis in °C (thermostat only).")

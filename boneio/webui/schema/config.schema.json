@@ -4084,8 +4084,8 @@
             "title": "Name"
           },
           "output_id": {
-            "description": "Output ID",
-            "markdownDescription": "Output ID\n\nID of the output to track. The sensor will measure energy/water consumption when this output is ON.",
+            "description": "ID of the tracked output: a local output or a remote_outputs entry.",
+            "markdownDescription": "ID of the tracked output: a local output or a remote_outputs entry.\n\nID of the output to track. The sensor will measure energy/water consumption when this output is ON.",
             "type": "string",
             "title": "Output id"
           },
@@ -6097,7 +6097,7 @@
           },
           "output_id": {
             "type": "string",
-            "description": "ID of the output (relay) to control (thermostat only).",
+            "description": "ID of the output to control: a local output or a remote_outputs entry (thermostat only).",
             "title": "Output id"
           },
           "mode": {
@@ -6234,7 +6234,7 @@
             "items": {
               "properties": {
                 "id": {
-                  "description": "Output relay ID.",
+                  "description": "ID of a local output or of a remote_outputs entry.",
                   "type": "string",
                   "title": "Id"
                 },
@@ -6319,7 +6319,7 @@
                 },
                 "valve_id": {
                   "type": "string",
-                  "description": "Output ID of the valve relay to control (irrigation only).",
+                  "description": "ID of the valve output: a local output or a remote_outputs entry (irrigation only).",
                   "title": "Valve id"
                 },
                 "run_duration": {
@@ -6452,7 +6452,7 @@
                   "title": "Name"
                 },
                 "outputs": {
-                  "description": "Output IDs to activate when this water source is used.",
+                  "description": "IDs of the outputs to activate when this water source is used: local outputs or remote_outputs entries.",
                   "type": [
                     "array",
                     "string"
@@ -8464,7 +8464,7 @@
                   "title": "Name"
                 },
                 "outputs": {
-                  "description": "Output IDs to activate when this water source is used.",
+                  "description": "IDs of the outputs to activate when this water source is used: local outputs or remote_outputs entries.",
                   "type": [
                     "array",
                     "string"
@@ -8732,7 +8732,7 @@
                   "title": "Name"
                 },
                 "valve_id": {
-                  "description": "Output ID of the valve relay to control.",
+                  "description": "ID of the valve output: a local output or a remote_outputs entry.",
                   "type": "string",
                   "title": "Valve id"
                 },

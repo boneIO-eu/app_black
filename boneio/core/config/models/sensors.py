@@ -291,7 +291,7 @@ class VirtualEnergySensor(Model):
 
     id: Str = Field(None, description="Sensor ID")
     name: str = Field(description="Sensor Name")
-    output_id: str = Field(description="Output ID")
+    output_id: str = Field(description="ID of the tracked output: a local output or a remote_outputs entry.")
     sensor_type: Literal["power", "water"] = Field(description="Sensor Type")
     power_usage: Annotated[Number, BeforeValidator(coerce("power_value_to_watts"))] | None = Field(
         None, description="Power Usage", json_schema_extra={"x-dependencies": {"sensor_type": ["power"]}}

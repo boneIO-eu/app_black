@@ -30,7 +30,7 @@
                   "title": "Name"
                 },
                 "outputs": {
-                  "description": "Output IDs to activate when this water source is used.",
+                  "description": "IDs of the outputs to activate when this water source is used: local outputs or remote_outputs entries.",
                   "type": [
                     "array",
                     "string"
@@ -298,7 +298,7 @@
                   "title": "Name"
                 },
                 "valve_id": {
-                  "description": "Output ID of the valve relay to control.",
+                  "description": "ID of the valve output: a local output or a remote_outputs entry.",
                   "type": "string",
                   "title": "Valve id"
                 },
