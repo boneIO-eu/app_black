@@ -205,13 +205,13 @@ export function DocsDock({
                 </button>
               </div>
             )}
-            {/* Kept while the fallback shows, so a page that loads late still appears. */}
+            {/* Kept while the fallback shows, so a page that loads late still appears;
+                not lazy, or the hidden frame would never load. */}
             <iframe
               key={`${src}#${attempt}`}
               src={src}
               title={t('docs_dock.title')}
               className={failed ? 'hidden' : 'w-full h-full border-0'}
-              loading="lazy"
               referrerPolicy="no-referrer"
               sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
             />
