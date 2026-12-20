@@ -7,6 +7,7 @@ import { useTranslation } from '../../hooks/useTranslation';
 // Extracted components & hooks
 import { useItemActions } from './hooks/useItemActions';
 import { remoteOutputId } from './ActionFields/helpers';
+import { resolveId } from './helpers/slugifyId';
 import { useImportExport } from './hooks/useImportExport';
 import { validateItem, areAllItemsUsed } from './helpers/itemValidation';
 import TableRenderer from './components/TableRenderer';
@@ -206,6 +207,8 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
       // Opened from the Remote devices screen by the id the entry is registered under.
       if (sectionType === 'remote_outputs' && remoteOutputId(item) === editItemName) return true;
       if (sectionType === 'remote_inputs' && `${item.device_id}_${item.input_id}` === editItemName) return true;
+      // A virtual switch without an explicit id goes by its slugified name.
+      if (sectionType === 'virtual_switch' && resolveId(item) === editItemName) return true;
       if (sectionType === 'cover' && item.open_relay && item.close_relay) {
         if (`cover_${item.open_relay}_${item.close_relay}`.toLowerCase().replace(/ /g, '_') === editItemName) return true;
       }

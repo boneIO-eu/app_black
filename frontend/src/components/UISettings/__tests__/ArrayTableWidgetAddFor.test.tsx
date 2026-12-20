@@ -62,4 +62,12 @@ describe('ArrayTableWidget add for a remote device', () => {
     rerender(widget('lampa'));
     expect(opened).toHaveBeenCalledTimes(2);
   });
+
+  it('opens a virtual switch named only by its name, by the id made from it', () => {
+    render(
+      <ArrayTableWidget value={[{ name: 'Tryb nocny' }]} onChange={vi.fn()} schema={{}}
+        sectionType="virtual_switch" editItemName="tryb_nocny" />,
+    );
+    expect(JSON.parse(screen.getByTestId('item').textContent!)).toEqual({ name: 'Tryb nocny' });
+  });
 });
