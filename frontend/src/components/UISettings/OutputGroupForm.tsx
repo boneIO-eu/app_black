@@ -1,8 +1,12 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState } from 'react';
 import AreaSelect from './widgets/AreaSelect';
 import SettingsToggleGroup from './widgets/SettingsToggleGroup';
 import SearchableMultiEntityPicker from './SearchableMultiEntityPicker';
 import { sanitizeId } from './helpers/idValidation';
+import { remoteOutputId } from './ActionFields/helpers';
+import { SWITCHED_KINDS, useRemoteOutputPicker } from './helpers/outputPicker';
+import { useZigbeeBridges } from '@/api/zigbee';
+import type { RemoteDevice } from './ActionFields/types';
 import { useTranslation } from '@/hooks/useTranslation';
 import { TabsBox } from '@/components/ui/tabs-box';
 import {
@@ -31,6 +35,7 @@ interface OutputGroupFormProps {
   onChange: (data: OutputGroupFormData) => void;
   schema?: JsonSchema;
   allOutputs?: OutputEntity[];
+  allRemoteDevices?: RemoteDevice[];
   allAreas?: AreaEntity[];
 }
 
@@ -39,15 +44,21 @@ const OutputGroupForm: React.FC<OutputGroupFormProps> = ({
   onChange, 
   schema,
   allOutputs = [],
+  allRemoteDevices = [],
   allAreas = []
 }) => {
   const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<'basic' | 'advanced'>('basic');
+  const selectedOutputs = Array.isArray(data.outputs) ? data.outputs : [];
+
+  // Outputs remote devices report with no remote_outputs entry yet, as the
+  // action editor offers them: picking one makes the entry, written on save.
+  const picker = useRemoteOutputPicker(allOutputs, selectedOutputs, allRemoteDevices, useZigbeeBridges(), t, SWITCHED_KINDS);
 
   // Get available outputs from allOutputs with their effective IDs.
   // Local outputs have `boneio_output`; remote outputs have `remote_source` + `device_id`.
   // Both are keyed in backend's _outputs by their effective ID.
-  const availableOutputs = useMemo(() => allOutputs
+  const availableOutputs = picker.outputs
     .filter(output => {
       // Exclude covers — they can't be group members
       if (output.output_type === 'cover') return false;
@@ -62,7 +73,7 @@ const OutputGroupForm: React.FC<OutputGroupFormProps> = ({
     .map(output => {
       const isRemote = !!output.remote_source;
       const effectiveId = isRemote
-        ? (output.id || `${output.device_id}_${output.output_id}`)
+        ? remoteOutputId(output)
         // The filter above only lets a local output through when it has boneio_output.
         : ((output.id || output.boneio_output) as string);
       return {
@@ -75,7 +86,7 @@ const OutputGroupForm: React.FC<OutputGroupFormProps> = ({
         badgeClass: isRemote ? 'badge-info' : 'badge-ghost',
       };
     })
-    .sort((a, b) => a.id.localeCompare(b.id)), [allOutputs]);
+    .sort((a, b) => a.id.localeCompare(b.id));
 
   // Extract enums from schema
   const outputTypeOptions = (schema?.items?.properties?.output_type?.enum as string[] | undefined) || ['switch', 'light'];
@@ -84,12 +95,9 @@ const OutputGroupForm: React.FC<OutputGroupFormProps> = ({
     onChange({ ...data, [field]: value });
   };
 
-  const handleOutputsChange = (selectedOutputs: string[]) => {
-    updateField('outputs', selectedOutputs);
+  const handleOutputsChange = (picked: string[]) => {
+    updateField('outputs', picked.map((id) => picker.pick(id)));
   };
-
-
-  const selectedOutputs = Array.isArray(data.outputs) ? data.outputs : [];
 
   return (
     <div className="space-y-4">
@@ -142,7 +150,7 @@ const OutputGroupForm: React.FC<OutputGroupFormProps> = ({
                   <SearchableMultiEntityPicker
                     value={selectedOutputs}
                     onChange={handleOutputsChange}
-                    items={availableOutputs}
+                    items={[...availableOutputs, ...picker.items]}
                     allAreas={allAreas}
                     label={t('groups.member_outputs')}
                     placeholder={t('groups.select_outputs')}
