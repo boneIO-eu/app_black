@@ -40,21 +40,25 @@ const CoverGroupForm: React.FC<CoverGroupFormProps> = ({
   const { t } = useTranslation();
 
   // Local covers plus remote ones, under the ids actions use (cover_<open>_<close>
-  // for a cover without its own id); never another group.
+  // for a cover without its own id); never another group. Each says whether it
+  // is a roller or a venetian blind, for whoever keeps the two apart.
   const availableCovers = useMemo(() => {
     const local = normalizeCovers(allCovers.filter((c) => !Array.isArray(c.covers)));
     const remote = remoteCoverEntities(allOutputs, allRemoteDevices);
     return [...local.map((c) => ({ ...c, remote: false })), ...remote.map((c) => ({ ...c, remote: true }))]
       .filter((c) => !!c.id)
-      .map((c) => ({
-        id: c.id as string,
-        name: c.name || (c.id as string),
-        area: c.area || '',
-        badge: c.remote ? '📡' : undefined,
-        badgeClass: 'badge-info',
-      }))
+      .map((c) => {
+        const venetian = c.platform === 'venetian';
+        return {
+          id: c.id as string,
+          name: c.name || (c.id as string),
+          area: c.area || '',
+          badge: `${c.remote ? '📡 ' : ''}${t(venetian ? 'covers.type_venetian' : 'covers.type_time_based')}`,
+          badgeClass: venetian ? 'badge-accent' : 'badge-info',
+        };
+      })
       .sort((a, b) => a.id.localeCompare(b.id));
-  }, [allCovers, allOutputs, allRemoteDevices]);
+  }, [allCovers, allOutputs, allRemoteDevices, t]);
 
   const updateField = (field: string, value: unknown) => onChange({ ...data, [field]: value });
   const selected = Array.isArray(data.covers) ? data.covers : [];
