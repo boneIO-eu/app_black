@@ -28,12 +28,14 @@ const TEMPLATE_GRID_CLASS = 'grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))
  * A group is as wide as its tiles, not as wide as the page. With one
  * thermostat, one alarm and two gates, full-width panels each left a single
  * tile in the corner of an empty card; sized by count they share a row, and
- * a group with many tiles still gets a whole row to itself by growing.
+ * a group with many tiles shrinks to the row and wraps its tiles. Groups do
+ * not grow on wider screens (growing spread a single tile's group over half
+ * the page again); on a phone each group takes its row (GROUP_CLASS).
  */
 const groupStyle = (tiles: number): React.CSSProperties => ({
-  flex: `${tiles} 1 calc(${tiles} * 16rem + ${tiles - 1} * 1rem + 2.5rem)`,
-  minWidth: 0,
+  flexBasis: `calc(${tiles} * 16rem + ${tiles - 1} * 1rem + 2.5rem)`,
 });
+const GROUP_CLASS = 'grow-0 shrink min-w-0 max-sm:grow';
 import { useConfig } from '../contexts/ConfigContext';
 
 /**
@@ -218,7 +220,7 @@ export default function TemplatesView() {
           <div className="flex flex-wrap gap-5">
           {/* Thermostats */}
           {thermostats.length > 0 && (
-            <div style={groupStyle(thermostats.length)}>
+            <div className={GROUP_CLASS} style={groupStyle(thermostats.length)}>
               <EntityPanel
                 className="mb-0 h-full"
                 title={
@@ -245,7 +247,7 @@ export default function TemplatesView() {
 
           {/* Alarms */}
           {alarms.length > 0 && (
-            <div style={groupStyle(alarms.length)}>
+            <div className={GROUP_CLASS} style={groupStyle(alarms.length)}>
               <EntityPanel
                 className="mb-0 h-full"
                 title={
@@ -271,7 +273,7 @@ export default function TemplatesView() {
 
           {/* Gates */}
           {gates.length > 0 && (
-            <div style={groupStyle(gates.length)}>
+            <div className={GROUP_CLASS} style={groupStyle(gates.length)}>
               <EntityPanel
                 className="mb-0 h-full"
                 title={
