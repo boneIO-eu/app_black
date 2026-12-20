@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FaMinus, FaPlus } from 'react-icons/fa';
 import { useTranslation } from '@/hooks/useTranslation';
 
@@ -70,6 +70,17 @@ export default function TilePicker({
   });
   const [failed, setFailed] = useState(0);
   const [loaded, setLoaded] = useState(0);
+  // The page's own CSP refusing the tiles, as opposed to no route to them:
+  // map_tiles is read live by /api/sun but enters the CSP only when the
+  // application starts, and a tab keeps the CSP it was loaded with.
+  const [blockedByCsp, setBlockedByCsp] = useState(false);
+  useEffect(() => {
+    const onViolation = (event: SecurityPolicyViolationEvent) => {
+      if (event.blockedURI.includes('tile.openstreetmap.org')) setBlockedByCsp(true);
+    };
+    document.addEventListener('securitypolicyviolation', onViolation);
+    return () => document.removeEventListener('securitypolicyviolation', onViolation);
+  }, []);
 
   // Follow the numeric fields when they are edited by hand, but not while the
   // map itself is what changed them — `dragging` guards that round trip.
@@ -243,7 +254,9 @@ export default function TilePicker({
 
         {offline && (
           <div className="absolute inset-0 flex items-center justify-center bg-base-200/90 p-4">
-            <p className="text-xs text-center opacity-70">{t('location.map_unavailable')}</p>
+            <p className="text-xs text-center opacity-70">
+              {t(blockedByCsp ? 'location.map_blocked_csp' : 'location.map_unavailable')}
+            </p>
           </div>
         )}
 

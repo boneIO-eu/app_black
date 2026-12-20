@@ -3489,6 +3489,7 @@
     "map_use_centre": "Użyj środka mapy",
     "map_zoom_in": "Przybliż",
     "map_zoom_out": "Oddal",
+    "map_blocked_csp": "Mapa jest włączona, ale ta karta panelu jeszcze jej nie dopuszcza. Zrestartuj sterownik po włączeniu mapy, a potem odśwież stronę.",
     "map_unavailable": "Nie udało się pobrać kafelków mapy. Przeglądarka, z której otwierasz panel, potrzebuje dostępu do internetu — sam sterownik nie.",
     "map_disabled": "Mapa jest wyłączona. Włączysz ją w Ustawienia → Serwer Web (przełącznik dopuszcza serwery kafelków OpenStreetMap w nagłówku CSP panelu i działa po restarcie). Bez niej wpisz współrzędne ręcznie albo uzupełnij je ze strefy czasowej."
   },

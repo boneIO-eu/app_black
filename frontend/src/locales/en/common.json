@@ -3490,6 +3490,7 @@
     "map_use_centre": "Use map centre",
     "map_zoom_in": "Zoom in",
     "map_zoom_out": "Zoom out",
+    "map_blocked_csp": "The map is switched on, but this panel tab does not allow it yet. Restart the controller after switching the map on, then reload the page.",
     "map_unavailable": "Map tiles could not be loaded. The browser you open the panel from needs internet access — the controller itself does not.",
     "map_disabled": "The map is switched off. Enable it in Settings → Web server (the switch allows the OpenStreetMap tile servers in the panel's CSP and takes effect after a restart). Without it, type the coordinates or fill them from the timezone."
   },
