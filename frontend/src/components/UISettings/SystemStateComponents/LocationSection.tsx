@@ -300,9 +300,9 @@ export default function LocationSection() {
                 />
               </div>
             </Suspense>
-          ) : (
+          ) : sun ? (
             <p className="text-xs opacity-60 max-w-xl">{t('location.map_disabled')}</p>
-          )}
+          ) : null}
 
           <div className="flex flex-wrap gap-2">
             <button className="btn btn-sm gap-2" onClick={fillFromTimezone}>
