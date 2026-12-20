@@ -8,6 +8,7 @@ vi.mock('@/api/zigbee', () => ({ useZigbeeBridges: () => [] }));
 
 import CoverGroupForm from './CoverGroupForm';
 import { validateItem } from './helpers/itemValidation';
+import { clearPendingRemoteOutputs, pendingRemoteOutputs } from './helpers/pendingRemoteOutputs';
 
 const locals = [{ id: 'salon', name: 'Salon' }, { id: 'kuchnia', name: 'Kuchnia' }];
 const remoteOutputs = [
@@ -59,5 +60,26 @@ describe('CoverGroupForm - cover without its own id', () => {
     fireEvent.click(screen.getByText('groups.select_covers'));
     fireEvent.click(screen.getByText('Taras'));
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ covers: ['cover_out_01_out_02'] }));
+  });
+});
+
+describe('CoverGroupForm - remote covers with no entry yet', () => {
+  afterEach(() => { cleanup(); clearPendingRemoteOutputs(); });
+
+  it('offers a cover a device reports, says it is venetian, and picks it as a pending entry', () => {
+    const onChange = vi.fn();
+    render(
+      <CoverGroupForm
+        data={{ id: 'g', covers: [] }}
+        onChange={onChange}
+        allCovers={[{ id: 'salon', name: 'Salon', platform: 'venetian' }] as never}
+        allRemoteDevices={[{ id: 'black2', name: 'Black 2', protocol: 'mqtt', mqtt: { covers: [{ id: 'c1', name: 'Gabinet', supports_tilt: true }] } }] as never}
+      />,
+    );
+    fireEvent.click(screen.getByText('groups.select_covers'));
+    expect(screen.getAllByText('covers.type_venetian')).toHaveLength(2);
+    fireEvent.click(screen.getByText('Gabinet'));
+    const [picked] = onChange.mock.lastCall![0].covers;
+    expect(pendingRemoteOutputs()).toEqual([expect.objectContaining({ id: picked, device_id: 'black2', output_id: 'c1', output_type: 'cover' })]);
   });
 });

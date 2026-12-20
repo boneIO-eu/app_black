@@ -8,9 +8,9 @@
 import type { EntityItem } from '../EntitySelectDropdown';
 import type { OutputEntity } from '@/types/config';
 import type { RemoteDevice } from '../ActionFields/types';
-import { remoteOutputId } from '../ActionFields/helpers';
+import { coverSupportsTilt, getDeviceCovers, remoteOutputId } from '../ActionFields/helpers';
 import { OUTPUT_KINDS, candidateId, entityLabel, outputCandidates, type ZigbeeBridge, type ZigbeeEntityKind } from './zigbeeEntries';
-import { deviceCandidateId, deviceOutputCandidates } from './deviceEntries';
+import { deviceCandidateId, deviceOutputCandidates, type DeviceOutputKind } from './deviceEntries';
 import { pickDeviceTarget, pickZigbeeTarget, usePendingRemoteOutputs } from './pendingRemoteOutputs';
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
@@ -52,28 +52,36 @@ export function useRemoteOutputPicker(
   bridges: ZigbeeBridge[],
   t: Translate,
   zigbeeKinds: ZigbeeEntityKind[] = OUTPUT_KINDS,
+  deviceKinds: DeviceOutputKind[] = ['switch', 'light'],
 ) {
   const stored = usePendingRemoteOutputs() as OutputEntity[];
   const known = new Set(outputs.map(outputId));
   const pending = stored.filter((p) => selected.includes(outputId(p)) && !known.has(outputId(p)));
   const all = pending.length ? [...outputs, ...pending] : outputs;
   const zigbee = outputCandidates(bridges, zigbeeKinds, all);
-  const fromDevices = deviceOutputCandidates(devices, ['switch', 'light'], all);
+  const fromDevices = deviceOutputCandidates(devices, deviceKinds, all);
+  // A cover says whether it is a roller or a venetian blind, as the configured ones do.
+  const coverBadge = (venetian: boolean) => ({
+    badge: t(venetian ? 'covers.type_venetian' : 'covers.type_time_based'),
+    badgeClass: venetian ? 'badge-accent' : 'badge-info',
+  });
 
   const items: EntityItem[] = [
     ...zigbee.map((c): EntityItem => ({
       id: candidateId(c),
       name: entityLabel(c.entity),
       group: `${t('zigbee.from_remote_devices')} · ${c.device.friendly_name}`,
-      badge: t(`zigbee.kinds.${c.entity.kind}`),
-      badgeClass: 'badge-ghost',
+      ...(c.entity.kind === 'cover'
+        ? coverBadge(!!c.entity.features?.includes('tilt'))
+        : { badge: t(`zigbee.kinds.${c.entity.kind}`), badgeClass: 'badge-ghost' }),
     })),
     ...fromDevices.map((c): EntityItem => ({
       id: deviceCandidateId(c),
       name: c.name,
       group: `${t('zigbee.from_remote_devices')} · ${c.device.name || c.device.id}`,
-      badge: outputTypeBadge(t, c.kind),
-      badgeClass: outputBadgeClass(c.kind),
+      ...(c.kind === 'cover'
+        ? coverBadge(coverSupportsTilt(getDeviceCovers(c.device).find((r) => r.id === c.id)))
+        : { badge: outputTypeBadge(t, c.kind), badgeClass: outputBadgeClass(c.kind) }),
     })),
   ];
 

@@ -1,10 +1,13 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import AreaSelect from './widgets/AreaSelect';
 import SettingsToggleGroup from './widgets/SettingsToggleGroup';
 import SearchableMultiEntityPicker from './SearchableMultiEntityPicker';
 import { sanitizeId } from './helpers/idValidation';
 import { remoteCoverEntities } from './ActionFields/helpers';
 import { normalizeCovers } from './helpers/coverUtils';
+import { useRemoteOutputPicker } from './helpers/outputPicker';
+import { COVER_KINDS } from './helpers/zigbeeEntries';
+import { useZigbeeBridges } from '@/api/zigbee';
 import { useTranslation } from '@/hooks/useTranslation';
 import type { AreaEntity, CoverEntity, OutputEntity } from '@/types/config';
 import type { RemoteDevice } from './ActionFields/types';
@@ -39,29 +42,33 @@ const CoverGroupForm: React.FC<CoverGroupFormProps> = ({
 }) => {
   const { t } = useTranslation();
 
+  const updateField = (field: string, value: unknown) => onChange({ ...data, [field]: value });
+  const selected = Array.isArray(data.covers) ? data.covers : [];
+
+  // Covers remote devices report with no remote_outputs entry yet, as the
+  // action editor offers them: picking one makes the entry, written on save.
+  const bridges = useZigbeeBridges();
+  const picker = useRemoteOutputPicker(allOutputs, selected, allRemoteDevices, bridges, t, COVER_KINDS, ['cover']);
+
   // Local covers plus remote ones, under the ids actions use (cover_<open>_<close>
   // for a cover without its own id); never another group. Each says whether it
   // is a roller or a venetian blind, for whoever keeps the two apart.
-  const availableCovers = useMemo(() => {
-    const local = normalizeCovers(allCovers.filter((c) => !Array.isArray(c.covers)));
-    const remote = remoteCoverEntities(allOutputs, allRemoteDevices);
-    return [...local.map((c) => ({ ...c, remote: false })), ...remote.map((c) => ({ ...c, remote: true }))]
-      .filter((c) => !!c.id)
-      .map((c) => {
-        const venetian = c.platform === 'venetian';
-        return {
-          id: c.id as string,
-          name: c.name || (c.id as string),
-          area: c.area || '',
-          badge: `${c.remote ? '📡 ' : ''}${t(venetian ? 'covers.type_venetian' : 'covers.type_time_based')}`,
-          badgeClass: venetian ? 'badge-accent' : 'badge-info',
-        };
-      })
-      .sort((a, b) => a.id.localeCompare(b.id));
-  }, [allCovers, allOutputs, allRemoteDevices, t]);
-
-  const updateField = (field: string, value: unknown) => onChange({ ...data, [field]: value });
-  const selected = Array.isArray(data.covers) ? data.covers : [];
+  const local = normalizeCovers(allCovers.filter((c) => !Array.isArray(c.covers)));
+  const remote = remoteCoverEntities(picker.outputs, allRemoteDevices, bridges);
+  const availableCovers = [...local.map((c) => ({ ...c, remote: false })), ...remote.map((c) => ({ ...c, remote: true }))]
+    .filter((c) => !!c.id)
+    .map((c) => {
+      const venetian = c.platform === 'venetian';
+      return {
+        id: c.id as string,
+        name: c.name || (c.id as string),
+        area: c.area || '',
+        badge: `${c.remote ? '📡 ' : ''}${t(venetian ? 'covers.type_venetian' : 'covers.type_time_based')}`,
+        badgeClass: venetian ? 'badge-accent' : 'badge-info',
+      };
+    })
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const takenIds = normalizeCovers(allCovers).map((c) => c.id as string);
 
   return (
     <div className="space-y-4">
@@ -96,8 +103,8 @@ const CoverGroupForm: React.FC<CoverGroupFormProps> = ({
       <div className="form-control">
         <SearchableMultiEntityPicker
           value={selected}
-          onChange={(covers) => updateField('covers', covers)}
-          items={availableCovers}
+          onChange={(covers) => updateField('covers', covers.map((id) => picker.pick(id, takenIds)))}
+          items={[...availableCovers, ...picker.items]}
           allAreas={allAreas}
           label={t('groups.member_covers')}
           placeholder={t('groups.select_covers')}
