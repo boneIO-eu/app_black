@@ -82,4 +82,17 @@ describe('CoverGroupForm - remote covers with no entry yet', () => {
     const [picked] = onChange.mock.lastCall![0].covers;
     expect(pendingRemoteOutputs()).toEqual([expect.objectContaining({ id: picked, device_id: 'black2', output_id: 'c1', output_type: 'cover' })]);
   });
+  it('gives the new entry an id other than the group being made', () => {
+    const onChange = vi.fn();
+    render(
+      <CoverGroupForm
+        data={{ id: 'black_2_gabinet', covers: [] }}
+        onChange={onChange}
+        allRemoteDevices={[{ id: 'black2', name: 'Black 2', protocol: 'mqtt', mqtt: { covers: [{ id: 'c1', name: 'Gabinet' }] } }] as never}
+      />,
+    );
+    fireEvent.click(screen.getByText('groups.select_covers'));
+    fireEvent.click(screen.getByText('Gabinet'));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ covers: ['black_2_gabinet_2'] }));
+  });
 });

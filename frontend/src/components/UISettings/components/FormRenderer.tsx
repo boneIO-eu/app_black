@@ -245,6 +245,7 @@ const FormRenderer: React.FC<FormRendererProps> = (props) => {
           onChange={props.onChange}
           schema={schema}
           allOutputs={props.allOutputs}
+          allOutputGroups={props.allOutputGroups}
           allRemoteDevices={props.allRemoteDevices}
           allAreas={props.allAreas}
         />

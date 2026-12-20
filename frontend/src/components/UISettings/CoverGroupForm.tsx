@@ -68,7 +68,8 @@ const CoverGroupForm: React.FC<CoverGroupFormProps> = ({
       };
     })
     .sort((a, b) => a.id.localeCompare(b.id));
-  const takenIds = normalizeCovers(allCovers).map((c) => c.id as string);
+  // This group's own id too: it may not be in allCovers until it is added.
+  const takenIds = [...normalizeCovers(allCovers).map((c) => c.id as string), data.id ?? ''].filter(Boolean);
 
   return (
     <div className="space-y-4">

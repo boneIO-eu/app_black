@@ -42,4 +42,37 @@ describe('OutputGroupForm - remote outputs', () => {
     fireEvent.click(screen.getByText('Pompa'));
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ outputs: ['dr_8ch_relay_1'] }));
   });
+
+  it('gives a new entry an id no group has, this one included', () => {
+    const onChange = vi.fn();
+    render(
+      <OutputGroupForm
+        data={{ id: 'black_2_salon_2', outputs: [] }}
+        onChange={onChange}
+        allOutputGroups={[{ id: 'black_2_salon', outputs: ['out_01'] }]}
+        allRemoteDevices={[{ id: 'black2', name: 'Black 2', protocol: 'mqtt', mqtt: { outputs: [{ id: 'out_05', name: 'Salon' }] } }] as never}
+      />,
+    );
+    fireEvent.click(screen.getByText('groups.select_outputs'));
+    fireEvent.click(screen.getByText('Salon'));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ outputs: ['black_2_salon_3'] }));
+  });
+
+  it('shows a member stored with dashes under the id the controller knows, and keeps it so', () => {
+    const onChange = vi.fn();
+    render(
+      <OutputGroupForm
+        data={{ id: 'g', outputs: ['dr-8ch_relay-1'] }}
+        onChange={onChange}
+        allOutputs={[
+          { device_id: 'dr-8ch', output_id: 'relay-1', remote_source: 'esphome_api', name: 'Pompa' },
+          { id: 'out_01', boneio_output: 'out_01', name: 'Kuchnia' },
+        ] as never}
+      />,
+    );
+    // Its chip is there (and opens the list): the member is recognised.
+    fireEvent.click(screen.getByText('Pompa'));
+    fireEvent.click(screen.getByText('Kuchnia'));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ outputs: ['dr_8ch_relay_1', 'out_01'] }));
+  });
 });

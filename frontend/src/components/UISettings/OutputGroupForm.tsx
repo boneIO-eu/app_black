@@ -6,7 +6,7 @@ import { sanitizeId } from './helpers/idValidation';
 import { remoteOutputId } from './ActionFields/helpers';
 import { SWITCHED_KINDS, useRemoteOutputPicker } from './helpers/outputPicker';
 import { useZigbeeBridges } from '@/api/zigbee';
-import type { RemoteDevice } from './ActionFields/types';
+import type { OutputGroupRecord, RemoteDevice } from './ActionFields/types';
 import { useTranslation } from '@/hooks/useTranslation';
 import { TabsBox } from '@/components/ui/tabs-box';
 import {
@@ -35,6 +35,8 @@ interface OutputGroupFormProps {
   onChange: (data: OutputGroupFormData) => void;
   schema?: JsonSchema;
   allOutputs?: OutputEntity[];
+  /** The groups, whose ids a new remote output entry must not take. */
+  allOutputGroups?: OutputGroupRecord[];
   allRemoteDevices?: RemoteDevice[];
   allAreas?: AreaEntity[];
 }
@@ -44,12 +46,21 @@ const OutputGroupForm: React.FC<OutputGroupFormProps> = ({
   onChange, 
   schema,
   allOutputs = [],
+  allOutputGroups = [],
   allRemoteDevices = [],
   allAreas = []
 }) => {
   const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<'basic' | 'advanced'>('basic');
-  const selectedOutputs = Array.isArray(data.outputs) ? data.outputs : [];
+  // A remote entry without its own id was once stored here with the dashes
+  // the controller replaces; it never resolved. Shown and kept under the id
+  // the controller registers it by.
+  const legacyIds = new Map(
+    allOutputs
+      .filter((o) => o.remote_source && !o.id && o.device_id && o.output_id)
+      .map((o) => [`${o.device_id}_${o.output_id}`, remoteOutputId(o)]),
+  );
+  const selectedOutputs = (Array.isArray(data.outputs) ? data.outputs : []).map((id) => legacyIds.get(id) ?? id);
 
   // Outputs remote devices report with no remote_outputs entry yet, as the
   // action editor offers them: picking one makes the entry, written on save.
@@ -96,7 +107,8 @@ const OutputGroupForm: React.FC<OutputGroupFormProps> = ({
   };
 
   const handleOutputsChange = (picked: string[]) => {
-    updateField('outputs', picked.map((id) => picker.pick(id)));
+    const groupIds = [...allOutputGroups.map((g) => String(g.id ?? '')), data.id ?? ''].filter(Boolean);
+    updateField('outputs', picked.map((id) => picker.pick(id, groupIds)));
   };
 
   return (
