@@ -514,8 +514,8 @@ def neighbours(device, monkeypatch):
         lambda *a, **k: {"boneio": BONEIO, **yaml.safe_load(device.config_file.read_text(encoding="utf-8"))})
     boneio = MagicMock()
     boneio.to_dict.return_value = {"id": "blk_abc123", "name": "Shed", "protocol": "mqtt",
-                                   "device_type": "boneio_black", "outputs": [{"id": "OUT_01", "name": "Lamp"}],
-                                   "covers": []}
+                                   "device_type": "boneio_black",
+                                   "mqtt": {"outputs": [{"id": "OUT_01", "name": "Lamp"}], "covers": []}}
     device.state.manager.remote_devices.get_autodiscovered_device.side_effect = (
         lambda i: boneio if i == "blk_abc123" else None)
 

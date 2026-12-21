@@ -507,7 +507,7 @@ export interface RemoteDeviceEntity {
   device_type?: RemoteDeviceType;
   /** MQTT configuration (for protocol: mqtt) */
   mqtt?: {
-    outputs?: { id: string; name?: string }[];
+    outputs?: { id: string; name?: string; type?: string }[];
     covers?: { id: string; name?: string; kind?: string; supports_tilt?: boolean }[];
   };
   /** ESPHome API configuration (for protocol: esphome_api) */

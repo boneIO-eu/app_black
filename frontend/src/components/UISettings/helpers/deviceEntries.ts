@@ -33,7 +33,10 @@ function reportedTargets(device: RemoteDevice): DeviceTarget[] {
         ...list(device.esphome_api?.covers, as('cover')),
       ];
     case 'mqtt':
-      return [...list(device.mqtt?.outputs, as('switch')), ...list(device.mqtt?.covers, as('cover'))];
+      return [
+        ...list(device.mqtt?.outputs, (i) => (i?.type === 'light' ? 'light' : 'switch')),
+        ...list(device.mqtt?.covers, as('cover')),
+      ];
     case 'can':
       return [
         ...list(device._can_outputs, (i) => (i?.type === 'led' || i?.type === 'light' ? 'light' : 'switch')),

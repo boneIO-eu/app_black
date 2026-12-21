@@ -30,8 +30,12 @@ class MqttCover(Entity):
     supports_tilt: bool | None = Field(None, description="Supports Tilt")
 
 
+class MqttOutput(Entity):
+    type: str | None = Field(None, description="Output Type (from discovery)")
+
+
 class MqttBlock(Model):
-    outputs: list[Entity] | None = Field(None, description="Available Outputs")
+    outputs: list[MqttOutput] | None = Field(None, description="Available Outputs")
     covers: list[MqttCover] | None = Field(None, description="Available Covers")
 
 

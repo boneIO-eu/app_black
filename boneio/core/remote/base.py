@@ -121,10 +121,11 @@ class RemoteDevice(ABC):
         """Set list of known outputs.
         
         Args:
-            outputs: List of output definitions with 'id' and optional 'name'
+            outputs: List of output definitions with 'id', optional 'name'
+                     and optional 'type' (switch/light/valve, from discovery)
         """
         self._outputs = [
-            {"id": o.get("id", ""), "name": o.get("name", o.get("id", ""))}
+            {"id": o["id"], "name": o.get("name", o["id"]), **({"type": o["type"]} if o.get("type") else {})}
             for o in outputs if o.get("id")
         ]
     

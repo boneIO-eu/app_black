@@ -206,14 +206,17 @@ async def _entry(body: NewDevice) -> dict:
         if device is None:
             raise HTTPException(status_code=404, detail="No boneIO controller with that id was discovered.")
         found = device.to_dict()
+        lists = found.get("mqtt") or {}
         return {
             "id": found["id"],
             "name": body.name or found.get("name") or found["id"],
             "protocol": "mqtt",
             "device_type": "boneio_black",
             "mqtt": {
-                "outputs": [{"id": o["id"], "name": o.get("name") or o["id"]} for o in found.get("outputs") or []],
-                "covers": [{"id": c["id"], "name": c.get("name") or c["id"]} for c in found.get("covers") or []],
+                # As discovery reported them: an output's type and a cover's
+                # kind and tilt decide what the panel offers for them.
+                "outputs": lists.get("outputs") or [],
+                "covers": lists.get("covers") or [],
             },
         }
 

@@ -343,6 +343,11 @@
                       "type": "string",
                       "description": "Output Name (for UI)",
                       "title": "Name"
+                    },
+                    "type": {
+                      "type": "string",
+                      "description": "Output Type (from discovery)",
+                      "title": "Type"
                     }
                   },
                   "required": [
