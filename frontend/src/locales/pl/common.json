@@ -4051,6 +4051,7 @@
     "orphans_hint": "Ich urządzenia nie ma już w konfiguracji: wskaż im inne albo je usuń.",
     "title": "Na żywo",
     "entries": "Wpisy tego urządzenia",
+    "entries_hint": "Wpis wyjścia powstaje sam, gdy wybierzesz wyjście tego urządzenia w akcji, grupie lub szablonie. Tutaj zmieniasz jego ustawienia albo dodajesz go ręcznie.",
     "no_entries": "Żadne wejście ani wyjście nie korzysta jeszcze z tego urządzenia.",
     "no_devices": "Brak skonfigurowanych urządzeń zdalnych.",
     "no_zigbee_devices": "Most nie zgłosił jeszcze żadnych urządzeń Zigbee.",

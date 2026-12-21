@@ -302,6 +302,7 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
                 {bridge?.devices.map((d) => zigbeeDevice(bridge, d))}
                 <div>
                   <h4 className="text-sm font-medium mb-1">{t('remote_screen.entries')}</h4>
+                  {remoteDeviceHasOutputs(device as RemoteDevice) && <p className="text-sm opacity-60 mb-1">{t('remote_screen.entries_hint')}</p>}
                   {entryList(device as RemoteDevice)}
                 </div>
               </div>

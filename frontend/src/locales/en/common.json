@@ -4052,6 +4052,7 @@
     "orphans_hint": "Their device is no longer configured: point them at another one or delete them.",
     "title": "Live",
     "entries": "Entries on this device",
+    "entries_hint": "An output entry is made for you when you pick this device's output in an action, a group or a template. Here you change its settings or add one by hand.",
     "no_entries": "No input or output uses this device yet.",
     "no_devices": "No remote devices configured.",
     "no_zigbee_devices": "The bridge has not reported any Zigbee devices yet.",
