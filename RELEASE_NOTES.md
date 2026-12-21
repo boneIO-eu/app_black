@@ -2,7 +2,7 @@
 
 **This is a beta. Please do not use this version.**
 
-`1.7.0.dev6` is the sixth build of the 1.7 line. It exists so that we can
+`1.7.0.dev7` is the seventh build of the 1.7 line. It exists so that we can
 test the native Home Assistant API, per-key permissions, the Pydantic-checked
 configuration and the new Modbus, CAN and Zigbee2MQTT work on development
 controllers. It has not been run for long on any controller, and several
@@ -26,6 +26,34 @@ been tried on real hardware at all.
 
 Stay on the latest stable release. A version of this work that is meant for you
 will be announced as such, and it will not look like this notice.
+
+---
+
+# v1.7.0.dev7 — internal test build
+
+## Since dev6
+
+This build is panel fixes only; everything else is as in dev6 (below).
+
+**Groups of outputs and covers.** Cover Groups and Output Groups now list the
+covers and outputs that other devices report (a boneIO Black over MQTT or CAN,
+ESPHome, Zigbee) next to the local ones, as the action form does; the entry in
+`remote_outputs` is made when you save the group. The cover list marks what is
+a cover and what is a venetian blind, remote ones with a 📡. A remote output
+without an entry used to land in a group under an id with hyphens that the
+controller did not know, and the group did not move it. Such a member is still
+shown and is saved under the right id, and a new entry no longer takes the id
+of the group.
+
+**Panel.** "Go to settings" on the card of a virtual switch (long press on the
+Outputs page) opens that switch, not the list. In Templates a group of one
+tile no longer stretches over half of the page. The map in Location says when
+it is switched on but the panel does not allow it yet (restart the controller),
+tells that apart from a browser without internet, and no longer shows "The map
+is switched off" while the settings are loading.
+
+There is no system migration in this build and no plan changed; only the
+manifest, which names the release, is re-signed.
 
 ---
 

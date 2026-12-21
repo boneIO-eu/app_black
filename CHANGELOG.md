@@ -6,6 +6,39 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+## v1.7.0.dev7 (2026-12-21) — 1.7 development line
+
+Seventh build of the 1.7 line, cut from `dev-1.7`: cover and output groups can
+use devices of other controllers, plus a few panel fixes. Still a beta. See
+RELEASE_NOTES.md before installing anything.
+
+### 🪟 Groups with remote devices
+
+- **Cover Groups offer the covers of other devices too.** A boneIO Black over
+  MQTT or CAN, ESPHome and Zigbee covers that have no `remote_outputs` entry
+  are listed under the device's name; picking one creates the entry when the
+  group is saved. The picker marks each item as a cover or a venetian blind,
+  remote ones with a 📡.
+- **Output Groups offer the outputs of other devices too**, the same way. A
+  remote output without an id used to be saved into the group under an id with
+  hyphens that the controller did not know, so the group never moved it.
+- **A new `remote_outputs` entry made from a group no longer takes the id of
+  the group.** An older member with hyphens in its id stays visible in the form
+  and is saved under the right id.
+
+### 🖥️ Panel
+
+- **"Go to settings" on the card of a virtual switch opens that switch.** The
+  card appears after a long press on the Outputs page; the link used to land on
+  the list.
+- **A group in Templates is as wide as its tiles.** On a wide screen a group
+  with one tile stretched over half of the page; on a phone each group still
+  takes its row.
+- **The map in Location tells why it is missing.** A map that is switched on
+  but not yet allowed by the panel's CSP (a restart is needed) is told apart
+  from a browser with no internet, and "The map is switched off" no longer
+  flashes while the settings load.
+
 ## v1.7.0.dev6 (2026-12-19) — 1.7 development line
 
 Sixth build of the 1.7 line, cut from `dev-1.7`: outputs of other devices in
