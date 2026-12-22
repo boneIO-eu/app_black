@@ -62,20 +62,16 @@ class ADCReader:
     """
     
     def __init__(self):
-        """Initialize ADC reader."""
-        self._initialized = False
-        self._check_iio_device()
-    
-    def _check_iio_device(self):
-        """Check if IIO device is available."""
+        """Initialize ADC reader.
+
+        The kernel may load the ADC driver after boneIO has started, so a
+        missing device here is not final: every read looks for it again.
+        """
         if not IIO_DEVICE_PATH.exists():
             _LOGGER.warning(
-                "IIO device not found at %s. ADC may not be available.",
+                "IIO device not found at %s yet. ADC will be read once it appears.",
                 IIO_DEVICE_PATH
             )
-        else:
-            self._initialized = True
-            _LOGGER.debug("IIO ADC device found at %s", IIO_DEVICE_PATH)
     
     def read_raw(self, pin: str) -> int:
         """Read raw ADC value (0-4095).
@@ -90,7 +86,7 @@ class ADCReader:
             ValueError: If pin name is invalid
             RuntimeError: If ADC is not available
         """
-        if not self._initialized:
+        if not IIO_DEVICE_PATH.exists():
             raise RuntimeError("ADC not available. Check IIO device.")
         
         if pin not in ADC_PIN_MAP:
