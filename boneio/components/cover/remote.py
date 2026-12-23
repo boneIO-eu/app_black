@@ -17,8 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from boneio.const import CLOSED, CLOSING, COVER, IDLE, OPEN, OPENING
 from boneio.core.events import EventBus
-from boneio.models import CoverState
-from boneio.models.events import CoverEvent
+from boneio.models.control import CoverEvent, CoverState
 
 if TYPE_CHECKING:
     from boneio.core.messaging import MessageBus

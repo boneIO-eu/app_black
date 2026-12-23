@@ -13,8 +13,7 @@ import time
 from boneio.const import BOUNCE_TIME_MAX_MS, PRESSED, RELEASED, ClickTypes
 from boneio.core.events import EventBus
 from boneio.core.utils.timeperiod import parse_time_to_ms
-from boneio.models import InputState
-from boneio.models.events import InputEvent
+from boneio.models.control import InputEvent, InputState
 
 _LOGGER = logging.getLogger(__name__)
 

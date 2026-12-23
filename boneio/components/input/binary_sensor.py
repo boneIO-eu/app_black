@@ -11,8 +11,7 @@ from boneio.const import PRESSED, RELEASED, BinaryStateTypes, ClickTypes
 from boneio.core.utils.timeperiod import parse_time_to_ms
 from boneio.hardware.gpio.input import GpioBaseClass, get_gpio_manager
 from boneio.hardware.gpio.input.base import warn_if_bounce_too_long
-from boneio.models import InputState
-from boneio.models.events import InputEvent
+from boneio.models.control import InputEvent, InputState
 
 _LOGGER = logging.getLogger(__name__)
 

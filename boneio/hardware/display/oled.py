@@ -23,7 +23,7 @@ from boneio.core.system import HostData
 from boneio.core.utils.font_util import make_font
 from boneio.core.utils.timeperiod import TimePeriod
 from boneio.exceptions import I2CError
-from boneio.models import InputState, OutputState
+from boneio.models.control import InputState, OutputState
 
 if TYPE_CHECKING:
     from boneio.hardware.i2c.bus import SMBus2I2C

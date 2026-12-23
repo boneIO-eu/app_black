@@ -26,8 +26,7 @@ import time
 from boneio.const import OFF, ON, VIRTUAL_SWITCH
 from boneio.core.events import EventBus
 from boneio.core.messaging.basic_mqtt import BasicMqtt
-from boneio.models.events import OutputEvent
-from boneio.models.state import OutputState
+from boneio.models.control import OutputEvent, OutputState
 
 _LOGGER = logging.getLogger(__name__)
 

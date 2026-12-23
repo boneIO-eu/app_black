@@ -240,8 +240,7 @@ class GpioADCSensor(BasicMqtt, AsyncUpdater, Filter):
             )
             
             # Emit SensorEvent to EventBus for WebSocket clients
-            from boneio.models import SensorState
-            from boneio.models.events import SensorEvent
+            from boneio.models.control import SensorEvent, SensorState
             self.manager.event_bus.trigger_event(SensorEvent(
                 entity_id=self.id,
                 state=SensorState(

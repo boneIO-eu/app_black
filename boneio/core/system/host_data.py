@@ -33,8 +33,7 @@ from boneio.core.system.monitor import (
     get_uptime,
 )
 from boneio.core.utils import AsyncUpdater, TimePeriod
-from boneio.models import HostSensorState
-from boneio.models.events import HostEvent
+from boneio.models.control import HostEvent, HostSensorState
 from boneio.version import __version__
 
 if TYPE_CHECKING:

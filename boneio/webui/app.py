@@ -581,7 +581,10 @@ async def send_initial_states(
         # greyed out.
         for group in boneio_manager.covers.get_all_cover_groups().values():
             try:
-                update = CoverEvent(entity_id=group.id, state=group.cover_state())
+                update = CoverEvent(
+                    entity_id=group.id,
+                    state=CoverState.model_validate(group.cover_state(), from_attributes=True),
+                )
                 if not await send_state_update(update):
                     return False
             except Exception as e:

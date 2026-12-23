@@ -1,42 +1,25 @@
-"""BoneIO models package.
+"""Public API models, loaded only when requested by name.
 
-This package contains all Pydantic models used throughout BoneIO:
-- state.py: State models for entities (InputState, OutputState, etc.)
-- events.py: Event models for EventBus (InputEvent, OutputEvent, etc.)
-- mqtt.py: MQTT-specific models
-- logs.py: Logging models
-- files.py: File handling models
+Importing the control loop or MQTT messages must work before WebUI starts.
 """
 
-from __future__ import annotations
+from typing import TYPE_CHECKING
 
-from pydantic import BaseModel
-
-from boneio.models.events import Event
-
-# Import State models from state.py
-from boneio.models.state import (
-    CoverResponse,
-    CoverState,
-    GroupState,
-    HostSensorState,
-    InputsResponse,
-    InputState,
-    OutputsResponse,
-    OutputState,
-    PositionDict,
-    SavedPositionDict,
-    SensorState,
-)
-
-
-class StateUpdate(BaseModel):
-    """State update model for WebSocket messages."""
-    type: str  # 'input' or 'output' or 'cover' or 'sensor'
-    data: InputState | OutputState | SensorState | CoverState | Event
-
-# Event models are in events.py - import separately when needed:
-# from boneio.models.events import InputEvent, OutputEvent, etc.
+if TYPE_CHECKING:
+    from boneio.models.events import Event, StateUpdate
+    from boneio.models.state import (
+        CoverResponse,
+        CoverState,
+        GroupState,
+        HostSensorState,
+        InputsResponse,
+        InputState,
+        OutputsResponse,
+        OutputState,
+        PositionDict,
+        SavedPositionDict,
+        SensorState,
+    )
 
 __all__ = [
     # State models
@@ -55,3 +38,15 @@ __all__ = [
     "PositionDict",
     "SavedPositionDict",
 ]
+
+
+def __getattr__(name: str):
+    if name in ("Event", "StateUpdate"):
+        from boneio.models import events as source
+    elif name in __all__:
+        from boneio.models import state as source
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(source, name)
+    globals()[name] = value
+    return value

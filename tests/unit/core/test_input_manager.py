@@ -25,8 +25,7 @@ sys.modules['gpiod'] = mock_gpiod
 sys.modules['gpiod.line'] = mock_gpiod.line
 
 from boneio.const import INPUT, INPUT_SENSOR, PRESSED, RELEASED
-from boneio.models import InputState
-from boneio.models.events import InputEvent
+from boneio.models.control import InputEvent, InputState
 
 
 class MockInput:

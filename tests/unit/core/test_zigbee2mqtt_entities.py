@@ -33,7 +33,7 @@ from boneio.core.manager.remote_input_registrar import RemoteInputRegistrar  # n
 from boneio.core.manager.sensors import SensorManager  # noqa: E402
 from boneio.core.manager.templates import TemplateManager  # noqa: E402
 from boneio.core.remote.zigbee2mqtt import Zigbee2MQTTDevice  # noqa: E402
-from boneio.models.events import CoverEvent, InputEvent, OutputEvent  # noqa: E402
+from boneio.models.control import CoverEvent, InputEvent, OutputEvent  # noqa: E402
 
 FIXTURE = Path(__file__).parent / "remote" / "fixtures" / "z2m_bridge_devices.json"
 PLUG = "0x00158d0001a2b3c4"

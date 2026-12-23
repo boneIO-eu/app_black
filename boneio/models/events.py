@@ -4,8 +4,6 @@ Events represent things that happened in the system.
 They carry context about the event and the state of the entity.
 """
 
-from __future__ import annotations
-
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -212,6 +210,13 @@ class MqttStateEvent(BaseModel):
 # The discriminator field "event_type" allows Pydantic to automatically
 # determine which event type to use when parsing
 Event = InputEvent | OutputEvent | CoverEvent | SensorEvent | ModbusDeviceEvent | ModbusStatusEvent | HostEvent | GroupEvent | ScheduleEvent | ConfigReloadEvent | InputsReloadedEvent | MqttStateEvent
+
+
+class StateUpdate(BaseModel, defer_build=True):
+    """State update model for WebSocket messages."""
+    type: str  # 'input' or 'output' or 'cover' or 'sensor'
+    data: InputState | OutputState | SensorState | CoverState | Event
+
 
 __all__ = [
     "InputEvent",

@@ -6,6 +6,7 @@ import json
 import logging
 import threading
 import time
+from typing import TYPE_CHECKING
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from contextlib import suppress
@@ -23,8 +24,10 @@ from boneio.core.events import EventBus
 from boneio.core.messaging import BasicMqtt
 from boneio.core.utils import TimePeriod
 from boneio.core.utils.timeperiod import ensure_time_period
-from boneio.models import CoverState, PositionDict, SavedPositionDict
-from boneio.models.events import CoverEvent
+from boneio.models.control import CoverEvent, CoverState
+
+if TYPE_CHECKING:
+    from boneio.models import PositionDict, SavedPositionDict
 
 _LOGGER = logging.getLogger(__name__)
 # How often a moving cover recomputes its position. The relay is not switched

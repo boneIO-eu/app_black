@@ -10,9 +10,7 @@ from typing import override
 
 from boneio.components.output.basic import BasicOutput
 from boneio.const import COVER, OFF, ON, SWITCH
-from boneio.models import OutputState
-from boneio.models.events import GroupEvent
-from boneio.models.state import GroupState
+from boneio.models.control import GroupEvent, GroupState, OutputState
 
 
 class OutputGroup(BasicOutput):

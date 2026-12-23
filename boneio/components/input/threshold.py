@@ -21,7 +21,7 @@ import math
 from typing import Any
 
 from boneio.components.input.remote.base import RemoteInputBase
-from boneio.models.events import SensorEvent
+from boneio.models.control import SensorEvent
 
 
 class ThresholdInput(RemoteInputBase):

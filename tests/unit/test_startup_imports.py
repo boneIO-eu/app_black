@@ -26,3 +26,28 @@ def test_the_modbus_cli_helper_still_comes_from_the_package():
     from boneio.modbus.cli import async_run_modbus_set as from_cli
 
     assert async_run_modbus_set is from_cli
+
+
+def test_response_models_validate_and_serialize_on_first_use():
+    from boneio.models import CoverResponse, InputsResponse, OutputsResponse, StateUpdate
+
+    for model, field in ((CoverResponse, "covers"), (InputsResponse, "inputs"), (OutputsResponse, "outputs")):
+        assert model.model_validate({field: []}).model_dump() == {field: []}
+    assert set(StateUpdate.model_json_schema()["properties"]) == {"type", "data"}
+
+
+def test_live_input_event_still_validates_nested_state_and_clicks():
+    import pytest
+    from pydantic import ValidationError
+
+    from boneio.models.events import InputEvent
+    from boneio.models.state import InputState
+
+    state = dict(name="Input", state="on", type="event", pin="P8_7", timestamp=0, boneio_input="IN_01")
+    event = InputEvent.model_validate(dict(entity_id="IN_01", state=state, click_type="single"))
+    assert isinstance(event.state, InputState)
+    assert event.model_dump()["state"]["remote"] is False
+    with pytest.raises(ValidationError):
+        InputEvent.model_validate(dict(entity_id="IN_01", state=state, click_type="unknown"))
+    with pytest.raises(ValidationError):
+        InputEvent.model_validate(dict(entity_id="IN_01", state={}))

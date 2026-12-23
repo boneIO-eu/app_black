@@ -13,8 +13,7 @@ from boneio.core.messaging import BasicMqtt
 from boneio.core.utils import callback
 from boneio.core.utils.timeperiod import TimePeriod
 from boneio.integration.interlock import SoftwareInterlockManager
-from boneio.models import OutputState
-from boneio.models.events import OutputEvent
+from boneio.models.control import OutputEvent, OutputState
 
 _LOGGER = logging.getLogger(__name__)
 

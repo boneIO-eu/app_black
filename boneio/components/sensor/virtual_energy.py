@@ -16,8 +16,7 @@ from typing import TYPE_CHECKING
 
 from boneio.const import ON
 from boneio.core.cause import caused
-from boneio.models import SensorState
-from boneio.models.events import SensorEvent
+from boneio.models.control import SensorEvent, SensorState
 
 if TYPE_CHECKING:
     from boneio.components.output.basic import BasicOutput

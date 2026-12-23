@@ -34,8 +34,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from boneio.core.remote.base import RemoteDevice, RemoteDeviceProtocol, RemoteDeviceType
 from boneio.core.remote.z2m_exposes import Z2MDevice, Z2MEntity, parse_bridge_devices
-from boneio.models.events import SensorEvent
-from boneio.models.state import SensorState
+from boneio.models.control import SensorEvent, SensorState
 
 if TYPE_CHECKING:
     from boneio.core.events import EventBus

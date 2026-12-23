@@ -11,10 +11,21 @@ import jwt
 from jwt import PyJWTError as JWTError
 from starlette.websockets import WebSocket, WebSocketDisconnect, WebSocketState
 
+from boneio.models import control, events
 from boneio.models.events import Event
 from boneio.webui.middleware.auth import resolve_session, session_id_of
 
 _LOGGER = logging.getLogger(__name__)
+
+# Validate snapshots at the panel boundary, once for all connected clients.
+_PANEL_EVENTS = {
+    control.InputEvent: events.InputEvent,
+    control.OutputEvent: events.OutputEvent,
+    control.CoverEvent: events.CoverEvent,
+    control.GroupEvent: events.GroupEvent,
+    control.SensorEvent: events.SensorEvent,
+    control.HostEvent: events.HostEvent,
+}
 
 # JWT settings
 JWT_ALGORITHM = "HS256"
@@ -303,10 +314,13 @@ class WebSocketManager:
             self._senders.pop(connection, None)
             self._pending.pop(connection, None)
 
-    async def broadcast_state(self, event: Event):
+    async def broadcast_state(self, event: Event | control.ControlEvent):
         if self._closing or not self.active_connections:
             return
-        if not isinstance(event, Event):
+        panel_model = _PANEL_EVENTS.get(type(event))
+        if panel_model is not None:
+            event = panel_model.model_validate(event, from_attributes=True)
+        elif not isinstance(event, Event):
             return
         payload = event.model_dump()
         # Merge snapshots only. Two button presses must remain two events.

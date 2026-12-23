@@ -41,7 +41,7 @@ from boneio.integration.homeassistant import (
     ha_event_availabilty_message,
     set_meta,
 )
-from boneio.models.events import InputEvent
+from boneio.models.control import InputEvent
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
@@ -696,7 +696,7 @@ class InputManager:
         """
         import time
 
-        from boneio.models import InputState
+        from boneio.models.control import InputState
 
         timestamp = time.time()
 

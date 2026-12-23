@@ -5,12 +5,15 @@ import contextvars
 import logging
 import threading
 import time
+from typing import TYPE_CHECKING
 
 from boneio.components.cover.cover import BaseCover, BaseVenetianCoverABC
 from boneio.const import CLOSE, CLOSING, DEFAULT_TILT_STEP, IDLE, OPEN, OPENING, STOP
 from boneio.core.utils import TimePeriod
 from boneio.core.utils.timeperiod import ensure_time_period
-from boneio.models import PositionDict, SavedPositionDict
+
+if TYPE_CHECKING:
+    from boneio.models import PositionDict, SavedPositionDict
 
 _LOGGER = logging.getLogger(__name__)
 COVER_MOVE_UPDATE_INTERVAL = 50  # ms

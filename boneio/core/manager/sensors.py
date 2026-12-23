@@ -44,7 +44,7 @@ if TYPE_CHECKING:
     from boneio.components.sensor import VirtualEnergySensor
     from boneio.core.manager import Manager
     from boneio.hardware.sensor.temperature import MCP9808, PCT2075
-    from boneio.models.events import OutputEvent
+    from boneio.models.control import OutputEvent
 
 # Type alias for all temperature sensors (I2C + Dallas)
 TempSensorType = "PCT2075 | MCP9808 | DallasSensor"
@@ -927,8 +927,7 @@ class SensorManager:
         Called after reload to ensure frontend receives updated sensor list.
         Emits SensorEvent for each ADC sensor so WebSocket clients see them.
         """
-        from boneio.models import SensorState
-        from boneio.models.events import SensorEvent
+        from boneio.models.control import SensorEvent, SensorState
 
         for sensor in self._adc_sensors:
             try:

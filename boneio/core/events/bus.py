@@ -1,14 +1,21 @@
+from __future__ import annotations
+
 import asyncio
 import datetime as dt
 import logging
 import time
 from collections.abc import Callable, Coroutine
 from datetime import datetime
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from boneio.core.cause import resumed
 from boneio.core.utils.util import callback
-from boneio.models.events import Event
+
+if TYPE_CHECKING:
+    from boneio.models.control import ControlEvent
+    from boneio.models.events import Event as WebEvent
+
+    Event = ControlEvent | WebEvent
 
 _LOGGER = logging.getLogger(__name__)
 UTC = dt.UTC

@@ -12,8 +12,7 @@ from typing import Any
 from boneio.const import CLOSED, CLOSING, COVER, IDLE, OPEN, OPENING
 from boneio.core.events import EventBus
 from boneio.core.messaging import BasicMqtt
-from boneio.models import CoverState
-from boneio.models.events import CoverEvent
+from boneio.models.control import CoverEvent, CoverState
 
 _LOGGER = logging.getLogger(__name__)
 

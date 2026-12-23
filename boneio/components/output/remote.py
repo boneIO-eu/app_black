@@ -19,10 +19,8 @@ from boneio.const import OFF, ON, OUTPUT, STATE, SWITCH
 from boneio.core.cause import caused
 from boneio.core.events import EventBus, async_track_point_in_time, utcnow
 from boneio.core.utils import callback
-from boneio.core.config.models.base import _str_time_period
 from boneio.core.utils.timeperiod import TimePeriod, parse_time_to_seconds
-from boneio.models import OutputState
-from boneio.models.events import OutputEvent
+from boneio.models.control import OutputEvent, OutputState
 
 if TYPE_CHECKING:
     from boneio.core.messaging import MessageBus
@@ -108,8 +106,14 @@ class RemoteOutputBase:
         # A hot reload hands over the file's values, not the models': "30s".
         # Read as the model reads them at start (a bare number is milliseconds):
         # a hot reload hands the values over as written.
-        self._momentary_turn_on = _str_time_period(momentary_turn_on) if momentary_turn_on else None
-        self._momentary_turn_off = _str_time_period(momentary_turn_off) if momentary_turn_off else None
+        self._momentary_turn_on = self._momentary_turn_off = None
+        if momentary_turn_on or momentary_turn_off:
+            from boneio.core.config.models.base import _str_time_period
+
+            if momentary_turn_on:
+                self._momentary_turn_on = _str_time_period(momentary_turn_on)
+            if momentary_turn_off:
+                self._momentary_turn_off = _str_time_period(momentary_turn_off)
         self._momentary_action: Any = None
         #: (ON or OFF it follows, when it runs) of the scheduled momentary turn.
         self._momentary_due: tuple[str, Any] | None = None

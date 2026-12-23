@@ -17,8 +17,7 @@ from typing import Any
 from boneio.const import SENSOR, STATE
 from boneio.core.messaging import BasicMqtt
 from boneio.core.utils import AsyncUpdater, Filter
-from boneio.models import SensorState
-from boneio.models.events import SensorEvent
+from boneio.models.control import SensorEvent, SensorState
 
 _LOGGER = logging.getLogger(__name__)
 

@@ -16,8 +16,7 @@ from boneio.core.messaging import BasicMqtt
 from boneio.core.utils import AsyncUpdater, Filter
 from boneio.exceptions import I2CError
 from boneio.hardware.i2c.ina219_driver import INA219_I2C
-from boneio.models import SensorState
-from boneio.models.events import SensorEvent
+from boneio.models.control import SensorEvent, SensorState
 
 _LOGGER = logging.getLogger(__name__)
 

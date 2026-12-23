@@ -29,8 +29,7 @@ from boneio.core.manager.manager import Manager
 from boneio.core.manager.remote import RemoteDeviceManager
 from boneio.core.manager.virtual_switches import VirtualSwitchManager
 from boneio.hardware.can.node import NodeKind
-from boneio.models.events import InputEvent
-from boneio.models.state import InputState
+from boneio.models.control import InputEvent, InputState
 from tests.mocks.edge_input4 import FakeEdgeInput4
 
 SERIAL = "a83c6b64"

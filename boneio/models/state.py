@@ -8,8 +8,6 @@ These are used for:
 - API responses
 """
 
-from __future__ import annotations
-
 from typing import TypedDict
 
 from pydantic import BaseModel
@@ -147,18 +145,18 @@ class ScheduleState(BaseModel):
     history: list[ScheduleRunState] = []
 
 
-# Response models for API endpoints
-class InputsResponse(BaseModel):
+# Only build API response validators on first use. Live I/O models stay eager.
+class InputsResponse(BaseModel, defer_build=True):
     """Inputs response model."""
     inputs: list[InputState]
 
 
-class OutputsResponse(BaseModel):
+class OutputsResponse(BaseModel, defer_build=True):
     """Outputs response model."""
     outputs: list[OutputState]
 
 
-class CoverResponse(BaseModel):
+class CoverResponse(BaseModel, defer_build=True):
     """Cover response model."""
     covers: list[CoverState]
 
