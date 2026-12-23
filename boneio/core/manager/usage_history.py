@@ -85,6 +85,7 @@ class UsageHistory:
             bus.remove_event_listener(listener_id=_LISTENER)
             self._data, self._names, self._on_since = {}, {}, {}
             self._path.unlink(missing_ok=True)
+            self._path.with_suffix(".invalid").unlink(missing_ok=True)
             _LOGGER.info("Usage history off; what it had collected is deleted")
         self.enabled = enabled
         if enabled:
@@ -160,13 +161,42 @@ class UsageHistory:
 
     # ── storage ──────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _validate(raw: Any) -> None:
+        """Reject malformed snapshots before exposing any of their data to listeners."""
+        if not isinstance(raw, dict) or not isinstance(raw.get("days"), dict):
+            raise ValueError("invalid history")
+        names = raw.get("names", {})
+        if not isinstance(names, dict) or not all(isinstance(v, str) or v is None for v in names.values()):
+            raise ValueError("invalid names")
+        for day, entries in raw["days"].items():
+            date.fromisoformat(day)
+            if not isinstance(entries, dict):
+                raise ValueError("invalid day")
+            for key, counts in entries.items():
+                if ":" not in key or not isinstance(counts, dict):
+                    raise ValueError("invalid entity")
+                for kind, hours in counts.items():
+                    if not isinstance(hours, dict):
+                        raise ValueError("invalid counts")
+                    for hour, count in hours.items():
+                        valid = hour == "total" if kind == "on_seconds" else 0 <= int(hour) < 24
+                        if not valid or type(count) is not int:
+                            raise ValueError("invalid hourly count")
+
     def _load(self) -> None:
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
+            self._validate(raw)
             self._data, self._names = raw.get("days", {}), raw.get("names", {})
         except FileNotFoundError:
             self._data, self._names = {}, {}
-        except (OSError, ValueError) as err:
+        except (OSError, ValueError, RecursionError) as err:
+            if not isinstance(err, OSError):
+                try:
+                    self._path.replace(self._path.with_suffix(".invalid"))
+                except OSError as backup_error:
+                    _LOGGER.warning("Cannot preserve invalid history: %s", backup_error)
             _LOGGER.warning("Cannot read %s, starting usage history afresh: %s", self._path, err)
             self._data, self._names = {}, {}
 

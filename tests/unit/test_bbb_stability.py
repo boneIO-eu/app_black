@@ -1,7 +1,11 @@
 """Regression cases for degraded operation on the controller."""
 
 import asyncio
+from unittest.mock import MagicMock
 
+import pytest
+
+from boneio.core.manager.usage_history import UsageHistory
 from boneio.core.messaging.queue import UniqueQueue
 from boneio.models.mqtt import MQTTMessageSend
 
@@ -29,6 +33,18 @@ def test_backlog_hard_limit(caplog):
     assert queue.qsize() == 3
     assert queue.dropped == 7
     assert caplog.text.count("MQTT backlog full") == 1
+
+
+@pytest.mark.parametrize("data", ["[]", '{"days":null}', '{"days":{"2026-01-01":{"output:a":{"on":{"x":2}}}}}'])
+def test_invalid_history_is_preserved_and_does_not_prevent_start(tmp_path, data):
+    path = tmp_path / "usage_history.json"
+    path.write_text(data)
+    history = UsageHistory(MagicMock(), path)
+    history.configure(None)
+    assert history.summary()["entities"] == []
+    assert path.with_suffix(".invalid").read_text() == data
+    history.configure({"enabled": False})
+    assert not path.with_suffix(".invalid").exists()
 
 
 async def test_offline_commands_do_not_build_up():
