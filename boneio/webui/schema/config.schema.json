@@ -2742,6 +2742,29 @@
           "markdownDescription": "Enable receiving BoneIO autodiscovery messages\n\nWhen enabled, this device subscribes to BoneIO autodiscovery topics\n(boneio/+/discovery/#) and automatically discovers neighboring BoneIO devices.",
           "title": "Receive boneio autodiscovery"
         },
+        "publish_own": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "yes",
+                "no",
+                "true",
+                "false",
+                "on",
+                "off"
+              ],
+              "x-yaml-boolean": true
+            }
+          ],
+          "default": true,
+          "description": "Publish this controller's own states, events and discovery. Off, the controller stays connected to the broker for other devices and tells it nothing of its own",
+          "markdownDescription": "Publish this controller's own states, events and discovery. Off, the controller stays connected to the broker for other devices and tells it nothing of its own\n\nOff, the controller stays connected to the broker for other devices\n(Zigbee2MQTT, Shelly, other boneIO Black controllers, mqtt actions) and\nsends nothing of its own: no states, no events, no discovery, whatever\nha_discovery and send_boneio_autodiscovery say. What it left retained on\nthe broker earlier is cleared after the restart. Commands to it over MQTT\nstill work. Home Assistant is then connected over the native API; see\ndocs/NATIVE_API.md.",
+          "title": "Publish own"
+        },
         "update_channel": {
           "default": "stable",
           "description": "Update channel",

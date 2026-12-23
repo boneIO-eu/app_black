@@ -273,6 +273,7 @@ class VirtualEnergySensor:
         async def on_message(_topic, payload):
             if self._restore_done.is_set():
                 return  # Late, after giving up: the counter is already published.
+            stored = True
             try:
                 data = json.loads(payload)
                 if isinstance(data, dict):
@@ -287,12 +288,16 @@ class VirtualEnergySensor:
                     if self._state_manager is not None and self._totals() != before:
                         # On disk before the topic is let go: the broker's copy may be the only one.
                         self._state_manager.save_attribute(STATE_KEY, self._id, self._totals())
-                        await self._state_manager.flush()
+                        stored = await self._state_manager.flush()
             except Exception as e:
                 _LOGGER.warning("Failed to restore state for %s: %s", self._id, e)
             finally:
                 self._end_restore()
-                await self._message_bus.unsubscribe_and_stop_listen(self._sensor_topic, self)
+                if stored:
+                    await self._message_bus.unsubscribe_and_stop_listen(self._sensor_topic, self)
+                else:
+                    # Letting the topic go may clear it: the broker's copy is then the only one that lasts.
+                    _LOGGER.error("The total of %s could not be saved; the broker keeps its copy", self._id)
 
         async def restore():
             await self._message_bus.subscribe_and_listen(self._sensor_topic, on_message, owner=self)

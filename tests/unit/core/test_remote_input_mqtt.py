@@ -64,6 +64,28 @@ def test_a_payload_that_means_nothing_is_not_guessed_at(payload):
     assert MqttBinarySensorInput.parse_state(payload) is None
 
 
+@pytest.mark.parametrize("retained", [True, False])
+@pytest.mark.parametrize("inverted", [True, False])
+@pytest.mark.parametrize("mode", ["event", "binary_sensor"])
+@pytest.mark.parametrize(
+    "words",
+    [{}, {"payload_on": "pressed"}, {"payload_off": "released"}, {"payload_on": "pressed", "payload_off": "released"},
+     {"value_key": "state", "payload_on": "pressed"}],
+)
+@pytest.mark.asyncio
+async def test_a_state_taken_back_is_no_change(words, mode, inverted, retained, caplog):
+    """A controller that stops publishing empties its input topics: nothing may happen here, nor be logged."""
+    remote = make_input(mode, inverted, **words)
+    await remote.on_mqtt_message(remote.topic, '{"state": "pressed"}' if "value_key" in words else "pressed")
+    before = remote._level
+    remote.press_callback = remote._feed_detector = MagicMock()
+    for payload in ("", " "):
+        await remote.on_mqtt_message(remote.topic, payload, retained=retained)
+    remote.press_callback.assert_not_called()
+    assert remote._level is before
+    assert not caplog.records
+
+
 # ── binary sensor mode ───────────────────────────────────────────────────
 
 

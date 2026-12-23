@@ -70,6 +70,11 @@ async def resend_ha_discovery():
     manager: Manager = _get_app_state().manager
     config_helper = manager.config_helper
 
+    if not config_helper.publish_own:
+        raise HTTPException(
+            status_code=400,
+            detail="Nothing was sent: publishing this controller over MQTT is off (mqtt.publish_own)",
+        )
     if not config_helper.ha_discovery:
         raise HTTPException(
             status_code=400,

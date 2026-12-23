@@ -73,6 +73,28 @@ def test_the_bus_is_in_the_composite_before_the_manager_publishes():
     assert 0 < source.index("add_native_bus(message_bus,") < source.index("manager = Manager(")
 
 
+async def test_the_native_api_hears_what_the_broker_is_not_told():
+    """With ``mqtt.publish_own`` off the message stops at the MQTT client; the bus beside it gets it whole."""
+    from boneio.core.messaging.mqtt import MQTTClient
+
+    helper = make_helper(native_api_enabled=True, publish_own=False)
+    composite = CompositeMessageBus()
+    composite.add_bus(mqtt := MQTTClient(host="broker", config_helper=helper))
+    composite.add_bus(native := MagicMock(spec=LocalMessageBus))
+    mqtt._entities_dropped = True
+    prefix = helper.topic_prefix
+    sent = [
+        (f"{prefix}/output/lamp", {"state": "ON"}, True, 0),
+        (f"{prefix}/input/btn", {"event_type": "single"}, False, 0),
+        (f"homeassistant/light/{helper.serial_number}/lamp/config", {"name": "Lamp", "_boneio": {"id": "lamp"}}, True, 0),
+        (f"{prefix}/state", "online", True, 0),
+    ]
+    for message in sent:
+        composite.send_message(*message)
+    assert [c.args for c in native.send_message.call_args_list] == sent
+    assert not any(message.payload for message in mqtt.publish_queue._queue)
+
+
 async def test_the_end_of_start_up_reaches_the_native_api():
     manager = MagicMock(mark_startup_complete=AsyncMock())
     native = MagicMock()

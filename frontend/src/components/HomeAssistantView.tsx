@@ -161,7 +161,9 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
 
   const nativeOn = asSection(config?.native_api).enabled === true;
   const mqtt = config && 'mqtt' in config ? asSection(config.mqtt) : null;
-  const discoveryOn = mqtt !== null && asSection(mqtt.ha_discovery).enabled !== false;
+  // With this off nothing of the controller goes to the broker, whatever the discovery setting says.
+  const publishesOwn = mqtt?.publish_own !== false;
+  const discoveryOn = mqtt !== null && publishesOwn && asSection(mqtt.ha_discovery).enabled !== false;
 
   const setNativeApi = async (enabled: boolean) => {
     setBusy('native');
@@ -324,10 +326,21 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
             checked={discoveryOn}
             onChange={(on) => void setDiscovery(on)}
             label={t('home_assistant.discovery_toggle')}
-            description={t(discoveryOn ? 'home_assistant.discovery_off_confirm' : 'home_assistant.discovery_on_confirm')}
+            description={
+              publishesOwn
+                ? t(discoveryOn ? 'home_assistant.discovery_off_confirm' : 'home_assistant.discovery_on_confirm')
+                : t('home_assistant.discovery_unpublished')
+            }
             busy={busy === 'discovery'}
-            disabled={busy !== null}
+            disabled={busy !== null || !publishesOwn}
           />
+          {!publishesOwn && (
+            <p className="mt-2 text-xs">
+              <Link to="/settings/mqtt" className="link link-primary">
+                {t('home_assistant.discovery_unpublished_link')}
+              </Link>
+            </p>
+          )}
         </SettingsCard>
       )}
     </SettingsPage>

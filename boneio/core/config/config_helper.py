@@ -79,6 +79,7 @@ class ConfigHelper:
         config_file_path: str | None = None,
         send_boneio_autodiscovery: bool = True,
         receive_boneio_autodiscovery: bool = True,
+        publish_own: bool = True,
         update_channel: str = "stable",
         cloud_registration: bool = False,
         pwa_name: str | None = None,
@@ -123,6 +124,7 @@ class ConfigHelper:
         self._ha_discovery_prefix = ha_discovery_prefix
         self._send_boneio_autodiscovery = send_boneio_autodiscovery
         self._receive_boneio_autodiscovery = receive_boneio_autodiscovery
+        self._publish_own = publish_own
         self._native_api_enabled = native_api_enabled
         self._update_channel = update_channel
         self._cloud_registration = cloud_registration
@@ -398,6 +400,15 @@ class ConfigHelper:
     def receive_boneio_autodiscovery(self) -> bool:
         """Check if BoneIO autodiscovery receiving is enabled."""
         return self._receive_boneio_autodiscovery
+
+    @property
+    def publish_own(self) -> bool:
+        """Whether the broker gets anything of this controller's own.
+
+        Off, it overrides ``ha_discovery`` and ``send_boneio_autodiscovery``;
+        the MQTT client is what keeps it.
+        """
+        return self._publish_own
 
     @property
     def update_channel(self) -> str:

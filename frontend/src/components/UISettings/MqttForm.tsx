@@ -20,6 +20,7 @@ export interface MqttFormData {
     topic_prefix?: string;
   };
   send_boneio_autodiscovery?: boolean;
+  publish_own?: boolean;
   receive_boneio_autodiscovery?: boolean;
   update_channel?: string;
   tls?: MqttTlsConfig;
@@ -43,6 +44,8 @@ const MqttForm: React.FC<MqttFormProps> = ({ data, onChange }) => {
   const [isResending, setIsResending] = useState(false);
   const [removeResult, setRemoveResult] = useState<{ status: string; message: string } | null>(null);
   const [ask, confirmDialog] = useConfirm();
+  const [isChecking, setIsChecking] = useState(false);
+  const publishesOwn = data?.publish_own !== false;
   const handleChange = (field: string, value: unknown) => {
     onChange({ ...data, [field]: value });
   };
@@ -53,6 +56,23 @@ const MqttForm: React.FC<MqttFormProps> = ({ data, onChange }) => {
       ...data,
       ha_discovery: { ...haDiscovery, [field]: value }
     });
+  };
+
+  // Never refused: a panel alone, or Loxone, is a way to use a controller too.
+  const stopPublishing = async () => {
+    setIsChecking(true);
+    const nativeOff = await axiosInstance.get('/api/config', { timeout: 30000 }).then(
+      ({ data: answer }) => answer?.config != null && answer.config.native_api?.enabled !== true,
+      () => false, // not known: the question itself says to pair first
+    );
+    setIsChecking(false);
+    const asked = await ask({
+      title: t('mqtt_config.publish_own_off_title'),
+      description: [...(nativeOff ? [t('mqtt_config.publish_own_no_native')] : []), t('mqtt_config.publish_own_off_confirm')].join('\n\n'),
+      confirmLabel: t('templates.turn_off'),
+      danger: true,
+    });
+    if (asked) handleChange('publish_own', false);
   };
 
   const removeHaDiscovery = async () => {
@@ -168,6 +188,24 @@ const MqttForm: React.FC<MqttFormProps> = ({ data, onChange }) => {
         />
       </div>
 
+      {/* What is sent */}
+      <div className="divider">{t('mqtt_config.publish_own_section')}</div>
+      <div className="form-control">
+        <label className="label cursor-pointer justify-start gap-4 whitespace-normal">
+          <input
+            type="checkbox"
+            className="checkbox checkbox-primary"
+            checked={publishesOwn}
+            disabled={isChecking}
+            onChange={(e) => (e.target.checked ? handleChange('publish_own', true) : void stopPublishing())}
+          />
+          <div className="flex flex-col">
+            <span className="label-text font-medium">{t('mqtt_config.publish_own')}</span>
+            <span className="label-text-alt text-base-content/60 wrap-break-word">{t('mqtt_config.publish_own_help')}</span>
+          </div>
+        </label>
+      </div>
+
       {/* HA Discovery Section */}
       <div className="divider">{t('mqtt_config.ha_discovery')}</div>
 
@@ -178,11 +216,12 @@ const MqttForm: React.FC<MqttFormProps> = ({ data, onChange }) => {
             type="checkbox"
             className="checkbox checkbox-primary"
             checked={data?.ha_discovery?.enabled ?? true}
+            disabled={!publishesOwn}
             onChange={(e) => handleHaDiscoveryChange('enabled', e.target.checked)}
           />
           <div className="flex flex-col">
             <span className="label-text font-medium">{t('mqtt_config.enable_ha_discovery')}</span>
-            <span className="label-text-alt text-base-content/60 wrap-break-word">{t('mqtt_config.enable_ha_discovery_help')}</span>
+            <span className="label-text-alt text-base-content/60 wrap-break-word">{t(publishesOwn ? 'mqtt_config.enable_ha_discovery_help' : 'mqtt_config.publish_own_overrides')}</span>
           </div>
         </label>
       </div>
@@ -215,7 +254,7 @@ const MqttForm: React.FC<MqttFormProps> = ({ data, onChange }) => {
             type="button"
             className="btn btn-warning btn-sm"
             onClick={resendHaDiscovery}
-            disabled={isRemoving || isResending}
+            disabled={isRemoving || isResending || !publishesOwn}
           >
             {isResending
               ? <span className="loading loading-spinner loading-xs" />
@@ -234,6 +273,7 @@ const MqttForm: React.FC<MqttFormProps> = ({ data, onChange }) => {
             }
           </button>
         </div>
+        {!publishesOwn && <HelpLabel>{t('mqtt_config.resend_not_published')}</HelpLabel>}
         {removeResult && (
           <div className={`alert mt-2 ${removeResult.status === 'success' ? 'alert-success' : 'alert-error'}`}>
             <span>{removeResult.message}</span>
@@ -251,11 +291,12 @@ const MqttForm: React.FC<MqttFormProps> = ({ data, onChange }) => {
             type="checkbox"
             className="checkbox checkbox-primary"
             checked={data?.send_boneio_autodiscovery ?? true}
+            disabled={!publishesOwn}
             onChange={(e) => handleChange('send_boneio_autodiscovery', e.target.checked)}
           />
           <div className="flex flex-col">
             <span className="label-text font-medium">{t('mqtt_config.send_boneio_autodiscovery')}</span>
-            <span className="label-text-alt text-base-content/60 wrap-break-word">{t('mqtt_config.send_boneio_autodiscovery_help')}</span>
+            <span className="label-text-alt text-base-content/60 wrap-break-word">{t(publishesOwn ? 'mqtt_config.send_boneio_autodiscovery_help' : 'mqtt_config.publish_own_overrides')}</span>
           </div>
         </label>
       </div>

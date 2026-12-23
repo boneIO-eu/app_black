@@ -16,6 +16,23 @@ native_api:
   enabled: true
 ```
 
+A controller may need an MQTT broker for its other devices (Zigbee2MQTT,
+Shelly, another boneIO Black) and still speak to Home Assistant over this API
+alone:
+
+```yaml
+mqtt:
+  host: 192.168.1.10
+  publish_own: false
+```
+
+It then stays connected to the broker, follows and commands those devices and
+obeys commands sent to it, but publishes nothing of its own: no states, no
+events, no discovery, no last will. After the restart that applies it, what
+it left retained on the broker is cleared once, so its MQTT entities leave
+Home Assistant: pair over this API first. The API carries the same entities,
+states and events either way.
+
 Every ```` ```json ```` block in this document is one complete message. The
 tests of the controller compare the messages it really sends with these
 examples, so the examples are part of the contract. A block labelled after

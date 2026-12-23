@@ -43,6 +43,27 @@ from boneio.core.messaging.basic import MessageBus
 
 _LOGGER = logging.getLogger(__name__)
 
+#: How long the broker gets to replay what it holds retained on a filter just
+#: subscribed; nothing tells that it is done.
+REPLAY_SECONDS = 3.0
+
+#: What a controller keeps retained below its prefix, for clearing it with
+#: ``mqtt.publish_own`` off. Left out are the commands: a filter over theirs
+#: would have the broker deliver each twice. So are the energy totals, which
+#: go once their sensor has read them, and what others write:
+#: ``discovery/managed_by`` and ``update/install``.
+OWN_RETAINED = (
+    "state",
+    *(f"{kind}/#" for kind in (
+        "adc", "alarm", "can", "can_cover", "can_output", "climate", "cover", "group", "input", "irrigation",
+        "migration", "modbus", "output", "schedule", "security", "sensor", "supply", "virtual_switch",
+    )),
+    "update/state",
+    *(f"discovery/{part}" for part in (
+        "device", "outputs", "covers", "inputs", "sensors", "modbus", "irrigation",
+    )),
+)
+
 class MQTTClient(MessageBus):
     """Represent an MQTT client."""
 
@@ -71,6 +92,17 @@ class MQTTClient(MessageBus):
         self._config_helper = config_helper
         self._tls: dict[str, Any] = dict(tls) if isinstance(tls, Mapping) else {}
         self._config_dir = Path(config_dir) if config_dir else Path.cwd()
+        #: Nothing of this controller's own goes to the broker, and what an
+        #: earlier run left retained there is cleared, each topic once.
+        self._silent = config_helper.publish_own is False
+        self._cleared: set[str] = set()
+        # States to clear, waiting until Home Assistant has dropped their entities.
+        self._to_clear: dict[str, None] = {}
+        self._entities_dropped = False
+        self._own_retained_cleared = False
+        self._withheld_actions: set[str] = set()
+        # Energy totals the broker has shown; cleared once their sensor lets go of the topic.
+        self._energy_seen: set[str] = set()
         self._tls_fingerprint = mqtt_tls.fingerprint(self._tls, self._config_dir)
         #: Why the last client could not be given TLS. While set, no session
         #: is opened at all — see :meth:`_subscribe_manager`.
@@ -92,7 +124,7 @@ class MQTTClient(MessageBus):
                 f"{self._config_helper.ha_discovery_prefix}/{ha_type}/{self._config_helper.serial_number}/#"
                 for ha_type in self._config_helper.ha_types
             ]
-            if self._config_helper.ha_discovery
+            if self._config_helper.ha_discovery or self._silent
             else []
         )
         self._topics = [
@@ -139,7 +171,9 @@ class MQTTClient(MessageBus):
         return AsyncioClient(
             self.host,
             self.port,
-            will=Will(
+            will=None
+            if self._silent
+            else Will(
                 topic=f"{self._config_helper.topic_prefix}/{STATE}",
                 payload=OFFLINE,
                 qos=0,
@@ -246,6 +280,9 @@ class MQTTClient(MessageBus):
         # Stop listening first: a broker that cannot be told (disconnected)
         # must not leave the callback receiving.
         if remove_listener(self._mqtt_energy_listeners, topic, owner):
+            if topic in self._energy_seen:
+                self._energy_seen.discard(topic)
+                self._clear(topic)
             await self.unsubscribe([topic])
 
     async def unsubscribe(
@@ -265,6 +302,59 @@ class MQTTClient(MessageBus):
         """Whether ``topic`` is a discovery config under the configured prefix."""
         return topic.startswith(f"{self._config_helper.ha_discovery_prefix}/") and topic.endswith("/config")
 
+    def _is_own(self, topic: str) -> bool:
+        """Whether ``topic`` is one this controller publishes about itself.
+
+        Everything below its prefix but the commands, and its own entities'
+        topics under the discovery prefix.
+        """
+        if topic.startswith(f"{self._config_helper.topic_prefix}/"):
+            return not topic.startswith(self._config_helper.cmd_topic_prefix)
+        return topic.startswith(tuple(entities.removesuffix("#") for entities in self._discovery_topics))
+
+    def _is_from_manager(self, topic: str) -> bool:
+        """Whether another controller that uses this one publishes ``topic``, below this one's prefix."""
+        return topic.startswith(f"{self._config_helper.topic_prefix}/discovery/managed_by/")
+
+    def _is_energy(self, topic: str) -> bool:
+        """Whether ``topic`` holds an energy total, which may exist nowhere else until its sensor has stored it."""
+        return topic.startswith(f"{self._config_helper.topic_prefix}/energy/")
+
+    def _clear(self, topic: str, found: bool = False) -> None:
+        """Empty an own topic on the broker, once per process.
+
+        A state waits until Home Assistant has dropped its entities. What
+        other controllers write below this one's prefix is theirs.
+
+        Args:
+            topic: A topic :meth:`_is_own` says is own.
+            found: The broker has just shown it is not empty: once more, then.
+        """
+        if self._is_from_manager(topic):
+            return
+        if found:
+            self._cleared.discard(topic)
+        if topic in self._cleared:
+            return
+        if not self._entities_dropped and topic.startswith(f"{self._config_helper.topic_prefix}/"):
+            self._to_clear[topic] = None
+            return
+        if self.publish_queue.full():
+            return  # it would be dropped; the next message on the topic asks again
+        self._cleared.add(topic)
+        self.publish_queue.put_nowait(MQTTMessageSend(topic=topic, payload=b"", retain=True))
+
+    def warn_if_withheld(self, topic: str) -> None:
+        """Say, once per topic, that a user's action publishes on an own topic and so sends nothing."""
+        if not self._silent or topic in self._withheld_actions or not self._is_own(topic):
+            return
+        self._withheld_actions.add(topic)
+        _LOGGER.warning(
+            "An action publishes on %s, a topic of this controller's own: not sent, as mqtt.publish_own is off. "
+            "Use a topic outside %s/, or one under %s",
+            topic, self._config_helper.topic_prefix, self._config_helper.cmd_topic_prefix,
+        )
+
     @override
     def send_message(
         self,
@@ -280,12 +370,21 @@ class MQTTClient(MessageBus):
         discovery prefix) reaches the broker, removals (empty payloads)
         included. Every other topic goes through.
 
+        With ``mqtt.publish_own`` off, nothing goes out on this controller's
+        own topics but the empty message that clears a retained one. An energy
+        total is not cleared from here: its sensor says when it may go, by
+        letting go of the topic.
+
         Args:
             topic: MQTT topic
             payload: Message payload, encoded by :func:`encode_payload`
             retain: Whether to retain the message
             qos: Quality of Service level (0, 1, or 2)
         """
+        if self._silent and self._is_own(topic):
+            if retain and not self._is_energy(topic):
+                self._clear(topic)
+            return
         if not self._config_helper.ha_discovery and self._is_discovery_topic(topic):
             return
         message = MQTTMessageSend(
@@ -307,16 +406,23 @@ class MQTTClient(MessageBus):
                     retain=message.retain,
                     qos=message.qos,
                 )
+            except asyncio.CancelledError:
+                self._cleared.discard(message.topic)
+                raise
             except Exception as exc:
+                self._cleared.discard(message.topic)
                 _LOGGER.error(
                     "Failed to publish MQTT message to %s: %s",
                     message.topic, exc,
                 )
-            self.publish_queue.task_done()
+            finally:
+                self.publish_queue.task_done()
 
     @override
     async def announce_offline(self) -> None:
         """Announce that the device is offline."""
+        if self._silent:
+            return
         await self.publish(
             topic=f"{self._config_helper.topic_prefix}/{STATE}",
             payload=OFFLINE,
@@ -496,10 +602,12 @@ class MQTTClient(MessageBus):
                 # are published, avoiding both the old replay and our echo.
                 topics = self._topics + list(self._mqtt_energy_listeners)
                 defer_cleanup = bool(self._discovery_topics) and not self._discovery_cleanup_ready.is_set()
-                if not defer_cleanup:
+                if not defer_cleanup and not self._silent:
                     topics.extend(self._discovery_topics)
                 await self.subscribe(topics=topics)
-                if defer_cleanup:
+                if self._silent:
+                    tasks.add(asyncio.create_task(self._clear_own_retained()))
+                elif defer_cleanup:
                     tasks.add(asyncio.create_task(self._subscribe_for_cleanup()))
                 self._subscribed.set()
                 # Connected: the next outage starts the backoff from scratch
@@ -533,6 +641,34 @@ class MQTTClient(MessageBus):
         """Owned by this MQTT session, cancelled with it on disconnect."""
         await self._discovery_cleanup_ready.wait()
         await self.subscribe(topics=self._discovery_topics)
+
+    async def _clear_own_retained(self) -> None:
+        """Clear what this controller left retained on the broker, with ``mqtt.publish_own`` off.
+
+        The broker is asked what it holds, because much of it is never sent
+        again: a Modbus device that no longer answers, an entity since deleted.
+        :meth:`handle_messages` clears each answer. The entities first, so
+        Home Assistant drops them before their states empty. The states once
+        per process; the entities' filters stay subscribed, as with
+        publishing on. Owned by this MQTT session, cancelled with it on
+        disconnect.
+        """
+        await self.publish_queue.join()  # a topic cleared already is not replayed
+        await self.subscribe(topics=self._discovery_topics)
+        if self._own_retained_cleared:
+            return
+        await asyncio.sleep(REPLAY_SECONDS)
+        self._entities_dropped = True
+        waiting, self._to_clear = self._to_clear, {}
+        for topic in waiting:
+            self._clear(topic)
+        await self.publish_queue.join()
+        own = [f"{self._config_helper.topic_prefix}/{kind}" for kind in OWN_RETAINED]
+        await self.subscribe(topics=own)
+        await asyncio.sleep(REPLAY_SECONDS)
+        await self.unsubscribe(own)
+        self._own_retained_cleared = True
+        _LOGGER.info("mqtt.publish_own is off: this controller's retained messages were cleared from the broker")
 
     def release_discovery_cleanup(self) -> None:
         """Start removing discovery entities that aren't in the cache.
@@ -577,6 +713,9 @@ class MQTTClient(MessageBus):
                     if not message.payload:
                         # Already removed, by us or by someone else.
                         self._held_discovery_topics.discard(topic)
+                    elif self._silent:
+                        # Whatever the cache knows: no entity is announced.
+                        self._clear(topic, found=True)
                     elif not self._config_helper.is_topic_in_autodiscovery(topic):
                         if not self._discovery_cleanup_ready.is_set():
                             self._held_discovery_topics.add(topic)
@@ -589,16 +728,28 @@ class MQTTClient(MessageBus):
             # The command tree, ``<prefix>+/+/#``: at least two levels below the prefix.
             prefix = self._config_helper.cmd_topic_prefix
             command = topic.startswith(prefix) and "/" in topic[len(prefix) :]
+            retained = bool(getattr(message, "retain", False))
+            own = (
+                self._silent
+                and not discovery_matched
+                and self._is_own(topic)
+                and not self._is_from_manager(topic)
+            )
+            if own and retained and payload and self._is_energy(topic):
+                self._energy_seen.add(topic)
             with caused("mqtt" if command else None):
                 # v3.1.1: the broker sets retain only when replaying its stored
                 # copy on subscribe, never on live ones.
-                await dispatch_inbound(
+                claimed = await dispatch_inbound(
                     topic,
                     payload,
                     listeners=self._mqtt_energy_listeners,
-                    fallback=None if discovery_matched else callback,
-                    retained=bool(getattr(message, "retain", False)),
+                    fallback=None if discovery_matched or own else callback,
+                    retained=retained,
                 )
+            # A topic somebody here listens to is being read.
+            if own and retained and payload and not claimed and not self._is_energy(topic):
+                self._clear(topic, found=True)
 
     @override
     async def deliver(self, topic: str, payload: str, *, retained: bool = False) -> None:

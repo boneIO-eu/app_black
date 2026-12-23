@@ -214,6 +214,18 @@ async def test_a_total_only_the_broker_had_is_on_disk_before_the_topic_is_let_go
     assert on_disk == [{"lamp": {"energy": 16429.0}}]
 
 
+async def test_a_total_that_could_not_be_saved_leaves_the_topic_alone(tmp_path, monkeypatch):
+    bus = _Bus()
+    states = _states(tmp_path)
+    monkeypatch.setattr(states, "_replace_file", lambda payload: False)
+    sensor = _sensor(bus, states)
+    await _replay(bus, energy=16429.0)
+    assert TOPIC in bus.listeners  # not let go
+    assert sensor.get_total_energy() == 16429.0
+    await bus.listeners[TOPIC](TOPIC, json.dumps({"energy": 16430.0}))  # its own publications come back
+    assert sensor.get_total_energy() == 16429.0
+
+
 async def test_a_reload_before_the_restore_does_not_publish_over_the_stored_total(tmp_path):
     bus = _Bus()
     sensor = _sensor(bus, _states(tmp_path))

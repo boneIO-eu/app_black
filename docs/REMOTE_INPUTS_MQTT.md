@@ -30,6 +30,12 @@ own inputs: `boneio/<device_id>/input/<input_id>` (without `boneio/` for a devic
 whose `device_type` is not `boneio_black`). A button on one controller drives a
 relay on another with nothing in between but the broker.
 
+The other controller has to publish its inputs. One with `mqtt.publish_own:
+false` sends nothing of its own over MQTT, so it cannot be read this way; pair
+with it over the native API instead (`protocol: boneio_api`). It empties its
+input topics when that is turned off. An empty message is no state: the input
+keeps the last one, and nothing runs.
+
 ## Anything else that publishes a state
 
 Set `topic` explicitly:

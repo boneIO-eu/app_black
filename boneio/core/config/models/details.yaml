@@ -394,6 +394,14 @@ fields:
     If not set, auto-generated from address and model (e.g., 1_sdm120).
   ModbusDevice.name: |
     Optional friendly name shown in Home Assistant. If not set, uses id.
+  Mqtt.publish_own: |
+    Off, the controller stays connected to the broker for other devices
+    (Zigbee2MQTT, Shelly, other boneIO Black controllers, mqtt actions) and
+    sends nothing of its own: no states, no events, no discovery, whatever
+    ha_discovery and send_boneio_autodiscovery say. What it left retained on
+    the broker earlier is cleared after the restart. Commands to it over MQTT
+    still work. Home Assistant is then connected over the native API; see
+    docs/NATIVE_API.md.
   Mqtt.receive_boneio_autodiscovery: |
     When enabled, this device subscribes to BoneIO autodiscovery topics
     (boneio/+/discovery/#) and automatically discovers neighboring BoneIO devices.

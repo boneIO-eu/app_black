@@ -1170,6 +1170,13 @@
     "password_help": "Password to MQTT broker (optional)",
     "topic_prefix": "Topic Prefix",
     "topic_prefix_help": "Prefix topic for boneIO. If not set, uses device name.",
+    "publish_own_section": "What this controller sends",
+    "publish_own": "Send this controller's states over MQTT",
+    "publish_own_help": "Off, the controller stays connected to the broker and still uses Shelly, Zigbee2MQTT and other boneIO Black controllers, but sends nothing of its own: no states, no events, no discovery. Takes effect after a restart.",
+    "publish_own_off_title": "Stop sending over MQTT?",
+    "publish_own_off_confirm": "First pair Home Assistant over the native API (Settings > Home Assistant): the entities it has over MQTT will disappear. Node-RED and other boneIO Black controllers that read this one over MQTT will no longer get its states; controllers paired over the native API still will. Takes effect after you save and restart.",
+    "publish_own_no_native": "The native API is off: after this change Home Assistant will not see this controller at all.",
+    "publish_own_overrides": "Not used while \"Send this controller's states over MQTT\" is off.",
     "ha_discovery": "Home Assistant Discovery",
     "enable_ha_discovery": "Enable HA Discovery",
     "enable_ha_discovery_help": "Automatically register devices in Home Assistant",
@@ -1192,6 +1199,7 @@
     "remove_ha_discovery_failed": "Failed to remove HA discovery entries.",
     "resend_ha_discovery_btn": "Remove & re-send HA Discovery",
     "confirm_resend_ha_discovery": "Remove and re-send all HA Discovery entries? Devices will be briefly removed and then re-created.",
+    "resend_not_published": "Nothing to re-send: this controller sends nothing of its own over MQTT.",
     "resend_ha_discovery_failed": "Failed to resend HA discovery entries."
   },
   "lox_config": {
@@ -2752,6 +2760,7 @@
     "entity_not_found": "Entity not found.",
     "fetch_error": "Failed to load MQTT reference.",
     "belongs_to_cover": "This output belongs to a cover. Use MQTT commands for the cover instead.",
+    "states_not_published": "This controller does not send its states over MQTT (Settings > MQTT). Commands still work.",
     "desc": {
       "turn_on_the_output": "Turn on the output",
       "turn_off_the_output": "Turn off the output",
@@ -3168,6 +3177,8 @@
     "discovery_toggle": "Announce devices to Home Assistant over MQTT",
     "discovery_off_confirm": "Turning discovery off removes these devices from Home Assistant and restarts the app.",
     "discovery_on_confirm": "Turning discovery on restarts the app, and Home Assistant finds these devices again over MQTT.",
+    "discovery_unpublished": "Off, because this controller sends nothing of its own over MQTT.",
+    "discovery_unpublished_link": "Change it in Settings > MQTT",
     "duplicates": "Both MQTT discovery and the native API are on: Home Assistant will show every entity twice.",
     "restarting": "Saved. The app is restarting.",
     "failed_remove": "Could not remove the devices from Home Assistant: {{error}}. Nothing was saved.",

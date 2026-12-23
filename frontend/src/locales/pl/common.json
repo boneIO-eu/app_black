@@ -1170,6 +1170,13 @@
     "password_help": "Hasło do brokera MQTT (opcjonalnie)",
     "topic_prefix": "Prefiks Tematu",
     "topic_prefix_help": "Prefiks tematu dla boneIO. Jeśli nie ustawiony, używa nazwy urządzenia.",
+    "publish_own_section": "Co wysyła ten sterownik",
+    "publish_own": "Wysyłaj stany tego sterownika przez MQTT",
+    "publish_own_help": "Po wyłączeniu sterownik zostaje połączony z brokerem i dalej korzysta z Shelly, Zigbee2MQTT i innych sterowników boneIO Black, ale nie wysyła niczego od siebie: ani stanów, ani zdarzeń, ani discovery. Działa po restarcie.",
+    "publish_own_off_title": "Wyłączyć wysyłanie przez MQTT?",
+    "publish_own_off_confirm": "Najpierw sparuj Home Assistant przez natywne API (Ustawienia > Home Assistant): encje, które ma przez MQTT, znikną. Node-RED i inne sterowniki boneIO Black, które czytają ten sterownik przez MQTT, przestaną dostawać jego stany; sterowniki sparowane przez natywne API dalej będą je dostawać. Zmiana zadziała po zapisaniu i restarcie.",
+    "publish_own_no_native": "Natywne API jest wyłączone: po tej zmianie Home Assistant w ogóle nie będzie widzieć tego sterownika.",
+    "publish_own_overrides": "Nie działa, gdy „Wysyłaj stany tego sterownika przez MQTT” jest wyłączone.",
     "ha_discovery": "Autodiscovery Home Assistant",
     "enable_ha_discovery": "Włącz HA Autodiscovery",
     "enable_ha_discovery_help": "Automatycznie rejestruj urządzenia w Home Assistant",
@@ -1192,6 +1199,7 @@
     "remove_ha_discovery_failed": "Nie udało się usunąć wpisów HA discovery.",
     "resend_ha_discovery_btn": "Usuń i wyślij ponownie HA Discovery",
     "confirm_resend_ha_discovery": "Usunąć i wysłać ponownie wszystkie wpisy HA Discovery? Urządzenia zostaną chwilowo usunięte i ponownie utworzone.",
+    "resend_not_published": "Nie ma czego wysłać ponownie: ten sterownik nie wysyła przez MQTT niczego od siebie.",
     "resend_ha_discovery_failed": "Nie udało się ponownie wysłać wpisów HA discovery."
   },
   "lox_config": {
@@ -2751,6 +2759,7 @@
     "entity_not_found": "Nie znaleziono encji.",
     "fetch_error": "Nie udało się pobrać danych MQTT.",
     "belongs_to_cover": "To wyjście należy do rolety. Użyj komend MQTT dla rolety.",
+    "states_not_published": "Ten sterownik nie wysyła swoich stanów przez MQTT (Ustawienia > MQTT). Komendy dalej działają.",
     "desc": {
       "turn_on_the_output": "Włącz wyjście",
       "turn_off_the_output": "Wyłącz wyjście",
@@ -3167,6 +3176,8 @@
     "discovery_toggle": "Ogłaszaj urządzenia w Home Assistant przez MQTT",
     "discovery_off_confirm": "Wyłączenie discovery usuwa te urządzenia z Home Assistant i restartuje aplikację.",
     "discovery_on_confirm": "Włączenie discovery restartuje aplikację, a Home Assistant znów znajdzie te urządzenia przez MQTT.",
+    "discovery_unpublished": "Wyłączone, bo ten sterownik nie wysyła przez MQTT niczego od siebie.",
+    "discovery_unpublished_link": "Zmień to w Ustawienia > MQTT",
     "duplicates": "Włączone są i discovery MQTT, i natywne API: Home Assistant pokaże każdą encję dwa razy.",
     "restarting": "Zapisano. Aplikacja się restartuje.",
     "failed_remove": "Nie udało się usunąć urządzeń z Home Assistant: {{error}}. Nic nie zostało zapisane.",

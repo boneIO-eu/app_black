@@ -192,6 +192,9 @@ class MqttBinarySensorInput(RemoteInputBase):
         A live state equal to the last one taken is dropped: many devices
         publish their state on a timer, and only a change is an event.
 
+        An empty message is a retained state taken back, as a controller does
+        that no longer publishes its inputs: it is never a word for on or off.
+
         Args:
             _topic: The topic it arrived on; unused, one subscription per input.
             payload: The message.
@@ -199,6 +202,8 @@ class MqttBinarySensorInput(RemoteInputBase):
                 a live message.
         """
         text = (payload or "").strip()
+        if not text:
+            return
 
         if retained and self._mode == "event":
             _LOGGER.debug("Input %s: ignoring retained message in event mode", self.id)

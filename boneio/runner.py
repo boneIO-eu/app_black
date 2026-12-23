@@ -455,6 +455,7 @@ async def async_run(
         config_file_path=config_file,
         send_boneio_autodiscovery=mqtt_config.get("send_boneio_autodiscovery", True),
         receive_boneio_autodiscovery=mqtt_config.get("receive_boneio_autodiscovery", True),
+        publish_own=mqtt_config.get("publish_own", True),
         update_channel=mqtt_config.get("update_channel", "stable"),
         cloud_registration=web_config.get("cloud", {}).get("enabled", False),
         pwa_name=web_config.get("cloud", {}).get("pwa_name"),

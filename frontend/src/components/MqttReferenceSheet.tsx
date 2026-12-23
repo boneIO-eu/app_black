@@ -34,6 +34,8 @@ interface MqttReferenceData {
   mqtt_enabled: boolean;
   publish: MqttPublishAction[];
   subscribe: MqttSubscribeTopic[];
+  /** False when the controller keeps its own states off the broker. */
+  states_published?: boolean;
 }
 
 interface MqttReferenceSheetProps {
@@ -266,8 +268,12 @@ const MqttReferenceSheet: React.FC<MqttReferenceSheetProps> = ({
                 </div>
               )}
 
+              {data.states_published === false && (
+                <p className="text-center text-sm text-base-content/60 py-2">{t('mqtt_reference.states_not_published')}</p>
+              )}
+
               {/* No publish for read-only entities */}
-              {data.publish.length === 0 && (
+              {data.publish.length === 0 && data.states_published !== false && (
                 <div className="text-center text-sm text-base-content/50 py-2">
                   {t('mqtt_reference.read_only')}
                 </div>

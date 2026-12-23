@@ -1203,6 +1203,9 @@ class Manager:
             action_topic = action_definition.get("action_topic")
             action_payload = action_definition.get("action_mqtt_msg")
             if action_topic and action_payload:
+                mqtt = getattr(getattr(self, "_message_bus", None), "mqtt", None)
+                if mqtt is not None:
+                    mqtt.warn_if_withheld(action_topic)
                 self.send_message(topic=action_topic, payload=action_payload, retain=False)
 
         elif action == OUTPUT:

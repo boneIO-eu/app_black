@@ -112,6 +112,11 @@ class Mqtt(Model):
     ha_discovery: HaDiscovery = Field(default_factory=HaDiscovery, description="Ha discovery sub section")
     send_boneio_autodiscovery: bool = Field(True, description="Enable sending BoneIO autodiscovery messages")
     receive_boneio_autodiscovery: bool = Field(True, description="Enable receiving BoneIO autodiscovery messages")
+    publish_own: bool = Field(
+        True,
+        description="Publish this controller's own states, events and discovery. Off, the controller stays connected "
+        "to the broker for other devices and tells it nothing of its own",
+    )
     update_channel: Literal["stable", "dev"] = Field("stable", description="Update channel")
     tls: Tls | None = Field(None, description="Encrypt the connection to the broker (TLS)")
 

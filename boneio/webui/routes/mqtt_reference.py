@@ -275,7 +275,9 @@ async def get_mqtt_reference(
         manager: Manager instance.
 
     Returns:
-        MQTT reference dictionary with publish and subscribe topics.
+        MQTT reference dictionary with publish and subscribe topics. No
+        subscribe topics, and ``states_published`` false, when the controller
+        keeps its own states off the broker.
 
     Raises:
         HTTPException: 404 if entity not found, 400 if MQTT not enabled.
@@ -284,6 +286,17 @@ async def get_mqtt_reference(
     if not manager._message_bus:
         raise HTTPException(status_code=400, detail="MQTT is not configured")
 
+    reference = _reference_of(entity_type, entity_id, manager)
+    published = manager._config_helper.publish_own is not False
+    return {
+        **reference,
+        "subscribe": reference["subscribe"] if published else [],
+        "states_published": published,
+    }
+
+
+def _reference_of(entity_type: str, entity_id: str, manager: Manager) -> dict[str, Any]:
+    """The reference of one entity, as if everything were published."""
     topic_prefix = manager._topic_prefix
 
     if entity_type == "output":

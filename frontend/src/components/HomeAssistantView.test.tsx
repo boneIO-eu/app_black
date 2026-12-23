@@ -253,6 +253,17 @@ describe('HomeAssistantView', () => {
     expect(put).toHaveBeenCalledWith('/api/config/mqtt', { ...MQTT, ha_discovery: { enabled: true } }, expect.anything());
   });
 
+  it('shows discovery off, and why it cannot be turned on, while the controller sends nothing of its own', async () => {
+    serve({ config: { native_api: { enabled: true }, mqtt: { ...MQTT, publish_own: false } } });
+    show();
+    const toggle = await discoverySwitch();
+    expect(toggle.checked).toBe(false);
+    expect(toggle.disabled).toBe(true);
+    expect(screen.getByText('home_assistant.discovery_unpublished')).toBeTruthy();
+    expect(screen.getByText('home_assistant.discovery_unpublished_link').getAttribute('href')).toBe('/settings/mqtt');
+    expect(screen.queryByText('home_assistant.duplicates')).toBeNull();
+  });
+
   it('warns about duplicates when both are on', async () => {
     serve();
     show();
