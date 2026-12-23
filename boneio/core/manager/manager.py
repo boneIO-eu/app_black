@@ -1902,6 +1902,13 @@ class Manager:
             device = self.remote_devices.get_device(device_id)
             if device is not None:
                 remote_output._device_manager = device
+                if (
+                    previous is not None
+                    and previous._device_manager is device
+                    and previous.output_id_on_device == output_id
+                ):
+                    # A loss while neither was registered is told as one.
+                    remote_output._available = previous._available
                 remote_output._register_state_callback()
             else:
                 # Store reference to remote_devices so the output can

@@ -222,8 +222,9 @@ class BoneioApiDevice(RemoteDevice):
         self._unanswered: set[tuple[str, str]] = set()
         #: Counts the commands sent.
         self._sent = 0
-        #: Output -> the number of the last command sent that turns it on, until it was carried out for certain:
-        #: the neighbour takes the commands of a connection in turn, so an answer settles those before it too.
+        #: Output -> the number of the last command sent that turns it on, until an answer or the next snapshot.
+        #: The neighbour takes the commands of a connection in turn, so an answer settles those before it too. A
+        #: snapshot does not quite: a command may outlast a loss and return shorter than itself.
         self._turning_on: dict[str, int] = {}
         #: The neighbour had finished starting when last heard; it does so once a run.
         self._was_ready = False

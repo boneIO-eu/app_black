@@ -363,6 +363,76 @@ async def test_an_on_long_carried_out_or_refused_does_not_make_an_off_owed(peer,
         assert deaf.asked == [("out1", "ON"), ("out4", "OFF")] and lamp.state == "ON"
 
 
+# ── an impulse whose ON is answered late ────────────────────────────────
+
+
+@pytest.fixture
+def slow(peer, monkeypatch):  # noqa: F811
+    """The neighbour carries out the first command only 0.2 s after it came, long past the time for an answer."""
+    monkeypatch.setattr(boneio_api, "COMMAND_TIMEOUT", 0.05)
+    obey, waits = peer.bus.manager.receive_message, [0.2]
+
+    async def receive(topic, payload):
+        if waits:
+            await asyncio.sleep(waits.pop())
+        await obey(topic, payload)
+
+    peer.bus.manager.receive_message = receive
+
+
+IMPULSE = [("output/out1/set", "ON"), ("output/out1/set", "OFF")]
+
+
+@pytest.mark.parametrize("entry", [
+    {"momentary_turn_on": "100ms"},                                         # over before the relay is on
+    {"momentary_turn_on": "400ms"},
+    {"adjustable_duration": True, "duration_default": 1, "duration_min": 1},
+])
+async def test_an_impulse_answered_late_ends(peer, started, slow, entry):  # noqa: F811
+    async with serving(peer.app) as port:
+        _, gate = await _one_lamp(peer, started, port, "OFF", **entry)
+        assert await gate.async_turn_on() is False
+        await until(lambda: len(peer.commands) == 2 and gate.state == "OFF")
+        await asyncio.sleep(0.1)
+        assert peer.commands == IMPULSE and not gate._forced_off
+
+
+@pytest.mark.parametrize("reported", [True, False])
+async def test_an_impulse_ends_after_the_return_when_the_link_is_lost_in_it(
+        peer, started, slow, monkeypatch, reported):  # noqa: F811
+    async with serving(peer.app) as port:
+        _, gate = await _one_lamp(peer, started, port, "OFF", momentary_turn_on="400ms")
+        assert await gate.async_turn_on() is False
+        if reported:
+            await until(lambda: gate.state == "ON")
+        limit = route.MAX_CLIENTS
+        monkeypatch.setattr(route, "MAX_CLIENTS", 0)
+        _break(peer)
+        await until(lambda: not gate.available)
+        await until(lambda: gate._momentary_action is None)
+        await asyncio.sleep(0.05)
+        assert peer.commands == IMPULSE[:1]
+        monkeypatch.setattr(route, "MAX_CLIENTS", limit)
+        await until(lambda: len(peer.commands) == 2 and gate.state == "OFF")
+        await asyncio.sleep(0.1)
+        assert peer.commands == IMPULSE
+
+
+@pytest.mark.parametrize("why", ["away", "silent"])
+async def test_an_impulse_that_did_not_go_out_arms_nothing(peer, started, deaf, monkeypatch, why):  # noqa: F811
+    async with serving(peer.app) as port:
+        manager, gate = await _one_lamp(peer, started, port, "OFF", momentary_turn_on="100ms")
+        if why == "away":
+            monkeypatch.setattr(route, "MAX_CLIENTS", 0)
+            _break(peer)
+            await until(lambda: not gate.available)
+        else:
+            peer.bus.manager.receive_message = deaf.receive
+            assert not await manager.remote_devices.control_output("cellar", "out4", "OFF")
+        assert await gate.async_turn_on() is False
+        assert gate._momentary_action is None and gate._momentary_due is None
+
+
 # ── a stop is no loss ────────────────────────────────────────────────────
 
 
@@ -396,6 +466,29 @@ async def test_replacing_the_device_on_a_reload_tells_no_loss(peer, started):  #
         await manager._reload_remote_devices()
         await until(lambda: manager.outputs.get_output("lamp").available)
         assert _events(manager) == [] and peer.commands == []
+
+
+async def test_a_link_lost_while_a_reload_closes_the_others_is_a_loss(peer, started, monkeypatch):  # noqa: F811
+    """The outputs are not registered then; the policy for a loss applies all the same."""
+    async with serving(peer.app) as port:
+        manager, _ = await _one_lamp(peer, started, port, "ON", on_disconnect="turn_off")
+        device, limit = manager.remote_devices.get_device("cellar"), route.MAX_CLIENTS
+
+        async def closing_another():
+            monkeypatch.setattr(route, "MAX_CLIENTS", 0)
+            _break(peer)
+            await until(lambda: device.link is not LinkState.CONNECTED)
+
+        monkeypatch.setattr(manager.remote_devices, "_stop_connections", closing_another)
+        manager._event_bus.reset_mock()
+        await manager._reload_remote_devices()
+        lamp = manager.outputs.get_output("lamp")
+        assert manager.remote_devices.get_device("cellar") is device
+        assert lamp.state == "OFF" and [event.state for event in _events(manager)] == ["OFF"]
+        monkeypatch.setattr(route, "MAX_CLIENTS", limit)
+        await until(lambda: lamp.available)
+        await asyncio.sleep(0.05)
+        assert peer.commands == [("output/out1/set", "OFF")]
 
 
 async def test_a_second_entry_on_one_output_is_warned_of(peer, started, caplog):  # noqa: F811

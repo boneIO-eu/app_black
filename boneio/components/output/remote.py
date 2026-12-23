@@ -347,7 +347,8 @@ class RemoteOutputBase:
 
         Checks interlock before sending the ON command. If another output
         in the same interlock group is already ON, the request is rejected.
-        After successful ON, schedules momentary auto-OFF if configured.
+        Schedules momentary auto-OFF, if configured, after an ON that
+        succeeded or that the device may still carry out.
 
         Args:
             timestamp: Optional timestamp for state tracking.
@@ -378,6 +379,9 @@ class RemoteOutputBase:
             _LOGGER.debug("Remote output '%s' turned ON", self._id)
         else:
             _LOGGER.warning("Failed to turn ON remote output '%s'", self._id)
+            if self._on_is_unanswered():
+                # Carried out late it would be an impulse without an end.
+                self._execute_momentary_turn(ON)
         return success
 
     async def async_turn_off(self, timestamp: float | None = None) -> None:
@@ -599,12 +603,12 @@ class RemoteOutputBase:
         none sent from here may still be carried out. An OFF sent later would
         then switch off what somebody turned on meanwhile.
         """
+        return self._reported is not False or self._state == ON or self._on_is_unanswered()
+
+    def _on_is_unanswered(self) -> bool:
+        """Whether the device says that it got an ON from here and may carry it out yet."""
         may_turn_on = getattr(self._device_manager, "may_still_turn_on", None)
-        return (
-            self._reported is not False
-            or self._state == ON
-            or (may_turn_on is not None and may_turn_on(self._output_id))
-        )
+        return may_turn_on is not None and may_turn_on(self._output_id) is True
 
     def _cancel_owed_off(self) -> None:
         """Drop an owed OFF that did not reach the device, as an ON is asked for.
