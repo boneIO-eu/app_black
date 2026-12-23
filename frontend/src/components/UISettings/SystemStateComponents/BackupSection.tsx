@@ -24,6 +24,7 @@ import {
   FormActions,
   NoticeCallout,
 } from '../ui';
+import YamlImportCard from './YamlImportCard';
 
 /** `backup_meta` of an inspected backup, as far as the mismatch dialog reads it. */
 interface BackupMeta {
@@ -474,6 +475,8 @@ export default function BackupSection() {
           )}
         </div>
       </SettingsCard>
+
+      <YamlImportCard onSaved={fetchAvailableBackups} />
 
       {/* Backups kept on the device */}
       <SettingsCard

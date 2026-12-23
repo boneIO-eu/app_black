@@ -5,6 +5,7 @@ The actual implementation is split into:
 - config_core.py (state, cache, GET/PUT config)
 - config_backups.py (backups management)
 - config_files.py (file editor)
+- config_yaml_import.py (a whole configuration from one YAML text)
 - config_actions.py (quick actions and validation)
 - config_discovery.py (HA discovery, interlock groups, Loxone)
 """
@@ -48,6 +49,9 @@ from boneio.webui.routes.config_backups import (
     restore_config,
     restore_config_backup,
 )
+
+# Import the YAML import routes to register them on the router
+from boneio.webui.routes.config_yaml_import import import_yaml, preview_yaml_import
 
 # Import files routes to register them on the router
 from boneio.webui.routes.config_files import (

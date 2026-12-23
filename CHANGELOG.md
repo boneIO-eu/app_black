@@ -6,6 +6,13 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+- **Settings → Backups loads a whole configuration from one YAML text.** Paste
+  it or choose a `.yaml` file, for example one downloaded from the demo. The
+  panel shows what would change section by section, and the ticked sections are
+  saved together or not at all, after a backup. The board, broker, panel and
+  access settings of the controller stay as they are, and a file made for
+  another controller type is refused.
+
 ## v1.7.0.dev7 (2026-12-21) — 1.7 development line
 
 Seventh build of the 1.7 line, cut from `dev-1.7`: cover and output groups can

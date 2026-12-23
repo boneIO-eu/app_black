@@ -181,6 +181,7 @@ _REAUTH_WRITES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         # Replacing the whole configuration.
         ("POST", r"^/api/config/restore$"),
         ("POST", r"^/api/config/restore_backup$"),
+        ("POST", r"^/api/config/import_yaml$"),
         ("POST", r"^/api/factory_reset$"),
         ("POST", r"^/api/factory_reset/partial$"),
         ("POST", r"^/api/factory_reset/restore_backup$"),
