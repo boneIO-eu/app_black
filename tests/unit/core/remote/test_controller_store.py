@@ -232,6 +232,26 @@ def test_fields_a_newer_version_wrote_do_not_void_an_entry(store, path):
     assert store.get("blk1") == controller()
 
 
+def test_a_file_that_cannot_be_opened_keeps_its_pairings(path, monkeypatch, caplog):
+    ControllerStore(path).put(controller())
+    kept = path.read_bytes()
+    store = ControllerStore(path)
+    with monkeypatch.context() as patch:
+        patch.setattr(type(path), "read_text", lambda *args, **kwargs: (_ for _ in ()).throw(OSError(24, "EMFILE")))
+        assert store.get("blk1") is None
+        assert store.get("blk1") is None
+        for change in (
+            lambda: store.put(controller("blk2")),
+            lambda: store.set_key("blk1", {}),
+            lambda: store.set_catalogue("blk1", {}),
+        ):
+            with pytest.raises(ControllerStoreError):
+                change()
+    assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 1
+    assert path.read_bytes() == kept
+    assert store.get("blk1") == controller()
+
+
 def test_the_module_imports_no_client_library():
     code = (
         "import sys; import boneio.core.remote.controller_store; "

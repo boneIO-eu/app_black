@@ -96,10 +96,10 @@ class ControllerStore:
         """Store a controller in place of any of the same serial.
 
         Raises:
-            ControllerStoreError: If it cannot be written; nothing changes.
+            ControllerStoreError: If the file cannot be read or written; nothing changes.
         """
         with self._lock:
-            self._ensure_loaded()
+            self._load_to_change()
             self._write(deepcopy(controller))
 
     def set_key(self, serial: str, key: dict[str, str]) -> None:
@@ -107,10 +107,10 @@ class ControllerStore:
 
         Raises:
             KeyError: If there is no such controller.
-            ControllerStoreError: If it cannot be written; nothing changes.
+            ControllerStoreError: If the file cannot be read or written; nothing changes.
         """
         with self._lock:
-            self._ensure_loaded()
+            self._load_to_change()
             self._write(replace(self._controllers[serial], key=deepcopy(key)))
 
     def set_catalogue(self, serial: str, catalogue: dict[str, list[dict]]) -> bool:
@@ -118,10 +118,10 @@ class ControllerStore:
 
         Raises:
             KeyError: If there is no such controller.
-            ControllerStoreError: If it cannot be written; nothing changes.
+            ControllerStoreError: If the file cannot be read or written; nothing changes.
         """
         with self._lock:
-            self._ensure_loaded()
+            self._load_to_change()
             current = self._controllers[serial]
             if current.catalogue == catalogue:
                 return False
@@ -135,8 +135,14 @@ class ControllerStore:
             return None
         return (info.st_mtime_ns, info.st_size)
 
+    def _load_to_change(self) -> None:
+        """Load before a write, which would erase whatever is in a file that could not be read."""
+        self._ensure_loaded()
+        if not self._loaded:
+            raise ControllerStoreError(f"Cannot read {self._path}")
+
     def _ensure_loaded(self) -> None:
-        """Read the file again if it changed.
+        """Read the file again if it changed, or if it could not be opened the last time.
 
         No log line carries what is in the file, nor the text of an exception,
         which may quote it.
@@ -146,12 +152,17 @@ class ControllerStore:
             return
         controllers: dict[str, PairedController] = {}
         entries: list = []
+        opened = True
         if stamp is not None:
             try:
                 entries = json.loads(self._path.read_text(encoding="utf-8"))["controllers"]
                 if not isinstance(entries, list):
                     raise TypeError
-            except (OSError, ValueError, TypeError, KeyError, RecursionError) as err:
+            except OSError as err:
+                opened = False
+                if stamp != self._stamp:
+                    _LOGGER.error("Cannot read %s, no controller is paired: %s", self._path, type(err).__name__)
+            except (ValueError, TypeError, KeyError, RecursionError) as err:
                 _LOGGER.error("Cannot read %s, no controller is paired: %s", self._path, type(err).__name__)
                 entries = []
         for entry in entries:
@@ -166,7 +177,7 @@ class ControllerStore:
                 )
                 continue
             controllers[controller.serial] = controller
-        self._controllers, self._stamp, self._loaded = controllers, stamp, True
+        self._controllers, self._stamp, self._loaded = controllers, stamp, opened
 
     def _write(self, controller: PairedController) -> None:
         """Write the file with ``controller`` in it and without other expired keys, then take that as what is stored."""

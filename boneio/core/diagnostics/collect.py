@@ -19,9 +19,9 @@ short, self-closing capture window — see :mod:`boneio.webui.routes.diagnostics
 
 **The file leaves the building.** It goes to an inbox, so it carries no
 credentials: ``secrets.yaml``, ``users.json`` and ``controllers.json`` are never
-read, and every text file is scrubbed of the secret values the configuration holds before it is
-written. The README says what was removed, because a support engineer who does
-not know a value was masked will waste time on it.
+read, and every text file is scrubbed of the secret values the configuration
+holds before it is written. The README says what was removed, because a support
+engineer who does not know a value was masked will waste time on it.
 """
 
 from __future__ import annotations
