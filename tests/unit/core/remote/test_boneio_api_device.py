@@ -354,6 +354,27 @@ async def test_the_link_is_tried_again_once_the_peer_is_heard_or_the_time_is_ove
         assert await tried()
 
 
+async def test_a_peer_that_was_heard_after_the_command_is_not_silent(peer, monkeypatch):
+    """The cover starts to move at once and the answer is late: the STOP that follows goes out."""
+    monkeypatch.setattr(boneio_api, "COMMAND_TIMEOUT", 0.1)
+    release, asked = asyncio.Event(), []
+
+    async def receive(topic, payload):
+        asked.append(payload.upper())
+        if len(asked) == 1:
+            peer.publish(f"{P}/cover/c1/state", "opening", retain=True)
+            await release.wait()
+
+    peer.bus.manager.receive_message = receive
+    async with connected(peer) as device:
+        assert await device.control_cover("c1", "OPEN") is False
+        stop = asyncio.create_task(device.control_cover("c1", "STOP"))
+        await asyncio.sleep(0.01)
+        release.set()
+        assert await stop is True
+        assert asked == ["OPEN", "STOP"]
+
+
 async def test_a_cancelled_command_stays_cancelled(peer, silent):
     async with connected(peer) as device:
         command = asyncio.create_task(device.control_output("out1", "ON"))
@@ -611,6 +632,169 @@ async def test_disconnect_leaves_nothing_whenever_it_comes(peer, monkeypatch):
     assert sessions and all(session.closed for session in sessions)
 
 
+# ── a planned reconnect ──────────────────────────────────────────────────
+
+
+@pytest.fixture
+def renewing(peer, monkeypatch):
+    """The key is renewed as soon as the device connects; ``then`` runs once the new one is stored, before its first use."""
+    peer.pair(days=5)
+    made = SimpleNamespace(then=lambda: None, stored=False)
+    real = peer.store.set_key
+
+    def set_key(*args):
+        real(*args)
+        made.then()
+        made.stored = True
+
+    monkeypatch.setattr(peer.store, "set_key", set_key)
+    return made
+
+
+def _lamp(peer, device):
+    """A remote output on out1, which is on, that is to turn off when its device goes away; and what it was told."""
+    peer.publish(f"{P}/output/out1", {"state": "ON"}, retain=True)
+    lamp = RemoteOutputBase(id="lamp", name="Lamp", device_id="cellar", output_id="out1", remote_source="boneio_api",
+                            event_bus=MagicMock(), on_disconnect="turn_off")
+    told, real = [], lamp.on_device_availability_change
+    lamp.on_device_availability_change = lambda up: (told.append(up), real(up))
+    _bind(lamp, device)
+    return lamp, told
+
+
+async def test_a_renewed_key_does_not_turn_the_light_off(peer, renewing, monkeypatch):
+    seen = await _attempts(monkeypatch)
+    async with serving(peer.app) as port:
+        device = peer.device(port)
+        lamp, told = _lamp(peer, device)
+        covers, on_cover = recorder()
+        states, on_state = recorder()
+        links, on_link = recorder()
+        device.register_cover_callback("c1", on_cover)
+        device.register_input_callback("in2", on_state, lambda *_: None, on_link)
+        await device.start_connection()
+        await until(lambda: len(seen) == 2 and device.link is LinkState.CONNECTED)
+        await asyncio.sleep(0.05)
+        assert (lamp.state, told, peer.commands) == ("ON", [False, True], [])
+        assert len(covers) == 1 and states == [(False, True)] and links == [(False,), (True,)]
+        peer.publish(f"{P}/input/in2", "pressed", retain=True)
+        await until(lambda: len(states) == 2)
+        assert states[-1] == (True, False)
+
+
+async def test_a_renewal_that_cannot_connect_again_is_a_loss(peer, renewing, monkeypatch):
+    renewing.then = lambda: monkeypatch.setattr(route, "MAX_CLIENTS", 0)
+    async with serving(peer.app) as port:
+        device = peer.device(port)
+        lamp, told = _lamp(peer, device)
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.FULL)
+        assert (lamp.state, told) == ("OFF", [False, True, False])
+
+
+@pytest.fixture
+def held(peer, renewing):
+    """The peer's application, where the connection with the renewed key waits for ``held.release``."""
+    release = asyncio.Event()
+
+    async def app(scope, receive, send):
+        if scope["type"] == "websocket" and renewing.stored:
+            await release.wait()
+        await peer.app(scope, receive, send)
+
+    yield SimpleNamespace(app=app, release=release)
+    release.set()
+
+
+async def test_a_renewal_that_hangs_is_a_loss_after_a_while(peer, renewing, held, monkeypatch):
+    monkeypatch.setattr(boneio_api, "RECONNECT_SECONDS", 0.2)
+    async with serving(held.app) as port:
+        device = peer.device(port)
+        lamp, told = _lamp(peer, device)
+        await device.start_connection()
+        await until(lambda: renewing.stored and device.link is LinkState.CONNECTING)
+        await asyncio.sleep(0.05)
+        assert (lamp.state, told) == ("ON", [False, True])
+        assert await device.control_output("out1", "ON") is False
+        await until(lambda: len(told) == 3)
+        assert (lamp.state, told[-1]) == ("OFF", False)
+        held.release.set()
+        await until(lambda: device.link is LinkState.CONNECTED)
+        assert told[-1] is True
+
+
+async def test_only_what_changed_meanwhile_is_told_after_a_renewal(peer, renewing, held):
+    async with serving(held.app) as port:
+        device = peer.device(port)
+        lamp, told = _lamp(peer, device)
+        states, on_state = recorder()
+        links, on_link = recorder()
+        device.register_input_callback("in2", on_state, lambda *_: None, on_link)
+        await device.start_connection()
+        await until(lambda: renewing.stored and device.link is LinkState.CONNECTING)
+        peer.publish(f"{P}/input/in2", "pressed", retain=True)
+        held.release.set()
+        await until(lambda: device.link is LinkState.CONNECTED)
+        assert states == [(False, True), (True, True)]    # read, not seen changing
+        assert links == [(False,), (True,)] and told == [False, True] and lamp.state == "ON"
+
+
+async def test_disconnecting_during_a_renewal_is_a_loss(peer, renewing, held):
+    async with serving(held.app) as port:
+        device = peer.device(port)
+        _, told = _lamp(peer, device)
+        await device.start_connection()
+        await until(lambda: renewing.stored and device.link is LinkState.CONNECTING)
+        await device.disconnect()
+        assert told == [False, True, False]
+        assert device._reconnecting is None
+
+
+async def test_a_connection_can_start_while_the_last_one_ends(peer):
+    async with serving(peer.app) as port:
+        for hops in range(6):
+            device = peer.device(port)
+            await device.start_connection()
+            await until(lambda device=device: device.link is LinkState.CONNECTED)
+            ending = asyncio.create_task(device.disconnect())
+            for _ in range(hops):
+                await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            await device.start_connection()
+            await device.start_connection()
+            ups, on_up = recorder()
+            device.register_output_callback("out1", lambda *_: None)
+            device.register_availability_callback("out1", on_up)
+            await ending
+            await until(lambda device=device: device.link is LinkState.CONNECTED)
+            assert ups == [(False,), (True,)]
+            await until(lambda: len(peer.bus.native.clients) == 1)
+            # And one that is ended while it still waits for the last one.
+            ending = asyncio.create_task(device.disconnect())
+            await asyncio.sleep(0)
+            await device.start_connection()
+            await asyncio.sleep(0)
+            await device.disconnect()
+            assert device._client is None and not device._tasks and device.link is LinkState.OFFLINE
+            await ending
+            await until(lambda: not peer.bus.native.clients)
+
+
+async def test_a_connection_can_start_right_after_the_pairing_was_refused(peer):
+    async with connected(peer) as device:
+        key, secret = peer.native.keys.create("again", "pawel", KeyScope.CONTROLLER, 365)
+        peer.store.set_key(SERIAL, {"id": key.id, "secret": secret, "created_at": key.created_at,
+                                    "expires_at": key.expires_at})
+        peer.native.keys.revoke(peer.key.id)
+        async with asyncio.timeout(3):
+            while device.link is not LinkState.PAIR_AGAIN:
+                await asyncio.sleep(0)
+        assert not device._task.done()
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.CONNECTED)
+        assert await device.control_output("out1", "ON")
+
+
 # ── entities ─────────────────────────────────────────────────────────────
 
 
@@ -629,6 +813,20 @@ async def test_the_lists_say_what_can_be_done_with_each(peer):
         assert inputs["in2"] == {"id": "in2", "name": "Window", "mode": "binary_sensor", "device_class": "window"}
         assert inputs["in1"]["mode"] == "event" and "single" in inputs["in1"]["event_types"]
         assert device.to_dict()["outputs"] == device.outputs and device.to_dict()["covers"] == device.covers
+
+
+async def test_the_lists_are_made_once_per_change(peer, monkeypatch):
+    made = []
+    real = BoneioApiDevice._describe
+    monkeypatch.setattr(BoneioApiDevice, "_describe", lambda *a: made.append(1) or real(*a))
+    async with connected(peer) as device:
+        await until(lambda: peer.store.get(SERIAL).catalogue)
+        for _ in range(5):
+            assert device.outputs and device.covers and device.inputs
+        assert len(made) == 1
+        _announce_switch(peer, "new")
+        await until(lambda: len(device.outputs) == 8)
+        assert len(made) == 2
 
 
 async def test_offline_lists_come_from_the_store(peer):
