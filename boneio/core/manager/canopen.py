@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib
 import logging
 import os
 import shutil
+import sys
 import tempfile
+import threading
 import time
 from collections import deque
 from collections.abc import Callable
@@ -158,6 +161,16 @@ def _store_sdo_config(config_path: str, config_str: str) -> bool:
         backup,
     )
     return True
+
+
+def _loop_location(loop_id: int) -> str:
+    """Sample only on anomalies. Never include request data or local variables."""
+    stack = []
+    frame = sys._current_frames().get(loop_id)
+    while frame is not None and len(stack) < 6:
+        stack.append(f"{frame.f_code.co_name}:{frame.f_lineno}")
+        frame = frame.f_back
+    return " ".join(stack)
 
 
 class CANopenManager:
@@ -366,7 +379,13 @@ class CANopenManager:
                         _LOGGER.info("Waiting for CAN interface %s to appear", self._channel)
                     await asyncio.sleep(self.INTERFACE_POLL_SECONDS)
                     waited += self.INTERFACE_POLL_SECONDS
-                if not await setup_can_interface(self._channel, self._bitrate):
+                # Load the backend while the helper brings up can0. The socket
+                # must still wait for successful setup, including the bitrate.
+                async with asyncio.TaskGroup() as tasks:
+                    if self.CLIENT_INTERFACE == "socketcan":
+                        tasks.create_task(asyncio.to_thread(importlib.import_module, "can.interfaces.socketcan"))
+                    ready = await setup_can_interface(self._channel, self._bitrate)
+                if not ready:
                     _LOGGER.error("Failed to auto-setup CAN interface %s", self._channel)
                     return False
 
@@ -505,11 +524,14 @@ class CANopenManager:
             self._auto_setup and await setup_can_interface(self._channel, self._bitrate)
         ):
             return
-        if not client.reopen():
+        # No sender may still be using the old socket during replacement.
+        await self._stop_heartbeat()
+        if not self._running or not client.reopen():
             return
         self._receive_lost = False
         _LOGGER.warning("CAN %s is receiving again", self._channel)
         await client.send_heartbeat(NMTState.BOOT_UP)
+        self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
         if self._mode == "slave":
             await self._send_all_output_states()
             self._send_all_cover_states()
@@ -575,6 +597,8 @@ class CANopenManager:
 
     async def stop(self) -> None:
         """Stop CANopen manager."""
+        if self.slave_entities is not None:
+            self.slave_entities.cancel_pending()
         if not self._running:
             return
 
@@ -586,11 +610,7 @@ class CANopenManager:
             self._manager.event_bus.remove_event_listener(listener_id="can_cover_state")
 
         # Cancel background tasks
-        if self._heartbeat_task:
-            self._heartbeat_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._heartbeat_task
-            self._heartbeat_task = None
+        await self._stop_heartbeat()
 
         for task in list(self._background_tasks):
             task.cancel()
@@ -742,23 +762,73 @@ class CANopenManager:
         """
         return [node for node in self._nodes.values() if node.is_online]
 
+    async def _stop_heartbeat(self) -> None:
+        """Stop the sender before disconnect or bus replacement."""
+        if self._heartbeat_task:
+            self._heartbeat_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._heartbeat_task
+            self._heartbeat_task = None
+
     async def _heartbeat_loop(self) -> None:
-        """Background task for sending periodic heartbeats."""
-        _LOGGER.debug("Heartbeat loop started")
+        """Keep the one-second cadence independent of cold HTTP requests.
 
-        while self._running:
-            try:
-                if self._client is None:
-                    break
-                await self._client.send_heartbeat(NMTState.OPERATIONAL)
-                await asyncio.sleep(HEARTBEAT_INTERVAL)
-            except asyncio.CancelledError:
-                break
-            except Exception as e:
-                _LOGGER.error("Error in heartbeat loop: %s", e)
-                await asyncio.sleep(HEARTBEAT_INTERVAL)
+        The thread may bridge two missed ticks, but must stop announcing
+        OPERATIONAL if the controller loop no longer makes progress. Never
+        queue a backlog of frames to send when the controller comes back.
+        """
+        client = self._client
+        if client is None:
+            return
+        interval = HEARTBEAT_INTERVAL
+        stopped = threading.Event()
+        last_progress = time.monotonic()
+        loop_id = threading.get_ident()
 
-        _LOGGER.debug("Heartbeat loop stopped")
+        def transmit() -> None:
+            deadline = time.monotonic() + interval
+            report_at: dict[str, float] = {}
+            while not stopped.wait(interval):
+                now = time.monotonic()
+                late = now - deadline
+                age = now - last_progress
+                receiving = client.receiving
+                if age > 2.5 * interval:
+                    result = "loop-stalled"
+                elif not receiving:
+                    result = "receiver-down"
+                else:
+                    sent = client.send_heartbeat_now(NMTState.OPERATIONAL)
+                    result = "failed" if sent is False else "sent"
+                elapsed = time.monotonic() - now
+                if (result != "sent" or late + elapsed >= 0.25) and now >= report_at.get(result, 0.0):
+                    # A late wake-up should not silence a subsequent skipped
+                    # frame. Diagnostic failure must not stop transmission.
+                    report_at[result] = now + 10
+                    with contextlib.suppress(Exception):
+                        _LOGGER.warning(
+                            "HB timing %s: wake_late=%.3fs loop_age=%.3fs receiving=%s send=%.3fs loop=%s",
+                            result, late, age, receiving, elapsed, _loop_location(loop_id),
+                        )
+                deadline = time.monotonic() + interval
+
+        await client.send_heartbeat(NMTState.OPERATIONAL)
+        sender = threading.Thread(target=transmit, name="can-heartbeat", daemon=True)
+        try:
+            sender.start()
+        except RuntimeError as err:
+            _LOGGER.warning("Using event loop for CAN heartbeat: %s", err)
+            while self._running:
+                await asyncio.sleep(interval)
+                await client.send_heartbeat(NMTState.OPERATIONAL)
+            return
+        try:
+            while self._running:
+                await asyncio.sleep(interval / 2)
+                last_progress = time.monotonic()
+        finally:
+            stopped.set()
+            sender.join()
 
     async def _monitor_loop(self) -> None:
         """Background task for monitoring node timeouts and bus-off recovery."""
@@ -778,7 +848,10 @@ class CANopenManager:
                 if self._restart_on_error:
                     from boneio.hardware.can.interface import carrier_is_up, get_can_state
 
-                    can_state = "UP" if carrier_is_up(self._channel) else await get_can_state(self._channel)
+                    # Reading carrier can block while the kernel configures
+                    # network devices. Never hold up GPIO waiting for sysfs.
+                    up = await asyncio.to_thread(carrier_is_up, self._channel)
+                    can_state = "UP" if up else await get_can_state(self._channel)
                     await self._handle_bus_state(can_state, time.monotonic())
 
                 await asyncio.sleep(1.0)
@@ -1471,8 +1544,10 @@ class CANopenManager:
         if self.slave_entities is None:
             return
         serial = f"{device.serial:08x}"
-        self.slave_entities.publish(device, serial, device.description, node.fw_version if node else None)
-        self._publish_slave_states(device, node)
+        self.slave_entities.publish(
+            device, serial, device.description, node.fw_version if node else None,
+            on_complete=lambda: self._publish_slave_states(device, node),
+        )
 
     def _publish_slave_states(self, device: Any, node: BoneIOCANNode | None) -> None:
         if self.slave_entities is None or node is None or device.description is None:

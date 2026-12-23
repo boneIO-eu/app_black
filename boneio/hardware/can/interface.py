@@ -160,9 +160,9 @@ async def _helper_or_none(verb: str, *arguments: str) -> tuple[bool, str] | None
     """
     from boneio.core import system_ops
 
-    if not await asyncio.to_thread(system_ops.helper_available):
+    result = await asyncio.to_thread(system_ops.run_can_if_installed, verb, *arguments)
+    if result is None:
         return None
-    result = await asyncio.to_thread(system_ops.run, verb, *arguments)
     return result.ok, (result.stderr or result.stdout).strip()
 
 

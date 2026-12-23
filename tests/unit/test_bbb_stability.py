@@ -1,12 +1,14 @@
 """Regression cases for degraded operation on the controller."""
 
 import asyncio
+import logging
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from boneio.core.manager.usage_history import UsageHistory
 from boneio.core.messaging.queue import UniqueQueue
+from boneio.hardware.can.client import CANopenClient
 from boneio.models.events import InputEvent, OutputEvent
 from boneio.models.mqtt import MQTTMessageSend
 from boneio.webui.websocket_manager import WebSocketManager
@@ -47,6 +49,23 @@ def test_invalid_history_is_preserved_and_does_not_prevent_start(tmp_path, data)
     assert path.with_suffix(".invalid").read_text() == data
     history.configure({"enabled": False})
     assert not path.with_suffix(".invalid").exists()
+
+
+async def test_heartbeat_does_not_throttle_sends(caplog):
+    client = CANopenClient()
+    client._running = True
+    client._network = MagicMock()
+    client._network.send_message.side_effect = OSError("down")
+    caplog.set_level(logging.INFO)
+    for _ in range(60):
+        assert not await client.send_heartbeat()
+    client._heartbeat_report_at = 0
+    assert not await client.send_heartbeat()
+    assert client._network.send_message.call_count == 61
+    assert caplog.text.count("Failed to send heartbeat") == 2
+    client._network.send_message.side_effect = None
+    assert await client.send_heartbeat()
+    assert "resumed after 61" in caplog.text
 
 
 async def test_failed_initial_state_cleans_up(monkeypatch):

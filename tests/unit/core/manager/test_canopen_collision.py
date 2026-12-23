@@ -126,3 +126,36 @@ async def test_start_gives_up_on_an_interface_that_never_appears(channel, monkey
         config={"enabled": True, "channel": channel, "node_id": 1, "auto_setup": True, "restart_on_error": False},
     )
     assert not await mgr.start()
+
+
+async def test_socketcan_can_load_during_setup_but_never_opens_on_failure(channel, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from boneio.core.manager import canopen as module
+    from boneio.hardware.can import interface
+
+    loop = asyncio.get_running_loop()
+    loaded = asyncio.Event()
+    connect = AsyncMock()
+
+    def load(name):
+        if name == "can.interfaces.socketcan":
+            loop.call_soon_threadsafe(loaded.set)
+
+    async def fail_setup(channel, bitrate):
+        await asyncio.wait_for(loaded.wait(), 1)
+        return False
+
+    monkeypatch.setattr(module, "importlib", SimpleNamespace(import_module=load))
+    monkeypatch.setattr(interface, "interface_exists", lambda _: True)
+    monkeypatch.setattr(interface, "setup_can_interface", fail_setup)
+    monkeypatch.setattr(CANopenManager, "CLIENT_INTERFACE", "socketcan")
+    monkeypatch.setattr(CANopenClient, "connect", connect)
+    mgr = CANopenManager(
+        manager=MagicMock(),
+        config={"enabled": True, "channel": channel, "node_id": 1, "auto_setup": True},
+    )
+    assert not await mgr.start()
+    assert loaded.is_set()
+    connect.assert_not_awaited()

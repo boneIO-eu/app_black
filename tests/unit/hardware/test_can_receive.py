@@ -163,3 +163,57 @@ async def test_sdo_download_to_fake_module(client, channel):
             await client.sdo_download(9, 0x2100, 1, b"\x00", timeout=0.2)
     finally:
         fake.stop()
+
+
+async def test_cancelling_socketcan_open_closes_late_socket(monkeypatch):
+    from unittest.mock import Mock
+
+    loop = asyncio.get_running_loop()
+    started, closed = asyncio.Event(), asyncio.Event()
+    release = threading.Event()
+    bus = Mock()
+    bus.shutdown.side_effect = closed.set
+    worker = []
+
+    def open_bus(**kwargs):
+        worker.append((kwargs["interface"], threading.current_thread()))
+        loop.call_soon_threadsafe(started.set)
+        release.wait(timeout=2)
+        return bus
+
+    monkeypatch.setattr(can, "Bus", open_bus)
+    client = CANopenClient(interface="socketcan")
+    task = asyncio.create_task(client.connect())
+    try:
+        await asyncio.wait_for(started.wait(), 1)
+        assert worker[0][0] == "socketcan"
+        assert worker[0][1] is not threading.current_thread()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        release.set()
+    await asyncio.wait_for(closed.wait(), 1)
+    bus.shutdown.assert_called_once_with()
+    assert not client.is_connected
+
+
+async def test_prepared_socket_is_reused_and_receives_heartbeat(monkeypatch, channel, other):
+    make_bus = can.Bus
+    opened = []
+
+    def open_bus(**kwargs):
+        opened.append(kwargs["channel"])
+        return make_bus(interface="virtual", channel=kwargs["channel"])
+
+    monkeypatch.setattr(can, "Bus", open_bus)
+    client = CANopenClient(channel=channel, interface="socketcan")
+    try:
+        assert await client.connect()
+        assert opened == [channel]
+        task = asyncio.create_task(_collect(client.add_heartbeat_callback))
+        await asyncio.sleep(0)
+        _send(other, 0x705, b"\x05")
+        assert await task == [(5, "OPERATIONAL", True)]
+    finally:
+        await client.disconnect()

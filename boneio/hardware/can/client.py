@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import logging
 import queue
+import time
 from collections.abc import Callable
 from types import ModuleType
 from typing import TYPE_CHECKING
@@ -17,6 +18,8 @@ from typing import TYPE_CHECKING
 from boneio.hardware.can.node_id import UNCONFIGURED_NODE_ID
 
 if TYPE_CHECKING:
+    from can import BusABC
+
     try:
         from canopen import LocalNode, Network
     except ImportError:
@@ -146,6 +149,8 @@ class CANopenClient:
         self._loop: asyncio.AbstractEventLoop | None = None
 
         # Callbacks for received messages
+        self._heartbeat_failures = 0
+        self._heartbeat_report_at = 0.0
         self._heartbeat_callbacks: list[Callable[[int, str], None]] = []
         self._pdo_callbacks: list[Callable[[int, bytes], None]] = []
 
@@ -173,6 +178,15 @@ class CANopenClient:
         """Get CAN channel name."""
         return self._channel
 
+    def _prepare_socketcan(self, network: Network) -> BusABC:
+        """Prepare a private network off-loop. No notifier is active yet."""
+        import can
+
+        self._subscribe(network)
+        return can.Bus(
+            interface=self._interface, channel=self._channel, bitrate=self._bitrate, loop=self._loop,
+        )
+
     async def connect(self) -> bool:
         """Connect to CAN bus and start CANopen network.
 
@@ -183,13 +197,28 @@ class CANopenClient:
             _LOGGER.warning("CANopen client already connected")
             return True
 
+        network: Network | None = None
         try:
             self._loop = asyncio.get_running_loop()
+            network = canopen.Network()
+            if self._interface == "socketcan":
+                # Backend imports, config files and opening the socket can
+                # otherwise stall GPIO. Only connect() starts the notifier.
+                opening = self._loop.run_in_executor(None, self._prepare_socketcan, network)
+                try:
+                    bus = await asyncio.shield(opening)
+                except asyncio.CancelledError:
+                    # Cancelling an asyncio waiter cannot stop a running worker.
+                    opening.add_done_callback(self._discard_socket)
+                    raise
+                if self._running:
+                    bus.shutdown()
+                    return True
+                network.bus = bus
+            else:
+                self._subscribe(network)
 
-            # Create CANopen network
-            network: Network = canopen.Network()
             self._network = network
-
             # Connect to CAN bus with asyncio loop
             network.connect(
                 interface=self._interface,
@@ -205,7 +234,6 @@ class CANopenClient:
             self._setup_sdo_callbacks()
 
             self._running = True
-            self._subscribe(network)
             _LOGGER.info(
                 "CANopen client connected to %s at %d bps, node_id=%d",
                 self._channel,
@@ -217,7 +245,17 @@ class CANopenClient:
         except Exception as e:
             _LOGGER.error("Failed to connect to CAN bus: %s", e)
             self._running = False
+            if network is not None and network.bus is not None:
+                with contextlib.suppress(Exception):
+                    network.disconnect()
+            self._network = None
             return False
+
+    @staticmethod
+    def _discard_socket(done: asyncio.Future[BusABC]) -> None:
+        """Release a socket opened after its caller was cancelled."""
+        if not done.cancelled() and done.exception() is None:
+            done.result().shutdown()
 
     @property
     def receiving(self) -> bool:
@@ -284,6 +322,10 @@ class CANopenClient:
         Returns:
             True if sent successfully.
         """
+        return self.send_heartbeat_now(state)
+
+    def send_heartbeat_now(self, state: int) -> bool:
+        """One frame, using the network's thread-safe send_message path."""
         network = self._network
         if not self.is_connected or network is None:
             _LOGGER.warning("Cannot send heartbeat: not connected")
@@ -296,13 +338,20 @@ class CANopenClient:
 
             # Send raw CAN message
             network.send_message(cob_id, data)
+            if self._heartbeat_failures:
+                _LOGGER.info("CAN heartbeat resumed after %d failed sends", self._heartbeat_failures)
+                self._heartbeat_failures = 0
             _LOGGER.debug(
                 "Sent heartbeat: node_id=%d, state=0x%02X", self._node_id, state
             )
             return True
 
         except Exception as e:
-            _LOGGER.error("Failed to send heartbeat: %s", e)
+            self._heartbeat_failures += 1
+            now = time.monotonic()
+            if self._heartbeat_failures == 1 or now >= self._heartbeat_report_at:
+                _LOGGER.error("Failed to send heartbeat: %s (%d consecutive failures)", e, self._heartbeat_failures)
+                self._heartbeat_report_at = now + 60
             return False
 
     async def send_pdo(

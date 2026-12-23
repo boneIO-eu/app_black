@@ -360,3 +360,80 @@ async def test_a_remote_cover_on_the_slave_follows_it(monkeypatch, channel):
         await slave.stop()
         if manager.canopen is not None:
             await manager.canopen.stop()
+
+
+def large_black():
+    from boneio.hardware.can.description import DescribedOutput, SlaveDescription
+
+    description = SlaveDescription(outputs=tuple(
+        DescribedOutput(i, f"out{i}", f"Output {i}", "switch") for i in range(25)
+    ))
+    return SimpleNamespace(id="salon", name="Salon", serial=int(SLAVE_SERIAL, 16), description=description)
+
+
+async def test_large_black_announces_between_turns_and_reads_latest_states(monkeypatch, channel):
+    manager = master(monkeypatch, channel)
+    device = large_black()
+    node = SimpleNamespace(outputs={0: 0}, covers={}, fw_version="1.7")
+    entities = manager.canopen.slave_entities
+    manager.canopen._publish_slave(device, node)
+    assert len(entities.keys) == 25
+    assert manager.config_helper.reserve_autodiscovery_msg.call_count == 25
+    await asyncio.sleep(0)
+    assert discovery(manager, "switch", "out0") in sent(manager)
+    assert discovery(manager, "switch", "out24") not in sent(manager)
+    node.outputs[0] = 1
+    entities.output_state("salon", "out24", True)
+    assert json.loads(sent(manager)["boneio/test/can_output/can_salon_out24"]) == {"state": "ON"}
+    await wait_for(lambda: "boneio/test/can_output/can_salon_out0" in sent(manager))
+    assert json.loads(sent(manager)["boneio/test/can_output/can_salon_out0"]) == {"state": "ON"}
+    for i in range(25):
+        assert sent(manager)[discovery(manager, "switch", f"out{i}")]["device"]["sw_version"] == "1.7"
+
+
+@pytest.mark.parametrize("reason", ["reload", "forget", "stop"])
+async def test_pending_discovery_never_reappears_after_change(monkeypatch, channel, reason):
+    from boneio.hardware.can.description import DescribedOutput, SlaveDescription
+
+    manager = master(monkeypatch, channel)
+    device = large_black()
+    entities = manager.canopen.slave_entities
+    manager.canopen._publish_slave(device, None)
+    await asyncio.sleep(0)
+    if reason == "reload":
+        device.description = SlaveDescription(outputs=(DescribedOutput(0, "out0", "Changed", "light"),))
+        manager.canopen._publish_slave(device, None)
+        assert sent(manager)[discovery(manager, "light", "out0")]["name"] == "Changed"
+        assert set(entities.keys) == {"can_salon_out0"}
+    elif reason == "forget":
+        entities.forget(set())
+        assert not entities.keys
+    else:
+        await manager.canopen.stop()
+    if reason != "stop":
+        assert sent(manager)[discovery(manager, "switch", "out0")] is None
+    manager.message_bus.send_message.reset_mock()
+    for _ in range(30):
+        await asyncio.sleep(0)
+    manager.message_bus.send_message.assert_not_called()
+
+
+async def test_live_black_supersedes_stored_description_even_if_one_send_fails(monkeypatch, channel):
+    manager = master(monkeypatch, channel)
+    device = large_black()
+    manager.canopen._publish_slave(device, None)
+    await asyncio.sleep(0)
+    publish = manager.publish_ha_discovery
+
+    def send(**kwargs):
+        if kwargs["id"] == "can_salon_out2":
+            raise RuntimeError("failed send")
+        publish(**kwargs)
+
+    monkeypatch.setattr(manager, "publish_ha_discovery", send)
+    node = SimpleNamespace(outputs={1: 1}, covers={}, fw_version="1.7")
+    manager.canopen._publish_slave(device, node)
+    await wait_for(lambda: "boneio/test/can_output/can_salon_out1" in sent(manager))
+    for i in range(25):
+        if i != 2:
+            assert sent(manager)[discovery(manager, "switch", f"out{i}")]["device"]["sw_version"] == "1.7"

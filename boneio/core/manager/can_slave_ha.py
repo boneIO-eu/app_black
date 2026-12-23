@@ -17,12 +17,15 @@ unavailable while the master is offline or the slave silent
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
+from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Any
 
 from boneio.const import CLOSED, CLOSING, COVER, LIGHT, OFF, ON, OPEN, OPENING, SWITCH, VALVE
+from boneio.hardware.can.description import DescribedCover, DescribedOutput, SlaveDescription
 from boneio.integration.homeassistant import (
     ha_cover_availabilty_message,
     ha_cover_with_tilt_availabilty_message,
@@ -35,7 +38,6 @@ from boneio.integration.homeassistant import (
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
-    from boneio.hardware.can.description import SlaveDescription
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -86,41 +88,107 @@ class CANSlaveEntities:
         self.keys: dict[str, tuple[str, str, str]] = {}
         # device id -> (ha_type, key) published for it
         self._published: dict[str, set[tuple[str, str]]] = {}
+        self._pending: dict[str, asyncio.Handle] = {}
 
     @property
     def _helper(self):
         return self._manager.config_helper
 
-    def publish(self, device: Any, serial: str, description: SlaveDescription | None, fw: str | None) -> None:
-        """Announce a configured slave's outputs; remove what it no longer has."""
-        wanted: dict[tuple[str, str], dict[str, Any]] = {}
+    def publish(
+        self, device: Any, serial: str, description: SlaveDescription | None,
+        fw: str | None, *, on_complete: Callable[[], None] | None = None,
+    ) -> None:
+        """Announce a slave's outputs and remove what it no longer has.
+
+        Synchronous callers get every announcement before returning. The CAN
+        manager supplies on_complete to allow larger sets to yield between sends.
+        """
+        self._cancel(device.id)
+        targets = {}
+        wanted: dict[tuple[str, str], DescribedOutput | DescribedCover] = {}
         if description is not None and not description.own_network and (
             self._helper.ha_discovery or self._helper.native_api_enabled
         ):
             for output in description.outputs:
-                ha_type, message = _OUTPUT_MESSAGES.get(output.type, _OUTPUT_MESSAGES["switch"])
+                ha_type, _ = _OUTPUT_MESSAGES.get(output.type, _OUTPUT_MESSAGES["switch"])
                 key = entity_key(device.id, output.id)
-                payload = message(id=key, name=output.name, config_helper=self._helper, device_type=CAN_OUTPUT)
-                wanted[(ha_type, key)] = self._as_slaves(payload, device, serial, fw, output.name, output.id)
-                self.keys[key] = (device.id, CAN_OUTPUT, output.id)
+                wanted[ha_type, key] = output
+                targets[key] = (device.id, CAN_OUTPUT, output.id)
             for cover in description.covers:
                 key = entity_key(device.id, cover.id)
-                message = ha_cover_with_tilt_availabilty_message if cover.tilt else ha_cover_availabilty_message
-                payload = _own_topics(
-                    message(id=key, name=cover.name, device_class=cover.device_class, config_helper=self._helper),
-                    key,
-                )
-                wanted[(COVER, key)] = self._as_slaves(payload, device, serial, fw, cover.name, cover.id)
-                self.keys[key] = (device.id, CAN_COVER, cover.id)
+                wanted[COVER, key] = cover
+                targets[key] = (device.id, CAN_COVER, cover.id)
         for ha_type, key in self._published.get(device.id, set()) - set(wanted):
             self._remove(ha_type, key)
-        for (ha_type, key), payload in wanted.items():
-            self._manager.publish_ha_discovery(id=key, ha_type=ha_type, payload=payload)
+        # Commands and incoming PDOs must work from the moment we bind.
+        self.keys.update(targets)
         self._published[device.id] = set(wanted)
+        announcements = self._announcements(device, serial, fw, wanted)
+        # Keep small devices synchronous. For a full Black even building all
+        # the payloads together can keep the GPIO loop busy for tens of ms.
+        if on_complete is None or len(wanted) <= 4:
+            for _ in announcements:
+                pass
+            if on_complete is not None:
+                on_complete()
+            return
+
+        # Keep retained discovery cleanup from deleting topics still in flight.
+        for ha_type, key in wanted:
+            self._helper.reserve_autodiscovery_msg(ha_type, self._topic(ha_type, key))
+        self._pending[device.id] = asyncio.get_running_loop().call_soon(
+            self._announce_next, device.id, announcements, on_complete,
+        )
+
+    def _announcements(
+        self, device: Any, serial: str, fw: str | None,
+        wanted: dict[tuple[str, str], DescribedOutput | DescribedCover],
+    ) -> Iterator[None]:
+        for (ha_type, key), item in wanted.items():
+            try:
+                if isinstance(item, DescribedCover):
+                    message = ha_cover_with_tilt_availabilty_message if item.tilt else ha_cover_availabilty_message
+                    payload = _own_topics(
+                        message(id=key, name=item.name, device_class=item.device_class, config_helper=self._helper),
+                        key,
+                    )
+                else:
+                    _, message = _OUTPUT_MESSAGES.get(item.type, _OUTPUT_MESSAGES["switch"])
+                    payload = message(id=key, name=item.name, config_helper=self._helper, device_type=CAN_OUTPUT)
+                payload = self._as_slaves(payload, device, serial, fw, item.name, item.id)
+                self._manager.publish_ha_discovery(id=key, ha_type=ha_type, payload=payload)
+            except Exception:
+                _LOGGER.exception("Failed to announce CAN entity %s", key)
+            yield
+
+    def _announce_next(
+        self, device_id: str, announcements: Iterator[None], on_complete: Callable[[], None],
+    ) -> None:
+        """One discovery per loop turn lets GPIO and CAN run between sends."""
+        try:
+            next(announcements)
+        except StopIteration:
+            self._pending.pop(device_id, None)
+            on_complete()
+        else:
+            self._pending[device_id] = asyncio.get_running_loop().call_soon(
+                self._announce_next, device_id, announcements, on_complete,
+            )
+
+    def _cancel(self, device_id: str) -> None:
+        handle = self._pending.pop(device_id, None)
+        if handle is not None:
+            handle.cancel()
+
+    def cancel_pending(self) -> None:
+        """Do not announce entities after CAN shutdown."""
+        for device_id in list(self._pending):
+            self._cancel(device_id)
 
     def forget(self, keep: set[str]) -> None:
         """Remove the entities of every slave not in ``keep`` (device ids) - gone from the config."""
         for device_id in set(self._published) - keep:
+            self._cancel(device_id)
             for ha_type, key in self._published.pop(device_id):
                 self._remove(ha_type, key)
 
@@ -167,8 +235,11 @@ class CANSlaveEntities:
         payload["availability_mode"] = "all"
         return payload
 
+    def _topic(self, ha_type: str, key: str) -> str:
+        return f"{self._helper.ha_discovery_prefix}/{ha_type}/{self._helper.serial_number}/{key}/config"
+
     def _remove(self, ha_type: str, key: str) -> None:
-        topic = f"{self._helper.ha_discovery_prefix}/{ha_type}/{self._helper.serial_number}/{key}/config"
+        topic = self._topic(ha_type, key)
         self._manager.send_message(topic=topic, payload=None, retain=True)
         self._helper.remove_autodiscovery_msg(ha_type, topic)
         self.keys.pop(key, None)

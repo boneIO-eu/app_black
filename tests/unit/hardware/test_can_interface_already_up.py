@@ -68,3 +68,43 @@ async def test_an_ip_command_that_fails_gets_the_full_bring_up(monkeypatch, brin
     assert await interface.setup_can_interface("can0", 125000) is True
 
     bring_up.assert_awaited_once_with("can-up", "can0", "125000")
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+async def test_cold_can_start_uses_one_validated_operation(monkeypatch, tmp_path, returncode):
+    from subprocess import CompletedProcess
+    from unittest.mock import Mock
+
+    from boneio.core import system_ops
+
+    helper = tmp_path / "boneio-system"
+    helper.touch()
+    monkeypatch.setattr(system_ops, "HELPER_PATH", str(helper))
+    monkeypatch.setattr(system_ops, "_available", None)
+    execute = Mock(return_value=CompletedProcess([], returncode, "", ""))
+    monkeypatch.setattr(system_ops.subprocess, "run", execute)
+    monkeypatch.setattr(interface, "interface_exists", lambda channel: True)
+    monkeypatch.setattr(interface, "_link_details", AsyncMock(return_value=_link(flags=())))
+    legacy = AsyncMock()
+    monkeypatch.setattr(interface, "_run_sudo_ip", legacy)
+
+    assert await interface.setup_can_interface("can0", 125000) is (returncode == 0)
+    legacy.assert_not_awaited()
+    if returncode == 0:
+        assert system_ops.helper_available()
+    else:
+        assert system_ops._available is None
+    assert execute.call_count == 1
+    assert execute.call_args.args[0] == ["sudo", "-n", str(helper), "can-up", "can0", "125000"]
+
+
+async def test_only_a_missing_helper_allows_legacy_can_setup(monkeypatch, tmp_path):
+    from boneio.core import system_ops
+
+    helper = tmp_path / "boneio-system"
+    monkeypatch.setattr(system_ops, "HELPER_PATH", str(helper))
+    assert await interface._helper_or_none("can-up", "can0", "125000") is None
+    failed = system_ops.Result(1, "", "timed out")
+    helper.touch()
+    monkeypatch.setattr(system_ops, "_run", lambda *args: failed)
+    assert await interface._helper_or_none("can-up", "can0", "125000") == (False, "timed out")

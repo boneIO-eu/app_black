@@ -447,3 +447,90 @@ async def test_bus_state_is_asked_of_ip_only_once_carrier_is_gone(rig, monkeypat
     carrier["up"] = False
     await one_round()
     assert asked == [rig.mgr._channel] and restarted == [rig.mgr._channel]
+
+
+async def test_heartbeat_bridges_a_busy_loop_but_does_not_hide_a_hang(monkeypatch, caplog):
+    import threading
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    interval = 0.06
+    monkeypatch.setattr(canopen_module, "HEARTBEAT_INTERVAL", interval)
+    manager = CANopenManager()
+    sent = threading.Event()
+    calls = []
+
+    def transmit(state):
+        calls.append(state)
+        sent.set()
+
+    manager._client = SimpleNamespace(
+        receiving=True, send_heartbeat=AsyncMock(), send_heartbeat_now=transmit
+    )
+    manager._running = True
+    manager._heartbeat_task = asyncio.create_task(manager._heartbeat_loop())
+    try:
+        await asyncio.sleep(0)
+        # Block this loop deliberately. A healthy CAN adapter can still send,
+        # but after two ticks the sender must wait for the loop to run again.
+        assert sent.wait(0.5)
+        threading.Event().wait(interval * 3)
+        assert 1 <= len(calls) <= 2
+        sent.clear()
+        assert not sent.wait(interval * 2)
+        assert caplog.text.count("HB timing loop-stalled") == 1
+        assert "loop_age=" in caplog.text and "receiving=True" in caplog.text
+        await wait_for(sent.is_set)
+    finally:
+        await manager._stop_heartbeat()
+    sent.clear()
+    await asyncio.sleep(interval * 2)
+    assert not sent.is_set()
+
+
+async def test_heartbeat_uses_loop_if_worker_cannot_start(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    def unavailable(**kwargs):
+        return SimpleNamespace(start=MagicMock(side_effect=RuntimeError("no threads")))
+
+    monkeypatch.setattr(canopen_module, "threading", SimpleNamespace(Thread=unavailable, Event=MagicMock, get_ident=lambda: 1))
+    monkeypatch.setattr(canopen_module, "HEARTBEAT_INTERVAL", 0.01)
+    manager = CANopenManager()
+    send = AsyncMock()
+    manager._client = SimpleNamespace(send_heartbeat=send)
+    manager._running = True
+    manager._heartbeat_task = asyncio.create_task(manager._heartbeat_loop())
+    try:
+        await wait_for(lambda: send.await_count >= 2)
+    finally:
+        await manager._stop_heartbeat()
+
+
+async def test_slow_carrier_read_does_not_block_controller_loop(rig, monkeypatch):
+    import threading
+
+    from boneio.hardware.can import interface
+
+    loop = asyncio.get_running_loop()
+    reading = asyncio.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def carrier(channel):
+        loop.call_soon_threadsafe(reading.set)
+        release.wait(timeout=2)
+        finished.set()
+        return True
+
+    monkeypatch.setattr(interface, "carrier_is_up", carrier)
+    rig.mgr._restart_on_error = True
+    task = asyncio.create_task(rig.mgr._monitor_loop())
+    try:
+        await asyncio.wait_for(reading.wait(), 1)
+        assert not finished.is_set()
+    finally:
+        release.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

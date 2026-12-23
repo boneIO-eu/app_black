@@ -182,6 +182,31 @@ def _run(verb: str, arguments: tuple, timeout: int, stdin: str | None) -> Result
     return Result(completed.returncode, completed.stdout or "", completed.stderr or "")
 
 
+def run_can_if_installed(verb: str, *arguments: str) -> Result | None:
+    """Let the first real CAN operation prove the helper is callable.
+
+    Probing with --list-verbs launches another Python process on the boot
+    path. Use the same sudo invocation and helper-side validation as run().
+    Only an absent helper permits the pre-migration interface setup. Never
+    replay a failed or partially completed operation through the old path.
+    """
+    global _available
+    if verb not in ("can-up", "can-restart"):
+        raise ValueError("Unexpected CAN operation")
+    try:
+        os.lstat(HELPER_PATH)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        return Result(1, "", str(exc))
+
+    result = _run(verb, arguments, 60, None)
+    if result.ok and _available is not True:
+        with _available_lock:
+            _available = True
+    return result
+
+
 def can_up(interface: str, bitrate: int, timeout: int = 60) -> Result:
     """Bring a CAN interface up at *bitrate*."""
     return run("can-up", interface, bitrate, timeout=timeout)
