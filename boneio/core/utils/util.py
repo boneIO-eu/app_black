@@ -38,6 +38,20 @@ def registered_id(entity_id: str, find: Callable[[str], Any]) -> str:
     return entity_id if find(entity_id) else strip_accents(entity_id)
 
 
+def split_cover_action(message: str) -> tuple[str, int | None]:
+    """``(action, step)`` of a cover's command payload: "TILT_STEP_OPEN 25" is ("TILT_STEP_OPEN", 25).
+
+    Only a tilt step takes a number, held to 1-100; ``step`` is None without one.
+
+    Raises:
+        ValueError: The step is not a whole number.
+    """
+    name, _, step = message.strip().partition(" ")
+    if name.upper() in ("TILT_STEP_OPEN", "TILT_STEP_CLOSE") and step:
+        return name, max(1, min(100, int(step)))
+    return name, None
+
+
 def sanitize_string(s: str) -> str:
     import re
     s = strip_accents(s.replace(' ', '_'))

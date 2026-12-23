@@ -24,6 +24,7 @@ from boneio.const import INPUT_SENSOR, LED
 from boneio.core.atomic_file import write_atomically
 from boneio.core.auth import client_permissions
 from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
+from boneio.core.utils.util import split_cover_action
 from boneio.hardware.can.client import (
     BLACK_COVER_STATES,
     BLACK_INPUT_STATES,
@@ -2193,7 +2194,11 @@ class CANopenManager:
             return
         try:
             if command == "set":
-                await device.control_cover(target[2], message.upper())
+                name, step = split_cover_action(message)
+                if step is None:
+                    await device.control_cover(target[2], message.upper())
+                else:
+                    await device.control_cover(target[2], name.upper(), tilt_step=step)
             elif command == "pos":
                 await device.control_cover(target[2], "SET_POSITION", position=int(float(message)))
             elif command == "tilt":

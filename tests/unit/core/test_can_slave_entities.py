@@ -213,6 +213,31 @@ async def test_a_slaves_cover_moves_from_ha_and_actions_and_reports_back(monkeyp
             await manager.canopen.stop()
 
 
+async def test_a_slat_step_from_ha_reaches_a_slaves_cover_with_its_size(monkeypatch, channel):
+    manager, slave = master(monkeypatch, channel), make_slave(channel)
+    blind = slave._manager.covers.get_all_covers.return_value["salon_blind"]
+    blind.tilt_step_open, blind.tilt_step_close = AsyncMock(), AsyncMock()
+    topic = f"boneio/test/cmd/can_cover/{entity_key('salon', 'salon_blind')}/set"
+    try:
+        await started(manager, slave)
+        for message, method, step in (("TILT_STEP_OPEN 25", blind.tilt_step_open, 25),
+                                      ("TILT_STEP_CLOSE 25", blind.tilt_step_close, 25),
+                                      ("TILT_STEP_OPEN", blind.tilt_step_open, 10),
+                                      ("TILT_STEP_CLOSE 500", blind.tilt_step_close, 100)):
+            method.reset_mock()
+            await manager.receive_message(topic, message)
+            await wait_for(lambda method=method: method.await_count == 1)
+            method.assert_awaited_once_with(tilt_step=step)
+        # A number that cannot be read moves nothing, as for a cover of this controller.
+        blind.tilt_step_open.reset_mock()
+        await manager.receive_message(topic, "TILT_STEP_OPEN 2.5")
+        await asyncio.sleep(0.2)
+        blind.tilt_step_open.assert_not_awaited()
+    finally:
+        await manager.canopen.stop()
+        await slave.stop()
+
+
 async def test_a_slave_runs_no_cover_command_from_another_sender(monkeypatch, channel):
     slave = make_slave(channel)
     blind = slave._manager.covers.get_all_covers.return_value["salon_blind"]

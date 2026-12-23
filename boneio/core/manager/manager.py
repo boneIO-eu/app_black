@@ -67,7 +67,7 @@ from boneio.core.manager.virtual_switches import VirtualSwitchManager
 from boneio.core.messaging import MessageBus
 from boneio.core.state import StateManager
 from boneio.core.utils.timeperiod import parse_time_to_ms, parse_time_to_seconds
-from boneio.core.utils.util import registered_id
+from boneio.core.utils.util import registered_id, split_cover_action
 from boneio.hardware.i2c.bus import SMBus2I2C
 from boneio.migrations import MigrationRunner
 from boneio.exceptions import ModbusWriteFailed, ModbusWriteRejected
@@ -2541,18 +2541,18 @@ class Manager:
                         _LOGGER.debug("Cover %s does not support tilt control", device_id)
                 else:
                     # Handle open/close/stop/toggle actions; a tilt step may follow: "TILT_STEP_OPEN 25"
-                    name, _, step = message.strip().partition(" ")
-                    action = cover_actions.get(name.upper())
-                    if action in ("tilt_step_open", "tilt_step_close") and step:
-                        try:
-                            await getattr(cover, action)(max(1, min(100, int(step))))
-                        except ValueError:
-                            _LOGGER.warning("Invalid cover tilt step value: %s", message)
-                    elif action:
-                        _f = getattr(cover, action)
-                        await _f()
-                    else:
-                        _LOGGER.debug("Cover action not exist %s.", message.upper())
+                    try:
+                        name, step = split_cover_action(message)
+                        action = cover_actions.get(name.upper())
+                        if step is not None:
+                            await getattr(cover, action)(step)
+                        elif action:
+                            _f = getattr(cover, action)
+                            await _f()
+                        else:
+                            _LOGGER.debug("Cover action not exist %s.", message.upper())
+                    except ValueError:
+                        _LOGGER.warning("Invalid cover tilt step value: %s", message)
             else:
                 _LOGGER.debug("Cover not found %s.", device_id)
             return
