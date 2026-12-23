@@ -107,17 +107,17 @@ class BoneioApiBlock(Model):
     serial: str = Field(description="Controller Serial Number", min_length=1)
 
 
+def serial_key(serial: str) -> str:
+    """A controller's serial as serials are compared: ignoring case, ``blk_`` / ``blk`` and white space around it."""
+    return serial.strip().lower().replace("blk_", "blk", 1)
+
+
 def boneio_api_serial_errors(devices: list, own_serials: list[str]) -> list[str]:
     """Why these neighbours' serials would clash; empty when they would not.
 
-    A neighbour is another controller, listed once. Serials are compared
-    ignoring case and the ``blk_`` / ``blk`` spelling.
+    A neighbour is another controller, listed once. Serials are compared by ``serial_key``.
     """
-
-    def key(serial: str) -> str:
-        return serial.lower().replace("blk_", "blk", 1)
-
-    own = {key(serial) for serial in own_serials}
+    own = {serial_key(serial) for serial in own_serials}
     errors: list[str] = []
     owners: dict[str, object] = {}
     for device in devices:
@@ -128,12 +128,12 @@ def boneio_api_serial_errors(devices: list, own_serials: list[str]) -> list[str]
         if not isinstance(serial, str) or not serial:
             continue
         name = device.get("id")
-        if key(serial) in own:
+        if serial_key(serial) in own:
             errors.append(f"'{name}': serial {serial} is this controller.")
-        elif key(serial) in owners:
-            errors.append(f"'{name}': serial {serial} is already used by '{owners[key(serial)]}'.")
+        elif serial_key(serial) in owners:
+            errors.append(f"'{name}': serial {serial} is already used by '{owners[serial_key(serial)]}'.")
         else:
-            owners[key(serial)] = name
+            owners[serial_key(serial)] = name
     return errors
 
 

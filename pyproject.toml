@@ -10,6 +10,8 @@ dependencies = [
     "smbus2==0.4.3",
     "aiomqtt==2.4.0",
     "aiohttp==3.14.3",
+    # Another boneIO Black over its native API (remote_devices with protocol boneio_api).
+    "aioboneio==0.4.0",
     "colorlog==6.9.0",
     "luma-core==2.5.1",
     "luma-oled==3.14.0",

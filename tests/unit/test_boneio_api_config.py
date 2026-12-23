@@ -76,7 +76,7 @@ def _controller(monkeypatch, **helper):
     monkeypatch.setattr(config_core, "_get_app_state", lambda: state)
 
 
-@pytest.mark.parametrize("serial", ["blk_000001", "blk000001", "BLK000001"])
+@pytest.mark.parametrize("serial", ["blk_000001", "blk000001", "BLK000001", "blk_000001 "])
 async def test_the_controller_s_own_serial_is_refused(monkeypatch, serial):
     _controller(monkeypatch, serial_number="blk000001", real_serial="blk000001")
     errors = await config_core._section_errors("remote_devices", [_neighbour(serial)])
@@ -130,6 +130,7 @@ def test_a_configured_neighbour_is_skipped_without_raising(caplog):
 @pytest.mark.parametrize("output_type", ["light", "cover"])
 def test_its_outputs_and_covers_register_without_raising(output_type):
     manager = MagicMock()
+    manager.outputs._outputs, manager.covers._covers = {}, {}
     manager.remote_devices.get_device.return_value = None
     manager.outputs.get_output.return_value = None
     manager.covers.get_controllable.return_value = None
@@ -140,6 +141,11 @@ def test_its_outputs_and_covers_register_without_raising(output_type):
         {"remote_devices": [_neighbour()]},
         {},
     )
+    registered, other = manager.outputs._outputs, manager.covers._covers
+    if output_type == "cover":
+        registered, other = other, registered
+    assert [r.device_id for r in registered.values()] == ["blk_269255"]
+    assert other == {}
 
 
 def test_its_input_is_refused_without_raising():

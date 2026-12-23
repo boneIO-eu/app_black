@@ -1,0 +1,746 @@
+"""Another boneIO Black over its native API, as a remote device.
+
+``BoneioApiDevice`` is a client of the neighbour's ``/api/native/ws``
+(``docs/NATIVE_API.md``) through ``aioboneio``, with a key of the kind
+``controller``. Entities are addressed by the neighbour's own configuration
+ids, ``(kind, config_id)``: an output, a cover and an input may share an id.
+
+Invariants:
+
+- one task owns the client and its session, from ``start_connection`` to
+  ``disconnect`` or to an error only a new pairing or another version mends;
+- an entity is available while the link is up, its snapshot is loaded, and the
+  entity is there and available. Its state is passed on only then, before the
+  availability;
+- a command goes out at most once, and its answer is waited for no longer than
+  ``COMMAND_TIMEOUT``;
+- neither the key nor the certificate authority, nor the text of an error that
+  may hold one, is logged.
+
+Importing this module imports ``aioboneio`` and ``aiohttp``, so it is imported
+only when a device of this protocol is configured.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import ssl
+from collections.abc import Callable
+from contextlib import suppress
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import TYPE_CHECKING, Any
+
+import aiohttp
+from aioboneio import (
+    BoneIOError,
+    CannotConnect,
+    CertificateError,
+    Client,
+    CommandError,
+    Connected,
+    ControllerReady,
+    Disconnected,
+    Entity,
+    EntityAdded,
+    EntityRemoved,
+    EntityUpdated,
+    EventFired,
+    Forbidden,
+    InvalidAuth,
+    Key,
+    Message,
+    SnapshotLoaded,
+    StateChanged,
+    UnsupportedVersion,
+    authority,
+    pinned_context,
+)
+from aioboneio import client as aioboneio_client
+
+from boneio.const import (
+    BINARY_SENSOR,
+    CLOSED,
+    CLOSING,
+    COVER,
+    DEFAULT_TILT_STEP,
+    EVENT_ENTITY,
+    INPUT,
+    LIGHT,
+    OPENING,
+    OUTPUT,
+    SWITCH,
+    VALVE,
+    cover_actions,
+)
+from boneio.core.config.models.remote_devices import serial_key
+from boneio.core.remote.base import RemoteDevice, RemoteDeviceProtocol, RemoteDeviceType
+from boneio.core.remote.controller_store import ControllerStoreError
+
+if TYPE_CHECKING:
+    from boneio.core.messaging import MessageBus
+    from boneio.core.remote.controller_store import ControllerStore
+
+_LOGGER = logging.getLogger(__name__)
+
+#: Seconds a command may take, from the send to the neighbour's answer.
+COMMAND_TIMEOUT = 1.0
+#: Seconds after an unanswered command in which the next ones fail at once, unless the neighbour is heard from.
+FAIL_FAST_SECONDS = 5.0
+#: Seconds the changes of the neighbour's entities are gathered for before the catalogue is stored.
+CATALOGUE_DELAY = 2.0
+
+_KINDS = {SWITCH: OUTPUT, LIGHT: OUTPUT, VALVE: OUTPUT, COVER: COVER, EVENT_ENTITY: INPUT, BINARY_SENSOR: INPUT}
+
+
+class LinkState(StrEnum):
+    """Where the connection stands, and what would mend it."""
+
+    CONNECTING = "connecting"
+    CONNECTED = "connected"
+    OFFLINE = "offline"
+    PAIR_AGAIN = "pair_again"
+    CERTIFICATE_CHANGED = "certificate_changed"
+    API_OFF = "api_off"
+    FULL = "full"
+    VERSION = "version"
+
+
+#: No further attempt is made in these.
+_GIVEN_UP = frozenset({LinkState.PAIR_AGAIN, LinkState.VERSION})
+
+#: A native API command and its arguments; _NOTHING when the entity is already where the action would put it.
+Plan = tuple[str, dict[str, Any]]
+_NOTHING: Plan = ("", {})
+
+
+@dataclass(slots=True, eq=False)
+class _Listener:
+    """The callbacks of one (kind, id), and what they were last told."""
+
+    on_state: Callable[..., None] | None = None
+    on_event: Callable[[str, float | None], None] | None = None
+    on_availability: Callable[[bool], None] | None = None
+    available: bool = False
+    #: An input's last known state; None while it is not known.
+    on: bool | None = None
+
+
+def _tls_context(ca: str | None) -> ssl.SSLContext | None:
+    """Trust in the stored authority alone, or without one in the system's, with the host name checked. Reads files."""
+    return pinned_context(authority(ca)) if ca is not None else ssl.create_default_context()
+
+
+def _refused_as_full(error: BoneIOError) -> bool:
+    """Whether the neighbour serves as many clients as it takes; the library tells that only in the error's text."""
+    return isinstance(error, CannotConnect) and str(error).endswith("HTTP 503")
+
+
+def _link_after(error: BoneIOError) -> LinkState:
+    if isinstance(error, InvalidAuth):
+        return LinkState.PAIR_AGAIN
+    if isinstance(error, UnsupportedVersion):
+        return LinkState.VERSION
+    if isinstance(error, CertificateError):
+        return LinkState.CERTIFICATE_CHANGED
+    if isinstance(error, Forbidden):
+        return LinkState.API_OFF
+    return LinkState.FULL if _refused_as_full(error) else LinkState.OFFLINE
+
+
+class BoneioApiDevice(RemoteDevice):
+    """A paired boneIO Black, connected to over its native API.
+
+    Args:
+        id: Id of the remote device in the configuration.
+        name: Human-readable name.
+        host: Address of the neighbour.
+        port: Its HTTPS port.
+        serial: Its serial; another controller at that address is not used.
+        store: Where its key, authority and catalogue are kept.
+    """
+
+    def __init__(self, id: str, name: str, host: str, port: int, serial: str, store: ControllerStore) -> None:
+        super().__init__(id, name, RemoteDeviceProtocol.BONEIO_API, RemoteDeviceType.BONEIO_BLACK)
+        self.link = LinkState.OFFLINE
+        self._host = host
+        self._port = port
+        self._serial = serial
+        self._store = store
+        self._task: asyncio.Task[None] | None = None
+        #: Expires, and so ends the task, once the link is given up.
+        self._attempts = asyncio.timeout(None)
+        self._client: Client | None = None
+        #: The client's entities are those of the open connection.
+        self._loaded = False
+        #: (kind, config_id) -> the entity's id in the API.
+        self._ids: dict[tuple[str, str], str] = {}
+        self._doubled: set[tuple[str, str]] = set()
+        self._listeners: dict[tuple[str, str], _Listener] = {}
+        #: Kind of the state callback registered last for an id, which is whose availability is registered next.
+        self._registered: dict[str, str] = {}
+        #: As stored, or as read last from the neighbour.
+        self._catalogue: dict[str, list[dict[str, Any]]] = {}
+        self._catalogue_changed = asyncio.Event()
+        self._silent_until = 0.0
+        #: Entity id -> the brightness or tilt just asked for, until the entity's next state.
+        self._assumed: dict[str, int] = {}
+
+    # Connection.
+
+    async def start_connection(self) -> None:
+        """Connect in the background, and keep connected; nothing if that is under way already."""
+        if self._task is not None and not self._task.done():
+            return
+        self._set_link(LinkState.CONNECTING)
+        self._task = asyncio.create_task(self._run())
+
+    async def disconnect(self) -> None:
+        """End the connection, or the attempt at one, tell everything unavailable, and drop every callback."""
+        task = self._task
+        if task is not None and not task.done():
+            # Cancelled once: a second cancel would cut its clean-up short.
+            if not task.cancelling():
+                task.cancel()
+            await asyncio.wait([task])
+        self._listeners.clear()
+        self._registered.clear()
+        self._set_link(LinkState.OFFLINE)
+
+    async def _run(self) -> None:
+        with suppress(TimeoutError):
+            async with asyncio.timeout(None) as self._attempts:
+                await self._connect()
+
+    async def _connect(self) -> None:
+        """Hold a client until cancelled, or until ``_attempts`` expires."""
+        prepared = await asyncio.to_thread(self._prepare)
+        if prepared is None:
+            self._set_link(LinkState.PAIR_AGAIN)
+            return
+        key, tls, self._catalogue = prepared
+        async with aiohttp.ClientSession() as session:
+            try:
+                client = Client(session, self._host, key, tls=tls, port=self._port, on_new_key=self._keep_key)
+            except ValueError:
+                _LOGGER.error("'%s' has no address to connect to: %s port %s", self.name, self._host, self._port)
+                self._set_link(LinkState.OFFLINE)
+                return
+            client.listen(self._on_message)
+            self._client = client
+            try:
+                await self._first_connection(client)
+                await self._keep_catalogue(client)
+            finally:
+                await client.stop()
+                self._client = None
+
+    def _prepare(self) -> tuple[Key, ssl.SSLContext | None, dict[str, list[dict[str, Any]]]] | None:
+        """The key, trust and catalogue from the store, or None when the controller has to be paired. In a thread."""
+        controller = self._store.get(self._serial)
+        if controller is None:
+            return None
+        try:
+            return Key.from_dict(controller.key), _tls_context(controller.ca), controller.catalogue
+        except BoneIOError as err:
+            _LOGGER.warning("The stored pairing of '%s' cannot be used: %s", self.name, type(err).__name__)
+            return None
+
+    async def _first_connection(self, client: Client) -> None:
+        """Try until connected once; from then on the client connects again by itself."""
+        failures = 0
+        while True:
+            try:
+                await client.start()
+                return
+            except BoneIOError as err:
+                self._failed(err)
+                waits = aioboneio_client.BACKOFF_SECONDS
+                longest = isinstance(err, Forbidden | CertificateError)
+                # Given up, this wait is where the task ends.
+                await asyncio.sleep(waits[-1 if longest else min(failures, len(waits) - 1)])
+                failures += 1
+
+    def _failed(self, error: BoneIOError) -> None:
+        self._set_link(_link_after(error))
+        if self.link in _GIVEN_UP:
+            self._give_up()
+
+    def _give_up(self) -> None:
+        if self._attempts.when() is None:
+            self._attempts.reschedule(asyncio.get_running_loop().time())
+
+    def _set_link(self, link: LinkState) -> None:
+        if link is self.link:
+            return
+        self.link = link
+        level = logging.INFO if link in (LinkState.CONNECTING, LinkState.CONNECTED) else logging.WARNING
+        _LOGGER.log(level, "Link to boneIO Black '%s' (%s): %s", self.name, self._host, link)
+
+    async def _keep_key(self, key: Key) -> None:
+        """Store the renewed key; the client uses it once this returned."""
+        if self.link in _GIVEN_UP:
+            raise RuntimeError("the key was renewed by another controller")
+        await asyncio.to_thread(self._store.set_key, self._serial, key.to_dict())
+
+    async def _keep_catalogue(self, client: Client) -> None:
+        """Store what the neighbour has after each burst of changes, unless it is still starting."""
+        while True:
+            await self._catalogue_changed.wait()
+            await asyncio.sleep(CATALOGUE_DELAY)
+            self._catalogue_changed.clear()
+            if not (self._loaded and client.ready):
+                continue
+            self._catalogue = self._describe(client)
+            try:
+                await asyncio.to_thread(self._store.set_catalogue, self._serial, self._catalogue)
+            except (ControllerStoreError, KeyError) as err:
+                _LOGGER.warning("Could not store the outputs, covers and inputs of '%s': %s", self.name, type(err).__name__)
+
+    # What the neighbour says.
+
+    def _on_message(self, message: Message) -> None:
+        if isinstance(message, Disconnected):
+            self._lost()
+            if self.link in _GIVEN_UP:
+                return
+            if message.error is not None:
+                self._failed(message.error)
+            else:
+                self._set_link(LinkState.CONNECTING if message.retrying else LinkState.OFFLINE)
+            return
+        if self.link in _GIVEN_UP:
+            return
+        self._silent_until = 0.0
+        if isinstance(message, Connected):
+            if serial_key(message.hello.serial) != serial_key(self._serial):
+                _LOGGER.warning("'%s' is another controller: %s, not %s", self._host, message.hello.serial, self._serial)
+                self._set_link(LinkState.PAIR_AGAIN)
+                self._give_up()
+        elif isinstance(message, SnapshotLoaded):
+            self._loaded = True
+            self._assumed.clear()
+            self._index()
+            self._set_link(LinkState.CONNECTED)
+            for key, listener in list(self._listeners.items()):
+                self._tell_state(key, listener)
+            self._tell_availability()
+            self._catalogue_changed.set()
+        elif isinstance(message, ControllerReady):
+            self._catalogue_changed.set()
+        elif isinstance(message, StateChanged):
+            self._assumed.pop(message.entity.id, None)
+            key = self._key_of(message.entity)
+            if key is not None and self._ids.get(key) == message.entity.id and (listener := self._listeners.get(key)):
+                self._tell_state(key, listener)
+                self._tell_availability(key)
+        elif isinstance(message, EventFired):
+            self._tell_event(message)
+        elif isinstance(message, EntityAdded | EntityUpdated | EntityRemoved) and self._loaded:
+            before = self._ids
+            self._index()
+            for key, listener in list(self._listeners.items()):
+                if before.get(key) != self._ids.get(key):
+                    listener.on = None
+                    self._tell_state(key, listener)
+            self._tell_availability()
+            self._catalogue_changed.set()
+
+    def _lost(self) -> None:
+        self._loaded = False
+        self._assumed.clear()
+        for listener in self._listeners.values():
+            listener.on = None
+        self._tell_availability()
+
+    @staticmethod
+    def _key_of(entity: Entity) -> tuple[str, str] | None:
+        """(kind, config_id), or None for an entity not used here or one an older controller gives no config_id."""
+        kind, config_id = _KINDS.get(entity.platform), entity.extra.get("config_id")
+        return None if kind is None or config_id is None else (kind, str(config_id))
+
+    def _index(self) -> None:
+        """Find each entity by (kind, config_id) again; of two with the same the first stays."""
+        self._ids = {}
+        for entity in self._client.entities.values() if self._client is not None else ():
+            key = self._key_of(entity)
+            if key is None or self._ids.setdefault(key, entity.id) == entity.id:
+                continue
+            if key not in self._doubled:
+                self._doubled.add(key)
+                _LOGGER.warning("'%s' has two entities of the kind %s with the id '%s'; using the first", self.name, *key)
+
+    def _entity(self, key: tuple[str, str]) -> Entity | None:
+        """The entity as last told on the open connection."""
+        if self._client is None or not self._loaded:
+            return None
+        return self._client.entities.get(self._ids.get(key, ""))
+
+    # Callbacks.
+
+    def _tell(self, callback: Callable[..., None], *args: Any) -> None:
+        try:
+            callback(*args)
+        except Exception:
+            _LOGGER.exception("A callback of remote device '%s' failed", self.name)
+
+    def _tell_state(self, key: tuple[str, str], listener: _Listener) -> None:
+        """Pass the entity's state on if it is available and its state is known."""
+        entity = self._entity(key)
+        if entity is None or not entity.available:
+            listener.on = None
+            return
+        state = entity.state or {}
+        if listener.on_state is None:
+            return
+        if key[0] == COVER:
+            if (told := _cover_state(state)) is not None:
+                self._tell(listener.on_state, told)
+            return
+        on = state.get("open" if entity.platform == VALVE else "on")
+        if key[0] == OUTPUT:
+            if on is not None:
+                self._tell(listener.on_state, on, state.get("brightness"))
+        elif on != listener.on:
+            # A state that becomes known was not seen changing.
+            learnt, listener.on = listener.on is None, on
+            if on is not None:
+                self._tell(listener.on_state, on, learnt)
+
+    def _tell_availability(self, only: tuple[str, str] | None = None) -> None:
+        """Tell each listener, or that of ``only``, whether its entity is available, if that changed."""
+        for key in [*self._listeners] if only is None else [only]:
+            listener, available = self._listeners.get(key), self._available(key)
+            if listener is None or listener.available == available:
+                continue
+            listener.available = available
+            if listener.on_availability is not None:
+                self._tell(listener.on_availability, available)
+
+    def _available(self, key: tuple[str, str]) -> bool:
+        entity = self._entity(key)
+        return entity is not None and entity.available
+
+    def _tell_event(self, message: EventFired) -> None:
+        entity = self._client.entities.get(message.entity_id) if self._client is not None else None
+        key = self._key_of(entity) if entity is not None else None
+        if key is None or self._ids.get(key) != message.entity_id:
+            return
+        listener = self._listeners.get(key)
+        if listener is not None and listener.on_event is not None:
+            duration = message.attributes.get("duration")
+            self._tell(listener.on_event, message.event_type, duration if isinstance(duration, int | float) else None)
+
+    def _register_state(self, kind: str, entity_id: str, callback: Callable[..., None]) -> None:
+        key = (kind, entity_id)
+        listener = self._listeners.setdefault(key, _Listener())
+        listener.on_state = callback
+        self._registered[entity_id] = kind
+        self._tell_state(key, listener)
+
+    def _unregister(self, kind: str, entity_id: str) -> None:
+        self._listeners.pop((kind, entity_id), None)
+        if self._registered.get(entity_id) == kind:
+            del self._registered[entity_id]
+
+    def register_output_callback(self, entity_id: str, callback: Callable[[bool, int | None], None]) -> None:
+        """``callback(is_on, brightness)`` on every state of the output, and at once if it is known; brightness 0-255."""
+        self._register_state(OUTPUT, entity_id, callback)
+
+    def unregister_output_callback(self, entity_id: str) -> None:
+        """Drop the output's callbacks, that of its availability too."""
+        self._unregister(OUTPUT, entity_id)
+
+    def register_cover_callback(self, cover_id: str, callback: Callable[[dict[str, Any]], None]) -> None:
+        """``callback(state)`` on every state of the cover, and at once if it is known.
+
+        ``state`` has ``position`` and ``tilt`` (0.0-1.0 or None) and ``current_operation`` (0 idle, 1 opening, 2 closing).
+        """
+        self._register_state(COVER, cover_id, callback)
+
+    def unregister_cover_callback(self, cover_id: str) -> None:
+        """Drop the cover's callbacks, that of its availability too."""
+        self._unregister(COVER, cover_id)
+
+    def register_availability_callback(self, entity_id: str, callback: Callable[[bool], None]) -> None:
+        """``callback(available)`` now and on every change.
+
+        For the output or the cover of this id, whichever had its state callback registered last.
+        """
+        key = (self._registered.get(entity_id, OUTPUT), entity_id)
+        self._register_availability(key, callback)
+
+    def _register_availability(self, key: tuple[str, str], callback: Callable[[bool], None]) -> None:
+        listener = self._listeners.setdefault(key, _Listener())
+        listener.on_availability = callback
+        listener.available = self._available(key)
+        self._tell(callback, listener.available)
+
+    def register_input_callback(
+        self,
+        input_id: str,
+        on_state: Callable[[bool, bool], None],
+        on_event: Callable[[str, float | None], None],
+        on_link: Callable[[bool], None],
+    ) -> None:
+        """Follow an input of the neighbour.
+
+        ``on_state(on, learnt)``: ``learnt`` for a state read, not seen changing. ``on_event(event_type, duration)``:
+        a press as it happens. ``on_link(up)``: whether the input is available, now and on every change.
+        """
+        key = (INPUT, input_id)
+        listener = self._listeners[key] = _Listener(on_state=on_state, on_event=on_event)
+        self._tell_state(key, listener)
+        self._register_availability(key, on_link)
+
+    def unregister_input_callback(self, input_id: str) -> None:
+        self._listeners.pop((INPUT, input_id), None)
+
+    # What the neighbour has.
+
+    def _describe(self, client: Client) -> dict[str, list[dict[str, Any]]]:
+        """The catalogue: what can be done with each of the neighbour's entities, as plain JSON."""
+        lists: dict[str, list[dict[str, Any]]] = {"outputs": [], "covers": [], "inputs": []}
+        for (kind, config_id), entity_id in self._ids.items():
+            entity = client.entities[entity_id]
+            entry: dict[str, Any] = {"id": config_id, "name": entity.name or config_id}
+            if kind == OUTPUT:
+                entry["type"] = entity.platform
+                if entity.platform == LIGHT:
+                    entry["supports_brightness"] = entity.brightness
+            elif kind == COVER:
+                entry["kind"] = "venetian" if entity.tilt else "time"
+                entry["supports_tilt"] = entity.tilt
+                entry["supports_position"] = entity.position
+            else:
+                entry["mode"] = "event" if entity.platform == EVENT_ENTITY else "binary_sensor"
+                entry["device_class"] = entity.device_class
+                if entity.platform == EVENT_ENTITY:
+                    entry["event_types"] = list(entity.event_types)
+            lists[f"{kind}s"].append(entry)
+        return lists
+
+    def _listed(self, what: str) -> list[dict[str, Any]]:
+        """Live from a neighbour that finished starting, else as last stored."""
+        client = self._client
+        catalogue = self._describe(client) if client is not None and self._loaded and client.ready else self._catalogue
+        return catalogue.get(what, [])
+
+    @property
+    def outputs(self) -> list[dict[str, Any]]:
+        """The neighbour's outputs, groups and virtual switches."""
+        return self._listed("outputs")
+
+    @property
+    def covers(self) -> list[dict[str, Any]]:
+        """The neighbour's covers and cover groups."""
+        return self._listed("covers")
+
+    @property
+    def inputs(self) -> list[dict[str, Any]]:
+        """The neighbour's inputs."""
+        return self._listed("inputs")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "outputs": self.outputs, "covers": self.covers, "inputs": self.inputs}
+
+    # Commands.
+
+    async def control_output(
+        self,
+        output_id: str,
+        action: str,
+        message_bus: MessageBus | None = None,
+        brightness: int | None = None,
+        brightness_step: int | float | None = None,
+    ) -> bool:
+        """Do an output action (ON, OFF, TOGGLE, SET_BRIGHTNESS, BRIGHTNESS_*); ``brightness`` 0-255, the step percent."""
+        entity = self._target(OUTPUT, output_id)
+        if entity is None:
+            return False
+        plan = _output_plan(entity, action, brightness, brightness_step, self._assumed.get(entity.id))
+        return await self._do(entity, action, plan)
+
+    async def control_cover(
+        self, cover_id: str, action: str, message_bus: MessageBus | None = None, **kwargs: Any
+    ) -> bool:
+        """Do a cover action (``const.cover_actions``), with position, tilt_position, tilt_step or always_open_till."""
+        entity = self._target(COVER, cover_id)
+        if entity is None:
+            return False
+        return await self._do(entity, action, _cover_plan(entity, action, self._assumed.get(entity.id), **kwargs))
+
+    def _target(self, kind: str, config_id: str) -> Entity | None:
+        entity = self._entity((kind, config_id))
+        if entity is None:
+            why = f"it has no such {kind}" if self._loaded else f"the link is {self.link}"
+            _LOGGER.warning("Cannot command %s '%s' of '%s': %s", kind, config_id, self.name, why)
+        return entity
+
+    async def _do(self, entity: Entity, action: str, plan: Plan | None) -> bool:
+        """Send the command and wait for the answer, which says it was taken, not that it had an effect."""
+        client = self._client
+        if plan is None or client is None:
+            _LOGGER.warning("'%s' of '%s' cannot do %s now", entity.id, self.name, action)
+            return False
+        if plan is _NOTHING:
+            return True
+        clock = asyncio.get_running_loop().time
+        if clock() < self._silent_until:
+            _LOGGER.debug("'%s' does not answer; %s of %s not sent", self.name, action, entity.id)
+            return False
+        command, args = plan
+        level = args.get("brightness", args.get("tilt"))
+        if level is None:
+            self._assumed.pop(entity.id, None)
+        else:
+            self._assumed[entity.id] = level
+        hello = client.hello
+        try:
+            async with asyncio.timeout(COMMAND_TIMEOUT):
+                await client.command(entity.id, command, args or None)
+        except TimeoutError:
+            if client.hello is hello:   # not a new connection meanwhile
+                self._silent_until = clock() + FAIL_FAST_SECONDS
+            _LOGGER.warning("'%s' did not answer %s of %s in time", self.name, action, entity.id)
+        except CommandError as err:
+            self._silent_until = 0.0
+            _LOGGER.warning("'%s' refused %s of %s: %s", self.name, action, entity.id, err.code)
+        except BoneIOError as err:
+            _LOGGER.warning("%s of %s did not reach '%s': %s", action, entity.id, self.name, type(err).__name__)
+        else:
+            self._silent_until = 0.0
+            return True
+        self._assumed.pop(entity.id, None)
+        return False
+
+
+def _cover_state(state: Any) -> dict[str, Any] | None:
+    """A cover's state as ``RemoteCoverOutput`` takes it; None while neither its position nor its movement is known."""
+    position, tilt, movement = state.get("position"), state.get("tilt"), state.get("state")
+    if position is None and movement is None:
+        return None
+    return {
+        "position": None if position is None else position / 100,
+        "tilt": None if tilt is None else tilt / 100,
+        "current_operation": {OPENING: 1, CLOSING: 2}.get(movement, 0),
+    }
+
+
+def _output_plan(
+    entity: Entity, action: str, brightness: int | None, brightness_step: float | None, assumed: int | None
+) -> Plan | None:
+    """The command that does an output action, or None when nothing the entity offers does.
+
+    A step is 10 percent unless given and starts from ``assumed``, the
+    brightness just asked for, or else from the one last told; from off it
+    starts at 0. An output that does not dim is just turned on.
+    """
+    action = action.upper()
+    state = entity.state or {}
+    valve = entity.platform == VALVE
+    on, off = ("open", "close") if valve else ("turn_on", "turn_off")
+    is_on = state.get("open" if valve else "on")
+
+    def dimmed(level: float) -> Plan:
+        level = max(0, min(255, round(level)))
+        if not level:
+            return off, {}
+        return on, {"brightness": level} if entity.brightness else {}
+
+    if action == "OFF" or (action == "TOGGLE" and brightness and is_on):
+        return off, {}
+    if action == "TOGGLE" and not brightness:
+        if "toggle" in entity.commands:
+            return "toggle", {}
+        return None if is_on is None else (off if is_on else on, {})
+    if action in ("ON", "TOGGLE"):
+        return (on, {}) if brightness is None else dimmed(brightness)
+    if action == "SET_BRIGHTNESS":
+        return None if brightness is None else dimmed(brightness)
+    current = assumed if assumed is not None else (state.get("brightness") or 0) if is_on else 0
+    step = round(255 * (brightness_step or 10) / 100)
+    cycle = action.endswith("_CYCLE")
+    if action in ("BRIGHTNESS_UP", "BRIGHTNESS_UP_CYCLE"):
+        wanted = current + step
+        return dimmed(step if cycle and wanted > 255 else wanted)
+    if action in ("BRIGHTNESS_DOWN", "BRIGHTNESS_DOWN_CYCLE"):
+        if cycle and current <= step:
+            return dimmed(255)
+        return dimmed(current - step) if current else _NOTHING
+    return None
+
+
+def _cover_plan(
+    entity: Entity,
+    action: str,
+    assumed_tilt: int | None,
+    *,
+    position: float | None = None,
+    tilt_position: float | None = None,
+    tilt_step: float | None = None,
+    always_open_till: float | None = None,
+    **_: Any,
+) -> Plan | None:
+    """The command that does a cover action, or None when nothing the entity offers does.
+
+    A cover takes the controller's own actions, all but SMART_TOGGLE. A cover
+    group takes only open, close, stop, set_position and set_tilt, so the
+    rest is worked out from its state.
+    """
+    action = action.upper()
+    if action not in cover_actions:
+        return None
+    plan = _cover_command(entity, action, assumed_tilt, position, tilt_position, tilt_step, always_open_till)
+    return plan if plan is not None and plan[0] in entity.commands else None
+
+
+def _cover_command(
+    entity: Entity,
+    action: str,
+    assumed_tilt: int | None,
+    position: float | None,
+    tilt_position: float | None,
+    tilt_step: float | None,
+    always_open_till: float | None,
+) -> Plan | None:
+    state = entity.state or {}
+    at, movement = state.get("position"), state.get("state")
+    moving = movement in (OPENING, CLOSING)
+    if position is not None:
+        return "set_position", {"position": _percent(position)}
+    if tilt_position is not None:
+        return "set_tilt", {"tilt": _percent(tilt_position)}
+    if action in ("SET_POSITION", "TILT"):
+        return None
+    if action == "SMART_TOGGLE":
+        if moving:
+            return "stop", {}
+        if at is not None and at <= (50 if always_open_till is None else always_open_till):
+            return "open", {}
+        action = "TOGGLE"
+    stepping = action in ("TILT_STEP_OPEN", "TILT_STEP_CLOSE")
+    if action.lower() in entity.commands:
+        return action.lower(), {"step": max(1, _percent(tilt_step))} if stepping and tilt_step else {}
+    if action in ("TOGGLE", "TOGGLE_OPEN", "TOGGLE_CLOSE"):
+        if moving:
+            return "stop", {}
+        if action == "TOGGLE":
+            if at is None and movement is None:
+                return None
+            action = "TOGGLE_OPEN" if (movement == CLOSED if at is None else at == 0) else "TOGGLE_CLOSE"
+        return "open" if action == "TOGGLE_OPEN" else "close", {}
+    if action in ("TILT_OPEN", "TILT_CLOSE"):
+        return "set_tilt", {"tilt": 100 if action == "TILT_OPEN" else 0}
+    if stepping:
+        tilt = state.get("tilt") if assumed_tilt is None else assumed_tilt
+        if tilt is None:
+            return None
+        step = tilt_step or DEFAULT_TILT_STEP
+        return "set_tilt", {"tilt": _percent(tilt + step if action == "TILT_STEP_OPEN" else tilt - step)}
+    return None
+
+
+def _percent(value: float) -> int:
+    return max(0, min(100, round(value)))

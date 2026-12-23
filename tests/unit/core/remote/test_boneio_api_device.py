@@ -1,0 +1,890 @@
+"""``BoneioApiDevice`` against the controller's own socket.
+
+The peer is the real application served by hypercorn on the loopback, with the
+real route, bus and key store; what stands behind the bus, the outputs and
+covers themselves, is ``FakeController`` of the native API's test server.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import socket
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import aioboneio
+import aioboneio.client as aioboneio_client
+import aiohttp
+import pytest
+from starlette.websockets import WebSocket
+
+from boneio.components.cover.remote import RemoteCoverOutput
+from boneio.components.output.remote import RemoteOutputBase
+from boneio.const import cover_actions
+from boneio.core.auth.api_keys import KeyScope
+from boneio.core.messaging.composite import CompositeMessageBus
+from boneio.core.messaging.local import LocalMessageBus
+from boneio.core.native_api import bus as bus_module
+from boneio.core.native_api.bus import Client, NativeApiBus
+from boneio.core.remote import boneio_api
+from boneio.core.remote.boneio_api import BoneioApiDevice, LinkState
+from boneio.core.remote.controller_store import ControllerStore, ControllerStoreError, PairedController
+from boneio.integration.homeassistant import (
+    ha_cover_with_tilt_availabilty_message,
+    ha_switch_availabilty_message,
+    set_meta,
+)
+from boneio.webui.routes import native_api as route
+from tests import tls_material
+from tests.unit.native_api.conftest import (  # noqa: F401
+    bus,
+    ca_pem,
+    helper,
+    load_test_server,
+    make_helper,
+    native_client,
+)
+
+SERIAL = "blk_test01"
+P = f"boneio/{SERIAL}"
+
+
+async def until(condition, timeout: float = 3.0) -> None:
+    async with asyncio.timeout(timeout):
+        while not condition():
+            await asyncio.sleep(0.005)
+
+
+@contextlib.asynccontextmanager
+async def serving(app, sock: socket.socket | None = None, tls: tuple[str, str] | None = None):
+    """``app`` on the loopback until the block ends; gives the port."""
+    import hypercorn.asyncio
+    import hypercorn.config
+
+    if sock is None:
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    config = hypercorn.config.Config()
+    config.bind = [f"fd://{sock.detach()}"]
+    config.graceful_timeout = 0.05
+    config.errorlog = None
+    if tls:
+        config.certfile, config.keyfile = tls
+    stop = asyncio.Event()
+    server = asyncio.create_task(hypercorn.asyncio.serve(app, config, shutdown_trigger=stop.wait))
+    try:
+        yield port
+    finally:
+        stop.set()
+        # With a client still connected it would wait for that client.
+        await asyncio.wait([server], timeout=0.2)
+        server.cancel()
+        await asyncio.wait([server])
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    """Waits short enough for a test, and plain ws:// to the loopback."""
+    monkeypatch.setattr(aioboneio_client, "BACKOFF_SECONDS", (0.02, 0.02, 0.05))
+    monkeypatch.setattr(boneio_api, "CATALOGUE_DELAY", 0.02)
+    monkeypatch.setattr(boneio_api, "_tls_context", lambda ca: None)
+    monkeypatch.setattr(route, "RECHECK_SECONDS", 0.05)
+    monkeypatch.setattr(bus_module, "QUIET_SECONDS", 0.01)
+
+
+@pytest.fixture
+async def peer(native_client, quick, tmp_path):  # noqa: F811
+    """A started controller: its bus, the commands it got, and what makes a device paired with it."""
+    native = native_client
+    fake = load_test_server().FakeController(native.bus.manager.config_helper, native.bus.composite, tmp_path / "x")
+    commands: list[tuple[str, str]] = []
+
+    async def receive(topic, payload):
+        commands.append((topic.removeprefix(f"{P}/cmd/"), payload.upper()))
+        await fake.receive_message(topic, payload)
+
+    native.bus.manager.receive_message = receive
+    fake.announce()
+    for topic, payload in load_test_server().initial_states(native.bus.manager.config_helper):
+        native.bus.publish(topic, payload, retain=True)
+    native.bus.native.mark_ready()
+    key = next(k for k in native.keys.list_keys() if k.scope == KeyScope.CONTROLLER)
+    store = ControllerStore(tmp_path / "controllers.json")
+
+    def pair(ca=None, days=300, **catalogue):
+        now = datetime.now(UTC)
+        store.put(PairedController(SERIAL, "pinned", ca, aioboneio.Key(
+            id=key.id, secret=native.secrets[KeyScope.CONTROLLER],
+            created_at=now - timedelta(days=365 - days), expires_at=now + timedelta(days=days),
+        ).to_dict(), catalogue))
+
+    devices = []
+
+    def device(port, serial=SERIAL):
+        made = BoneioApiDevice("cellar", "Cellar", "127.0.0.1", port, serial, store)
+        devices.append(made)
+        return made
+
+    pair()
+    yield SimpleNamespace(app=native.app, native=native, bus=native.bus, publish=native.bus.publish, commands=commands,
+                          store=store, pair=pair, device=device, key=key, fake=fake)
+    for made in devices:
+        await made.disconnect()
+
+
+@contextlib.asynccontextmanager
+async def connected(peer):
+    async with serving(peer.app) as port:
+        device = peer.device(port)
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.CONNECTED)
+        yield device
+        await device.disconnect()
+
+
+def recorder():
+    """A callback that keeps what it was called with, and the list."""
+    calls: list[tuple] = []
+    return calls, lambda *args: calls.append(args)
+
+
+def _bind(remote, device) -> None:
+    """What the manager does with a remote output or cover once its device is there."""
+    remote._device_manager = device
+    remote._register_state_callback()
+
+
+# ── commands ─────────────────────────────────────────────────────────────
+
+
+async def test_a_command_switches_the_peer_and_reports_back(peer):
+    async with connected(peer) as device:
+        states, on_state = recorder()
+        device.register_output_callback("out1", on_state)
+        assert states == [(False, None)]
+        assert await device.control_output("out1", "ON") is True
+        await until(lambda: len(states) == 2)
+        assert states[-1] == (True, None)
+        assert await device.control_output(output_id="out1", action="toggle", message_bus=None) is True
+        await until(lambda: len(states) == 3)
+        assert peer.commands == [("output/out1/set", "ON"), ("output/out1/set", "TOGGLE")]
+
+
+async def test_a_valve_opens_closes_and_toggles_from_what_is_known(peer):
+    async with connected(peer) as device:
+        states, on_state = recorder()
+        device.register_output_callback("out4", on_state)
+        for number, action in enumerate(("ON", "OFF", "TOGGLE", "TOGGLE"), start=2):
+            assert await device.control_output("out4", action)
+            await until(lambda number=number: len(states) == number)
+        assert [on for on, _ in states] == [False, True, False, True, False]
+        peer.publish(f"{P}/output/out4", {"state": "?"}, retain=True)
+        await until(lambda: device._client.entities["boneio_blk_test01_outputout4"].state["open"] is None)
+        assert await device.control_output("out4", "TOGGLE") is False
+
+
+@pytest.mark.parametrize(("level", "action", "step", "wanted"), [
+    (100, "BRIGHTNESS_UP", None, 126), (100, "BRIGHTNESS_DOWN", 20, 49), (250, "BRIGHTNESS_UP", None, 255),
+    (250, "BRIGHTNESS_UP_CYCLE", None, 26), (20, "BRIGHTNESS_DOWN", None, 0), (20, "BRIGHTNESS_DOWN_CYCLE", None, 255),
+    (0, "BRIGHTNESS_UP", None, 26), (0, "BRIGHTNESS_DOWN_CYCLE", None, 255), (0, "BRIGHTNESS_DOWN", None, None),
+])
+def test_a_brightness_step_is_worked_out_as_for_a_can_slave(level, action, step, wanted):
+    lamp = _entity("light", ["turn_on", "turn_off", "toggle"], {"on": level > 0, "brightness": level or 90},
+                   brightness=True)
+    plan = boneio_api._output_plan(lamp, action, None, step, None)
+    assert plan == {None: boneio_api._NOTHING, 0: ("turn_off", {})}.get(wanted, ("turn_on", {"brightness": wanted}))
+
+
+async def test_a_light_is_set_dimmed_and_switched(peer):
+    async with connected(peer) as device:
+        states, on_state = recorder()
+        device.register_output_callback("out3", on_state)
+        assert states == [(True, 128)]
+        assert await device.control_output("out3", "SET_BRIGHTNESS", brightness=51)
+        assert await device.control_output("out3", "BRIGHTNESS_UP")       # before the peer reported 51
+        assert await device.control_output("out3", "ON", brightness=0)
+        assert await device.control_output("out3", "TOGGLE", brightness=255)
+        await until(lambda: states[-1] == (True, 255))
+        assert peer.commands == [("output/out3/set_brightness", str(51 * 257)),
+                                 ("output/out3/set_brightness", str(77 * 257)),
+                                 ("output/out3/set", "OFF"), ("output/out3/set_brightness", "65535")]
+        # A light that does not dim is just turned on.
+        assert await device.control_output("out2", "ON", brightness=40)
+        assert peer.commands[-1] == ("output/out2/set", "ON")
+
+
+COVER_COMMANDS = {
+    "OPEN": ("set", "OPEN"), "CLOSE": ("set", "CLOSE"), "STOP": ("set", "STOP"), "TOGGLE": ("set", "TOGGLE"),
+    "TOGGLE_OPEN": ("set", "TOGGLE_OPEN"), "TOGGLE_CLOSE": ("set", "TOGGLE_CLOSE"),
+    "SMART_TOGGLE": ("set", "OPEN"), "SET_POSITION": ("pos", "30"), "TILT": ("tilt", "15"),
+    "TILT_OPEN": ("set", "TILT_OPEN"), "TILT_CLOSE": ("set", "TILT_CLOSE"),
+    "TILT_STEP_OPEN": ("set", "TILT_STEP_OPEN 25"), "TILT_STEP_CLOSE": ("set", "TILT_STEP_CLOSE 25"),
+}
+COVER_ARGS = {"SET_POSITION": {"position": 30}, "TILT": {"tilt_position": 15}, "TILT_STEP_OPEN": {"tilt_step": 25},
+              "TILT_STEP_CLOSE": {"tilt_step": 25}}
+
+
+@pytest.mark.parametrize("action", cover_actions)
+async def test_every_cover_action_reaches_the_peer(peer, action):
+    async with connected(peer) as device:
+        assert await device.control_cover("c2", action, **COVER_ARGS.get(action, {}))
+        topic, payload = COVER_COMMANDS[action]
+        assert peer.commands == [(f"cover/c2/{topic}", payload)]
+
+
+def _group(peer):
+    payload = ha_cover_with_tilt_availabilty_message(
+        id="all", name="All", device_class="blind", config_helper=peer.bus.manager.config_helper)
+    peer.publish(f"homeassistant/cover/{SERIAL}/all/config", set_meta(payload, source="group"), retain=True)
+    peer.publish(f"{P}/cover/all/state", "open", retain=True)
+    peer.publish(f"{P}/cover/all/pos", {"position": 40, "tilt": 70}, retain=True)
+
+
+async def test_every_cover_action_reaches_a_group_of_the_peer(peer):
+    """A group's entity takes only what Home Assistant's cover card sends; the rest is worked out here."""
+    _group(peer)
+    expected = COVER_COMMANDS | {
+        "TOGGLE": ("set", "CLOSE"), "TOGGLE_OPEN": ("set", "OPEN"), "TOGGLE_CLOSE": ("set", "CLOSE"),
+        "TILT_OPEN": ("tilt", "100"), "TILT_CLOSE": ("tilt", "0"),
+        "TILT_STEP_OPEN": ("tilt", "95"), "TILT_STEP_CLOSE": ("tilt", "70"),   # the second from the first
+    }
+    peer.bus.manager.receive_message = AsyncMock()        # obeys nothing: every action starts from the same state
+    async with connected(peer) as device:
+        for action in cover_actions:
+            if action == "TILT_STEP_OPEN":
+                device._assumed.clear()                   # what TILT_CLOSE just asked for
+            assert await device.control_cover("all", action, **COVER_ARGS.get(action, {})), action
+            topic, payload = peer.bus.manager.receive_message.await_args.args
+            assert (topic, payload.upper()) == (f"{P}/cmd/cover/all/{expected[action][0]}", expected[action][1]), action
+
+
+def _entity(platform, commands, state, **more):
+    return aioboneio.Entity.from_dict(
+        {"id": "e", "platform": platform, "device": "d", "commands": commands, "state": state, **more})
+
+
+GROUP = ["open", "close", "stop", "set_position", "set_tilt"]
+
+
+@pytest.mark.parametrize(("commands", "state", "action", "more", "plan"), [
+    (["stop", "toggle", "open"], {"state": "closing", "position": 20}, "SMART_TOGGLE", {}, ("stop", {})),
+    (["stop", "toggle", "open"], {"state": "open", "position": 50}, "SMART_TOGGLE", {}, ("open", {})),
+    (["stop", "toggle", "open"], {"state": "open", "position": 51}, "SMART_TOGGLE", {}, ("toggle", {})),
+    (["stop", "toggle", "open"], {"state": "open", "position": 1}, "SMART_TOGGLE", {"always_open_till": 0},
+     ("toggle", {})),
+    (GROUP, {"state": "opening", "position": 20}, "TOGGLE_OPEN", {}, ("stop", {})),
+    (GROUP, {"state": "closed", "position": 0}, "TOGGLE", {}, ("open", {})),
+    (GROUP, None, "TOGGLE", {}, None),
+    (GROUP, {"state": "open", "position": 9, "tilt": 95}, "TILT_STEP_OPEN", {}, ("set_tilt", {"tilt": 100})),
+    (GROUP, {"state": "open", "position": 9, "tilt": None}, "TILT_STEP_OPEN", {}, None),
+    (GROUP[:4], {"state": "open", "position": 9}, "TILT_OPEN", {}, None),
+    (GROUP, {"state": "open", "position": 9}, "SET_POSITION", {}, None),
+    (GROUP, {"state": "open", "position": 9}, "DANCE", {"position": 5}, None),
+])
+def test_what_a_cover_does_not_take_is_worked_out_or_refused(commands, state, action, more, plan):
+    assert boneio_api._cover_plan(_entity("cover", commands, state), action, None, **more) == plan
+
+
+async def test_a_command_that_cannot_go_out_is_false(peer):
+    async with connected(peer) as device:
+        assert await device.control_output("nope", "ON") is False
+        assert await device.control_cover("out1", "OPEN") is False        # an output's id
+        assert await device.control_output("out1", "DANCE") is False
+        assert await device.control_cover("c1", "TILT_OPEN") is False     # no slats
+        peer.native.keys.set_permissions(peer.key.id, {"control": False})
+        assert await device.control_output("out1", "ON") is False         # refused by the peer
+        assert peer.commands == []
+        await device.disconnect()
+        assert await device.control_output("out1", "ON") is False
+        assert await device.control_cover("c1", "OPEN") is False
+
+
+# ── a silent link ────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+async def silent(peer):
+    """The peer takes commands and answers none, as over a link that is dead but not closed."""
+    release, asked = asyncio.Event(), []
+
+    async def receive(topic, payload):
+        asked.append(payload)
+        await release.wait()
+
+    peer.bus.manager.receive_message = receive
+    yield asked
+    release.set()
+
+
+async def test_a_silent_link_fails_within_a_second_and_then_at_once(peer, silent):
+    clock = asyncio.get_running_loop().time
+    async with connected(peer) as device:
+        start = clock()
+        assert await device.control_output("out1", "TOGGLE") is False
+        assert 0.9 < clock() - start <= 1.2
+        start = clock()
+        assert await device.control_output("out1", "TOGGLE") is False
+        assert clock() - start < 0.05
+        assert silent == ["TOGGLE"]
+
+
+async def test_the_link_is_tried_again_once_the_peer_is_heard_or_the_time_is_over(peer, silent, monkeypatch):
+    monkeypatch.setattr(boneio_api, "COMMAND_TIMEOUT", 0.05)
+    async with connected(peer) as device:
+        states, on_state = recorder()
+        device.register_output_callback("out2", on_state)
+
+        async def tried() -> bool:
+            start = asyncio.get_running_loop().time()
+            assert await device.control_output("out1", "ON") is False
+            return asyncio.get_running_loop().time() - start > 0.04
+
+        assert [await tried(), await tried()] == [True, False]
+        peer.publish(f"{P}/output/out2", {"state": "OFF"}, retain=True)
+        await until(lambda: len(states) == 2)
+        monkeypatch.setattr(boneio_api, "FAIL_FAST_SECONDS", 0.1)
+        assert [await tried(), await tried()] == [True, False]
+        await asyncio.sleep(0.11)
+        assert await tried()
+
+
+async def test_a_cancelled_command_stays_cancelled(peer, silent):
+    async with connected(peer) as device:
+        command = asyncio.create_task(device.control_output("out1", "ON"))
+        await until(lambda: silent)
+        command.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await command
+
+
+# ── the link ─────────────────────────────────────────────────────────────
+
+
+async def test_a_peer_that_is_down_at_start_is_retried(peer, caplog):
+    caplog.set_level(logging.INFO, boneio_api.__name__)
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))                           # taken, and nobody listens
+    device = peer.device(sock.getsockname()[1])
+    await device.start_connection()
+    assert device.link is LinkState.CONNECTING
+    await until(lambda: device.link is LinkState.OFFLINE)
+    await asyncio.sleep(0.2)
+    async with serving(peer.app, sock):
+        await until(lambda: device.link is LinkState.CONNECTED)
+        lines = [r.getMessage().rsplit(": ")[-1] for r in caplog.records if r.name == boneio_api.__name__]
+    assert lines == ["connecting", "offline", "connected"]
+
+
+async def _attempts(monkeypatch) -> list[str]:
+    seen: list[str] = []
+    real = route.check_api_key
+    monkeypatch.setattr(route, "check_api_key", lambda secret, **kw: seen.append(secret) or real(secret, **kw))
+    return seen
+
+
+async def test_a_revoked_key_stops_and_asks_to_pair_again(peer, monkeypatch):
+    seen = await _attempts(monkeypatch)
+    async with connected(peer) as device:
+        ups, on_up = recorder()
+        device.register_output_callback("out1", lambda *_: None)
+        device.register_availability_callback("out1", on_up)
+        peer.native.keys.revoke(peer.key.id)
+        await until(lambda: device.link is LinkState.PAIR_AGAIN)
+        await asyncio.sleep(0.2)                          # more than three of the longest wait
+        assert len(seen) == 1
+        assert ups == [(True,), (False,)]
+        assert device._task.done()
+        # From the start too, and once it is paired again it connects again.
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.PAIR_AGAIN)
+        await asyncio.sleep(0.2)
+        assert len(seen) == 2
+        key, secret = peer.native.keys.create("again", "pawel", KeyScope.CONTROLLER, 365)
+        peer.store.set_key(SERIAL, {"id": key.id, "secret": secret, "created_at": key.created_at,
+                                    "expires_at": key.expires_at})
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.CONNECTED)
+
+
+async def test_a_new_authority_never_gets_the_key(peer, monkeypatch, tmp_path):
+    monkeypatch.undo()
+    monkeypatch.setattr(aioboneio_client, "BACKOFF_SECONDS", (0.01, 0.01, 30))
+    starts = []
+    start = aioboneio.Client.start
+    monkeypatch.setattr(aioboneio.Client, "start", lambda client: starts.append(client) or start(client))
+    seen = await _attempts(monkeypatch)
+    old, new = tls_material.make_ca("old"), tls_material.make_ca("new")
+    files = tuple(str(path) for path in tls_material.make_leaf(new).write(tmp_path, "leaf"))
+    headers = []
+
+    async def watched(scope, receive, send):
+        if scope["type"] != "lifespan":
+            headers.extend(name.lower() for name, _ in scope["headers"])
+        await peer.app(scope, receive, send)
+
+    peer.pair(ca=old.cert.decode())
+    async with serving(watched, tls=files) as port:
+        device = peer.device(port)
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.CERTIFICATE_CHANGED)
+        await asyncio.sleep(0.2)
+        assert device.link is LinkState.CERTIFICATE_CHANGED and not device._task.done()
+        assert headers == [] and seen == []
+        assert len(starts) == 1                           # tried again only after the longest wait
+        await device.disconnect()
+        # The same server is trusted by who holds its authority, and then gets the key.
+        peer.pair(ca=new.cert.decode())
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.CONNECTED)
+        assert b"authorization" in headers and len(seen) == 1
+
+
+async def test_a_certificate_by_host_name_is_checked_with_the_systems_authorities(peer, monkeypatch, tmp_path):
+    monkeypatch.undo()
+    files = tuple(str(path) for path in tls_material.make_leaf(tls_material.make_ca()).write(tmp_path, "leaf"))
+    async with serving(peer.app, tls=files) as port:
+        device = peer.device(port)
+        await device.start_connection()                   # paired without a ca
+        await until(lambda: device.link is LinkState.CERTIFICATE_CHANGED)
+
+
+async def test_a_pairing_that_cannot_be_used_asks_to_pair_again(peer, monkeypatch):
+    device = peer.device(1)
+    monkeypatch.setattr(boneio_api, "_tls_context", MagicMock(side_effect=aioboneio.PairingError("no")))
+    await device.start_connection()
+    await until(lambda: device.link is LinkState.PAIR_AGAIN)
+
+    nobody = peer.device(1, serial="blk_nobody")
+    await nobody.start_connection()
+    await until(lambda: nobody.link is LinkState.PAIR_AGAIN)
+    await until(nobody._task.done)
+
+    monkeypatch.setattr(boneio_api, "_tls_context", lambda ca: None)
+    peer.store.set_key(SERIAL, {"id": "k"})
+    await device.start_connection()
+    await until(device._task.done)
+    assert device.link is LinkState.PAIR_AGAIN
+
+
+def test_a_stored_authority_that_does_not_load_is_no_authority():
+    with pytest.raises(aioboneio.PairingError):
+        boneio_api._tls_context("not a certificate")
+
+
+async def test_another_controller_at_the_address_is_not_used(peer, monkeypatch):
+    seen = await _attempts(monkeypatch)
+    entry = peer.store.get(SERIAL)
+    entry.serial = "blk_other"
+    entry.catalogue = {"outputs": [{"id": "mine"}]}
+    peer.store.put(entry)
+    async with serving(peer.app) as port:
+        device = peer.device(port, serial="blk_other")
+        states, on_state = recorder()
+        device.register_output_callback("out1", on_state)
+        await device.start_connection()
+        await until(lambda: device._task.done())
+        assert device.link is LinkState.PAIR_AGAIN
+        await asyncio.sleep(0.2)
+        assert states == [] and len(seen) == 1
+        assert device.outputs == [{"id": "mine"}]
+        assert peer.store.get("blk_other").catalogue == entry.catalogue
+
+
+async def test_the_serial_is_compared_as_the_configuration_compares_it(peer):
+    entry = peer.store.get(SERIAL)
+    entry.serial = "BLKTEST01"
+    peer.store.put(entry)
+    async with serving(peer.app) as port:
+        device = peer.device(port, serial="BLKTEST01")
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.CONNECTED)
+
+
+async def test_a_full_controller_is_told_from_one_that_is_away(peer):
+    others = [Client() for _ in range(route.MAX_CLIENTS)]
+    peer.bus.native.clients.update(others)
+    async with serving(peer.app) as port:
+        device = peer.device(port)
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.FULL)
+        peer.bus.native.clients.difference_update(others)
+        await until(lambda: device.link is LinkState.CONNECTED)
+
+
+async def test_an_api_turned_off_is_told_and_retried(peer):
+    route.set_native_bus(None)
+    async with serving(peer.app) as port:
+        device = peer.device(port)
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.API_OFF)
+        route.set_native_bus(peer.bus.native)
+        await until(lambda: device.link is LinkState.CONNECTED)
+
+
+async def test_another_version_of_the_protocol_ends_the_attempts(peer, monkeypatch):
+    monkeypatch.setattr(bus_module, "VERSION", 3)
+    monkeypatch.setattr(bus_module, "MIN_VERSION", 2)
+    async with serving(peer.app) as port:
+        device = peer.device(port)
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.VERSION)
+        await until(device._task.done)
+
+
+async def test_a_renewed_key_is_stored_before_it_is_used(peer, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    seen = await _attempts(monkeypatch)
+    old = peer.native.secrets[KeyScope.CONTROLLER]
+    peer.pair(days=5)
+    stored_when_used = []
+    real = route.check_api_key
+
+    def check(secret, **kw):
+        stored_when_used.append(peer.store.get(SERIAL).key["secret"] == secret)
+        return real(secret, **kw)
+
+    monkeypatch.setattr(route, "check_api_key", check)
+    async with serving(peer.app) as port:
+        device = peer.device(port)
+        await device.start_connection()
+        await until(lambda: len(seen) == 2 and device.link is LinkState.CONNECTED)
+        assert seen[0] == old != seen[1]
+        assert stored_when_used == [True, True]
+        assert await device.control_output("out1", "ON")
+    assert not any(secret in caplog.text for secret in seen)
+
+
+async def test_a_key_that_cannot_be_stored_is_not_used(peer, monkeypatch):
+    seen = await _attempts(monkeypatch)
+    peer.pair(days=5)
+    tried = []
+    monkeypatch.setattr(peer.store, "set_key", lambda *a: tried.append(a) or (_ for _ in ()).throw(
+        ControllerStoreError("full")))
+    async with connected(peer) as device:
+        await until(lambda: tried)
+        await asyncio.sleep(0.1)
+        assert len(seen) == 1
+        assert await device.control_output("out1", "ON")
+
+
+def _others() -> set[asyncio.Task]:
+    return asyncio.all_tasks() - {asyncio.current_task()}
+
+
+async def test_disconnect_leaves_nothing_whenever_it_comes(peer, monkeypatch):
+    sessions = []
+    real = aiohttp.ClientSession
+    monkeypatch.setattr(boneio_api.aiohttp, "ClientSession", lambda *a, **k: sessions.append(real(*a, **k)) or sessions[-1])
+    never = peer.device(1)
+    await never.disconnect()                              # before it was started
+    async with serving(peer.app) as port:
+        await asyncio.sleep(0.05)
+        for hops in (0, 1, 2, 3, 5, 8, 12, 20, 40, 80, 160):
+            before = _others()
+            device = peer.device(port)
+            ups, on_up = recorder()
+            device.register_output_callback("out1", lambda *_: None)
+            device.register_availability_callback("out1", on_up)
+            await device.start_connection()
+            await device.start_connection()               # started already
+            for _ in range(hops):
+                await asyncio.sleep(0.0005)
+            first = asyncio.create_task(device.disconnect())
+            for _ in range(hops % 4 + 1):
+                await asyncio.sleep(0)
+            await device.disconnect()                     # while the first is still cleaning up
+            await first
+            told = len(ups)
+            assert device._task.done() and device._client is None
+            assert ups[-1] == (False,)
+            await until(lambda: not peer.bus.native.clients)
+            await asyncio.sleep(0.01)
+            assert len(ups) == told and not device._listeners
+            ours = [t for t in _others() - before if "aioboneio" in repr(t) or "boneio_api.py" in repr(t)]
+            assert ours == []
+    assert sessions and all(session.closed for session in sessions)
+
+
+# ── entities ─────────────────────────────────────────────────────────────
+
+
+async def test_the_lists_say_what_can_be_done_with_each(peer):
+    async with connected(peer) as device:
+        outputs = {o["id"]: o for o in device.outputs}
+        assert outputs["out1"] == {"id": "out1", "name": "Out 1", "type": "switch"}
+        assert outputs["out2"] == {"id": "out2", "name": "Hall light", "type": "light", "supports_brightness": False}
+        assert outputs["out3"]["supports_brightness"] is True and outputs["out4"]["type"] == "valve"
+        assert set(outputs) == {"out1", "out2", "out3", "out4", "g1", "g2", "away"}
+        assert device.covers == [
+            {"id": "c1", "name": "Garage blind", "kind": "time", "supports_tilt": False, "supports_position": True},
+            {"id": "c2", "name": "Kitchen blind", "kind": "venetian", "supports_tilt": True, "supports_position": True},
+        ]
+        inputs = {i["id"]: i for i in device.inputs}
+        assert inputs["in2"] == {"id": "in2", "name": "Window", "mode": "binary_sensor", "device_class": "window"}
+        assert inputs["in1"]["mode"] == "event" and "single" in inputs["in1"]["event_types"]
+        assert device.to_dict()["outputs"] == device.outputs and device.to_dict()["covers"] == device.covers
+
+
+async def test_offline_lists_come_from_the_store(peer):
+    async with connected(peer) as device:
+        live = {"outputs": device.outputs, "covers": device.covers, "inputs": device.inputs}
+        await until(lambda: peer.store.get(SERIAL).catalogue == live)
+    gone = peer.device(1)
+    await gone.start_connection()
+    await until(lambda: gone.link is LinkState.OFFLINE)
+    assert {"outputs": gone.outputs, "covers": gone.covers, "inputs": gone.inputs} == live
+
+
+async def test_a_peer_still_starting_does_not_replace_a_fuller_list(peer):
+    peer.pair(outputs=[{"id": "stored"}], covers=[], inputs=[])
+    peer.bus.native.ready = False
+    async with connected(peer) as device:
+        await asyncio.sleep(0.1)
+        assert device.outputs == peer.store.get(SERIAL).catalogue["outputs"] == [{"id": "stored"}]
+        peer.bus.native.mark_ready()
+        await until(lambda: len(peer.store.get(SERIAL).catalogue["outputs"]) == 7)
+        assert len(device.outputs) == 7
+
+
+def _announce_switch(peer, output_id, name="New"):
+    peer.publish(f"homeassistant/switch/{SERIAL}/{output_id}/config", ha_switch_availabilty_message(
+        id=output_id, name=name, config_helper=peer.bus.manager.config_helper), retain=True)
+
+
+async def test_a_burst_of_changes_writes_the_list_once(peer, monkeypatch):
+    monkeypatch.setattr(boneio_api, "CATALOGUE_DELAY", 0.1)
+    async with connected(peer) as device:
+        await until(lambda: peer.store.get(SERIAL).catalogue)
+        writes = []
+        real = peer.store.set_catalogue
+        monkeypatch.setattr(peer.store, "set_catalogue", lambda *a: writes.append(a) or real(*a))
+        for number in range(8):
+            _announce_switch(peer, f"new{number}")
+        await until(lambda: len(device.outputs) == 15)
+        await until(lambda: writes)
+        await asyncio.sleep(0.2)
+        assert len(writes) == 1 and len(peer.store.get(SERIAL).catalogue["outputs"]) == 15
+
+
+async def test_an_id_used_twice_keeps_the_first(peer, caplog):
+    _announce_switch(peer, "g1", name="Same id")          # an output, beside the group g1
+    async with connected(peer) as device:
+        assert [o["name"] for o in device.outputs if o["id"] == "g1"] == ["All lights"]
+        _announce_switch(peer, "other")
+        await until(lambda: any(o["id"] == "other" for o in device.outputs))
+    assert sum("g1" in r.getMessage() for r in caplog.records if r.name == boneio_api.__name__) == 1
+
+
+async def test_an_entity_without_a_configuration_id_is_left_out(peer):
+    """An older controller sends none."""
+    payload = ha_switch_availabilty_message(id="old", name="Old", config_helper=peer.bus.manager.config_helper)
+    peer.publish(f"homeassistant/switch/{SERIAL}/old/config", set_meta(payload, config_id=None), retain=True)
+    async with connected(peer) as device:
+        assert "boneio_blk_test01_outputold" in device._client.entities
+        assert len(device.outputs) == 7
+
+
+# ── callbacks ────────────────────────────────────────────────────────────
+
+
+async def test_a_cover_is_told_as_the_remote_cover_takes_it(peer):
+    async with connected(peer) as device:
+        states, on_state = recorder()
+        device.register_cover_callback("c2", on_state)
+        assert states == [({"position": 0.4, "tilt": 0.7, "current_operation": 0},)]
+        for state, operation in (("opening", 1), ("closing", 2)):
+            peer.publish(f"{P}/cover/c2/state", state, retain=True)
+            await until(lambda operation=operation: states[-1][0]["current_operation"] == operation)
+        cover = RemoteCoverOutput(id="kitchen", name="Kitchen", device_id="cellar", cover_id="c2",
+                                  remote_source="boneio_api", event_bus=MagicMock())
+        _bind(cover, device)
+        assert (cover.position, cover.tilt, cover.current_operation) == (40, 70, "closing")
+        assert cover.available and cover.supports_tilt
+
+
+@pytest.mark.parametrize("order", [("output", "cover"), ("cover", "output")])
+async def test_an_output_and_a_cover_of_one_id_have_their_own_availability(peer, order):
+    _announce_switch(peer, "c1")
+    async with connected(peer) as device:
+        ups = {}
+        for kind in order:
+            getattr(device, f"register_{kind}_callback")("c1", lambda *_: None)
+            ups[kind], on_up = recorder()
+            device.register_availability_callback("c1", on_up)
+        assert ups == {"output": [(True,)], "cover": [(True,)]}
+        peer.publish(f"homeassistant/switch/{SERIAL}/c1/config", "", retain=True)
+        await until(lambda: ups["output"][-1] == (False,))
+        assert ups["cover"] == [(True,)]
+        _announce_switch(peer, "c1")
+        await until(lambda: ups["output"][-1] == (True,))
+        device.unregister_output_callback("c1")
+        peer.publish(f"homeassistant/switch/{SERIAL}/c1/config", "", retain=True)
+        peer.publish(f"homeassistant/cover/{SERIAL}/c1/config", "", retain=True)
+        await until(lambda: ups["cover"][-1] == (False,))
+        assert ups["output"] == [(True,), (False,), (True,)]
+
+
+async def test_a_loss_is_told_once_and_a_return_after_the_state(peer):
+    order = []
+    async with serving(peer.app) as port:
+        device = peer.device(port)
+        for kind, name in (("output", "out1"), ("cover", "c1")):
+            getattr(device, f"register_{kind}_callback")(name, lambda *a, name=name: order.append((name, "state")))
+            device.register_availability_callback(name, lambda up, name=name: order.append((name, up)))
+        assert order == [("out1", False), ("c1", False)]
+        await device.start_connection()
+        back = [("out1", "state"), ("c1", "state"), ("out1", True), ("c1", True)]
+        await until(lambda: len(order) == 6)
+        assert order[2:] == back
+        for client in peer.bus.native.clients:
+            client.closing = True
+            client.wake.set()
+        await until(lambda: len(order) == 12)
+        assert order[6:] == [("out1", False), ("c1", False), *back]
+
+
+async def test_an_unavailable_group_is_not_shown_as_available(peer):
+    """A remote cover takes any state for a sign of life, so an unavailable one's is held back."""
+    _group(peer)
+    payload = ha_cover_with_tilt_availabilty_message(
+        id="all", name="All", device_class="blind", config_helper=peer.bus.manager.config_helper)
+    payload["availability"] = [*payload["availability"], {"topic": f"{P}/cover/all/availability"}]
+    peer.publish(f"homeassistant/cover/{SERIAL}/all/config", set_meta(payload, source="group"), retain=True)
+    async with connected(peer) as device:
+        cover = RemoteCoverOutput(id="all", name="All", device_id="cellar", cover_id="all",
+                                  remote_source="boneio_api", event_bus=MagicMock())
+        _bind(cover, device)
+        assert not cover.available
+        peer.publish(f"{P}/cover/all/pos", {"position": 10, "tilt": 0}, retain=True)
+        await until(lambda: device._client.entities["boneio_blk_test01_coverall"].state["position"] == 10)
+        assert not cover.available
+        peer.publish(f"{P}/cover/all/availability", "online", retain=True)
+        await until(lambda: cover.available)
+        assert cover.position == 10
+
+
+async def test_an_input_tells_what_it_learnt_from_what_changed(peer):
+    async with serving(peer.app) as port:
+        device = peer.device(port)
+        states, on_state = recorder()
+        links, on_link = recorder()
+        device.register_input_callback("in2", on_state, lambda *_: None, on_link)
+        assert states == [] and links == [(False,)]
+        await device.start_connection()
+        await until(lambda: links[-1] == (True,))
+        assert states == [(False, True)]
+        peer.publish(f"{P}/input/in2", "pressed", retain=True)
+        await until(lambda: len(states) == 2)
+        assert states[-1] == (True, False)
+        # The link breaks and comes back: the state is learnt again.
+        for client in peer.bus.native.clients:
+            client.closing = True
+            client.wake.set()
+        await until(lambda: len(links) == 4)
+        assert links[2:] == [(False,), (True,)] and states[2:] == [(True, True)]
+        # Not known, then known: nothing was seen changing.
+        peer.publish(f"{P}/input/in2", "?", retain=True)
+        peer.publish(f"{P}/input/in2", "released", retain=True)
+        await until(lambda: len(states) == 4)
+        device.unregister_input_callback("in2")
+        peer.publish(f"{P}/input/in2", "pressed", retain=True)
+        await asyncio.sleep(0.05)
+        assert len(states) == 4
+
+
+async def test_an_event_is_told_once_with_its_duration(peer):
+    async with connected(peer) as device:
+        events, on_event = recorder()
+        states, on_state = recorder()
+        device.register_input_callback("in1", on_state, on_event, lambda up: None)
+        peer.publish(f"{P}/input/in1", {"event_type": "long", "duration": 1.2})
+        peer.publish(f"{P}/input/in1", {"event_type": "single"})
+        await until(lambda: len(events) == 2)
+        assert events == [("long", 1.2), ("single", None)] and states == []
+
+
+async def test_a_callback_that_raises_does_not_stop_the_others(peer, caplog):
+    async with connected(peer) as device:
+        states, on_state = recorder()
+        device.register_output_callback("out1", MagicMock(side_effect=RuntimeError("boom")))
+        device.register_output_callback("out2", on_state)
+        peer.publish(f"{P}/output/out1", {"state": "ON"}, retain=True)
+        peer.publish(f"{P}/output/out2", {"state": "OFF"}, retain=True)
+        await until(lambda: len(states) == 2)
+    assert "boom" in caplog.text
+
+
+# ── the whole ────────────────────────────────────────────────────────────
+
+
+async def test_two_controllers_drive_each_other(native_client, quick, tmp_path):  # noqa: F811
+    """Two buses behind the real socket route, each controller a client of the other, with real remote outputs."""
+    script = load_test_server()
+    secret = native_client.secrets[KeyScope.CONTROLLER]
+    now = datetime.now(UTC)
+    key = aioboneio.Key(id="k", secret=secret, created_at=now, expires_at=now + timedelta(days=365)).to_dict()
+
+    def controller(serial):
+        controller_helper = make_helper(serial)
+        composite, native = CompositeMessageBus(), NativeApiBus(controller_helper)
+        composite.add_bus(LocalMessageBus())
+        composite.add_bus(native)
+        fake = script.FakeController(controller_helper, composite, tmp_path / serial)
+        composite.set_manager(fake)
+        fake.announce()
+        published = []
+        send = composite.send_message
+        composite.send_message = lambda topic, payload, **kw: (published.append((topic, payload)),
+                                                               send(topic, payload, **kw))[1]
+        for topic, payload in script.initial_states(controller_helper):
+            send(topic, payload, retain=True)
+        native.mark_ready()
+
+        async def app(scope, receive, send):
+            if scope["type"] == "websocket":
+                route._bus = native                       # read before the route's first await
+                await route.native_api_socket(WebSocket(scope, receive, send))
+
+        return SimpleNamespace(serial=serial, app=app, published=published, topic=f"boneio/{serial}/output/out1")
+
+    a, b = controller("blk_a"), controller("blk_b")
+    async with serving(a.app) as a.port, serving(b.app) as b.port:
+        for here, there in ((a, b), (b, a)):
+            store = ControllerStore(tmp_path / f"{here.serial}.json")
+            store.put(PairedController(there.serial, "pinned", None, key, {}))
+            here.device = BoneioApiDevice(there.serial, there.serial, "127.0.0.1", there.port, there.serial, store)
+            here.events = MagicMock()
+            here.remote = RemoteOutputBase(id="mirror", name="Mirror", device_id=there.serial, output_id="out1",
+                                           remote_source="boneio_api", event_bus=here.events)
+            _bind(here.remote, here.device)
+            await here.device.start_connection()
+        try:
+            await until(lambda: a.remote.available and b.remote.available)
+            for here, there in ((a, b), (b, a)):
+                for side in (a, b):
+                    side.published.clear()
+                    side.events.reset_mock()
+                await here.remote.async_toggle()
+                await until(lambda there=there: there.published)
+                await asyncio.sleep(0.1)
+                assert there.published == [(there.topic, {"state": "ON"})] and here.published == []
+                assert here.remote.state == "ON"
+                told = [call.args[0].state.state for call in here.events.trigger_event.call_args_list]
+                assert set(told) == {"ON"} and there.events.trigger_event.call_count == 0
+        finally:
+            await a.device.disconnect()
+            await b.device.disconnect()
+
+
+def test_nothing_loaded_at_start_imports_the_client_library():
+    code = ("import sys\nfrom unittest.mock import MagicMock\n"
+            "sys.modules['gpiod'] = sys.modules['gpiod.line'] = MagicMock()\n"
+            "import boneio.core.manager.manager, boneio.webui.app, boneio.core.remote\n"
+            "assert 'aioboneio' not in sys.modules")
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=60)

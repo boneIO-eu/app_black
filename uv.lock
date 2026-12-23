@@ -7,6 +7,18 @@ resolution-markers = [
 ]
 
 [[package]]
+name = "aioboneio"
+version = "0.4.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "aiohttp" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/50/14/a64d9763a4818dae7fb4b2926419331d035718c8142712f7e0f6cf46fd2e/aioboneio-0.4.0.tar.gz", hash = "sha256:27693be7a354fcd4b7a1dca60432ffd719dd99e729319d498f5ec6485d1acd91", size = 64297, upload-time = "2026-12-16T08:46:37.445Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/dc/8a/ab42857e6a09ff5a8c94c2318b308616d8cc561f68d675353a307dbc90ee/aioboneio-0.4.0-py3-none-any.whl", hash = "sha256:ea4abf3bce06db693dd072fb3c0affdaeb4eafcfddcf12497075e5e3bcaa029e", size = 34615, upload-time = "2026-12-16T08:46:36.308Z" },
+]
+
+[[package]]
 name = "aioesphomeapi"
 version = "46.4.1"
 source = { registry = "https://pypi.org/simple" }
@@ -262,6 +274,7 @@ wheels = [
 name = "boneio"
 source = { editable = "." }
 dependencies = [
+    { name = "aioboneio" },
     { name = "aioesphomeapi" },
     { name = "aiohttp" },
     { name = "aiomqtt" },
@@ -294,6 +307,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aioboneio", specifier = "==0.4.0" },
     { name = "aioesphomeapi", specifier = ">=45.0.0" },
     { name = "aiohttp", specifier = "==3.14.3" },
     { name = "aiomqtt", specifier = "==2.4.0" },
