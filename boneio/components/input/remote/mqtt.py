@@ -22,6 +22,7 @@ import json
 import logging
 
 from boneio.components.input.remote.base import RemoteInputBase
+from boneio.const import LONG
 from boneio.core.events import EventBus
 
 _LOGGER = logging.getLogger(__name__)
@@ -205,11 +206,18 @@ class MqttBinarySensorInput(RemoteInputBase):
 
         if not self._value_key and text.startswith("{"):
             try:
-                event_type = json.loads(text).get("event_type")
+                event = json.loads(text)
             except ValueError:
-                event_type = None
+                event = {}
+            event_type = event.get("event_type")
             if event_type:
-                if self._mode == "event":
+                if self._mode == "event" and event_type == LONG:
+                    # The reports of one hold are told by the duration: the topic gives them no number.
+                    duration = event.get("duration")
+                    self.press_callback(
+                        click_type=LONG, duration=duration if isinstance(duration, int | float) else None, press=0
+                    )
+                elif self._mode == "event":
                     self.press_callback(click_type=event_type, duration=None)
                 else:
                     _LOGGER.debug(

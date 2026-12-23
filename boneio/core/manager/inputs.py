@@ -57,6 +57,10 @@ DISCOVERY_REMOVAL_PAUSE = 1.0
 #: Seconds after which a report of another controller's long press is no longer of the hold heard last, whatever
 #: its number: a hold ends at 30, a stalled link is given up after 20, and a restarted controller counts anew.
 HOLD_SECONDS = 60.0
+#: Where a hold's reports have no number: reports of one hold are 0.2 s apart, the last may follow sooner. One that
+#: grew by less than ``SHORT_STEP`` seconds but came ``NEW_PRESS`` seconds later than that is of another press.
+SHORT_STEP = 0.15
+NEW_PRESS = 0.45
 
 
 @dataclass(slots=True)
@@ -73,6 +77,8 @@ class _Hold:
     began: float | None
     #: When its last report was made.
     heard: float
+    #: It was reported again a step later, so its source reports a hold periodically.
+    periodic: bool = False
     #: What has run in it, for such a source: the actions, and when each repeating one last did, in ms.
     executed: set[int] = field(default_factory=set)
     repeated: dict[int, float] = field(default_factory=dict)
@@ -83,7 +89,11 @@ class _Hold:
             return False
         if event.press is not None and event.made - self.heard > HOLD_SECONDS:
             return False
-        return duration > self.duration or bool(event.press and duration == self.duration)
+        grown = duration - self.duration
+        if event.press == 0 and not self.periodic and grown < SHORT_STEP:
+            # Told once a hold, two presses last nearly the same.
+            return event.duration is not None and grown >= 0 and event.made - self.heard - grown < NEW_PRESS
+        return grown > 0 or (not grown and event.press is not None)
 
 
 class InputManager:
@@ -889,6 +899,7 @@ class InputManager:
         hold = self._holds.get(event.entity_id)
         duration = event.duration or 0.0
         if event.click_type == LONG and hold is not None and hold.goes_on(event, duration):
+            hold.periodic = hold.periodic or duration - hold.duration >= SHORT_STEP
             hold.duration, hold.heard = duration, event.made
             with resumed(hold.cause):
                 await self._handle_input_event(event, continued_hold=True)

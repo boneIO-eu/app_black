@@ -10,11 +10,16 @@ other half of that promise.
 from __future__ import annotations
 
 import asyncio
+import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
 from boneio.components.input.remote.mqtt import MqttBinarySensorInput
+from boneio.core.events import EventBus
+from boneio.core.manager.inputs import InputManager
+from boneio.core.manager.manager import Manager
 from boneio.core.remote.base import RemoteDeviceType
 from boneio.core.remote.mqtt import MQTTRemoteDevice
 
@@ -697,3 +702,68 @@ async def test_after_a_start_the_first_frame_still_counts_as_a_change():
     seen = record(inputs["zone"])
     await inputs["zone"].on_mqtt_message("n64/c9/part1", "armed_away")
     assert seen == ["pressed"]
+
+
+# ── long presses of another controller ───────────────────────────────────
+
+
+@pytest.fixture
+async def button():
+    """An event input on a peer's topic, through the real input manager, event bus and action runner.
+
+    ``await button.told(duration)`` is the peer's report of a long press; ``button.ran`` has what the actions sent.
+    """
+    manager = Manager.__new__(Manager)
+    manager._pending_delayed_actions = {}
+    manager.sun, manager.templates, manager._config_helper = None, MagicMock(), MagicMock()
+    manager._event_bus = EventBus(asyncio.get_running_loop())
+    ran: list = []
+    manager.send_message = lambda topic, payload, retain=False: ran.append(payload) if topic == "run" else None
+    manager.inputs = InputManager(manager, [], [])
+    await manager._event_bus.start()
+
+    def action(name, **more):
+        return {"action": "mqtt", "topic": "run", "action_mqtt_msg": name, **more}
+
+    remote = make_input(mode="event")
+    remote._event_bus = manager._event_bus
+    remote.set_actions(manager.parse_actions("peer_in01", {
+        "long": [action("gate"), action("late", min_duration=1000)], "single": [action("single")]}))
+    manager.inputs._inputs[remote.id] = remote
+
+    async def told(*durations):
+        for duration in durations:
+            payload = {"event_type": "long"} | ({} if duration is None else {"duration": duration})
+            await remote.on_mqtt_message("peer/input/in_01", json.dumps(payload))
+        await asyncio.sleep(0.02)
+
+    yield SimpleNamespace(told=told, ran=ran, remote=remote)
+    await manager._event_bus.stop()
+
+
+async def test_every_long_press_runs_its_action(button):
+    """A peer that tells each hold once tells nearly the same duration each time."""
+    for duration in (0.4, 0.401, 0.401, 0.4, 0.42):
+        await button.told(duration)
+        await asyncio.sleep(0.6)                          # let go, and held for 0.4 s again
+    assert button.ran == ["gate"] * 5
+
+
+async def test_a_periodic_long_press_runs_a_plain_action_once(button):
+    await button.told(0.4, 0.6, 0.8, 1.0, 1.2, 1.21, 1.21)
+    assert button.ran == ["gate", "late"]
+    await button.told(0.4, 0.4)                           # let go right after the first report
+    assert button.ran == ["gate", "late", "gate"]
+    await asyncio.sleep(0.6)
+    await button.told(0.4, 0.6)
+    await asyncio.sleep(0.6)                              # its last report came late
+    await button.told(0.61)
+    assert button.ran == ["gate", "late", "gate", "gate"]
+
+
+async def test_a_long_press_without_a_duration_runs_each_time(button):
+    await button.told(None)
+    await button.told(None)
+    await button.remote.on_mqtt_message("peer/input/in_01", '{"event_type": "single"}')
+    await button.told("x")
+    assert button.ran == ["gate", "gate", "single", "gate"]
