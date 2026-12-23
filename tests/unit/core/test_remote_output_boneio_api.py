@@ -433,6 +433,19 @@ async def test_an_impulse_that_did_not_go_out_arms_nothing(peer, started, deaf, 
         assert gate._momentary_action is None and gate._momentary_due is None
 
 
+async def test_an_unanswered_on_keeps_the_automatic_turn_on(peer, started, deaf):  # noqa: F811
+    """The OFF before it armed that; the output has no end of an ON to put in its place."""
+    async with serving(peer.app) as port:
+        _, gate = await _one_lamp(peer, started, port, "ON", momentary_turn_off="300ms")
+        await gate.async_turn_off()
+        armed = gate._momentary_due
+        assert armed is not None and armed[0] == "OFF"
+        obey, peer.bus.manager.receive_message = peer.bus.manager.receive_message, deaf.receive
+        assert await gate.async_turn_on() is False
+        assert gate._momentary_due == armed
+        peer.bus.manager.receive_message = obey
+
+
 # ── a stop is no loss ────────────────────────────────────────────────────
 
 

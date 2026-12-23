@@ -379,8 +379,8 @@ class RemoteOutputBase:
             _LOGGER.debug("Remote output '%s' turned ON", self._id)
         else:
             _LOGGER.warning("Failed to turn ON remote output '%s'", self._id)
-            if self._on_is_unanswered():
-                # Carried out late it would be an impulse without an end.
+            if (self._momentary_turn_on or self._adjustable_duration_enabled) and self._on_is_unanswered():
+                # Carried out late it would be an impulse without an end. Without one, what an OFF armed stays.
                 self._execute_momentary_turn(ON)
         return success
 
