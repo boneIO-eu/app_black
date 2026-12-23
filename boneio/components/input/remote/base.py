@@ -197,6 +197,7 @@ class RemoteInputBase:
         duration: float | None = None,
         start_time: float | None = None,
         publish_only: bool = False,
+        press: int | None = None,
     ) -> None:
         """Schedule async event processing.
 
@@ -205,8 +206,9 @@ class RemoteInputBase:
             duration: Duration of the press in seconds.
             start_time: Start time of the press.
             publish_only: Publish the state, run no actions.
+            press: Number of the press, from a source that detects them itself; see ``InputEvent``.
         """
-        asyncio.create_task(self._handle_press_with_lock(click_type, duration, start_time, publish_only))
+        asyncio.create_task(self._handle_press_with_lock(click_type, duration, start_time, publish_only, press))
 
     async def _handle_press_with_lock(
         self,
@@ -214,6 +216,7 @@ class RemoteInputBase:
         duration: float | None = None,
         start_time: float | None = None,
         publish_only: bool = False,
+        press: int | None = None,
     ) -> None:
         """Emit InputEvent on EventBus (serialised with lock)."""
         async with self._event_lock:
@@ -225,26 +228,28 @@ class RemoteInputBase:
                 click_type, self._name, self.id, duration,
             )
 
-            event_state = InputState(
-                name=self.name,
-                pin=self._pin,
-                state=self.last_state,
-                type=self.input_type,
-                timestamp=self.last_press_timestamp,
-                boneio_input=self.boneio_input,
-                area=self.area,
-                remote=True,
-            )
-
             self._event_bus.trigger_event(
                 InputEvent(
                     entity_id=self.id,
                     click_type=click_type,
                     duration=duration,
-                    state=event_state,
+                    state=self._input_state(),
                     publish_only=publish_only,
+                    press=press,
                 )
             )
+
+    def _input_state(self) -> InputState:
+        return InputState(
+            name=self.name,
+            pin=self._pin,
+            state=self.last_state,
+            type=self.input_type,
+            timestamp=self.last_press_timestamp,
+            boneio_input=self.boneio_input,
+            area=self.area,
+            remote=True,
+        )
 
     # ------------------------------------------------------------------
     # Interface properties (duck-type compatible with GpioBaseClass)

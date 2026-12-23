@@ -24,6 +24,7 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
 from boneio.components.input import (
+    BoneioApiInput,
     CANInput,
     ESPHomeBinarySensorInput,
     MqttBinarySensorInput,
@@ -32,6 +33,7 @@ from boneio.components.input import (
 )
 from boneio.components.input.threshold import ThresholdInput
 from boneio.const import BINARY_SENSOR, EVENT_ENTITY
+from boneio.core.remote.base import RemoteDeviceProtocol
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
@@ -77,6 +79,8 @@ class RemoteInputRegistrar:
         self._zigbee_callbacks: list[tuple[Any, str, str]] = []
         # (device, sensor_id) of each ESPHome input, to unregister on reload.
         self._esphome_callbacks: list[tuple[Any, str]] = []
+        # (device, input_id) -> the input of another boneIO Black, to unregister on reload.
+        self._boneio_api_inputs: dict[tuple[Any, str], BoneioApiInput] = {}
 
     # ------------------------------------------------------------------
     # Registration
@@ -305,6 +309,27 @@ class RemoteInputRegistrar:
             remote_input = Zigbee2MQTTInput(**common)
             device.register_input_callback(input_id, remote_input.on_zigbee_state, owner=custom_id)
             self._zigbee_callbacks.append((device, input_id, custom_id))
+        elif remote_source == "boneio_api":
+            # By protocol, not by class: that would import the client library.
+            if device.protocol is not RemoteDeviceProtocol.BONEIO_API:
+                _LOGGER.error(
+                    "Remote input '%s' uses remote_source 'boneio_api', but device '%s' is not a boneIO Black "
+                    "over its native API (protocol: boneio_api). Skipping.",
+                    custom_id,
+                    device_id,
+                )
+                return False
+            if (used := self._boneio_api_inputs.get((device, input_id))) is not None:
+                _LOGGER.error(
+                    "Remote input '%s': input '%s' of '%s' is already used by '%s'; put the actions there. Skipping.",
+                    custom_id, input_id, device_id, used.id,
+                )
+                return False
+            remote_input = BoneioApiInput(**common)
+            self._boneio_api_inputs[(device, input_id)] = remote_input
+            device.register_input_callback(
+                input_id, remote_input.on_state, remote_input.on_event, remote_input.on_link
+            )
         elif remote_source == "esphome_api":
             remote_input = ESPHomeBinarySensorInput(**common)
             if hasattr(device, "register_binary_sensor_callback"):
@@ -318,7 +343,7 @@ class RemoteInputRegistrar:
             # looks like a wiring fault rather than a missing feature.
             _LOGGER.error(
                 "Remote input '%s' uses remote_source '%s', which is not "
-                "implemented. Use 'esphome_api', 'mqtt', 'can' or 'zigbee2mqtt'. Skipping.",
+                "implemented. Use 'esphome_api', 'mqtt', 'can', 'zigbee2mqtt' or 'boneio_api'. Skipping.",
                 custom_id,
                 remote_source,
             )
@@ -453,6 +478,11 @@ class RemoteInputRegistrar:
         for device, sensor_id in self._esphome_callbacks:
             device.unregister_binary_sensor_callback(sensor_id)
         self._esphome_callbacks = []
+        for (device, input_id), remote_input in self._boneio_api_inputs.items():
+            device.unregister_input_callback(input_id)
+            # Its timers would press the input registered next under the same id.
+            remote_input.abort()
+        self._boneio_api_inputs = {}
         to_remove = [
             k for k, v in inputs_dict.items()
             if isinstance(v, RemoteInputBase) and not isinstance(v, ThresholdInput)

@@ -143,6 +143,15 @@ class MultiClickDetector:
         """
         self._debounce_seconds = debounce_seconds
 
+    def abort(self) -> None:
+        """Forget the press, the clicks counted and any pending sequence; tells nothing, and the next press starts clean."""
+        state, self._state = self._state, ClickState()
+        for timer in (
+            state.finalizer, state.long_press_timer, state.pending_click_timer, state.long_hold_periodic_timer
+        ):
+            if timer is not None:
+                timer.cancel()
+
     def _finalize_clicks(self) -> None:
         """Finalize a multi-click sequence."""
         count = self._state.click_count

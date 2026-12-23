@@ -12,9 +12,12 @@ Subpackages:
              topic, most usefully another boneIO
     can:     ``CANInput`` — an input of a boneIO Edge Input 4 module on CAN
     zigbee2mqtt: ``Zigbee2MQTTInput`` — a sensor or button of a Zigbee device
+    boneio_api: ``BoneioApiInput`` — an input of another boneIO Black over its
+             native API
 """
 
 from boneio.components.input.remote.base import RemoteInputBase
+from boneio.components.input.remote.boneio_api import BoneioApiInput
 from boneio.components.input.remote.can import CANInput
 from boneio.components.input.remote.esphome import ESPHomeBinarySensorInput
 from boneio.components.input.remote.mqtt import MqttBinarySensorInput
@@ -22,6 +25,7 @@ from boneio.components.input.remote.zigbee2mqtt import Zigbee2MQTTInput
 
 __all__ = [
     "RemoteInputBase",
+    "BoneioApiInput",
     "CANInput",
     "ESPHomeBinarySensorInput",
     "MqttBinarySensorInput",

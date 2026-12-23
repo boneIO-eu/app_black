@@ -13,7 +13,8 @@ Invariants:
   entity is there and available. Its state is passed on only then, before the
   availability;
 - a reconnect the client makes on purpose, for a renewed key or a new address,
-  is a loss only if it fails or takes longer than ``RECONNECT_SECONDS``;
+  is a loss only if it fails or takes longer than ``RECONNECT_SECONDS``. An
+  input is told of it at once, as a release may fall into it;
 - a command goes out at most once, and all of it, the wait for such a reconnect
   included, takes no longer than ``COMMAND_TIMEOUT``;
 - an entity a command was not sent to, or did not answer on a connection that
@@ -127,7 +128,7 @@ class _Listener:
     """The callbacks of one (kind, id), and what they were last told."""
 
     on_state: Callable[..., None] | None = None
-    on_event: Callable[[str, float | None], None] | None = None
+    on_event: Callable[[str, float | None, int | None], None] | None = None
     on_availability: Callable[[bool], None] | None = None
     available: bool = False
     #: An input's last known state; None while it is not known.
@@ -209,6 +210,8 @@ class BoneioApiDevice(RemoteDevice):
         self._silent_until = 0.0
         #: The (kind, id) of listeners a command was not sent for since they were last told available.
         self._missed: set[tuple[str, str]] = set()
+        #: The inputs warned of on this connection as not there.
+        self._absent: set[str] = set()
         #: The same of a command that was sent and not answered on this connection.
         self._unanswered: set[tuple[str, str]] = set()
         #: When the neighbour last sent anything.
@@ -393,8 +396,11 @@ class BoneioApiDevice(RemoteDevice):
             for key, listener in list(self._listeners.items()):
                 self._tell_state(key, listener, snapshot=True)
             self._tell_availability()
+            self._absent.clear()
+            self._warn_of_absent()
             self._catalogue_changed.set()
         elif isinstance(message, ControllerReady):
+            self._warn_of_absent()
             self._catalogue_changed.set()
         elif isinstance(message, StateChanged):
             self._assumed.pop(message.entity.id, None)
@@ -419,9 +425,11 @@ class BoneioApiDevice(RemoteDevice):
         self._silent_until = 0.0
 
     def _reconnect(self) -> None:
-        """The client connects again on purpose: commands wait, and nobody is told unless it takes too long."""
+        """The client connects again on purpose: commands wait, and only inputs are told unless it takes too long."""
         self._set_link(LinkState.CONNECTING)
         self._loaded = False
+        for key in [key for key in self._listeners if key[0] == INPUT]:
+            self._tell_availability(key)
         self._settled.clear()
         # No answer comes any more, and the snapshot tells first what they did.
         self._missed |= self._unanswered
@@ -533,7 +541,8 @@ class BoneioApiDevice(RemoteDevice):
         listener = self._listeners.get(key)
         if listener is not None and listener.on_event is not None:
             duration = message.attributes.get("duration")
-            self._tell(listener.on_event, message.event_type, duration if isinstance(duration, int | float) else None)
+            duration = duration if isinstance(duration, int | float) else None
+            self._tell(listener.on_event, message.event_type, duration, message.seq)
 
     def _register_state(self, kind: str, entity_id: str, callback: Callable[..., None]) -> None:
         key = (kind, entity_id)
@@ -587,21 +596,32 @@ class BoneioApiDevice(RemoteDevice):
         self,
         input_id: str,
         on_state: Callable[[bool, bool], None],
-        on_event: Callable[[str, float | None], None],
+        on_event: Callable[[str, float | None, int | None], None],
         on_link: Callable[[bool], None],
     ) -> None:
         """Follow an input of the neighbour.
 
-        ``on_state(on, learnt)``: ``learnt`` for a state read, not seen changing. ``on_event(event_type, duration)``:
-        a press as it happens. ``on_link(up)``: whether the input is available, now and on every change.
+        ``on_state(on, learnt)``: ``learnt`` for a state read, not seen changing. ``on_event(event_type, duration, seq)``:
+        a press as it happens; reports of one hold have the same ``seq``. ``on_link(up)``: whether the input is
+        available, now and on every change; a reconnect on purpose is one, as a release may fall into it.
         """
         key = (INPUT, input_id)
         listener = self._listeners[key] = _Listener(on_state=on_state, on_event=on_event)
         self._tell_state(key, listener)
         self._register_availability(key, on_link)
+        self._warn_of_absent()
 
     def unregister_input_callback(self, input_id: str) -> None:
         self._listeners.pop((INPUT, input_id), None)
+
+    def _warn_of_absent(self) -> None:
+        """Name each input followed that the neighbour, once it finished starting, does not have; once a connection."""
+        if self._client is None or not self._loaded or not self._client.ready:
+            return
+        for kind, input_id in self._listeners:
+            if kind == INPUT and (kind, input_id) not in self._ids and input_id not in self._absent:
+                self._absent.add(input_id)
+                _LOGGER.warning("'%s' has no input '%s'; it is used once it appears there", self.name, input_id)
 
     # What the neighbour has.
 

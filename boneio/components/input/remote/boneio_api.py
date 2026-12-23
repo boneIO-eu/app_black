@@ -1,0 +1,94 @@
+"""An input of another boneIO Black, over its native API.
+
+What the neighbour offers decides how it is followed. A button of its own
+(an ``event`` entity) sends finished presses, sequences included, which are
+taken as they are: ``inverted`` and the click settings of the entry do not
+apply. A binary sensor sends its state; in ``event`` mode presses are detected
+here from it, with the entry's settings.
+
+Invariants:
+
+- an action runs for a press or a change told while it happens, never for a
+  state learnt from a snapshot;
+- a hold lasts as long as the neighbour reports it. It has to report it
+  periodically (``long_press_mqtt_mode: periodic`` there) for an action that
+  repeats, or that waits for a longer hold, to work here;
+- a hold detected here ends without a press once the link is lost, for the
+  release can no longer be heard. So does a delayed action that a release
+  would have cancelled.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from boneio.components.input.remote.base import RemoteInputBase
+from boneio.const import CLICK_SEQUENCES, DOUBLE, LONG, SINGLE, TRIPLE
+from boneio.models.control import InputEvent
+
+_LOGGER = logging.getLogger(__name__)
+
+_PRESSES = frozenset({SINGLE, DOUBLE, TRIPLE, LONG, *CLICK_SEQUENCES.values()})
+
+
+class BoneioApiInput(RemoteInputBase):
+    """A remote input fed by a ``BoneioApiDevice``.
+
+    Args:
+        device_id: ID of the neighbour in ``remote_devices``.
+        sensor_id: The input's id in the neighbour's configuration.
+        **kwargs: Forwarded to :class:`RemoteInputBase`.
+    """
+
+    def __init__(self, *, device_id: str, sensor_id: str, **kwargs) -> None:
+        self._device_id = device_id
+        self._sensor_id = sensor_id
+        self._mode_warned = False
+        super().__init__(pin=f"boneio_api:{device_id}:{sensor_id}", **kwargs)
+
+    def on_event(self, event_type: str, duration: float | None, seq: int | None = None) -> None:
+        """A press the neighbour detected; ``seq`` is the same in every report of one hold."""
+        if self._mode != "event":
+            if not self._mode_warned:
+                self._mode_warned = True
+                _LOGGER.warning(
+                    "Remote input '%s': '%s' of '%s' is a button that sends presses; set `mode: event` to use it",
+                    self._name, self._sensor_id, self._device_id,
+                )
+            return
+        if event_type not in _PRESSES:
+            _LOGGER.debug("Unknown press %r on %s", event_type, self._name)
+            return
+        self.press_callback(click_type=event_type, duration=duration, press=seq or 0)
+
+    def on_state(self, on: bool, learnt: bool) -> None:
+        """The state of a binary sensor; ``learnt`` when it was read, not seen changing."""
+        if self._inverted:
+            on = not on
+        if self._mode != "event":
+            self._handle_binary_state_change(on, publish_only=learnt)
+        elif learnt:
+            self.abort()
+        else:
+            self._feed_detector(is_pressed=on)
+
+    def on_link(self, up: bool) -> None:
+        """Whether the neighbour's input can be heard."""
+        if up:
+            return
+        self.abort()
+        if self._state:
+            asyncio.create_task(self._tell_hold_lost())
+
+    def abort(self) -> None:
+        """Forget a press being detected here, without telling it."""
+        if self._detector is not None:
+            self._detector.abort()
+
+    async def _tell_hold_lost(self) -> None:
+        # Behind the lock and in the bus's queue, so after a press just told.
+        async with self._event_lock:
+            self._event_bus.trigger_event(
+                InputEvent(entity_id=self.id, state=self._input_state(), hold_lost=True)
+            )

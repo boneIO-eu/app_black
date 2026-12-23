@@ -676,7 +676,8 @@ async def test_a_renewed_key_does_not_turn_the_light_off(peer, renewing, monkeyp
         await until(lambda: len(seen) == 2 and device.link is LinkState.CONNECTED)
         await asyncio.sleep(0.05)
         assert (lamp.state, told, peer.commands) == ("ON", [False, True], [])
-        assert len(covers) == 1 and states == [(False, True)] and links == [(False,), (True,)]
+        # An input is told of the gap: a release may have fallen into it.
+        assert len(covers) == 1 and states == [(False, True)] and links == [(False,), (True,)] * 2
         peer.publish(f"{P}/input/in2", "pressed", retain=True)
         await until(lambda: len(states) == 2)
         assert states[-1] == (True, False)
@@ -881,7 +882,7 @@ async def test_only_what_changed_meanwhile_is_told_after_a_renewal(peer, renewin
         held.release.set()
         await until(lambda: device.link is LinkState.CONNECTED)
         assert states == [(False, True), (True, True)]    # read, not seen changing
-        assert links == [(False,), (True,)] and told == [False, True] and lamp.state == "ON"
+        assert links == [(False,), (True,)] * 2 and told == [False, True] and lamp.state == "ON"
 
 
 async def test_disconnecting_during_a_renewal_is_a_loss(peer, renewing, held):
@@ -1179,7 +1180,7 @@ async def test_an_event_is_told_once_with_its_duration(peer):
         peer.publish(f"{P}/input/in1", {"event_type": "long", "duration": 1.2})
         peer.publish(f"{P}/input/in1", {"event_type": "single"})
         await until(lambda: len(events) == 2)
-        assert events == [("long", 1.2), ("single", None)] and states == []
+        assert events == [("long", 1.2, None), ("single", None, None)] and states == []
 
 
 async def test_a_callback_that_raises_does_not_stop_the_others(peer, caplog):

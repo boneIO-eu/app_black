@@ -13,6 +13,7 @@ import json
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from boneio.components.input import (
@@ -31,6 +32,7 @@ from boneio.const import (
     INPUT_SENSOR,
     LONG,
     PIN,
+    RELEASED,
     SHOW_HA,
 )
 from boneio.core.cause import caused, current, resumed
@@ -51,6 +53,25 @@ _LOGGER = logging.getLogger(__name__)
 #: Seconds Home Assistant is given to drop an input's old discovery before
 #: the input is announced on its new device.
 DISCOVERY_REMOVAL_PAUSE = 1.0
+
+
+@dataclass(slots=True)
+class _Hold:
+    """A long press being held on."""
+
+    #: Of its last report, in seconds.
+    duration: float
+    #: The cause of its first report.
+    cause: dict | None
+    #: Its number, from a source that detects presses itself.
+    press: int | None = None
+    #: What has run in it, for such a source: the actions, and when each repeating one last did, in ms.
+    executed: set[int] = field(default_factory=set)
+    repeated: dict[int, float] = field(default_factory=dict)
+
+    def goes_on(self, press: int | None, duration: float) -> bool:
+        """Whether a long report belongs to this hold. A number tells it even if the rounded duration did not grow."""
+        return press == self.press and (duration > self.duration or bool(press and duration == self.duration))
 
 
 class InputManager:
@@ -92,9 +113,8 @@ class InputManager:
         # Maps input_id -> timestamp of last long press MQTT publish
         self._long_press_mqtt_last_ts: dict[str, float] = {}
 
-        # The hold an input's button is in: input id -> (duration of its last
-        # long press report, the cause of its first one).
-        self._holds: dict[str, tuple[float, dict | None]] = {}
+        # The hold an input's button is in, by input id.
+        self._holds: dict[str, _Hold] = {}
 
         # Inputs whose presses run nothing for a while (learning mode), by id
         # -> monotonic deadline. Kept apart from _inputs so a reload keeps it.
@@ -851,13 +871,14 @@ class InputManager:
         A state sync (``publish_only``) is caused by nothing. A long press held
         on is reported again with a growing duration; those reports belong to
         the same hold and carry the cause of its first long press. Any other
-        click, or a duration that starts again, ends the hold.
+        click, a duration that starts again, or another number of the press
+        ends the hold; a state sync does not.
         """
         hold = self._holds.get(event.entity_id)
         duration = event.duration or 0.0
-        if event.click_type == LONG and hold is not None and duration > hold[0]:
-            self._holds[event.entity_id] = (duration, hold[1])
-            with resumed(hold[1]):
+        if event.click_type == LONG and hold is not None and hold.goes_on(event.press, duration):
+            hold.duration = duration
+            with resumed(hold.cause):
                 await self._handle_input_event(event, continued_hold=True)
             return
         input_instance = self._inputs.get(event.entity_id)
@@ -869,8 +890,11 @@ class InputManager:
             event_type=event.click_type,
         ):
             if event.click_type == LONG:
-                self._holds[event.entity_id] = (duration, current())
-            else:
+                self._holds[event.entity_id] = _Hold(duration, current(), event.press)
+                if event.press is not None:
+                    # Two holds of such a source may tell any durations.
+                    self._long_press_mqtt_last_ts.pop(event.entity_id, None)
+            elif event.click_type:
                 self._holds.pop(event.entity_id, None)
             await self._handle_input_event(event)
 
@@ -899,6 +923,9 @@ class InputManager:
                 "Ignoring input event without click_type (state sync): entity_id=%s",
                 event.entity_id,
             )
+            if event.hold_lost and (lost := self._inputs.get(event.entity_id)):
+                # For what waits to be cancelled, a release that cannot be heard is a release.
+                self._cancel_delayed_if_matching(lost, event.entity_id, RELEASED)
             return
         # Get the input instance and retrieve actions for this click type
         input_instance = self._inputs.get(event.entity_id)
@@ -942,10 +969,15 @@ class InputManager:
 
         # Execute actions with duration threshold support
         if actions and event.click_type == LONG:
-            # Get executed_actions and repeat times from detector state
+            # What this hold has run already: kept by the detector, or with the
+            # hold when the source detected it.
+            hold = self._holds[event.entity_id] if event.press is not None else None
             detector = getattr(input_instance, "_detector", None)
-            executed_actions = getattr(detector._state, "executed_long_actions", set()) if detector else set()
-            last_repeat_times = getattr(detector._state, "last_repeat_times", {}) if detector else {}
+            if hold:
+                executed_actions, last_repeat_times = hold.executed, hold.repeated
+            else:
+                executed_actions = getattr(detector._state, "executed_long_actions", set()) if detector else set()
+                last_repeat_times = getattr(detector._state, "last_repeat_times", {}) if detector else {}
 
             # Lazy evaluation: Check if there are any pending actions
             duration_ms = (event.duration or 0) * 1000
@@ -991,7 +1023,9 @@ class InputManager:
                 )
 
                 # Update detector state
-                if detector:
+                if hold:
+                    hold.executed = new_executed
+                elif detector:
                     detector._state.executed_long_actions = new_executed
                     detector._state.last_repeat_times = last_repeat_times
         elif actions:

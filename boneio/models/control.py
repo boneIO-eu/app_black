@@ -152,12 +152,21 @@ class HostSensorState:
 
 @dataclass(slots=True, kw_only=True)
 class InputEvent:
+    """A press or a state of an input, for its actions and for who listens.
+
+    ``press`` is set by a source that detects presses itself: reports of one
+    hold have the same number, and 0 says the source gave none. ``hold_lost``,
+    with no click, says that a release can no longer be heard.
+    """
+
     event_type: ClassVar[Literal["input"]] = "input"
     entity_id: str
     click_type: ClickTypes | None = None
     duration: float | None = None
     state: InputState
     publish_only: bool = False
+    press: int | None = None
+    hold_lost: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.entity_id, str) or not isinstance(self.state, InputState):
