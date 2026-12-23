@@ -1787,6 +1787,9 @@ class Manager:
                         cover_kind = cv.get("kind", "cover") or "cover"
                         break
 
+            if show_in_ha:
+                _LOGGER.warning("Remote cover '%s': show_in_ha has no effect, it is not sent to Home Assistant", entity_id)
+
             remote_cover = RemoteCoverOutput(
                 id=entity_id,
                 name=name,

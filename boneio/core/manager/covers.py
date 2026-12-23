@@ -699,9 +699,11 @@ class CoverManager:
 
     def _announce_cover(self, cover_id: str, cover: Any) -> None:
         """Announce one cover as it is now; one hidden from HA to the native API only, a remote one not at all."""
+        # A remote cover publishes nothing Home Assistant could read its state from.
+        if getattr(cover, "is_remote", False) is True:
+            return
         hidden = not cover.show_in_ha
-        is_remote = getattr(cover, "is_remote", False) is True
-        if hidden and (is_remote or self._manager._config_helper.native_api_enabled is not True):
+        if hidden and self._manager._config_helper.native_api_enabled is not True:
             return
         is_group = cover.is_group is True if hasattr(cover, "is_group") else False
         # A group has tilt only while every member does
@@ -727,8 +729,6 @@ class CoverManager:
             cover.announced_own = self._only_own_members(cover)
             if not cover.announced_own:
                 set_meta(payload, foreign_members=True)
-        if is_remote:
-            set_meta(payload, parent=cover.device_id)
         announce = self._manager.announce_hidden if hidden else self._manager.publish_ha_discovery
         announce(
             id=cover_id,

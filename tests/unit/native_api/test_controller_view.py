@@ -502,7 +502,6 @@ async def test_a_hidden_input_nothing_changed_on_is_not_logged_as_changed(make, 
 def _remote_cover(cover_id: str, source: str) -> RemoteCoverOutput:
     cover = RemoteCoverOutput(id=cover_id, name=cover_id, device_id="dev", cover_id="c", remote_source=source,
                               event_bus=MagicMock())
-    cover.device_class = None
     return cover
 
 
@@ -637,12 +636,11 @@ async def test_remote_entities_are_offered_to_nobody(make, bus):
         house.mgr.covers._covers[cover_id] = RemoteCoverOutput(
             id=cover_id, name=cover_id, device_id="blk_other", cover_id="c", remote_source="mqtt",
             event_bus=MagicMock(), show_in_ha=shown)
-        house.mgr.covers._covers[cover_id].device_class = None
     house.mgr.inputs._inputs["level"] = ThresholdInput(
         id="level", name="Level", sensor_id="adc1", event_bus=MagicMock(), actions={},
         show_in_ha=False)
     await house.announce()
-    assert _ids(house.native.snapshot()) == _ids(house.ha_first) | {f"{UID}coverfar"}
+    assert _ids(house.native.snapshot()) == _ids(house.ha_first)
     assert _ids(house.native.snapshot(scope=CONTROLLER)) == _ids(house.other_first)
     with pytest.raises(KeyError):
         await house.native.command(CONTROLLER_KEY, f"{UID}coverfar", "open", {})
@@ -650,6 +648,18 @@ async def test_remote_entities_are_offered_to_nobody(make, bus):
     bus.announce("remote_output")
     bus.hide("remote_output")
     assert bus.native.snapshot(scope=CONTROLLER)["entities"] == bus.native.snapshot()["entities"] == []
+
+
+async def test_a_remote_cover_shown_in_ha_does_not_stop_what_is_announced_after_it(make):
+    house = await _house(make, "cover")
+    far = RemoteCoverOutput(id="far", name="far", device_id="dev", cover_id="c", remote_source="esphome_api",
+                            event_bus=MagicMock(), show_in_ha=True)
+    house.mgr.covers._covers = {"far": far, **house.mgr.covers._covers}
+    house.broker.got.clear()
+    await house.mgr.covers.send_ha_autodiscovery()
+    topics = [topic for topic, payload in house.broker.got if payload is not None]
+    assert house.topic in topics
+    assert not [topic for topic in topics if "far" in topic]
 
 
 async def test_the_screen_s_own_button_is_no_input_of_another_controller(make):
