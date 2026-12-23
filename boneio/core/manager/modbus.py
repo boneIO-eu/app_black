@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 from boneio.const import ADDRESS, ID, MODEL, NAME, UPDATE_INTERVAL
@@ -46,14 +47,12 @@ class ModbusManager:
         """Initialize Modbus manager."""
         self._manager = manager
         self._bus_configs = modbus_config or []
-        self._buses: dict[str, Modbus] = {}
+        self._buses: dict[str, Modbus] | None = None
         self._modbus_coordinators = {}
         # Device id -> what its coordinator was built from, to tell on a
         # reload whether it must be built again.
         self._coordinator_built_from: dict[str, dict[str, Any]] = {}
 
-        for bus in self._bus_configs:
-            self._start_bus(bus)
         if modbus_devices and not self._bus_configs:
             _LOGGER.warning(
                 "%d Modbus devices configured but no Modbus bus; they are not started.",
@@ -65,18 +64,33 @@ class ModbusManager:
             )
 
         _LOGGER.info(
-            "ModbusManager initialized with %d buses and %d coordinators",
-            len(self._buses),
+            "ModbusManager initialized with %d configured buses and %d coordinators",
+            len(self._bus_configs),
             len(self._modbus_coordinators),
         )
 
-    def _start_bus(self, bus: dict[str, Any]) -> None:
+    def _clients(self) -> dict[str, Modbus]:
+        """Build clients once, on the loop that owns their locks and timers.
+
+        A port can be configured just for the panel's serial tools. Without
+        devices to poll, leave it alone until those tools or a reload need it.
+        Keep even a failed attempt so a bad port is not retried on every query.
+        """
+        if self._buses is None:
+            self._buses = {}
+            for bus in self._bus_configs:
+                client = self._start_bus(bus)
+                if client is not None:
+                    self._buses[bus[ID]] = client
+        return self._buses
+
+    def _start_bus(self, bus: dict[str, Any]) -> Modbus | None:
         """Build one bus's client; a failure is logged and leaves the others."""
         try:
             # Lazy import to avoid loading Modbus when not needed
             from boneio.modbus.client import Modbus
 
-            self._buses[bus[ID]] = Modbus(
+            client = Modbus(
                 port=serial_device(bus["port"]),
                 baudrate=bus.get("baudrate", 9600),
                 stopbits=bus.get("stopbits", 1),
@@ -86,8 +100,10 @@ class ModbusManager:
                 inter_device_delay=parse_time_to_ms(bus.get("inter_device_delay"), default=5),
             )
             _LOGGER.info("Modbus bus %s configured on %s", bus[ID], bus["port"])
+            return client
         except Exception as err:
             _LOGGER.error("Failed to configure Modbus bus %s on %s: %s", bus.get(ID), bus.get("port"), err)
+            return None
 
     def _unique_devices(self, devices: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         """Device configs by id; of two with one id the first is kept, the other logged."""
@@ -115,14 +131,19 @@ class ModbusManager:
 
         try:
             from boneio.modbus.coordinator import ModbusCoordinator
-            from boneio.modbus.definition import load_definition
-            from boneio.modbus.simulator import SimulatedClient
+            from boneio.modbus.utils import simulator_enabled
+
+            buses = self._clients()
+            simulated = simulator_enabled()
+            if simulated:
+                from boneio.modbus.definition import load_definition
+                from boneio.modbus.simulator import SimulatedClient
 
             for device_config in devices:
                 try:
                     inputs = self._coordinator_inputs(device_config)
                     device_id = inputs["id"]
-                    modbus = self._buses.get(inputs["bus"])
+                    modbus = buses.get(inputs["bus"])
                     if modbus is None:
                         _LOGGER.error(
                             "Modbus device %r skipped: its bus %r is not running.", device_id, inputs["bus"]
@@ -138,7 +159,7 @@ class ModbusManager:
                     )
                     self._coordinator_built_from[device_id] = copy.deepcopy(inputs)
                     coordinators[device_id] = coordinator
-                    if isinstance(modbus.client, SimulatedClient):
+                    if simulated and isinstance(modbus.client, SimulatedClient):
                         modbus.client.add_device(int(inputs["address"]), load_definition(inputs["model"]))
                     _LOGGER.info("Configured Modbus coordinator: %s", device_id)
 
@@ -180,7 +201,7 @@ class ModbusManager:
             if not self._bus_configs:
                 return None
             bus = self._bus_configs[0][ID]
-        return self._buses.get(bus)
+        return self._clients().get(bus)
 
     def bus_ports(self) -> list[str]:
         """The ``port`` of every configured bus, in config order."""
@@ -188,7 +209,7 @@ class ModbusManager:
 
     def bus_ids(self) -> list[str]:
         """Ids of the running buses, in config order."""
-        return list(self._buses)
+        return list(self._clients())
 
     async def send_ha_autodiscovery(self) -> None:
         """Send Home Assistant autodiscovery for all Modbus entities."""
@@ -285,6 +306,16 @@ class ModbusManager:
         # would have made of it.
         new_devices = normalize_section("modbus_devices", config.get("modbus_devices") or [])
         
+        if new_devices and self._bus_configs and not self._modbus_coordinators:
+            # Import off the GPIO/CAN loop on the first add. Clients themselves
+            # need the running loop. Take the snapshot only after these awaits.
+            try:
+                await asyncio.to_thread(import_module, "boneio.modbus.client")
+                await asyncio.to_thread(import_module, "boneio.modbus.coordinator")
+            except ImportError as err:
+                _LOGGER.error("Failed to load Modbus for reload: %s", err)
+                return
+
         # Build set of old device IDs
         old_device_ids = set(self._modbus_coordinators.keys())
         
@@ -332,7 +363,7 @@ class ModbusManager:
         
         # Add new devices and recreated devices
         devices_to_create = devices_to_add | devices_to_recreate
-        if self._buses and devices_to_create:
+        if devices_to_create and self._clients():
             configs_to_add = [
                 new_device_configs[device_id] for device_id in devices_to_create
             ]

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
 import struct
 import threading
 import time
@@ -17,6 +16,7 @@ from pymodbus.framer import FramerType
 from pymodbus.pdu import ExceptionResponse
 
 from boneio.const import REGISTERS
+from boneio.modbus.utils import BROADCAST, FC06_MAX, FC06_MIN, fits_register, simulator_enabled
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -99,20 +99,6 @@ MAX_WORKERS = 4
 OPERATION_TIMEOUT = 5
 # Auto-resume timeout in seconds (safety net if frontend disconnects)
 SUSPEND_AUTO_TIMEOUT = 300  # 5 minutes
-
-# What one FC06 register write can carry: a signed or an unsigned 16-bit word.
-FC06_MIN = -32768
-FC06_MAX = 65535
-
-
-# Unit 0: every device on the bus obeys a write to it and none answers.
-BROADCAST = 0
-
-
-def fits_register(value: int | float) -> bool:
-    """Whether one FC06 write can carry the value."""
-    return math.isfinite(value) and FC06_MIN <= int(value) <= FC06_MAX
-
 
 class FailureLog:
     """Report a repeating Modbus failure once loudly, then quietly.
@@ -199,10 +185,6 @@ class Modbus:
                 Helps with star topology wiring where signal reflections
                 on branch stubs need time to settle.
         """
-        # Imported here: the simulator reuses VALUE_TYPES from this module.
-        from boneio.modbus.simulator import SimulatedClient, simulator_enabled
-
-        simulated = simulator_enabled()
         _LOGGER.debug(
             f"Setting port for modbus communication: {port} with baudrate {baudrate}, parity {parity}, stopbits {stopbits}, bytesize {bytesize}",
         )
@@ -241,7 +223,9 @@ class Modbus:
         inter_char_timeout = (char_time_ms * 3.5) / 1000  # Convert to seconds
 
         self._client: Any
-        if simulated:
+        if simulator_enabled():
+            from boneio.modbus.simulator import SimulatedClient
+
             self._client = SimulatedClient(timeout=timeout)
         else:
             self._client = ModbusSerialClient(

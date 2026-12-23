@@ -37,6 +37,7 @@ from pymodbus.pdu.register_message import (
 )
 
 from boneio.modbus.client import VALUE_TYPES
+from boneio.modbus.utils import simulator_enabled as simulator_enabled
 from boneio.modbus.definition import DeviceDefinition
 from boneio.modbus.heat_pump import ROLE_KINDS, SCHEMES
 
@@ -70,10 +71,6 @@ DHW_RESUME_BELOW_K = 1.0  # DHW heating stops at the target and resumes this far
 
 # register_type of a definition block -> device bank name
 _BANKS = {"input": "input", "holding": "holding", "coil": "coil", "discrete_input": "discrete"}
-
-
-def simulator_enabled() -> bool:
-    return bool(os.environ.get("BONEIO_DEV")) and bool(os.environ.get("BONEIO_MODBUS_SIM"))
 
 
 def _start_words(register, value: float) -> list[int]:

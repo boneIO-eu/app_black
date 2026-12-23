@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+from collections.abc import Iterator
 from functools import cache
 from pathlib import Path
 from typing import Annotated, Any, Literal, Union
@@ -244,9 +246,24 @@ def device_models() -> list[str]:
     return list(_files())
 
 
+def _read_definition(path: Path) -> DeviceDefinition:
+    return DeviceDefinition.model_validate(json.loads(path.read_text()))
+
+
+def iter_definitions() -> Iterator[tuple[str, DeviceDefinition]]:
+    """Scan once for the UI, without retaining unused register maps in the runtime cache."""
+    for model, path in _files().items():
+        try:
+            definition = _read_definition(path)
+        except (OSError, ValueError) as exc:
+            logging.getLogger(__name__).warning("Cannot read Modbus model %s: %s", model, exc)
+            continue
+        yield model, definition
+
+
 @cache
 def load_definition(model: str) -> DeviceDefinition:
     path = _files().get(model)
     if path is None:
         raise FileNotFoundError(f"No device definition for model {model!r}")
-    return DeviceDefinition.model_validate(json.loads(path.read_text()))
+    return _read_definition(path)

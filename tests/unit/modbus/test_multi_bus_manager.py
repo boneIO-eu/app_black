@@ -184,3 +184,16 @@ async def test_duplicate_device_ids_load_and_start_with_one(sim, caplog):
 
     assert list(modbus.get_all_coordinators()) == ["1_sdm630"]
     assert any("1_sdm630" in r.getMessage() and "skipped" in r.getMessage() for r in caplog.records)
+
+
+async def test_first_device_on_idle_bus_added_by_reload(sim):
+    modbus, config = _manager(BUSES, [])
+    assert modbus._buses is None
+    config["modbus_devices"] = [{**SDM, "bus": "b"}]
+    await modbus.reload_modbus_devices()
+    client = modbus.get_modbus_client("b")
+    assert client is not None
+    assert modbus.get_coordinator("sdm")._modbus is client
+    assert modbus.bus_ids() == ["a", "b"]
+    await modbus.reload_modbus_devices()
+    assert modbus.get_modbus_client("b") is client

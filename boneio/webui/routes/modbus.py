@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import math
+from functools import cache
 from typing import Any, Protocol, runtime_checkable
 
 from fastapi import APIRouter, Body, Depends, HTTPException
@@ -14,11 +15,13 @@ from pydantic import BaseModel
 
 from boneio.core.config.modbus_buses import device_bus
 from boneio.core.manager import Manager
-from boneio.modbus.client import BROADCAST, FC06_MAX, FC06_MIN, Modbus, fits_register
-from boneio.modbus.coordinator import ModbusWriteFailed, ModbusWriteRejected
-from boneio.modbus.definition import device_models, load_definition
+from boneio.exceptions import ModbusWriteFailed, ModbusWriteRejected
+# OptionalRoutes imports this router in a worker. Load the serial library
+# there so the first tool request on an idle bus does not block GPIO/CAN.
+from boneio.modbus.client import Modbus
 from boneio.modbus.heat_pump import SCHEMES
 from boneio.modbus.ports import list_serial_ports
+from boneio.modbus.utils import BROADCAST, FC06_MAX, FC06_MIN, fits_register
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,6 +37,7 @@ _HEAT_PUMP_FIELDS = frozenset({"mode", "temperature", "dhw_mode", "dhw_temperatu
 
 # Lock for serializing Modbus operations
 _modbus_helper_lock = asyncio.Lock()
+_catalogue_lock = asyncio.Lock()
 
 # Cancel flag for search operations
 _modbus_search_cancel = False
@@ -693,14 +697,20 @@ async def get_modbus_models():
     Returns:
         Dictionary mapping model file names to their capabilities.
     """
+    # A cold catalogue must not be built once per open panel.
+    async with _catalogue_lock:
+        return await asyncio.to_thread(_model_catalogue)
+
+
+@cache
+def _model_catalogue() -> dict:
+    # First use builds the Pydantic definitions. Keep that and the file
+    # reads off the controller's event loop, even when Modbus is disabled.
+    from boneio.modbus.definition import iter_definitions
+
     models: dict[str, dict[str, Any]] = {}
 
-    for model_key in device_models():
-        try:
-            definition = load_definition(model_key)
-        except Exception as exc:
-            _LOGGER.debug("Failed to read model file %s: %s", model_key, exc)
-            continue
+    for model_key, definition in iter_definitions():
 
         device_classes: set[str] = set()
         temperature_sensors: list[dict[str, str]] = []
@@ -733,6 +743,12 @@ async def get_modbus_models():
     return {"models": models}
 
 
+def _read_model(name: str):
+    from boneio.modbus.definition import load_definition
+
+    return load_definition(name)
+
+
 @router.get("/modbus/models/{model_name}/entities")
 async def get_model_entities(model_name: str):
     """Get entity names defined in a Modbus model JSON file.
@@ -747,7 +763,7 @@ async def get_model_entities(model_name: str):
         List of entity definitions with name and decoded_name.
     """
     try:
-        definition = load_definition(model_name)
+        definition = await asyncio.to_thread(_read_model, model_name)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail=f"Model '{model_name}' not found")
     except Exception as exc:
@@ -840,7 +856,7 @@ async def modbus_configure_device(
                     modbus_client.client.connect()
             
             try:
-                definition = load_definition(request.device)
+                definition = await asyncio.to_thread(_read_model, request.device)
             except FileNotFoundError:
                 return {
                     "success": False,
