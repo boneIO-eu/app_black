@@ -1,5 +1,6 @@
 import { convertTimeperiodToMilliseconds } from '../helpers/configSchemaUtils';
-import type { OutputEntity } from '@/types/config';
+import type { CoverEntity, OutputEntity } from '@/types/config';
+import { withGroupPlatform } from '../helpers/coverUtils';
 import { findZigbeeTarget, type ZigbeeBridge } from '../helpers/zigbeeEntries';
 import type { ActionCondition, ActionDef, ActionInput, CoverActionData, PickerCover, RemoteCoverEntity, RemoteDevice, RemoteOutputEntity } from './types';
 
@@ -15,7 +16,7 @@ export const LIGHT_FIELDS = [
  * the device and its output joined, as boneio/core/manager/manager.py builds it.
  */
 export const remoteOutputId = (entry: { id?: string; device_id?: string; output_id?: string }): string =>
-  entry.id || (entry.device_id && entry.output_id ? `${entry.device_id}_${entry.output_id}`.replace(/-/g, '_') : '');
+  entry.id?.trim() || (entry.device_id && entry.output_id ? `${entry.device_id}_${entry.output_id}`.replace(/-/g, '_') : '');
 
 /**
  * Fields allowed per action type. When switching action type,
@@ -407,6 +408,10 @@ export const getDeviceCovers = (device: RemoteDevice | undefined): RemoteCoverEn
 export const remoteDeviceHasOutputs = (device: RemoteDevice): boolean => {
   // WLED devices always have at least "main" output
   if (device.protocol === 'wled' || device.protocol === 'zigbee2mqtt') return true;
+  // A CAN slave and another controller over its API: what was read from it.
+  if (device.protocol === 'can' || device.protocol === 'boneio_api') {
+    return getDeviceEntities(device).length > 0 || getDeviceCovers(device).length > 0;
+  }
   const sw = device.esphome_api?.switches || device.mqtt?.outputs || [];
   const li = device.esphome_api?.lights || [];
   const cv = device.esphome_api?.covers || [];
@@ -422,6 +427,18 @@ export const remoteDeviceHasInputs = (device: RemoteDevice): boolean => {
   const bs = device.esphome_api?.binary_sensors || device.esphome_api?._discovered_binary_sensors;
   return !!bs && bs.length > 0;
 };
+
+/**
+ * `covers` with each group's platform resolved over its members on other
+ * devices too, so it is named the same here as in the action picker.
+ */
+export const resolveGroupPlatforms = <T extends CoverEntity>(
+  covers: T[],
+  outputs: OutputEntity[],
+  devices: RemoteDevice[],
+  zigbeeBridges: ZigbeeBridge[] = [],
+): T[] =>
+  withGroupPlatform([...covers, ...(remoteCoverEntities(outputs, devices, zigbeeBridges) as T[])]).slice(0, covers.length);
 
 /**
  * The remote_outputs entries that are covers, as the cover picker lists them:

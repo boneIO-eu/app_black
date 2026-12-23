@@ -9,6 +9,7 @@ import SortableHeader, { ResetSortButton } from './SortableHeader';
 import { Table, Td, Tr, Th, Thead, Tbody } from '@/components/ui/table';
 import { formatTimeperiod } from '@/utils/formatters';
 import type { CoverEntity } from '@/types/config';
+import { coverTypeBadge } from '../helpers/outputPicker';
 
 interface Area {
   id: string;
@@ -88,7 +89,7 @@ const CoverTable: React.FC<CoverTableProps> = ({ items, allAreas, onEdit, onDele
               onEdit={() => onEdit(originalIndex)}
               onDelete={() => onDelete(originalIndex)}
               fields={[
-                { label: t('covers.platform'), value: <span className="badge badge-info badge-xs">{platform}</span> },
+                { label: t('covers.platform'), value: <span className="badge badge-info badge-xs">{coverTypeBadge(t, platform === 'venetian').badge}</span> },
                 { label: t('covers.open_relay'), value: item.open_relay?.toUpperCase() || '-' },
                 { label: t('covers.close_relay'), value: item.close_relay?.toUpperCase() || '-' },
                 { label: t('covers.times'), value: (
@@ -136,7 +137,7 @@ const CoverTable: React.FC<CoverTableProps> = ({ items, allAreas, onEdit, onDele
                 </Td>
                 <Td>
                   <span className="badge badge-info badge-sm">
-                    {item.platform || (item.tilt_duration ? 'venetian' : 'time_based')}
+                    {coverTypeBadge(t, (item.platform || (item.tilt_duration ? 'venetian' : 'time_based')) === 'venetian').badge}
                   </span>
                 </Td>
                 <Td className="uppercase">{item.open_relay || '-'}</Td>

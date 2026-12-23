@@ -491,7 +491,8 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
         onUpdate={onUpdate}
         t={t}
         allOutputs={allOutputs}
-        allCovers={allCovers}
+        // Groups named as above, their members on other devices counted.
+        allCovers={covers.slice(0, allCovers.length)}
         allBinarySensors={allBinarySensors}
         allRemoteInputs={allRemoteInputs}
         allVirtualSwitches={allVirtualSwitches}

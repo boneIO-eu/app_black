@@ -8,6 +8,7 @@ import MobileCard from './MobileCard';
 import SortableHeader, { ResetSortButton } from './SortableHeader';
 import { Table, Td, Tr, Th, Thead, Tbody } from '@/components/ui/table';
 import type { CoverEntity } from '@/types/config';
+import { outputTypeBadge } from '../helpers/outputPicker';
 
 interface Area {
   id: string;
@@ -165,7 +166,7 @@ const OutputGroupTable: React.FC<OutputGroupTableProps> = ({ items, allAreas, al
                 { label: t('outputs.title'), value: outputs.length > 0 ? (
                   <OutputBadges outputs={outputs} coverRelayIds={coverRelayIds} size="xs" />
                 ) : <span className="text-warning text-xs">{t('array_table_widget.no_outputs')}</span> },
-                { label: t('outputs.output_type'), value: <span className="badge badge-info badge-xs">{item.output_type || 'switch'}</span> },
+                { label: t('outputs.output_type'), value: <span className="badge badge-info badge-xs">{outputTypeBadge(t, item.output_type || 'switch')}</span> },
                 ...(areaName ? [{ label: t('outputs.area'), value: areaName }] : []),
               ]}
             />
@@ -213,9 +214,9 @@ const OutputGroupTable: React.FC<OutputGroupTableProps> = ({ items, allAreas, al
                 </Td>
                 <Td>
                   {item.output_type ? (
-                    <span className="badge badge-info badge-sm">{item.output_type}</span>
+                    <span className="badge badge-info badge-sm">{outputTypeBadge(t, item.output_type)}</span>
                   ) : (
-                    <span className="badge badge-info badge-sm">switch</span>
+                    <span className="badge badge-info badge-sm">{outputTypeBadge(t, 'switch')}</span>
                   )}
                 </Td>
                 <Td>{areaName}</Td>

@@ -18,6 +18,7 @@ import {
 import type { AreaOption } from './widgets/AreaSelect';
 import type { CoverFormData } from './helpers/coverHelpers';
 import type { OutputConfigEntry } from './helpers/thermostatHelpers';
+import { coverTypeBadge } from './helpers/outputPicker';
 
 /** Nested JSON Schema shape for cover section. */
 interface CoverSchemaData {
@@ -153,7 +154,7 @@ const CoverForm: React.FC<CoverFormProps> = ({
                     <SelectContent>
                       {platformOptions.map((platform: string) => (
                         <SelectItem key={platform} value={platform}>
-                          {platform.toUpperCase()}
+                          {coverTypeBadge(t, platform === 'venetian').badge}
                         </SelectItem>
                       ))}
                     </SelectContent>

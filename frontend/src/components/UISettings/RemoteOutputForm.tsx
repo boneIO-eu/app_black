@@ -20,7 +20,7 @@ import SimpleTimePeriodInput from './widgets/SimpleTimePeriodInput';
 import { sanitizeId } from './helpers/idValidation';
 import { TabsBox } from '@/components/ui/tabs-box';
 import { useZigbeeBridges } from '@/api/zigbee';
-import { coverSupportsTilt, remoteDeviceHasOutputs } from './ActionFields/helpers';
+import { coverSupportsTilt, getDeviceCovers, getDeviceEntities, remoteDeviceHasOutputs } from './ActionFields/helpers';
 import { coverTypeBadge } from './helpers/outputPicker';
 import { COVER_KINDS, OUTPUT_KINDS, entityLabel, outputCandidates } from './helpers/zigbeeEntries';
 import {
@@ -222,15 +222,24 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
       supports_tilt: !!z.entity.features?.includes('tilt'),
     }));
 
-  // ESPHome / MQTT / Zigbee switches & lights
-  const availableSwitches: Array<{ id: string; name?: string }> =
-    isWledDevice ? [] : (esphomeApi?.switches || selectedDevice?.mqtt?.outputs || zigbeeOf(['switch', 'climate']));
-  const availableLights: Array<{ id: string; name?: string; supports_brightness?: boolean }> =
-    isWledDevice ? [] : (esphomeApi?.lights || zigbeeOf(['light']));
+  // A CAN slave and another controller over its API list what was read from them.
+  const isLive = selectedDevice?.protocol === 'can' || selectedDevice?.protocol === 'boneio_api';
+  const liveOutputs = (isLive ? getDeviceEntities(selectedDevice as Parameters<typeof getDeviceEntities>[0]) : []) as Array<{
+    id: string; name?: string; type?: string; supports_brightness?: boolean;
+  }>;
+  const isLiveLight = (o: { type?: string }) => o.type === 'light' || o.type === 'led';
 
-  // ESPHome / Zigbee covers
+  // ESPHome / MQTT / Zigbee / live switches & lights
+  const availableSwitches: Array<{ id: string; name?: string }> =
+    isWledDevice ? [] : isLive ? liveOutputs.filter((o) => !isLiveLight(o))
+      : (esphomeApi?.switches || selectedDevice?.mqtt?.outputs || zigbeeOf(['switch', 'climate']));
+  const availableLights: Array<{ id: string; name?: string; supports_brightness?: boolean }> =
+    isWledDevice ? [] : isLive ? liveOutputs.filter(isLiveLight) : (esphomeApi?.lights || zigbeeOf(['light']));
+
+  // ESPHome / Zigbee / live covers
   const availableCovers: Array<{ id: string; name?: string }> =
-    isWledDevice ? [] : (esphomeApi?.covers || zigbeeOf(['cover']));
+    isWledDevice ? [] : isLive ? getDeviceCovers(selectedDevice as Parameters<typeof getDeviceCovers>[0])
+      : (esphomeApi?.covers || zigbeeOf(['cover']));
 
   // WLED segments + "main" (whole device)
   // Segments come from config YAML (wled.segments) OR from the fetched WLED cache.
@@ -359,6 +368,8 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
                             wled: 'WLED',
                             mqtt: 'MQTT',
                             zigbee2mqtt: 'Zigbee2MQTT',
+                            can: 'CAN',
+                            boneio_api: 'boneIO API',
                           };
                           const protocolLabel = device.protocol
                             ? (protocolLabels[device.protocol] || device.protocol)

@@ -4,7 +4,7 @@ import SettingsToggleGroup from './widgets/SettingsToggleGroup';
 import SearchableMultiEntityPicker from './SearchableMultiEntityPicker';
 import { sanitizeId } from './helpers/idValidation';
 import { remoteOutputId } from './ActionFields/helpers';
-import { SWITCHED_KINDS, useRemoteOutputPicker } from './helpers/outputPicker';
+import { outputTypeBadge, SWITCHED_KINDS, useRemoteOutputPicker } from './helpers/outputPicker';
 import { useZigbeeBridges } from '@/api/zigbee';
 import type { OutputGroupRecord, RemoteDevice } from './ActionFields/types';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -186,7 +186,7 @@ const OutputGroupForm: React.FC<OutputGroupFormProps> = ({
                     <SelectContent>
                       {outputTypeOptions.map((type: string) => (
                         <SelectItem key={type} value={type}>
-                          {type.toUpperCase()}
+                          {outputTypeBadge(t, type)}
                         </SelectItem>
                       ))}
                     </SelectContent>

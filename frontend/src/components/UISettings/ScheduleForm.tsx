@@ -12,11 +12,11 @@ import {
 } from '@/components/ui/select';
 import ActionConditions from './ActionFields/ActionConditions';
 import ActionRowList from './ActionFields/ActionRowList';
-import { applyActionUpdate } from './ActionFields/helpers';
+import { applyActionUpdate, resolveGroupPlatforms } from './ActionFields/helpers';
 import { CardSection, FormField, MoreOptions } from './ui';
 import { resolveId } from './helpers/slugifyId';
 import { coverTypeBadge } from './helpers/outputPicker';
-import { withGroupPlatform } from './helpers/coverUtils';
+import { useZigbeeBridges } from '@/api/zigbee';
 import type { CoverEntity, OutputEntity, BinarySensorEntity } from '@/types/config';
 import type { RemoteDevice } from './ActionFields/types';
 import {
@@ -92,6 +92,9 @@ const ScheduleForm: React.FC<ScheduleFormProps> = ({
   const trigger = data.trigger || {};
   const kind = trigger.type || 'sun';
   const actions = data.actions || [];
+
+  const zigbeeBridges = useZigbeeBridges();
+  const namedCovers = resolveGroupPlatforms(allCovers, allOutputs, allRemoteDevices, zigbeeBridges);
 
   const entities = {
     allOutputs,
@@ -241,7 +244,7 @@ const ScheduleForm: React.FC<ScheduleFormProps> = ({
                   <SelectValue placeholder={t('schedule.cover_placeholder')} />
                 </SelectTrigger>
                 <SelectContent>
-                  {withGroupPlatform(allCovers).filter((c) => c.id).map((cover) => (
+                  {namedCovers.filter((c) => c.id).map((cover) => (
                     <SelectItem key={cover.id} value={cover.id!} disabled={cover.facade_azimuth === undefined}>
                       {cover.name || cover.id}
                       <span className="text-xs opacity-60"> · {coverTypeBadge(t, cover.platform === 'venetian').badge}</span>
@@ -309,7 +312,7 @@ const ScheduleForm: React.FC<ScheduleFormProps> = ({
           onUpdate={(field, value) => onChange(applyActionUpdate(data, field, value) as ScheduleEntry)}
           t={t}
           allOutputs={allOutputs}
-          allCovers={allCovers}
+          allCovers={namedCovers}
           allBinarySensors={allBinarySensors}
           allRemoteInputs={allRemoteInputs}
           allVirtualSwitches={allVirtualSwitches}

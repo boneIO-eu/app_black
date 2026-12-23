@@ -226,10 +226,10 @@ const TeachMode: React.FC<TeachModeProps> = ({ open, onClose }) => {
       id: input.entity_id,
       name: input.state.name || input.entity_id,
       area: input.state.area || undefined,
-      badge: input.state.type === 'input' ? 'event' : 'binary',
+      badge: t(input.state.type === 'input' ? 'inputs.event_entity' : 'inputs.binary_sensor'),
       badgeClass: input.state.type === 'input' ? 'badge-info' : 'badge-warning',
     }));
-  }, [validInputs]);
+  }, [validInputs, t]);
 
   /** Input items filtered by area filter (used in manual picker and ignore picker). */
   const filteredInputItems = useMemo(() => {

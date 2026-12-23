@@ -8,6 +8,7 @@ import MobileCard from './MobileCard';
 import SortableHeader, { ResetSortButton } from './SortableHeader';
 import { Table, Td, Tr, Th, Thead, Tbody } from '@/components/ui/table';
 import type { OutputEntity } from '@/types/config';
+import { outputTypeBadge } from '../helpers/outputPicker';
 interface Area {
   id: string;
   name: string;
@@ -97,7 +98,7 @@ const OutputTable: React.FC<OutputTableProps> = ({ items, allAreas, onEdit, onDe
               onEdit={() => onEdit(originalIndex)}
               onDelete={() => onDelete(originalIndex)}
               fields={[
-                ...(item.output_type ? [{ label: t('outputs.output_type'), value: <span className="badge badge-info badge-xs">{item.output_type}</span> }] : []),
+                ...(item.output_type ? [{ label: t('outputs.output_type'), value: <span className="badge badge-info badge-xs">{outputTypeBadge(t, item.output_type)}</span> }] : []),
                 ...(areaName ? [{ label: t('outputs.area'), value: areaName }] : []),
                 ...(item.interlock_group ? [{ label: t('outputs.interlock_group'), value: <span className="badge badge-error badge-xs">{item.interlock_group}</span> }] : []),
                 { label: t('outputs.restore_state'), value: item.restore_state ? <span className="badge badge-success badge-xs">{t('common.yes')}</span> : <span className="badge badge-ghost badge-xs">{t('common.no')}</span> },
@@ -145,7 +146,7 @@ const OutputTable: React.FC<OutputTableProps> = ({ items, allAreas, onEdit, onDe
                   <Td>{hardwareLabel(item) || '-'}</Td>
                   <Td>
                     {item.output_type ? (
-                      <span className="badge badge-info badge-sm">{item.output_type}</span>
+                      <span className="badge badge-info badge-sm">{outputTypeBadge(t, item.output_type)}</span>
                     ) : (
                       '-'
                     )}

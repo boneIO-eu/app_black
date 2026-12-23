@@ -21,7 +21,7 @@ export const outputId = (output: OutputEntity): string => output.id || output.bo
 /** Short label for an output type, from the i18n texts. */
 export const outputTypeBadge = (t: Translate, outputType?: string): string | undefined => {
   if (!outputType) return undefined;
-  return t(`outputs.output_types.${outputType}`) || outputType;
+  return t(`outputs.output_types.${outputType}`);
 };
 
 /** Badge colour class for an output type. */

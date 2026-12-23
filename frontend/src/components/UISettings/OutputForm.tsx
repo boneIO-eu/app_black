@@ -19,6 +19,7 @@ import {
 import type { AreaOption } from './widgets/AreaSelect';
 import type { JsonSchema } from '@/types/jsonSchema';
 import type { OutputEntity } from '@/types/config';
+import { outputTypeBadge } from './helpers/outputPicker';
 
 interface CoverEntity {
   id?: string;
@@ -372,7 +373,7 @@ const OutputForm: React.FC<OutputFormProps> = ({
                 <SelectContent>
                   {outputTypeOptions.map((type: string) => (
                     <SelectItem key={type} value={type}>
-                      {type.charAt(0).toUpperCase() + type.slice(1)}
+                      {outputTypeBadge(t, type)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -449,7 +450,7 @@ const OutputForm: React.FC<OutputFormProps> = ({
                         <SelectContent>
                           {outputTypeOptions.map((type: string) => (
                             <SelectItem key={type} value={type}>
-                              {type.charAt(0).toUpperCase() + type.slice(1)}
+                              {outputTypeBadge(t, type)}
                             </SelectItem>
                           ))}
                         </SelectContent>

@@ -1,5 +1,6 @@
 import { NoticeCallout } from './ui';
 import React, { useState, useEffect, useContext, useCallback, useRef } from 'react';
+import { useTranslation } from '@/hooks/useTranslation';
 import axios from '@/api/axios';
 import { FaPlay, FaCheck, FaForward, FaTimes, FaSpinner, FaLightbulb, FaToggleOn, FaHandPointer } from 'react-icons/fa';
 import { WebSocketContext } from '@/contexts/WebSocketContext';
@@ -29,6 +30,7 @@ interface SelfTestProps {
  * Input test: Press each input and verify the event is received.
  */
 const SelfTest: React.FC<SelfTestProps> = ({ isOpen, onClose }) => {
+  const { t } = useTranslation();
   const { outputs, inputs } = useContext(WebSocketContext);
   
   const [phase, setPhase] = useState<TestPhase>('idle');
@@ -545,7 +547,7 @@ const SelfTest: React.FC<SelfTestProps> = ({ isOpen, onClose }) => {
                       <td>{item.name}</td>
                       <td>
                         <span className={`badge badge-sm ${item.type === 'output' ? 'badge-primary' : 'badge-secondary'}`}>
-                          {item.type}
+                          {t(item.type === 'output' ? 'navigation.outputs' : 'navigation.inputs')}
                         </span>
                       </td>
                       <td>

@@ -14,6 +14,7 @@ import SortableHeader, { ResetSortButton } from './SortableHeader';
 import { Table, Td, Tr, Th, Thead, Tbody } from '@/components/ui/table';
 import { FaWifi } from 'react-icons/fa';
 import type { OutputEntity, RemoteDeviceEntity } from '@/types/config';
+import { outputTypeBadge } from '../helpers/outputPicker';
 
 interface Area {
   id: string;
@@ -89,10 +90,7 @@ const RemoteOutputTable: React.FC<RemoteOutputTableProps> = ({
     };
     return (
       <span className={`badge badge-sm ${colorMap[type] || 'badge-ghost'}`}>
-        {type === 'switch' ? t('outputs.categories.switches')
-          : type === 'light' ? t('outputs.categories.lights')
-          : type === 'valve' ? t('outputs.categories.valves')
-          : type}
+        {outputTypeBadge(t, type)}
       </span>
     );
   };
