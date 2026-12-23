@@ -92,6 +92,14 @@ class ControllerStore:
             self._ensure_loaded()
             return deepcopy(self._controllers.get(serial))
 
+    def output(self, serial: str, output_id: str) -> dict | None:
+        """What is stored of one output of a controller; None if it is not known."""
+        with self._lock:
+            self._ensure_loaded()
+            controller = self._controllers.get(serial)
+            outputs = controller.catalogue.get("outputs", []) if controller is not None else []
+            return deepcopy(next((entry for entry in outputs if entry.get("id") == output_id), None))
+
     def put(self, controller: PairedController) -> None:
         """Store a controller in place of any of the same serial.
 

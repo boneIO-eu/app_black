@@ -55,6 +55,7 @@ def _manager() -> tuple[Manager, dict]:
     manager.remote_devices = MagicMock()
     manager.remote_devices.get_device.return_value = None
     manager.remote_devices.reload = AsyncMock()
+    manager.remote_devices._warm_backends = AsyncMock()
     registered: dict = {}
 
     def register_remote_inputs(_devices, inputs_config):

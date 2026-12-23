@@ -23,6 +23,7 @@ from boneio.core.remote.mqtt import MQTTRemoteDevice
 if TYPE_CHECKING:
     from boneio.core.events import EventBus
     from boneio.core.messaging import MessageBus
+    from boneio.core.remote.controller_store import ControllerStore
     from boneio.core.remote.esphome import ESPHomeRemoteDevice
     from boneio.core.remote.wled import WLEDRemoteDevice
 
@@ -35,6 +36,11 @@ DISCOVERY_SUBTOPIC = "discovery"
 #: Where Zigbee2MQTT bridges say whether they are up. ``+`` matches one level
 #: only, so a bridge on a base topic like ``home/zigbee2mqtt`` is not found.
 BRIDGE_STATE_TOPIC = "+/bridge/state"
+
+#: Seconds another controller's cover may stay still after a command before it
+#: counts as not moving at all. It answers first; a reversal then waits out
+#: ``direction_change_wait_time`` (0.5 s unless set) before anything is told.
+COVER_START_SECONDS = 3.0
 
 
 class RemoteDeviceManager:
@@ -56,6 +62,7 @@ class RemoteDeviceManager:
         own_serial: str | None = None,
         name: str | None = None,
         event_bus: EventBus | None = None,
+        controllers: ControllerStore | None = None,
     ) -> None:
         """Initialize remote device manager.
 
@@ -64,9 +71,11 @@ class RemoteDeviceManager:
             remote_devices_config: List of remote device configurations
             own_serial: Serial number of this device (to exclude from autodiscovery)
             event_bus: Where devices that read sensors (Zigbee2MQTT) report them
+            controllers: The pairings of the controllers used over their native API
         """
         self._message_bus = message_bus
         self._event_bus = event_bus
+        self.controllers = controllers
         self._devices: dict[str, RemoteDevice] = {}
         self._own_serial = own_serial
         self._name = name
@@ -105,6 +114,7 @@ class RemoteDeviceManager:
         backends = {
             RemoteDeviceProtocol.ESPHOME_API: "boneio.core.remote.esphome",
             RemoteDeviceProtocol.WLED: "boneio.core.remote.wled",
+            RemoteDeviceProtocol.BONEIO_API: "boneio.core.remote.boneio_api",
         }
         return {
             module
@@ -148,7 +158,9 @@ class RemoteDeviceManager:
             else:
                 _LOGGER.debug("Warmed %s in %.2fs", module, time.monotonic() - started)
 
-    async def _configure_devices(self, config: list[dict[str, Any]]) -> None:
+    async def _configure_devices(
+        self, config: list[dict[str, Any]], kept: dict[str, RemoteDevice] | None = None
+    ) -> None:
         """Configure remote devices from config.
 
         Yields between devices. Building one is synchronous work - an ESPHome
@@ -159,11 +171,12 @@ class RemoteDeviceManager:
 
         Args:
             config: List of remote device configurations
+            kept: Devices to go on with instead of a new one, by id
         """
         for device_config in config:
             await asyncio.sleep(0)
             try:
-                device = self._create_device(device_config)
+                device = (kept or {}).get(device_config.get("id", "")) or self._create_device(device_config)
                 if device:
                     self._devices[device.id] = device
                     _LOGGER.info("Configured remote device '%s' (protocol=%s)", device.name, device.protocol.value)
@@ -273,9 +286,31 @@ class RemoteDeviceManager:
                 base_topic=block.get("base_topic") or "zigbee2mqtt",
                 event_bus=self._event_bus,
             )
+        elif protocol == RemoteDeviceProtocol.BONEIO_API:
+            return self._create_boneio_api_device(device_id, name, config)
         else:
             _LOGGER.error("Unsupported protocol '%s' for device '%s'", protocol, device_id)
             return None
+
+    @staticmethod
+    def _boneio_api_address(config: dict[str, Any]) -> tuple[str, int, str]:
+        """Host, port and serial of a controller used over its native API; the file may leave the port out."""
+        block = config["boneio_api"]
+        return str(block["host"]), int(block.get("port") or 8443), str(block["serial"])
+
+    def _create_boneio_api_device(self, device_id: str, name: str, config: dict[str, Any]) -> RemoteDevice | None:
+        """Another boneIO Black over its native API; its key and trust are read when it connects."""
+        from boneio.core.remote.boneio_api import BoneioApiDevice
+
+        if self.controllers is None:
+            _LOGGER.error("No store of paired controllers - cannot create device '%s'", device_id)
+            return None
+        try:
+            host, port, serial = self._boneio_api_address(config)
+        except (KeyError, TypeError, ValueError):
+            _LOGGER.error("Device '%s' has no valid host, port and serial in boneio_api", device_id)
+            return None
+        return BoneioApiDevice(device_id, name, host, port, serial, self.controllers)
 
     def _create_mqtt_device(
         self,
@@ -441,9 +476,10 @@ class RemoteDeviceManager:
             self._pending_config = None
         self._initialized = True
 
-        # 2. Start WLED WebSocket listeners and Zigbee2MQTT subscriptions
-        # immediately (lightweight)
+        # 2. Start WLED WebSocket listeners, connections to other controllers
+        # and Zigbee2MQTT subscriptions immediately (lightweight)
         self._start_wled_ws_listeners()
+        await self._start_boneio_api_connections()
         if not light_started:
             await self._start_zigbee2mqtt()
             await self._listen_for_zigbee2mqtt_bridges()
@@ -488,6 +524,16 @@ class RemoteDeviceManager:
                 cast(Any, device).start_ws_listener()
             except Exception as e:
                 _LOGGER.error("Failed to start WLED WS for '%s': %s", device_id, e)
+
+    async def _start_boneio_api_connections(self) -> None:
+        """Connect to every controller used over its native API; returns without waiting for any."""
+        for device_id, device in self._devices.items():
+            if device.protocol != RemoteDeviceProtocol.BONEIO_API:
+                continue
+            try:
+                await cast(Any, device).start_connection()
+            except Exception as e:
+                _LOGGER.error("Failed to start the connection to '%s': %s", device_id, e)
 
     async def _start_zigbee2mqtt(self) -> None:
         """Subscribe every Zigbee2MQTT bridge; returns without waiting for the broker."""
@@ -545,8 +591,26 @@ class RemoteDeviceManager:
         """Stop all persistent connections.
 
         This should be called during application shutdown.
-        Closes ESPHome connections and WLED aiohttp sessions.
+        Closes ESPHome connections and WLED aiohttp sessions, and at the same
+        time the connections to other controllers.
         """
+        await asyncio.gather(self._stop_boneio_api_connections(), self._stop_connections())
+
+    async def _stop_boneio_api_connections(self, kept: dict[str, RemoteDevice] | None = None) -> None:
+        """Close the connections to other controllers side by side, all but those in ``kept``."""
+        closing = {
+            device_id: cast(Any, device)
+            for device_id, device in self._devices.items()
+            if device.protocol == RemoteDeviceProtocol.BONEIO_API and device_id not in (kept or {})
+        }
+        results = await asyncio.gather(
+            *(device.disconnect() for device in closing.values()), return_exceptions=True
+        )
+        for device_id, result in zip(closing, results, strict=True):
+            if isinstance(result, Exception):
+                _LOGGER.error("Failed to stop connection for device '%s': %s", device_id, result)
+
+    async def _stop_connections(self) -> None:
         for device_id, device in self._devices.items():
             try:
                 if device.protocol == RemoteDeviceProtocol.ESPHOME_API:
@@ -687,6 +751,12 @@ class RemoteDeviceManager:
         if isinstance(device, BlackDevice):  # a slave Black's LED dims over CAN
             return await device.control_light(output_id, action, brightness, brightness_step)
 
+        if device.protocol == RemoteDeviceProtocol.BONEIO_API:
+            # Colour, effect and transition are not things a boneIO Black has.
+            return await cast(Any, device).control_output(
+                output_id, action, brightness=brightness, brightness_step=brightness_step
+            )
+
         # For MQTT devices, use standard control_output
         return await device.control_output(
             output_id=output_id,
@@ -823,19 +893,21 @@ class RemoteDeviceManager:
         )
 
     def get_cover_state(self, device_id: str, cover_id: str) -> dict[str, Any] | None:
-        """Get current cover state from an ESPHome remote device.
+        """Get current cover state from an ESPHome device or another controller over its native API.
 
         Returns the cached state dict containing position, tilt,
-        current_operation, and last_known_operation.
+        current_operation, and with ESPHome last_known_operation.
 
         Args:
             device_id: ID of the remote device
             cover_id: ID of the cover
 
         Returns:
-            State dictionary or None if device/cover not found or not ESPHome
+            State dictionary or None if device/cover not found or of another protocol
         """
         device = self.get_device(device_id)
+        if device and device.protocol == RemoteDeviceProtocol.BONEIO_API:
+            return cast(Any, device).cover_state(cover_id)
         if not device or device.protocol != RemoteDeviceProtocol.ESPHOME_API:
             return None
         return cast(Any, device)._cover_states.get(cover_id)
@@ -847,10 +919,13 @@ class RemoteDeviceManager:
         timeout: float = 120.0,
         poll_interval: float = 0.5,
     ) -> bool:
-        """Wait for an ESPHome cover to reach IDLE state.
+        """Wait for a cover of an ESPHome device or of another controller to reach IDLE state.
 
         Polls the cached cover state until current_operation becomes 0 (IDLE)
-        or the timeout expires.
+        or the timeout expires. Another controller answers a command before its
+        cover starts to move, so its cover is idle once it was seen moving, or
+        did not move for ``COVER_START_SECONDS``; one whose state is not known,
+        as while the link is down, is not idle.
 
         Args:
             device_id: ID of the remote device
@@ -862,15 +937,20 @@ class RemoteDeviceManager:
             True if cover reached IDLE, False on timeout
         """
         device = self.get_device(device_id)
-        if not device or device.protocol != RemoteDeviceProtocol.ESPHOME_API:
+        if not device or device.protocol not in (RemoteDeviceProtocol.ESPHOME_API, RemoteDeviceProtocol.BONEIO_API):
             return False
 
-        esphome = cast(Any, device)
         start = asyncio.get_event_loop().time()
+        neighbour = device.protocol == RemoteDeviceProtocol.BONEIO_API
+        moved = not neighbour
 
         while asyncio.get_event_loop().time() - start < timeout:
-            state = esphome._cover_states.get(cover_id, {})
-            if state.get("current_operation", 0) == 0:
+            if neighbour:
+                operation = (cast(Any, device).cover_state(cover_id) or {}).get("current_operation")
+                moved = moved or bool(operation) or asyncio.get_event_loop().time() - start >= COVER_START_SECONDS
+            else:
+                operation = cast(Any, device)._cover_states.get(cover_id, {}).get("current_operation", 0)
+            if operation == 0 and moved:
                 return True
             await asyncio.sleep(poll_interval)
 
@@ -883,8 +963,9 @@ class RemoteDeviceManager:
     async def reload(self, remote_devices_config: list[dict[str, Any]] | None = None) -> None:
         """Reload remote devices from config.
 
-        Stops existing ESPHome connections, reconfigures devices,
-        and starts new ESPHome connections.
+        Stops existing connections, reconfigures devices, and starts new
+        connections. A live connection to another controller at the same
+        address goes on.
 
         Args:
             remote_devices_config: New list of remote device configurations
@@ -894,22 +975,46 @@ class RemoteDeviceManager:
         # configure it over this one.
         self._pending_config = None
 
-        # Stop existing ESPHome connections first
-        await self.stop_all_connections()
+        kept = self._kept_connections(remote_devices_config or [])
+
+        # Stop existing connections first: a controller serves only so many
+        await asyncio.gather(self._stop_boneio_api_connections(kept), self._stop_connections())
 
         self._devices.clear()
 
         if remote_devices_config:
-            await self._configure_devices(remote_devices_config)
+            await self._configure_devices(remote_devices_config, kept)
 
         # Start WLED WS listeners and Zigbee2MQTT subscriptions immediately
         self._start_wled_ws_listeners()
+        await self._start_boneio_api_connections()
         await self._start_zigbee2mqtt()
 
         # Start ESPHome connections immediately (no delay for reload)
         await self._start_esphome_connections_immediate()
 
         _LOGGER.info("Reloaded %d remote devices", len(self._devices))
+
+    def _kept_connections(self, config: list[dict[str, Any]]) -> dict[str, RemoteDevice]:
+        """The connected controllers that stay at their address in ``config``, by id, under their name there."""
+        kept: dict[str, RemoteDevice] = {}
+        for device_config in config:
+            device = self._devices.get(device_config.get("id", ""))
+            if (
+                device is None
+                or device.protocol != RemoteDeviceProtocol.BONEIO_API
+                or device_config.get("protocol") != RemoteDeviceProtocol.BONEIO_API
+                or cast(Any, device).link != "connected"
+            ):
+                continue
+            try:
+                address = self._boneio_api_address(device_config)
+            except (KeyError, TypeError, ValueError):
+                continue
+            if cast(Any, device).is_at(*address):
+                device._name = device_config.get("name") or device.id
+                kept[device.id] = device
+        return kept
 
     async def _start_esphome_connections_immediate(self) -> None:
         """Start ESPHome connections immediately without delay.

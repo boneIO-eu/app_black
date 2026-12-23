@@ -14,8 +14,11 @@ Invariants:
   availability;
 - a reconnect the client makes on purpose, for a renewed key or a new address,
   is a loss only if it fails or takes longer than ``RECONNECT_SECONDS``;
-- a command goes out at most once, and its answer is waited for no longer than
-  ``COMMAND_TIMEOUT``;
+- a command goes out at most once, and all of it, the wait for such a reconnect
+  included, takes no longer than ``COMMAND_TIMEOUT``;
+- an entity a command was not sent to, or did not answer on a connection that
+  has ended, is told available again once the neighbour can be reached, even if
+  no loss was told;
 - neither the key nor the certificate authority, nor the text of an error that
   may hold one, is logged.
 
@@ -86,7 +89,7 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-#: Seconds a command may take, from the send to the neighbour's answer.
+#: Seconds a command may take, from the call to the neighbour's answer.
 COMMAND_TIMEOUT = 1.0
 #: Seconds after an unanswered command in which the next ones fail at once, unless the neighbour is heard from.
 FAIL_FAST_SECONDS = 5.0
@@ -178,7 +181,7 @@ class BoneioApiDevice(RemoteDevice):
         self._serial = serial
         self._store = store
         self._task: asyncio.Task[None] | None = None
-        #: ``_task``, and the one before it while that is still ending.
+        #: ``_task``, and those before it that are still ending.
         self._tasks: set[asyncio.Task[None]] = set()
         #: Expires, and so ends the task, once the link is given up.
         self._attempts = asyncio.timeout(None)
@@ -187,6 +190,9 @@ class BoneioApiDevice(RemoteDevice):
         self._leave: Callable[[], None] | None = None
         #: Ends the time a reconnect on purpose may take.
         self._reconnecting: asyncio.TimerHandle | None = None
+        #: Not set during such a reconnect.
+        self._settled = asyncio.Event()
+        self._settled.set()
         #: The client's entities are those of the open connection.
         self._loaded = False
         #: (kind, config_id) -> the entity's id in the API.
@@ -201,17 +207,25 @@ class BoneioApiDevice(RemoteDevice):
         self._live: dict[str, list[dict[str, Any]]] | None = None
         self._catalogue_changed = asyncio.Event()
         self._silent_until = 0.0
+        #: The (kind, id) of listeners a command was not sent for since they were last told available.
+        self._missed: set[tuple[str, str]] = set()
+        #: The same of a command that was sent and not answered on this connection.
+        self._unanswered: set[tuple[str, str]] = set()
         #: When the neighbour last sent anything.
         self._heard = 0.0
         #: Entity id -> the brightness or tilt just asked for, until the entity's next state.
         self._assumed: dict[str, int] = {}
+
+    def is_at(self, host: str, port: int, serial: str) -> bool:
+        """Whether this is the device for that controller at that address."""
+        return (self._host, self._port, self._serial) == (host, port, serial)
 
     # Connection.
 
     async def start_connection(self) -> None:
         """Connect in the background, and keep connected; nothing if that is under way already.
 
-        A connection still ending is waited for in the background too.
+        Every connection still ending is waited for in the background too, as its end clears what this one uses.
         """
         previous = self._task
         if previous is not None and not previous.done():
@@ -220,7 +234,7 @@ class BoneioApiDevice(RemoteDevice):
             self._stop_listening()
         self._attempts = asyncio.timeout(None)
         self._set_link(LinkState.CONNECTING)
-        self._task = asyncio.create_task(self._run(previous))
+        self._task = asyncio.create_task(self._run(list(self._tasks)))
         self._tasks.add(self._task)
         self._task.add_done_callback(self._tasks.discard)
 
@@ -233,6 +247,8 @@ class BoneioApiDevice(RemoteDevice):
         self._lost()
         self._listeners.clear()
         self._registered.clear()
+        self._missed.clear()
+        self._unanswered.clear()
         self._set_link(LinkState.OFFLINE)
         # Cancelled once: a second cancel would cut its clean-up short.
         if self._task is not None and not self._task.cancelling():
@@ -245,9 +261,9 @@ class BoneioApiDevice(RemoteDevice):
             self._leave()
             self._leave = None
 
-    async def _run(self, previous: asyncio.Task[None] | None) -> None:
-        if previous is not None:
-            await asyncio.wait([previous])
+    async def _run(self, ending: list[asyncio.Task[None]]) -> None:
+        if ending:
+            await asyncio.wait(ending)
         with suppress(TimeoutError):
             async with self._attempts:
                 await self._connect()
@@ -342,6 +358,12 @@ class BoneioApiDevice(RemoteDevice):
     # What the neighbour says.
 
     def _on_message(self, message: Message) -> None:
+        self._take(message)
+        if self._loaded:
+            for key in list(self._missed):
+                self._tell_reachable(key)
+
+    def _take(self, message: Message) -> None:
         if isinstance(message, Disconnected):
             if message.error is None and message.retrying and self.link not in _GIVEN_UP:
                 self._reconnect()
@@ -397,9 +419,13 @@ class BoneioApiDevice(RemoteDevice):
         self._silent_until = 0.0
 
     def _reconnect(self) -> None:
-        """The client connects again on purpose: commands fail, and nobody is told unless it takes too long."""
+        """The client connects again on purpose: commands wait, and nobody is told unless it takes too long."""
         self._set_link(LinkState.CONNECTING)
         self._loaded = False
+        self._settled.clear()
+        # No answer comes any more, and the snapshot tells first what they did.
+        self._missed |= self._unanswered
+        self._unanswered.clear()
         if self._reconnecting is None:
             self._reconnecting = asyncio.get_running_loop().call_later(RECONNECT_SECONDS, self._lost)
 
@@ -407,9 +433,11 @@ class BoneioApiDevice(RemoteDevice):
         if self._reconnecting is not None:
             self._reconnecting.cancel()
             self._reconnecting = None
+        self._settled.set()
 
     def _lost(self) -> None:
         self._end_reconnect()
+        self._unanswered.clear()
         self._loaded = False
         self._assumed.clear()
         for listener in self._listeners.values():
@@ -480,8 +508,18 @@ class BoneioApiDevice(RemoteDevice):
             if listener is None or listener.available == available:
                 continue
             listener.available = available
+            if available:
+                self._missed.discard(key)
             if listener.on_availability is not None:
                 self._tell(listener.on_availability, available)
+
+    def _tell_reachable(self, key: tuple[str, str]) -> None:
+        """Tell the listener of a command that was not sent, if its entity is available, that it is."""
+        if not self._available(key):
+            return
+        self._missed.discard(key)
+        if (listener := self._listeners.get(key)) is not None and listener.on_availability is not None:
+            self._tell(listener.on_availability, True)
 
     def _available(self, key: tuple[str, str]) -> bool:
         entity = self._entity(key)
@@ -507,6 +545,8 @@ class BoneioApiDevice(RemoteDevice):
 
     def _unregister(self, kind: str, entity_id: str) -> None:
         self._listeners.pop((kind, entity_id), None)
+        self._missed.discard((kind, entity_id))
+        self._unanswered.discard((kind, entity_id))
         if self._registered.get(entity_id) == kind:
             del self._registered[entity_id]
 
@@ -614,7 +654,13 @@ class BoneioApiDevice(RemoteDevice):
         return self._listed("inputs")
 
     def to_dict(self) -> dict[str, Any]:
-        return {**super().to_dict(), "outputs": self.outputs, "covers": self.covers, "inputs": self.inputs}
+        return {**super().to_dict(), "link": self.link.value,
+                "outputs": self.outputs, "covers": self.covers, "inputs": self.inputs}
+
+    def cover_state(self, cover_id: str) -> dict[str, Any] | None:
+        """The cover's state as its callback takes it; None while it is not known or the cover cannot be reached."""
+        entity = self._entity((COVER, cover_id))
+        return _cover_state(entity.state or {}) if entity is not None and entity.available else None
 
     # Commands.
 
@@ -627,29 +673,48 @@ class BoneioApiDevice(RemoteDevice):
         brightness_step: int | float | None = None,
     ) -> bool:
         """Do an output action (ON, OFF, TOGGLE, SET_BRIGHTNESS, BRIGHTNESS_*); ``brightness`` 0-255, the step percent."""
-        entity = self._target(OUTPUT, output_id)
+        key, deadline = (OUTPUT, output_id), self._deadline()
+        entity = await self._target(key, deadline)
         if entity is None:
             return False
         plan = _output_plan(entity, action, brightness, brightness_step, self._assumed.get(entity.id))
-        return await self._do(entity, action, plan)
+        return await self._do(key, entity, action, plan, deadline)
 
     async def control_cover(
         self, cover_id: str, action: str, message_bus: MessageBus | None = None, **kwargs: Any
     ) -> bool:
         """Do a cover action (``const.cover_actions``), with position, tilt_position, tilt_step or always_open_till."""
-        entity = self._target(COVER, cover_id)
+        key, deadline = (COVER, cover_id), self._deadline()
+        entity = await self._target(key, deadline)
         if entity is None:
             return False
-        return await self._do(entity, action, _cover_plan(entity, action, self._assumed.get(entity.id), **kwargs))
+        plan = _cover_plan(entity, action, self._assumed.get(entity.id), **kwargs)
+        return await self._do(key, entity, action, plan, deadline)
 
-    def _target(self, kind: str, config_id: str) -> Entity | None:
-        entity = self._entity((kind, config_id))
+    @staticmethod
+    def _deadline() -> float:
+        return asyncio.get_running_loop().time() + COMMAND_TIMEOUT
+
+    async def _target(self, key: tuple[str, str], deadline: float) -> Entity | None:
+        """The entity to command, once a reconnect on purpose is over."""
+        if not self._settled.is_set():
+            with suppress(TimeoutError):
+                async with asyncio.timeout_at(deadline):
+                    await self._settled.wait()
+        entity = self._entity(key)
         if entity is None:
-            why = f"it has no such {kind}" if self._loaded else f"the link is {self.link}"
-            _LOGGER.warning("Cannot command %s '%s' of '%s': %s", kind, config_id, self.name, why)
+            self._not_sent(key)
+            why = f"it has no such {key[0]}" if self._loaded else f"the link is {self.link}"
+            _LOGGER.warning("Cannot command %s '%s' of '%s': %s", *key, self.name, why)
         return entity
 
-    async def _do(self, entity: Entity, action: str, plan: Plan | None) -> bool:
+    def _not_sent(self, key: tuple[str, str]) -> None:
+        if key in self._listeners:
+            self._missed.add(key)
+
+    async def _do(
+        self, key: tuple[str, str], entity: Entity, action: str, plan: Plan | None, deadline: float
+    ) -> bool:
         """Send the command and wait for the answer, which says it was taken, not that it had an effect."""
         client = self._client
         if plan is None or client is None:
@@ -658,7 +723,9 @@ class BoneioApiDevice(RemoteDevice):
         if plan is _NOTHING:
             return True
         clock = asyncio.get_running_loop().time
-        if clock() < self._silent_until:
+        sent = clock()
+        if sent < self._silent_until or sent >= deadline:
+            self._not_sent(key)
             _LOGGER.debug("'%s' does not answer; %s of %s not sent", self.name, action, entity.id)
             return False
         command, args = plan
@@ -667,18 +734,21 @@ class BoneioApiDevice(RemoteDevice):
             self._assumed.pop(entity.id, None)
         else:
             self._assumed[entity.id] = level
-        sent = clock()
         try:
-            async with asyncio.timeout(COMMAND_TIMEOUT):
+            async with asyncio.timeout_at(deadline):
                 await client.command(entity.id, command, args or None)
         except TimeoutError:
-            if self._heard <= sent:   # heard since, it is busy, not silent
+            # Heard since, it is busy, not silent; and after a wait for the link it had little time to answer.
+            if self._heard <= sent and deadline - sent > COMMAND_TIMEOUT / 2:
                 self._silent_until = clock() + FAIL_FAST_SECONDS
+            if key in self._listeners:
+                self._unanswered.add(key)
             _LOGGER.warning("'%s' did not answer %s of %s in time", self.name, action, entity.id)
         except CommandError as err:
             self._was_heard()
             _LOGGER.warning("'%s' refused %s of %s: %s", self.name, action, entity.id, err.code)
         except BoneIOError as err:
+            self._not_sent(key)
             _LOGGER.warning("%s of %s did not reach '%s': %s", action, entity.id, self.name, type(err).__name__)
         else:
             self._was_heard()

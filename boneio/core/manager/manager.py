@@ -65,6 +65,7 @@ from boneio.core.manager.templates import TemplateManager
 from boneio.core.manager.update import UpdateManager
 from boneio.core.manager.virtual_switches import VirtualSwitchManager
 from boneio.core.messaging import MessageBus
+from boneio.core.remote.controller_store import ControllerStore
 from boneio.core.state import StateManager
 from boneio.core.utils.timeperiod import parse_time_to_ms, parse_time_to_seconds
 from boneio.core.utils.util import registered_id, split_cover_action
@@ -78,17 +79,24 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
-def _remote_light_dims(config: dict, device_id: str, output_id: str) -> bool:
+def _remote_light_dims(
+    config: dict, device_id: str, output_id: str, controllers: ControllerStore | None = None
+) -> bool:
     """Whether a remote device's light can be dimmed, as its config says.
 
     Every WLED output dims; an ESPHome light dims if its discovery found
-    brightness among its color modes.
+    brightness among its color modes. What another controller's light does is
+    in the store of paired controllers; one not known there counts as dimmable.
     """
     for device in config.get("remote_devices") or []:
         if (device or {}).get("id") != device_id:
             continue
         if device.get("protocol") == "wled":
             return True
+        if device.get("protocol") == "boneio_api":
+            serial = (device.get("boneio_api") or {}).get("serial")
+            known = controllers.output(serial, output_id) if controllers is not None else None
+            return known is None or bool(known.get("supports_brightness"))
         lights = (device.get("esphome_api") or {}).get("lights") or []
         return any(light.get("id") == output_id and light.get("supports_brightness") for light in lights)
     return False
@@ -298,6 +306,7 @@ class Manager:
             own_serial=config_helper.serial_number,
             name=self.config_helper.name,
             event_bus=event_bus,
+            controllers=ControllerStore.beside(config_file_path),
         )
         self.register_remote_outputs()
         # Output groups take their members from local and remote outputs alike.
@@ -1586,6 +1595,8 @@ class Manager:
         remote_devices_config = config.get("remote_devices", [])
 
         _LOGGER.info("Reloading remote devices configuration")
+        # An import takes seconds: while the outputs and inputs are still there.
+        await self.remote_devices._warm_backends(remote_devices_config or [])
         # Clean up old remote inputs and outputs before reload
         await self.inputs._remote_registrar.stop()
         self.inputs.unregister_remote_inputs()
@@ -1839,7 +1850,9 @@ class Manager:
                 z2m_entity = cast(Any, device).entity(output_id) if device is not None else None
                 sup_brightness = z2m_entity is None or "brightness" in z2m_entity.features
             elif output_type == "light":
-                sup_brightness = _remote_light_dims(config, device_id, output_id)
+                sup_brightness = _remote_light_dims(
+                    config, device_id, output_id, self.remote_devices.controllers
+                )
 
             remote_output = RemoteOutputBase(
                 id=entity_id,

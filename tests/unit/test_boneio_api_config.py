@@ -10,7 +10,6 @@ from pydantic import ValidationError
 
 from boneio.core.config.models import remote_devices, remote_inputs, remote_outputs
 from boneio.core.manager.manager import Manager
-from boneio.core.manager.remote import RemoteDeviceManager
 from boneio.core.manager.remote_input_registrar import RemoteInputRegistrar
 from boneio.webui.routes import config_core
 
@@ -120,11 +119,6 @@ async def test_a_malformed_entry_is_left_to_the_schema(monkeypatch):
 
 
 # ── a configured neighbour does not stop the start ───────────────────────
-
-
-def test_a_configured_neighbour_is_skipped_without_raising(caplog):
-    assert RemoteDeviceManager._create_device(MagicMock(), _neighbour()) is None
-    assert "Unsupported protocol" in caplog.text
 
 
 @pytest.mark.parametrize("output_type", ["light", "cover"])

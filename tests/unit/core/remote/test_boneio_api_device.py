@@ -723,6 +723,151 @@ async def test_a_renewal_that_hangs_is_a_loss_after_a_while(peer, renewing, held
         assert told[-1] is True
 
 
+async def _in_the_gap(peer, port, renewing):
+    """A device that is about to connect with its renewed key, and a lamp on it that is on."""
+    peer.fake._outputs["out1"]["state"] = "ON"
+    device = peer.device(port)
+    lamp, told = _lamp(peer, device)
+    await device.start_connection()
+    await until(lambda: renewing.stored and device.link is LinkState.CONNECTING)
+    return device, lamp, told
+
+
+async def test_an_off_during_a_renewal_waits_for_the_new_connection(peer, renewing, held):
+    async with serving(held.app) as port:
+        device, lamp, told = await _in_the_gap(peer, port, renewing)
+        off = asyncio.create_task(lamp.async_turn_off())
+        await asyncio.sleep(0.05)
+        assert not off.done()
+        held.release.set()
+        await off
+        await asyncio.sleep(0.05)
+        assert peer.commands == [("output/out1/set", "OFF")]
+        assert lamp.state == "OFF" and not lamp._forced_off and told == [False, True]
+
+
+async def test_an_off_a_long_renewal_did_not_take_is_sent_once_after_it(peer, renewing, held, monkeypatch):
+    """No loss is told, and another lamp of the neighbour is not touched."""
+    monkeypatch.setattr(boneio_api, "COMMAND_TIMEOUT", 0.1)
+    async with serving(held.app) as port:
+        device, lamp, told = await _in_the_gap(peer, port, renewing)
+        ups, on_up = recorder()
+        device.register_output_callback("out2", lambda *_: None)
+        device.register_availability_callback("out2", on_up)
+        start = asyncio.get_running_loop().time()
+        await lamp.async_turn_off()
+        assert asyncio.get_running_loop().time() - start < 0.2
+        assert lamp.state == "ON" and lamp._forced_off and peer.commands == []
+        held.release.set()
+        await until(lambda: lamp.state == "OFF")
+        await asyncio.sleep(0.05)
+        assert peer.commands == [("output/out1/set", "OFF")]
+        assert not lamp._forced_off and told == [False, True, True]
+        assert ups == [(False,), (True,)]
+
+
+async def test_a_toggle_a_long_renewal_did_not_take_is_never_sent(peer, renewing, held, monkeypatch):
+    monkeypatch.setattr(boneio_api, "COMMAND_TIMEOUT", 0.1)
+    async with serving(held.app) as port:
+        device, _, _ = await _in_the_gap(peer, port, renewing)
+        assert await device.control_output("out1", "TOGGLE") is False
+        held.release.set()
+        await until(lambda: device.link is LinkState.CONNECTED)
+        await asyncio.sleep(0.05)
+        assert peer.commands == [] and device._silent_until == 0
+
+
+@pytest.mark.parametrize(("obeyed", "resent"), [(False, ["OFF"]), (True, [])])
+async def test_an_off_a_dead_connection_did_not_answer_is_sent_again_after_a_new_address(
+        peer, monkeypatch, obeyed, resent):
+    """Unless the neighbour turns out to have carried it out; no loss is told for the change of address."""
+    monkeypatch.setattr(boneio_api, "COMMAND_TIMEOUT", 0.05)
+    seen = await _attempts(monkeypatch)
+    never, asked, obey = asyncio.Event(), [], peer.bus.manager.receive_message
+    peer.fake._outputs["out1"]["state"] = "ON"
+
+    async def receive(topic, payload):
+        asked.append(payload.upper())
+        await never.wait()
+
+    async with connected(peer) as device:
+        lamp, told = _lamp(peer, device)
+        await until(lambda: lamp.state == "ON")
+        peer.bus.manager.receive_message = receive
+        command = AsyncMock(side_effect=device._client.command)
+        monkeypatch.setattr(device._client, "command", command)
+        await lamp.async_turn_off()
+        peer.publish(f"{P}/output/out2", {"state": "OFF"}, retain=True)
+        await asyncio.sleep(0.05)                         # heard again, and it may still carry the first one out
+        assert asked == ["OFF"] and command.await_count == 1 and lamp._forced_off
+        peer.bus.manager.receive_message = obey
+        device._client.set_address("127.0.0.1", device._port)
+        if obeyed:
+            peer.publish(f"{P}/output/out1", {"state": "OFF"}, retain=True)
+        await until(lambda: len(seen) == 2 and device.link is LinkState.CONNECTED and lamp.state == "OFF")
+        await asyncio.sleep(0.05)
+        assert [payload for _, payload in peer.commands] == resent
+        assert not lamp._forced_off and False not in told
+        never.set()
+
+
+async def test_little_time_left_after_a_renewal_does_not_make_the_peer_silent(peer, renewing, held, silent, monkeypatch):
+    monkeypatch.setattr(boneio_api, "COMMAND_TIMEOUT", 0.4)
+    async with serving(held.app) as port:
+        device, _, _ = await _in_the_gap(peer, port, renewing)
+        asyncio.get_running_loop().call_later(0.25, held.release.set)
+        assert await device.control_output("out1", "OFF") is False
+        assert silent == ["OFF"] and device._silent_until == 0
+
+
+async def test_a_command_whose_time_is_over_is_not_sent(peer, monkeypatch):
+    async with connected(peer) as device:
+        monkeypatch.setattr(boneio_api, "COMMAND_TIMEOUT", 0)
+        assert await device.control_output("out1", "ON") is False
+        await asyncio.sleep(0.05)
+        assert peer.commands == []
+
+
+async def test_an_off_while_the_peer_is_away_is_sent_once_when_it_is_back(peer, monkeypatch):
+    async with connected(peer) as device:
+        peer.fake._outputs["out1"]["state"] = "ON"
+        lamp, _ = _lamp(peer, device)
+        await until(lambda: lamp.state == "ON")
+        limit = route.MAX_CLIENTS
+        monkeypatch.setattr(route, "MAX_CLIENTS", 0)
+        for client in peer.bus.native.clients:
+            client.closing = True
+            client.wake.set()
+        await until(lambda: not lamp.available)
+        await lamp.async_turn_off()
+        monkeypatch.setattr(route, "MAX_CLIENTS", limit)
+        await until(lambda: peer.commands)
+        await asyncio.sleep(0.05)
+        assert peer.commands == [("output/out1/set", "OFF")] and not lamp._forced_off
+
+
+async def test_an_off_not_sent_to_a_silent_peer_is_sent_once_it_is_heard(peer, monkeypatch):
+    monkeypatch.setattr(boneio_api, "COMMAND_TIMEOUT", 0.05)
+    release, asked = asyncio.Event(), []
+
+    async def receive(topic, payload):
+        asked.append((topic.removeprefix(f"{P}/cmd/"), payload.upper()))
+        await release.wait()
+
+    async with connected(peer) as device:
+        lamp, _ = _lamp(peer, device)
+        await until(lambda: lamp.state == "ON")
+        peer.bus.manager.receive_message = receive
+        assert await device.control_output("out4", "ON") is False
+        await lamp.async_turn_off()
+        assert asked == [("output/out4/set", "ON")]
+        release.set()
+        peer.publish(f"{P}/output/out2", {"state": "OFF"}, retain=True)
+        await until(lambda: len(asked) == 2)
+        await asyncio.sleep(0.05)
+        assert asked[1:] == [("output/out1/set", "OFF")] and lamp.state == "OFF"
+
+
 async def test_only_what_changed_meanwhile_is_told_after_a_renewal(peer, renewing, held):
     async with serving(held.app) as port:
         device = peer.device(port)
@@ -778,6 +923,36 @@ async def test_a_connection_can_start_while_the_last_one_ends(peer):
             assert device._client is None and not device._tasks and device.link is LinkState.OFFLINE
             await ending
             await until(lambda: not peer.bus.native.clients)
+
+
+async def test_a_connection_waits_for_every_one_before_it(peer, monkeypatch):
+    """The last one but one still closes, and the one that waited for it is given up: the end of the first is late."""
+    release = asyncio.Event()
+    real = boneio_api.Client.stop
+
+    async def slow(client):
+        await real(client)
+        await release.wait()
+
+    async with serving(peer.app) as port:
+        device = peer.device(port)
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.CONNECTED)
+        monkeypatch.setattr(boneio_api.Client, "stop", slow)
+        ends = [asyncio.create_task(device.disconnect())]
+        await asyncio.sleep(0.01)
+        await device.start_connection()
+        await asyncio.sleep(0.01)
+        ends.append(asyncio.create_task(device.disconnect()))
+        await asyncio.sleep(0.01)
+        await device.start_connection()
+        await asyncio.sleep(0.2)
+        monkeypatch.setattr(boneio_api.Client, "stop", real)
+        release.set()
+        await until(lambda: device.link is LinkState.CONNECTED)
+        await asyncio.sleep(0.05)
+        assert await device.control_output("out1", "ON") is True
+        await asyncio.wait(ends)
 
 
 async def test_a_connection_can_start_right_after_the_pairing_was_refused(peer):
@@ -1074,7 +1249,7 @@ async def test_two_controllers_drive_each_other(native_client, quick, tmp_path):
                 assert there.published == [(there.topic, {"state": "ON"})] and here.published == []
                 assert here.remote.state == "ON"
                 told = [call.args[0].state.state for call in here.events.trigger_event.call_args_list]
-                assert set(told) == {"ON"} and there.events.trigger_event.call_count == 0
+                assert told == ["ON"] and there.events.trigger_event.call_count == 0
         finally:
             await a.device.disconnect()
             await b.device.disconnect()
