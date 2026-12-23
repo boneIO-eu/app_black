@@ -49,7 +49,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 #: Files the editor never opens, whatever their extension. The same list the
 #: regular raw editor keeps out of reach.
-PROTECTED_FILENAMES = frozenset({"secrets.yaml", "jwt_secret", "users.json", "api_keys.json", ".env"})
+PROTECTED_FILENAMES = frozenset({"secrets.yaml", "jwt_secret", "users.json", "api_keys.json", "controllers.json", ".env"})
 
 #: Directories under the config dir that hold no configuration of their own.
 _SKIPPED_DIRS = frozenset({"backups", "__pycache__", "node_modules"})

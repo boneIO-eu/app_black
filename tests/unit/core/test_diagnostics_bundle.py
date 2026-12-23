@@ -91,6 +91,16 @@ def test_the_credential_files_are_never_read(device):
     assert "config/secrets.yaml.omitted" in files
 
 
+def test_no_json_in_the_config_directory_is_collected(device):
+    """The keys of paired controllers, and any other JSON, stay on the device."""
+    (device / "controllers.json").write_text('{"controllers": [{"key": {"secret": "klucz-pary"}}]}', encoding="utf-8")
+    (device / "other.json").write_text('{"x": "inny-sekret"}', encoding="utf-8")
+    payload, _ = build(config_of(device), device / "config.yaml")
+    everything = "".join(members(payload).values())
+    assert "klucz-pary" not in everything
+    assert "inny-sekret" not in everything
+
+
 def test_secrets_from_included_files_are_scrubbed_too(device):
     """remote_devices.yaml holds device passwords; it is still collected."""
     payload, _ = build(config_of(device), device / "config.yaml")

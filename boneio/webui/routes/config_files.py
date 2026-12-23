@@ -24,6 +24,7 @@ _PROTECTED_FILENAMES = frozenset({
     "jwt_secret",
     "users.json",
     "api_keys.json",
+    "controllers.json",
     ".env",
 })
 

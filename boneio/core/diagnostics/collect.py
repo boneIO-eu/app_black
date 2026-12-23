@@ -18,8 +18,8 @@ short, self-closing capture window — see :mod:`boneio.webui.routes.diagnostics
 — and the bundle takes the journal from where that window began.
 
 **The file leaves the building.** It goes to an inbox, so it carries no
-credentials: ``secrets.yaml`` and ``users.json`` are never read, and every text
-file is scrubbed of the secret values the configuration holds before it is
+credentials: ``secrets.yaml``, ``users.json`` and ``controllers.json`` are never
+read, and every text file is scrubbed of the secret values the configuration holds before it is
 written. The README says what was removed, because a support engineer who does
 not know a value was masked will waste time on it.
 """
@@ -50,7 +50,7 @@ _LOGGER = logging.getLogger(__name__)
 #: Files in the config directory that must never be collected, whatever their
 #: extension. These are the credential stores themselves; scrubbing them would
 #: leave a file that is entirely mask.
-EXCLUDED_FILES = frozenset({"secrets.yaml", "secrets.yml", "users.json"})
+EXCLUDED_FILES = frozenset({"secrets.yaml", "secrets.yml", "users.json", "controllers.json"})
 
 #: Lines of journal to take when no capture window is open. Enough to cover a
 #: restart loop, small enough to stay mailable.

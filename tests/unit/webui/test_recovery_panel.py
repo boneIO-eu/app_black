@@ -159,6 +159,7 @@ def test_files_list_leaves_out_secrets(client):
         ("/etc/passwd", 403),
         ("secrets.yaml", 403),
         ("users.json", 403),
+        ("controllers.json", 403),
         ("jwt_secret", 403),
         ("notes.txt", 400),
     ],
