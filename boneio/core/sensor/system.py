@@ -335,6 +335,10 @@ CPU_BUSY_PERCENT = 80
 #: while it is not.
 CPU_SCAN_INTERVAL = 60
 
+# Scanning /proc twice during a CPU-bound start mostly diagnoses the start
+# itself. Keep reporting load, then identify processes if it stays high.
+CPU_SCAN_GRACE_SECONDS = 30
+
 
 class CpuUsageSensor(BaseSensor):
     """Sensor for monitoring CPU usage.
@@ -371,7 +375,7 @@ class CpuUsageSensor(BaseSensor):
             **kwargs,
         )
         
-        self._last_scan = float("-inf")
+        self._next_scan = time.monotonic() + CPU_SCAN_GRACE_SECONDS
         _LOGGER.info("Initialized CpuUsageSensor")
 
     async def _scan(self) -> None:
@@ -389,7 +393,7 @@ class CpuUsageSensor(BaseSensor):
         # A first scan is only a baseline; the next reading rescans rather than
         # leaving HA without an answer for a minute.
         if snapshot is not None:
-            self._last_scan = time.monotonic()
+            self._next_scan = time.monotonic() + CPU_SCAN_INTERVAL
             self._attributes = _top_attributes(snapshot)
 
     @property
@@ -417,7 +421,7 @@ class CpuUsageSensor(BaseSensor):
             self._state = usage_percent
             if usage_percent < CPU_BUSY_PERCENT:
                 self._attributes = {}
-            elif time.monotonic() - self._last_scan >= CPU_SCAN_INTERVAL:
+            elif time.monotonic() >= self._next_scan:
                 await self._scan()
             self._publish_state(timestamp=timestamp)
             

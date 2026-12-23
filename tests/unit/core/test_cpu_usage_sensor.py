@@ -38,6 +38,7 @@ def sensor(monkeypatch):
     _Clock.now = 1000.0
     bus = MagicMock()
     made = CpuUsageSensor(manager=MagicMock(), message_bus=bus, topic_prefix="boneio")
+    _Clock.now += system.CPU_SCAN_GRACE_SECONDS
     made.sent = lambda: bus.send_message.call_args.kwargs["payload"]
     return made
 
@@ -130,3 +131,17 @@ async def test_a_failing_scan_still_publishes_the_cpu(sensor, monkeypatch):
     monkeypatch.setattr(cpu_report.SAMPLER, "sample", broken)
     await sensor.async_update(0.0)
     assert sensor.sent()["state"] == 100.0
+
+
+async def test_boot_still_publishes_load_before_process_diagnostics(sensor, monkeypatch):
+    _cpu(monkeypatch, 100.0)
+    calls = _scans(monkeypatch, BUSY)
+    _Clock.now -= system.CPU_SCAN_GRACE_SECONDS
+    await sensor.async_update(0.0)
+    assert not calls
+    assert sensor.state == 100.0
+    assert "top1_name" not in sensor.sent()
+    _Clock.now += system.CPU_SCAN_GRACE_SECONDS
+    await sensor.async_update(system.CPU_SCAN_GRACE_SECONDS)
+    assert len(calls) == 1
+    assert sensor.sent()["top1_name"] == "nodered.service"
