@@ -154,8 +154,8 @@ class HostSensorState:
 class InputEvent:
     """A press or a state of an input, for its actions and for who listens.
 
-    ``press`` is set by a source that detects presses itself: reports of one
-    hold have the same number, and 0 says the source gave none. ``hold_lost``,
+    ``press`` is set by a source that numbers its presses: reports of one hold
+    have the same number, and 0 says the neighbour gave none. ``hold_lost``,
     with no click, says that a release can no longer be heard.
     """
 

@@ -63,7 +63,7 @@ class _Hold:
     duration: float
     #: The cause of its first report.
     cause: dict | None
-    #: Its number, from a source that detects presses itself.
+    #: Its number, from a source that numbers its presses.
     press: int | None = None
     #: What has run in it, for such a source: the actions, and when each repeating one last did, in ms.
     executed: set[int] = field(default_factory=set)
@@ -970,7 +970,7 @@ class InputManager:
         # Execute actions with duration threshold support
         if actions and event.click_type == LONG:
             # What this hold has run already: kept by the detector, or with the
-            # hold when the source detected it.
+            # hold when the source numbers its presses.
             hold = self._holds[event.entity_id] if event.press is not None else None
             detector = getattr(input_instance, "_detector", None)
             if hold:

@@ -21,15 +21,18 @@ Invariants:
 from __future__ import annotations
 
 import asyncio
+import itertools
 import logging
 
 from boneio.components.input.remote.base import RemoteInputBase
-from boneio.const import CLICK_SEQUENCES, DOUBLE, LONG, SINGLE, TRIPLE
+from boneio.const import CLICK_SEQUENCES, DOUBLE, LONG, SINGLE, TRIPLE, ClickTypes
 from boneio.models.control import InputEvent
 
 _LOGGER = logging.getLogger(__name__)
 
 _PRESSES = frozenset({SINGLE, DOUBLE, TRIPLE, LONG, *CLICK_SEQUENCES.values()})
+#: Numbers of the presses detected here. One count for all, so an input made by a reload repeats none.
+_numbers = itertools.count(1)
 
 
 class BoneioApiInput(RemoteInputBase):
@@ -45,7 +48,11 @@ class BoneioApiInput(RemoteInputBase):
         self._device_id = device_id
         self._sensor_id = sensor_id
         self._mode_warned = False
+        self._press = 0
         super().__init__(pin=f"boneio_api:{device_id}:{sensor_id}", **kwargs)
+        if self._detector is not None:
+            # Only changes are told, and two may be read at once: a release taken for a bounce would leave a hold.
+            self._detector.set_debounce(0.0)
 
     def on_event(self, event_type: str, duration: float | None, seq: int | None = None) -> None:
         """A press the neighbour detected; ``seq`` is the same in every report of one hold."""
@@ -71,7 +78,13 @@ class BoneioApiInput(RemoteInputBase):
         elif learnt:
             self.abort()
         else:
+            if on:
+                self._press = next(_numbers)
             self._feed_detector(is_pressed=on)
+
+    def _on_click_detected(self, click_type: ClickTypes, duration: float | None) -> None:
+        # With its number, a report still on its way when the detector is cleared belongs to its hold.
+        self.press_callback(click_type=click_type, duration=duration, press=self._press)
 
     def on_link(self, up: bool) -> None:
         """Whether the neighbour's input can be heard."""

@@ -206,7 +206,7 @@ class RemoteInputBase:
             duration: Duration of the press in seconds.
             start_time: Start time of the press.
             publish_only: Publish the state, run no actions.
-            press: Number of the press, from a source that detects them itself; see ``InputEvent``.
+            press: Number of the press, from a source that numbers them; see ``InputEvent``.
         """
         asyncio.create_task(self._handle_press_with_lock(click_type, duration, start_time, publish_only, press))
 

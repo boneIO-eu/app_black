@@ -32,7 +32,7 @@ from boneio.components.input import (
     Zigbee2MQTTInput,
 )
 from boneio.components.input.threshold import ThresholdInput
-from boneio.const import BINARY_SENSOR, EVENT_ENTITY
+from boneio.const import BINARY_SENSOR, EVENT_ENTITY, RELEASED
 from boneio.core.remote.base import RemoteDeviceProtocol
 
 if TYPE_CHECKING:
@@ -480,6 +480,9 @@ class RemoteInputRegistrar:
         self._esphome_callbacks = []
         for (device, input_id), remote_input in self._boneio_api_inputs.items():
             device.unregister_input_callback(input_id)
+            if remote_input.is_active:
+                # The release may come while nobody listens; what it would cancel must not run.
+                self._manager.inputs._cancel_delayed_if_matching(remote_input, remote_input.id, RELEASED)
             # Its timers would press the input registered next under the same id.
             remote_input.abort()
         self._boneio_api_inputs = {}

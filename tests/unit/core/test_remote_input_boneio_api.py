@@ -326,6 +326,20 @@ async def test_a_press_that_has_to_last_does_not_run_once_the_link_is_lost(peer,
         assert b.ran() == []
 
 
+async def test_a_press_that_has_to_last_does_not_run_once_the_connection_is_replaced(peer, here):  # noqa: F811
+    async with serving(peer.app) as port:
+        b = await here([_input("in2", "binary_sensor", actions=HOLD_OPEN)], port)
+        await until(lambda: b.told())
+        _switch(peer, "pressed")
+        await until(lambda: b.manager._pending_delayed_actions)
+        b.config["remote_devices"] = [_device(port) | {
+            "boneio_api": {"host": "localhost", "port": port, "serial": b.device._serial}}]
+        await b.manager._reload_remote_devices()
+        assert b.manager.remote_devices.get_device("cellar") is not b.device
+        await _quiet(0.4)
+        assert b.ran() == []
+
+
 async def test_an_action_a_release_scheduled_still_runs_without_the_link(peer, here):  # noqa: F811
     _switch(peer, "pressed")
     async with serving(peer.app) as port:
@@ -410,6 +424,38 @@ async def test_a_state_read_during_a_hold_ends_it():
         door.on_state(on, True)
         await asyncio.sleep(0.08)
     assert not events.trigger_event.called
+
+
+async def test_a_press_and_its_release_heard_together_are_a_click():
+    """After a stall both come at once, however long the press was."""
+    events = MagicMock()
+    door = BoneioApiInput(device_id="cellar", sensor_id="in2", id="door", name="Door", event_bus=events, actions={},
+                          mode="event", double_click_duration=20, long_press_duration=30)
+    door.on_state(True, False)
+    door.on_state(False, False)
+    await asyncio.sleep(0.1)
+    assert [call.args[0].click_type for call in events.trigger_event.call_args_list] == ["single"]
+
+
+@pytest.mark.parametrize("ends", ["lost link", "reload"])
+async def test_a_report_on_its_way_when_a_hold_ends_runs_nothing_again(peer, here, ends):  # noqa: F811
+    async with serving(peer.app) as port:
+        b = await here([_input("in2", long_press_duration=60, actions={"long": [_run("gate")]})], port)
+        await _up(b)
+        _switch(peer, "pressed")
+        await until(b.ran)
+        door = b.door()
+        door._on_click_detected("long", 0.6)
+        if ends == "lost link":
+            door.on_link(False)
+        else:
+            await b.manager._reload_remote_inputs()
+        await _quiet()
+        assert b.ran() == ["gate"]
+        _switch(peer, "released")
+        await _quiet()
+        _switch(peer, "pressed")
+        await until(lambda: b.ran() == ["gate", "gate"])
 
 
 async def test_an_input_found_pressed_is_no_press(peer, here):  # noqa: F811
