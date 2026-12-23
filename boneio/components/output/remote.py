@@ -138,6 +138,8 @@ class RemoteOutputBase:
         self._forced_off: bool = False
         self._supports_brightness: bool = supports_brightness
         self._brightness: int | None = None  # 0-255, None if not a dimmable light
+        # How many times the device reported this output's state.
+        self._reports: int = 0
         self._loop: asyncio.AbstractEventLoop | None = None
 
         # Reference to remote device manager — set by register_remote_outputs().
@@ -260,7 +262,7 @@ class RemoteOutputBase:
 
         # If output supports brightness, initialize brightness to 0 so the
         # slider renders immediately (will update on first state event).
-        if self._supports_brightness:
+        if self._supports_brightness and self._brightness is None:
             self._brightness = 0
             _LOGGER.debug(
                 "Initialized brightness=0 for remote light '%s' (no state yet)",
@@ -340,6 +342,8 @@ class RemoteOutputBase:
             _LOGGER.error("Remote output '%s' has no device manager, cannot turn on", self._id)
             return False
 
+        # What the device reports while it answers is what the command did.
+        reports = self._reports
         success = await self._device_manager.control_output(
             output_id=self._output_id,
             message_bus=self._message_bus,
@@ -347,9 +351,10 @@ class RemoteOutputBase:
         )
         if success:
             self._forced_off = False
-            self._state = ON
-            self._last_timestamp = timestamp or time.time()
-            self._emit_state_event()
+            if self._reports == reports:
+                self._state = ON
+                self._last_timestamp = timestamp or time.time()
+                self._emit_state_event()
             self._execute_momentary_turn(ON)
             _LOGGER.debug("Remote output '%s' turned ON", self._id)
         else:
@@ -371,6 +376,8 @@ class RemoteOutputBase:
             self._forced_off = True
             return
 
+        # What the device reports while it answers is what the command did.
+        reports = self._reports
         success = await self._device_manager.control_output(
             output_id=self._output_id,
             message_bus=self._message_bus,
@@ -378,9 +385,10 @@ class RemoteOutputBase:
         )
         if success:
             self._forced_off = False
-            self._state = OFF
-            self._last_timestamp = timestamp or time.time()
-            self._emit_state_event()
+            if self._reports == reports:
+                self._state = OFF
+                self._last_timestamp = timestamp or time.time()
+                self._emit_state_event()
             self._execute_momentary_turn(OFF)
             _LOGGER.debug("Remote output '%s' turned OFF", self._id)
         else:
@@ -445,13 +453,15 @@ class RemoteOutputBase:
 
         Args:
             new_state: ``True`` if the output is now ON.
-            brightness: Optional brightness value (0-255) for dimmable lights.
+            brightness: Optional brightness value (0-255) for dimmable lights;
+                None says nothing about it.
         """
+        self._reports += 1
         new_state_str = ON if new_state else OFF
         if not new_state:
             # The device is off already: nothing is owed to it any more.
             self._forced_off = False
-        changed = new_state_str != self._state or brightness != self._brightness
+        changed = new_state_str != self._state or (brightness is not None and brightness != self._brightness)
 
         if not changed:
             return
@@ -502,6 +512,7 @@ class RemoteOutputBase:
             _LOGGER.error("Remote output '%s' has no device manager, cannot set brightness", self._id)
             return
 
+        reports = self._reports
         success = await self._device_manager.control_output(
             output_id=self._output_id,
             message_bus=self._message_bus,
@@ -511,10 +522,11 @@ class RemoteOutputBase:
         if success:
             if brightness > 0:
                 self._forced_off = False
-            self._state = ON
-            self._brightness = brightness
-            self._last_timestamp = timestamp or time.time()
-            self._emit_state_event()
+            if self._reports == reports:
+                self._state = ON
+                self._brightness = brightness
+                self._last_timestamp = timestamp or time.time()
+                self._emit_state_event()
             _LOGGER.debug("Remote output '%s' brightness set to %d", self._id, brightness)
         else:
             _LOGGER.warning("Failed to set brightness on remote output '%s'", self._id)
@@ -529,7 +541,8 @@ class RemoteOutputBase:
         was already owed.
 
         Args:
-            available: ``True`` if device is now connected.
+            available: ``True`` if device is now connected; again while it is
+                connected, that it takes commands after one did not reach it.
         """
         was_available = self._available
         self._available = available
@@ -547,12 +560,13 @@ class RemoteOutputBase:
                 self._forced_off = True
                 self._last_timestamp = time.time()
                 self._emit_state_event()
-        elif available and not was_available:
-            _LOGGER.info(
-                "Remote device '%s' reconnected (output '%s')",
-                self._device_id,
-                self._id,
-            )
+        elif available:
+            if not was_available:
+                _LOGGER.info(
+                    "Remote device '%s' reconnected (output '%s')",
+                    self._device_id,
+                    self._id,
+                )
             if self._forced_off:
                 asyncio.ensure_future(self._enforce_off_after_reconnect())
 
