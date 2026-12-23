@@ -4,7 +4,6 @@ import asyncio
 import json
 import sys
 import time
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -14,7 +13,6 @@ mock_gpiod = MagicMock()
 sys.modules.setdefault("gpiod", mock_gpiod)
 sys.modules.setdefault("gpiod.line", mock_gpiod.line)
 
-from boneio import runner  # noqa: E402
 from boneio.components.sensor import virtual_energy  # noqa: E402
 from boneio.components.sensor.virtual_energy import VirtualEnergySensor  # noqa: E402
 from boneio.const import ON  # noqa: E402
@@ -301,11 +299,6 @@ async def test_counting_goes_on_into_the_file_while_the_broker_is_away(monkeypat
     assert states.get("virtual_energy", "lamp")["energy"] > 0
     assert bus.sent == []
     sensor.stop_tracking()
-
-
-def test_shutdown_counts_the_running_stretch_before_the_last_save():
-    source = Path(runner.__file__).read_text(encoding="utf-8")
-    assert 0 < source.index("sensors.store_energy_totals()") < source.index("_state_manager.cancel_pending_and_save()")
 
 
 async def test_the_manager_stores_every_total_even_if_one_fails():

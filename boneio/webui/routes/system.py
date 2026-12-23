@@ -217,6 +217,7 @@ async def restart_service(background_tasks: BackgroundTasks):
             # Held, never released: every save takes it, so none is cut off
             # halfway and none starts after this point.
             await asyncio.to_thread(CONFIG_WRITE_LOCK.acquire)
+            _app_state.manager.save_before_exit()
             os._exit(0)
 
     background_tasks.add_task(shutdown_and_restart)

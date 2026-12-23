@@ -425,6 +425,21 @@ class Manager:
                 _LOGGER.warning("CANopen manager failed to start")
                 self.canopen = None
 
+    def save_before_exit(self) -> None:
+        """Write the energy totals, counted up to now, and every state to disk. No save follows.
+
+        Called wherever the process is about to end, ``os._exit`` included,
+        which runs no shutdown of its own.
+        """
+        try:
+            self.sensors.store_energy_totals()
+        except Exception as e:
+            _LOGGER.error("Error storing energy totals: %s", e)
+        try:
+            self._state_manager.cancel_pending_and_save()
+        except Exception as e:
+            _LOGGER.error("Error saving states before exit: %s", e)
+
     async def stop(self) -> None:
         """Stop manager async tasks.
 

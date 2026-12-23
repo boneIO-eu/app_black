@@ -619,6 +619,7 @@ class UpdateManager(AsyncUpdater):
             await asyncio.sleep(3)
 
             _LOGGER.info("Restarting BoneIO service after update...")
+            self._manager.save_before_exit()
             os._exit(0)
 
         except subprocess.TimeoutExpired:

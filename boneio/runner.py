@@ -941,14 +941,7 @@ async def async_run(
         # On Python 3.13+, the default executor is shut down after async_run returns,
         # so any call_later(1, save_state) that fires later would crash with
         # RuntimeError: Executor shutdown has been called.
-        try:
-            manager.sensors.store_energy_totals()
-        except Exception as e:
-            _LOGGER.error(f"Error storing energy totals: {e}")
-        try:
-            manager._state_manager.cancel_pending_and_save()
-        except Exception as e:
-            _LOGGER.error(f"Error cancelling pending state saves: {e}")
+        manager.save_before_exit()
 
         # Trigger web server shutdown if it's running
         if web_server and hasattr(web_server, "trigger_shutdown"):

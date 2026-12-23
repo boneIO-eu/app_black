@@ -518,13 +518,16 @@ class RollbackRequest(BaseModel):
 
 
 @router.post("/update/rollback")
-async def rollback_update(request: RollbackRequest, background_tasks: BackgroundTasks):
+async def rollback_update(
+    request: RollbackRequest, background_tasks: BackgroundTasks, manager: Manager = Depends(get_manager)
+):
     """
     Rollback to a specific version using pip install.
     
     Args:
         request: RollbackRequest with target version.
         background_tasks: FastAPI background tasks.
+        manager: The running manager, which saves its states before the exit.
     
     Returns:
         Status response.
@@ -592,6 +595,7 @@ async def rollback_update(request: RollbackRequest, background_tasks: Background
             _LOGGER.info(f"Rolled back from {current_version} to {target_version}")
             
             await asyncio.sleep(2)
+            manager.save_before_exit()
             os._exit(0)
             
         except subprocess.TimeoutExpired:
