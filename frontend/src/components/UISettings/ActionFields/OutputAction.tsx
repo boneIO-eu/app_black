@@ -48,7 +48,8 @@ const OutputAction: React.FC<OutputActionProps> = ({
   allOutputs = picker.outputs;
   if (savedOutputs) savedOutputs = [...savedOutputs, ...picker.pending];
 
-  const remoteEntry = allOutputs.find((o) => !!o.device_id && outputId(o) === target);
+  // A remote cover may carry the same id; it is not what an output action drives.
+  const remoteEntry = allOutputs.find((o) => !!o.device_id && o.output_type !== 'cover' && outputId(o) === target);
 
   /** A new target: drop the deprecated 'pin' and what only the old target took. */
   const selectTarget = (picked: string) => {

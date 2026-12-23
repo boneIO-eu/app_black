@@ -37,6 +37,7 @@ interface ItemKeys {
   device_id?: string;
   output_id?: string;
   input_id?: string;
+  output_type?: string;
   open_relay?: string;
   close_relay?: string;
   address?: string | number;
@@ -409,9 +410,15 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
     // silently replaces the first. A cover keeps the id generated from its
     // first relays, so changing the relays or copying it is enough to collide.
     // An entry that already is a duplicate can still be edited under its id.
+    // Remote covers are registered apart from remote outputs: one id may name one of each.
+    const claim = (item: ItemKeys) => {
+      const id = getItemId(item);
+      return id && sectionType === 'remote_outputs' && item.output_type === 'cover' ? `cover:${id}` : id;
+    };
     const newId = getItemId(dataToSave);
-    const keptId = editingIndex !== null && getItemId(value[editingIndex]) === newId;
-    if (newId && !keptId && value.some((item, i) => i !== editingIndex && getItemId(item) === newId)) {
+    const taken = claim(dataToSave);
+    const keptId = editingIndex !== null && claim(value[editingIndex]) === taken;
+    if (newId && !keptId && value.some((item, i) => i !== editingIndex && claim(item) === taken)) {
       alert(t('array_table_widget.id_duplicate', { id: newId }));
       return;
     }

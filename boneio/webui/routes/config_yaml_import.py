@@ -29,7 +29,12 @@ from boneio.core.config import models as config_models
 from boneio.core.config.area_references import AREA_SECTIONS, dangling_area_errors
 from boneio.core.config.migrations import CURRENT_SCHEMA_VERSION, get_config_version, run_migrations
 from boneio.core.config.modbus_buses import bus_reference_errors
-from boneio.core.config.models.remote_devices import boneio_api_serial_errors, zigbee2mqtt_topic_errors
+from boneio.core.config.models.remote_devices import (
+    ENTRY_ID_SECTIONS,
+    boneio_api_serial_errors,
+    duplicate_entry_errors,
+    zigbee2mqtt_topic_errors,
+)
 from boneio.core.config.secret_masking import MASK, mask_secrets
 from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
 from boneio.core.config.yaml_util import (
@@ -262,6 +267,9 @@ def _plan(text: str, chosen: list[str] | None, config_file: str) -> tuple[dict[s
     unchanged = []
     for name, data in list(sections.items()):
         errors = _section_errors(name, data, merged, boneio)
+        if name in ENTRY_ID_SECTIONS and isinstance(data, list):
+            # As a save: what this controller already holds twice may come back twice.
+            errors += duplicate_entry_errors(name, data, stored.get(name) or [])
         diff = ""
         if not errors:
             diff = _diff(name, _shown(name, stored[name]) if stored.get(name) else None, _shown(name, data) or None)

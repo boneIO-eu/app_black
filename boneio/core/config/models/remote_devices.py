@@ -155,6 +155,15 @@ def entry_id(section: str, entry: dict) -> str:
     return derived.replace("-", "_") if section == "remote_outputs" else derived
 
 
+def entry_scope(section: str, entry: dict) -> str:
+    """What the entry's id names: a remote cover is registered apart from the remote outputs.
+
+    One ``cover`` and one ``switch`` may therefore share an id (and, as two
+    entities of an ESPHome device do, the address on it).
+    """
+    return "cover" if section == "remote_outputs" and entry.get("output_type") == "cover" else "output"
+
+
 def _module_serial(device: dict) -> int | None:
     if device.get("protocol") != "can":
         return None
@@ -164,17 +173,17 @@ def _module_serial(device: dict) -> int | None:
         return None
 
 
-def _shared_keys(section: str, entries: list) -> dict[tuple[str, object], list[tuple[int, dict]]]:
+def _shared_keys(section: str, entries: list) -> dict[tuple[str, str, object], list[tuple[int, dict]]]:
     """The entries by each thing only one of them may have: the id and, of a CAN device, the module serial."""
-    found: dict[tuple[str, object], list[tuple[int, dict]]] = {}
+    found: dict[tuple[str, str, object], list[tuple[int, dict]]] = {}
     for index, entry in enumerate(entries):
         if not isinstance(entry, dict):
             continue
-        keys: list[tuple[str, object]] = [("id", entry_id(section, entry))]
+        keys: list[tuple[str, str, object]] = [("id", entry_scope(section, entry), entry_id(section, entry))]
         if section == "remote_devices":
-            keys.append(("can.serial", _module_serial(entry)))
+            keys.append(("can.serial", "", _module_serial(entry)))
         for key in keys:
-            if key[1] not in ("", None):
+            if key[2] not in ("", None):
                 found.setdefault(key, []).append((index, entry))
     return found
 
@@ -187,8 +196,9 @@ def duplicate_entry_errors(section: str, entries: list, stored: list) -> list[st
     """
     before = _shared_keys(section, stored)
     errors: list[str] = []
-    for (field, value), same in _shared_keys(section, entries).items():
-        if len(same) <= max(1, len(before.get((field, value), []))):
+    for key, same in _shared_keys(section, entries).items():
+        field, _, value = key
+        if len(same) <= max(1, len(before.get(key, []))):
             continue
         (first, one), (second, other) = same[0], same[-1]
         shown = other["can"]["serial"] if field == "can.serial" else value

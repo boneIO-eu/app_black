@@ -121,3 +121,10 @@ async def test_one_entry_sent_twice_is_added_once(device):
     _, config_file = device
     await config_core.append_section_entries("remote_outputs", [NEW, dict(NEW)])
     assert config_file.read_text().count("id: lampa") == 1
+
+
+async def test_a_cover_and_a_switch_of_one_name_are_both_appended(device):
+    _, config_file = device
+    switch = {"remote_source": "esphome_api", "device_id": "esp", "output_id": "gate", "output_type": "switch"}
+    await config_core.append_section_entries("remote_outputs", [switch, {**switch, "output_type": "cover"}])
+    assert config_file.read_text().count("output_id: gate") == 2

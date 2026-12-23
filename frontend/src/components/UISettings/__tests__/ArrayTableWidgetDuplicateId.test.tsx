@@ -38,7 +38,7 @@ const COVERS: ConfigRecord[] = [
   { id: 'cover_out_03_out_04', open_relay: 'out_03', close_relay: 'out_04', ...TIMES },
 ];
 
-async function save(item: ConfigRecord, value: ConfigRecord[] = COVERS, sectionType: 'cover' | 'remote_inputs' = 'cover') {
+async function save(item: ConfigRecord, value: ConfigRecord[] = COVERS, sectionType: 'cover' | 'remote_inputs' | 'remote_outputs' = 'cover') {
   saved = item;
   const onChange = vi.fn();
   const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
@@ -89,5 +89,22 @@ describe('ArrayTableWidget duplicate id', () => {
     const { onChange, alert } = await save(edited, value, 'remote_inputs');
     expect(alert).not.toHaveBeenCalled();
     expect(onChange).toHaveBeenCalledWith([value[0], edited]);
+  });
+
+  // A remote cover and a remote output are two entities: one id may name both.
+  const PAIR = ['switch', 'valve'].map((output_type, i) => ({
+    id: `gate_${i}`, remote_source: 'esphome_api', device_id: 'esp', output_id: 'gate', output_type,
+  }));
+
+  it('saves a remote cover under the id of a remote output', async () => {
+    const cover = { ...PAIR[1], id: 'gate_0', output_type: 'cover' };
+    const { onChange, alert } = await save(cover, PAIR, 'remote_outputs');
+    expect(alert).not.toHaveBeenCalled();
+    expect(onChange).toHaveBeenCalledWith([PAIR[0], cover]);
+  });
+
+  it('refuses a second remote output under one id', async () => {
+    const { alert } = await save({ ...PAIR[1], id: 'gate_0' }, PAIR, 'remote_outputs');
+    expect(alert).toHaveBeenCalledWith('array_table_widget.id_duplicate');
   });
 });

@@ -231,3 +231,31 @@ def test_no_api_key_loads_a_whole_configuration(scope, path):
 def test_loading_wants_an_administrator_and_the_password():
     assert policy.required_role("POST", "/api/config/import_yaml/preview").value == "admin"
     assert policy.requires_recent_auth("POST", "/api/config/import_yaml")
+
+
+TWICE = """
+remote_devices:
+  - {id: salon, name: One, protocol: mqtt, mqtt: {outputs: [{id: a}]}}
+  - {id: salon, name: Two, protocol: mqtt, mqtt: {outputs: [{id: b}]}}
+remote_outputs:
+  - {id: lamp, remote_source: mqtt, device_id: salon, output_id: a, output_type: switch}
+  - {id: lamp, remote_source: mqtt, device_id: salon, output_id: b, output_type: switch}
+"""
+
+
+@pytest.mark.asyncio
+async def test_entries_that_share_an_id_are_refused(config_file):
+    before = _files(config_file)
+    report = await _preview(TWICE)
+    assert not report["valid"]
+    errors = {s["section"]: s["errors"] for s in report["sections"]}
+    for section, shared in (("remote_devices", "salon"), ("remote_outputs", "lamp")):
+        assert len(errors[section]) == 1 and f"'{shared}' is used twice" in errors[section][0]
+    assert _files(config_file) == before
+
+
+@pytest.mark.asyncio
+async def test_a_controller_with_duplicates_takes_its_own_configuration_back(config_file):
+    config_file.write_text(config_file.read_text() + TWICE, encoding="utf-8")
+    report = await _preview(TWICE)
+    assert report["valid"], report["sections"]

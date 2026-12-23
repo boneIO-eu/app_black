@@ -30,6 +30,7 @@ from boneio.core.config.models.remote_devices import (
     boneio_api_serial_errors,
     duplicate_entry_errors,
     entry_id,
+    entry_scope,
     zigbee2mqtt_topic_errors,
 )
 from boneio.core.config.secret_masking import mask_secrets, restore_secrets
@@ -1218,21 +1219,25 @@ async def append_section_entries(section: str, entries: list[dict] = Body(...)):
     key = "output_id" if section == "remote_outputs" else "input_id"
     boneio = await _stored_boneio()
 
-    def target(entry: dict) -> tuple[str, str]:
-        return str(entry.get("device_id")), str(entry.get(key))
+    def target(entry: dict) -> tuple[str, str, str]:
+        return str(entry.get("device_id")), str(entry.get(key)), entry_scope(section, entry)
+
+    def claim(entry: dict) -> tuple[str, str]:
+        return entry_scope(section, entry), entry_id(section, entry)
 
     def append(config: dict) -> tuple[str | None, None]:
         current = [e for e in config.get(section) or [] if isinstance(e, dict)]
-        ids = {entry_id(section, c) for c in current} - {""}
+        ids = {claim(c) for c in current if entry_id(section, c)}
         targets = {target(c) for c in current}
         fresh: list[dict] = []
         for entry in entries:
             if any(c.get("id") == entry.get("id") and target(c) == target(entry) for c in [*current, *fresh]):
                 continue
-            if entry_id(section, entry) in ids or target(entry) in targets:
+            if claim(entry) in ids or target(entry) in targets:
                 raise _EntryClash(entry_id(section, entry))
             fresh.append(entry)
-            ids |= {entry_id(section, entry)} - {""}
+            if entry_id(section, entry):
+                ids.add(claim(entry))
             targets.add(target(entry))
         if not fresh:
             return None, None

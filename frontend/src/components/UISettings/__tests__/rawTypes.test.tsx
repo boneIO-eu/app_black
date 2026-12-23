@@ -26,6 +26,11 @@ vi.mock('@/components/ui/select', () => {
   return { Select: Box, SelectContent: Box, SelectGroup: Box, SelectLabel: Box, SelectItem: Item, SelectTrigger: None, SelectValue: None };
 });
 
+const fields = vi.hoisted(() => ({ entityId: '' }));
+vi.mock('../ActionFields/RemoteOutputFields', () => ({
+  default: (p: { entityId: string }) => { fields.entityId = p.entityId; return null; },
+}));
+
 translate.t = (key: string): string => {
   const found = key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], pl);
   return typeof found === 'string' ? found : key;
@@ -33,6 +38,7 @@ translate.t = (key: string): string => {
 
 import { WebSocketContext } from '@/contexts/WebSocketContext';
 import TeachMode from '../../TeachMode';
+import OutputAction from '../ActionFields/OutputAction';
 import OutputForm from '../OutputForm';
 import OutputGroupForm from '../OutputGroupForm';
 import RemoteOutputForm from '../RemoteOutputForm';
@@ -150,4 +156,15 @@ it('trims a remote output id as the server does, and names no unknown type', () 
   expect(remoteOutputId({ id: ' lamp ' })).toBe('lamp');
   expect(remoteOutputId({ id: '  ', device_id: 'a-b', output_id: '1' })).toBe('a_b_1');
   expect(outputTypeBadge(translate.t, 'light')).toBe('Światło');
+});
+
+it('takes the output, not the cover of the same id, for an output action', () => {
+  const entry = (output_type: string, output_id: string) => ({ id: 'gate', device_id: 'd', output_id, output_type });
+  render(
+    <OutputAction
+      action={{ action: 'output', boneio_output: 'gate' }} onUpdate={noop} t={translate.t} actionOutputOptions={['TOGGLE']}
+      allOutputs={[entry('cover', 'blind'), entry('switch', 'relay')] as never} allOutputGroups={[]}
+    />,
+  );
+  expect(fields.entityId).toBe('relay');
 });

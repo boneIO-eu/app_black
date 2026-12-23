@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import logging
+import sys
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from boneio.core.manager.remote import RemoteDeviceManager
-from boneio.webui.routes import config_core
+mock_gpiod = MagicMock()
+sys.modules.setdefault("gpiod", mock_gpiod)
+sys.modules.setdefault("gpiod.line", mock_gpiod.line)
+
+from boneio.core.manager.covers import CoverManager  # noqa: E402
+from boneio.core.manager.remote import RemoteDeviceManager  # noqa: E402
+from boneio.core.remote.esphome import ESPHomeRemoteDevice  # noqa: E402
+from boneio.webui.routes import config_core  # noqa: E402
+from tests.unit.core.test_remote_reload_order import _manager  # noqa: E402
 
 
 def mqtt(device_id: str, name: str) -> dict:
@@ -99,3 +107,45 @@ async def test_one_id_on_an_early_and_a_late_protocol_keeps_the_first_entry():
     manager = RemoteDeviceManager(remote_devices_config=[esphome, mqtt("salon", "Two"), mqtt("other", "Other")])
     assert await manager.start_light_devices() == {"other"}
     assert manager.get_device("salon") is None
+
+
+def cover(**extra) -> dict:
+    return output(output_type="cover", **extra)
+
+
+async def test_a_cover_and_an_output_may_share_an_id(stored):
+    """They are two entities: registered apart, with their own topics and actions."""
+    assert await config_core._section_errors("remote_outputs", [output(), cover()]) == []
+
+
+async def test_two_covers_may_not_share_an_id(stored):
+    errors = await config_core._section_errors("remote_outputs", [cover(), output(), cover()])
+    assert len(errors) == 1 and "remote_outputs[0]" in errors[0] and "remote_outputs[2]" in errors[0]
+
+
+async def test_turning_one_of_a_pair_into_the_other_is_refused(stored):
+    stored["remote_outputs"] = [output(), cover()]
+    assert await config_core._section_errors("remote_outputs", [output(), output()])
+
+
+def test_a_cover_and_an_output_with_one_id_both_work():
+    manager, _ = _manager()
+    manager._config_helper.get_config.return_value = {"remote_outputs": [
+        {"remote_source": "esphome_api", "device_id": "esp", "output_id": "gate", "output_type": kind}
+        for kind in ("switch", "cover")
+    ]}
+    covers = manager.covers = CoverManager.__new__(CoverManager)
+    covers._covers, covers._groups, covers._manager = {}, {}, manager
+    device = ESPHomeRemoteDevice.__new__(ESPHomeRemoteDevice)
+    device._output_callbacks, device._cover_callbacks = {}, {}
+    device._id = device._name = "esp"
+    manager.remote_devices = MagicMock()
+    manager.remote_devices.get_device.return_value = device
+
+    manager.register_remote_outputs()
+
+    output_ = manager._resolve_entity_state("output", "esp_gate")
+    cover_ = manager._resolve_entity_state("cover", "esp_gate")
+    assert output_ is not None and cover_ is not None and output_ is not cover_
+    assert (output_._send_topic, cover_._send_topic) == ("boneio/output/esp_gate", "boneio/cover/esp_gate")
+    assert list(device._output_callbacks) == list(device._cover_callbacks) == ["gate"]
