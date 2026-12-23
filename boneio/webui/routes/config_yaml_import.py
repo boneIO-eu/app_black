@@ -337,9 +337,12 @@ async def import_yaml(body: YamlImport) -> dict:
                 ) from err
             return sections, backup
 
-    try:
-        sections, backup = await asyncio.to_thread(run)
-    finally:
-        config_core.invalidate_config_cache()
+    sections, backup = await asyncio.to_thread(run)
+    # Until the restart the panel must work on what is in the files: saving a
+    # section shown as it was before would undo what was just loaded.
+    helper = config_core._get_app_state().manager.config_helper
+    for name, data in sections.items():
+        config_core.invalidate_config_cache(name, data)
+        helper.set_restart_required(name)
     _LOGGER.info("Loaded from YAML: %s", ", ".join(sections) or "nothing new")
     return {"saved": list(sections), "backup": backup.get("filename"), "restart_required": bool(sections)}

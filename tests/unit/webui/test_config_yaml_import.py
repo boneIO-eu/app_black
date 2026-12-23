@@ -110,6 +110,19 @@ async def test_sections_may_name_what_the_same_text_adds(config_file):
 
 
 @pytest.mark.asyncio
+async def test_the_panel_shows_what_was_loaded_before_the_restart(config_file):
+    from boneio.core.config.config_helper import ConfigHelper
+
+    helper = ConfigHelper(config_file_path=str(config_file))
+    config_core._app_state.manager.config_helper = helper
+    helper.get_config()  # what the application runs with, held in memory
+    await _load(HOUSE)
+    shown = (await config_core.get_parsed_config())["config"]
+    assert [a["id"] for a in shown["areas"]] == ["attic"] and shown["output"][0]["name"] == "Lamp"
+    assert set(helper.restart_required_sections) == {"areas", "output", "virtual_switch", "event"}
+
+
+@pytest.mark.asyncio
 async def test_what_the_configuration_would_point_at_in_vain_is_said(config_file):
     report = await _preview(HOUSE, sections=["event"])
     assert report["valid"]

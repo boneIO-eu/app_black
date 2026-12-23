@@ -116,10 +116,10 @@ export default function YamlImportCard({ onSaved }: { onSaved: () => void }) {
         title: t('device_management.restart_app'),
         description: t('yaml_import.saved_restart'),
       });
-      if (restart) {
-        await axios.post('/api/restart');
-        setTimeout(() => window.location.reload(), 3000);
-      }
+      if (restart) await axios.post('/api/restart');
+      // Without a restart too: the forms still hold the sections as they were,
+      // and saving one would undo what was just loaded.
+      setTimeout(() => window.location.reload(), restart ? 3000 : 0);
     } catch (err) {
       refused(err);
     } finally {
