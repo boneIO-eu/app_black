@@ -64,7 +64,8 @@ def app_routes(tmp_path) -> list[tuple[str, str]]:
     app = init_app(
         manager=MagicMock(),
         yaml_config_file=str(config),
-        config_helper=MagicMock(),
+        # The native API's routes are only there with it switched on.
+        config_helper=MagicMock(native_api_enabled=True),
         auth_config={},
         jwt_secret=SECRET,
     )
