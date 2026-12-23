@@ -15,6 +15,8 @@ import ActionRowList from './ActionFields/ActionRowList';
 import { applyActionUpdate } from './ActionFields/helpers';
 import { CardSection, FormField, MoreOptions } from './ui';
 import { resolveId } from './helpers/slugifyId';
+import { coverTypeBadge } from './helpers/outputPicker';
+import { withGroupPlatform } from './helpers/coverUtils';
 import type { CoverEntity, OutputEntity, BinarySensorEntity } from '@/types/config';
 import type { RemoteDevice } from './ActionFields/types';
 import {
@@ -239,9 +241,10 @@ const ScheduleForm: React.FC<ScheduleFormProps> = ({
                   <SelectValue placeholder={t('schedule.cover_placeholder')} />
                 </SelectTrigger>
                 <SelectContent>
-                  {allCovers.filter((c) => c.id).map((cover) => (
+                  {withGroupPlatform(allCovers).filter((c) => c.id).map((cover) => (
                     <SelectItem key={cover.id} value={cover.id!} disabled={cover.facade_azimuth === undefined}>
                       {cover.name || cover.id}
+                      <span className="text-xs opacity-60"> · {coverTypeBadge(t, cover.platform === 'venetian').badge}</span>
                       {cover.facade_azimuth === undefined && (
                         <span className="text-xs opacity-60"> — {t('schedule.cover_no_facade')}</span>
                       )}

@@ -209,8 +209,8 @@ const AlarmPanelForm: React.FC<TemplateSubFormProps<AlarmPanelData>> = ({
   /** Convert allOutputs to EntityItem[] for SearchableMultiEntityPicker. */
   const picker = useRemoteOutputPicker(allOutputs, alarmOutputs.map((o) => o.id), allRemoteDevices, useZigbeeBridges(), t, SWITCHED_KINDS);
   const outputItems = useMemo(
-    () => [...buildOutputItems(picker.outputs as OutputConfigEntry[]), ...picker.items],
-    [picker.outputs, picker.items]
+    () => [...buildOutputItems(picker.outputs as OutputConfigEntry[], t), ...picker.items],
+    [picker.outputs, picker.items, t]
   );
 
   /** Combine local + remote inputs into EntityItem[] for SearchableMultiEntityPicker. */
@@ -225,7 +225,7 @@ const AlarmPanelForm: React.FC<TemplateSubFormProps<AlarmPanelData>> = ({
     const remoteItems = enrichedRemoteInputs.map((inp) => ({
       id: inp.id,
       name: inp.name || inp.id,
-      badge: '📡 Remote',
+      badge: t('outputs.badge_remote'),
       badgeClass: 'badge-primary' as const,
     }));
     return [...localItems, ...remoteItems];

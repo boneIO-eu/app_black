@@ -490,7 +490,7 @@ export interface WLEDConfig {
 }
 
 /** Remote device protocol */
-export type RemoteDeviceProtocol = 'mqtt' | 'esphome_api' | 'wled' | 'can' | 'zigbee2mqtt';
+export type RemoteDeviceProtocol = 'mqtt' | 'esphome_api' | 'wled' | 'can' | 'zigbee2mqtt' | 'boneio_api';
 
 /** Remote device type */
 export type RemoteDeviceType = 'boneio_black' | 'esphome' | 'wled' | 'generic' | 'edge_input4' | 'zigbee2mqtt';
@@ -518,9 +518,9 @@ export interface RemoteDeviceEntity {
   can?: { serial: string };
   /** Zigbee2MQTT bridge (for protocol: zigbee2mqtt): the topic it publishes under */
   zigbee2mqtt?: { base_topic?: string };
-  /** A slave Black's outputs and covers, as the master last read them (not saved) */
+  /** Outputs and covers of a CAN slave or a controller over its API, as last read (not saved) */
   _can_outputs?: { id: string; name?: string; type?: string }[];
-  _can_covers?: { id: string; name?: string; tilt?: boolean }[];
+  _can_covers?: { id: string; name?: string; tilt?: boolean; supports_tilt?: boolean }[];
 }
 
 // ============================================

@@ -37,7 +37,9 @@ function reportedTargets(device: RemoteDevice): DeviceTarget[] {
         ...list(device.mqtt?.outputs, (i) => (i?.type === 'light' ? 'light' : 'switch')),
         ...list(device.mqtt?.covers, as('cover')),
       ];
+    // What a CAN slave or another controller over its API has, read live.
     case 'can':
+    case 'boneio_api':
       return [
         ...list(device._can_outputs, (i) => (i?.type === 'led' || i?.type === 'light' ? 'light' : 'switch')),
         ...list(device._can_covers, as('cover')),

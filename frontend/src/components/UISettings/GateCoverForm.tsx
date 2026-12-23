@@ -1,8 +1,8 @@
 import React, { useMemo } from 'react';
+import { buildOutputItems } from './helpers/thermostatHelpers';
 import SimpleTimePeriodInput from './widgets/SimpleTimePeriodInput';
 import AreaSelect from './widgets/AreaSelect';
 import SearchableEntityPicker from './SearchableEntityPicker';
-import type { EntityItem } from './EntitySelectDropdown';
 import { sanitizeId } from './helpers/idValidation';
 import { useTranslation } from '@/hooks/useTranslation';
 import {
@@ -55,28 +55,7 @@ const GateCoverForm: React.FC<TemplateSubFormProps<GateCoverData>> = ({
       return { id, name, areaName, boneioInput: inp.boneio_input || '' };
     });
 
-  /** Convert allOutputs to EntityItem[] for SearchableEntityPicker. */
-  const outputItems: EntityItem[] = useMemo(
-    () =>
-      (allOutputs || [])
-        .filter((o) => o && (o.id || o.boneio_output))
-        .map((output) => {
-          const effectiveId = output.id || output.boneio_output || '';
-          const outputType = output.output_type;
-          return {
-            id: effectiveId,
-            name: output.name || effectiveId,
-            area: output.area || '',
-            badge: outputType && outputType !== 'none' ? outputType : undefined,
-            badgeClass:
-              outputType === 'light' ? 'badge-warning'
-              : outputType === 'switch' ? 'badge-info'
-              : outputType === 'valve' ? 'badge-accent'
-              : 'badge-ghost',
-          };
-        }),
-    [allOutputs]
-  );
+  const outputItems = useMemo(() => buildOutputItems(allOutputs || [], t), [allOutputs, t]);
 
   return (
     <div className="space-y-4">

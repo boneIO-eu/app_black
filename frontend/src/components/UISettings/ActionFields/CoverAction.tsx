@@ -11,7 +11,8 @@ import { normalizeCovers } from '../helpers/coverUtils';
 import SearchableEntityPicker from '../SearchableEntityPicker';
 import type { EntityItem } from '../EntitySelectDropdown';
 import type { CoverActionProps } from './types';
-import { TILT_ACTIONS, coverDataForAction, filterCoverActionsByPosition, formatActionLabel } from './helpers';
+import { coverTypeBadge } from '../helpers/outputPicker';
+import { TILT_ACTIONS, coverDataForAction, coverSupportsTilt, getDeviceCovers, filterCoverActionsByPosition, formatActionLabel } from './helpers';
 import TiltStepField from './TiltStepField';
 import { candidateId, entityLabel } from '../helpers/zigbeeEntries';
 import { pickDeviceTarget, pickZigbeeTarget } from '../helpers/pendingRemoteOutputs';
@@ -43,13 +44,6 @@ const CoverAction: React.FC<CoverActionProps> = ({
     onUpdate(field, value);
   };
 
-  /** Get short label for cover platform. */
-  const getCoverPlatformBadge = (platform?: string): string | undefined => {
-    if (platform === 'venetian') return t('covers.type_venetian');
-    if (platform === 'time_based') return t('covers.type_time_based');
-    return t('covers.type_time_based'); // default
-  };
-
   /** Convert covers into EntityItem[] for the dropdown. */
   const coverItems: EntityItem[] = useMemo(() => {
     // Zigbee covers with no entry yet, under their device; picking one makes it.
@@ -57,12 +51,14 @@ const CoverAction: React.FC<CoverActionProps> = ({
       id: candidateId(c),
       name: entityLabel(c.entity),
       group: `${t('zigbee.from_remote_devices')} · ${c.device.friendly_name}`,
+      ...coverTypeBadge(t, !!c.entity.features?.includes('tilt')),
     }));
     // Covers other remote devices report with no entry yet, likewise.
     const fromDevices = deviceCandidates.map((c): EntityItem => ({
       id: deviceCandidateId(c),
       name: c.name,
       group: `${t('zigbee.from_remote_devices')} · ${c.device.name || c.device.id}`,
+      ...coverTypeBadge(t, coverSupportsTilt(getDeviceCovers(c.device).find((r) => r.id === c.id))),
     }));
     return [...normalizeCovers(allCovers).map((cover): EntityItem => {
       const saved = isCoverSaved(cover.id);
@@ -70,13 +66,12 @@ const CoverAction: React.FC<CoverActionProps> = ({
         id: cover.id,
         name: cover.name || cover.id,
         area: cover.area,
-        badge: getCoverPlatformBadge(cover.platform),
-        badgeClass: cover.platform === 'venetian' ? 'badge-accent' : 'badge-info',
+        ...coverTypeBadge(t, cover.platform === 'venetian'),
         disabled: !saved,
         disabledLabel: !saved ? t('common.unsaved') : undefined,
       };
     }), ...zigbee, ...fromDevices];
-  }, [allCovers, isCoverSaved, zigbeeCandidates, deviceCandidates]);
+  }, [allCovers, isCoverSaved, zigbeeCandidates, deviceCandidates, t]);
 
   /** Find the selected cover to determine its platform. */
   const selectedCoverId = action.boneio_cover || action.pin || '';

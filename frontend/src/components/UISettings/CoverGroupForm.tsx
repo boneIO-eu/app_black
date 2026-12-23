@@ -5,7 +5,7 @@ import SearchableMultiEntityPicker from './SearchableMultiEntityPicker';
 import { sanitizeId } from './helpers/idValidation';
 import { remoteCoverEntities } from './ActionFields/helpers';
 import { normalizeCovers } from './helpers/coverUtils';
-import { useRemoteOutputPicker } from './helpers/outputPicker';
+import { coverTypeBadge, useRemoteOutputPicker } from './helpers/outputPicker';
 import { COVER_KINDS } from './helpers/zigbeeEntries';
 import { useZigbeeBridges } from '@/api/zigbee';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -58,13 +58,13 @@ const CoverGroupForm: React.FC<CoverGroupFormProps> = ({
   const availableCovers = [...local.map((c) => ({ ...c, remote: false })), ...remote.map((c) => ({ ...c, remote: true }))]
     .filter((c) => !!c.id)
     .map((c) => {
-      const venetian = c.platform === 'venetian';
+      const type = coverTypeBadge(t, c.platform === 'venetian');
       return {
         id: c.id as string,
         name: c.name || (c.id as string),
         area: c.area || '',
-        badge: `${c.remote ? '📡 ' : ''}${t(venetian ? 'covers.type_venetian' : 'covers.type_time_based')}`,
-        badgeClass: venetian ? 'badge-accent' : 'badge-info',
+        badge: `${c.remote ? '📡 ' : ''}${type.badge}`,
+        badgeClass: type.badgeClass,
       };
     })
     .sort((a, b) => a.id.localeCompare(b.id));

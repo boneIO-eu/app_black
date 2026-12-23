@@ -27,8 +27,8 @@ import { SCHEDULE_DAY_OPTIONS } from './types/template';
 type OutputPicker = ReturnType<typeof useRemoteOutputPicker>;
 
 /** The outputs a row lists, then the remote candidates the picker adds. */
-const pickerItems = (outputs: OutputEntity[], picker: OutputPicker) => [
-  ...buildOutputItems(outputs as OutputConfigEntry[]),
+const pickerItems = (outputs: OutputEntity[], picker: OutputPicker, t: (key: string) => string) => [
+  ...buildOutputItems(outputs as OutputConfigEntry[], t),
   ...picker.items,
 ];
 
@@ -238,7 +238,7 @@ function IrrigationZoneRow({ zone, index, totalZones, onChange, onRemove, onMove
             <SearchableEntityPicker
               value={zone.valve_id || ''}
               onChange={(v) => updateField('valve_id', picker.pick(v))}
-              items={pickerItems(allOutputs, picker)}
+              items={pickerItems(allOutputs, picker, t)}
               allAreas={allAreas}
               placeholder={t('irrigation.select_valve')}
               excludeIds={excludeIds}
@@ -468,7 +468,7 @@ function WaterSourceRow({ source, index, onChange, onRemove, allOutputs, picker,
               <SearchableEntityPicker
                 value={oid}
                 onChange={(v) => updateOutput(oidx, picker.pick(v))}
-                items={pickerItems(allOutputs, picker)}
+                items={pickerItems(allOutputs, picker, t)}
                 allAreas={allAreas}
                 placeholder={t('irrigation.select_output')}
                 excludeIds={excludeForSource.filter((id) => id !== oid)}

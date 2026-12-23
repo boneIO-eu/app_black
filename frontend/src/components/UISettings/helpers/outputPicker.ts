@@ -20,7 +20,7 @@ export const outputId = (output: OutputEntity): string => output.id || output.bo
 
 /** Short label for an output type, from the i18n texts. */
 export const outputTypeBadge = (t: Translate, outputType?: string): string | undefined => {
-  if (!outputType || outputType === 'none') return undefined;
+  if (!outputType) return undefined;
   return t(`outputs.output_types.${outputType}`) || outputType;
 };
 
@@ -34,6 +34,12 @@ export const outputBadgeClass = (outputType?: string): string => {
     default: return 'badge-ghost';
   }
 };
+
+/** A cover says whether it is a roller or a venetian blind. */
+export const coverTypeBadge = (t: Translate, venetian: boolean) => ({
+  badge: t(venetian ? 'covers.type_venetian' : 'covers.type_time_based'),
+  badgeClass: venetian ? 'badge-accent' : 'badge-info',
+});
 
 /** Zigbee kinds a template or sensor switches: a thermostat head is not a relay. */
 export const SWITCHED_KINDS: ZigbeeEntityKind[] = ['switch', 'light'];
@@ -60,11 +66,6 @@ export function useRemoteOutputPicker(
   const all = pending.length ? [...outputs, ...pending] : outputs;
   const zigbee = outputCandidates(bridges, zigbeeKinds, all);
   const fromDevices = deviceOutputCandidates(devices, deviceKinds, all);
-  // A cover says whether it is a roller or a venetian blind, as the configured ones do.
-  const coverBadge = (venetian: boolean) => ({
-    badge: t(venetian ? 'covers.type_venetian' : 'covers.type_time_based'),
-    badgeClass: venetian ? 'badge-accent' : 'badge-info',
-  });
 
   const items: EntityItem[] = [
     ...zigbee.map((c): EntityItem => ({
@@ -72,7 +73,7 @@ export function useRemoteOutputPicker(
       name: entityLabel(c.entity),
       group: `${t('zigbee.from_remote_devices')} · ${c.device.friendly_name}`,
       ...(c.entity.kind === 'cover'
-        ? coverBadge(!!c.entity.features?.includes('tilt'))
+        ? coverTypeBadge(t, !!c.entity.features?.includes('tilt'))
         : { badge: t(`zigbee.kinds.${c.entity.kind}`), badgeClass: 'badge-ghost' }),
     })),
     ...fromDevices.map((c): EntityItem => ({
@@ -80,7 +81,7 @@ export function useRemoteOutputPicker(
       name: c.name,
       group: `${t('zigbee.from_remote_devices')} · ${c.device.name || c.device.id}`,
       ...(c.kind === 'cover'
-        ? coverBadge(coverSupportsTilt(getDeviceCovers(c.device).find((r) => r.id === c.id)))
+        ? coverTypeBadge(t, coverSupportsTilt(getDeviceCovers(c.device).find((r) => r.id === c.id)))
         : { badge: outputTypeBadge(t, c.kind), badgeClass: outputBadgeClass(c.kind) }),
     })),
   ];

@@ -6,6 +6,7 @@
  */
 
 import type { EntityItem } from '../EntitySelectDropdown';
+import { outputBadgeClass, outputTypeBadge } from './outputPicker';
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -221,24 +222,20 @@ export function buildSensorItems(
  * Convert raw output config entries to EntityItem[] for SearchableEntityPicker.
  *
  * @param outputs - Raw output entries from the YAML config
+ * @param t - Translation function, for the type label
  * @returns EntityItem[] ready for the picker
  */
-export function buildOutputItems(outputs: OutputConfigEntry[]): EntityItem[] {
+export function buildOutputItems(outputs: OutputConfigEntry[], t: (key: string) => string): EntityItem[] {
   return (outputs || [])
     .filter((o) => o && (o.id || o.boneio_output))
     .map((output) => {
       const effectiveId = output.id || output.boneio_output || '';
-      const outputType = output.output_type;
       return {
         id: effectiveId,
         name: output.name || effectiveId,
         area: output.area || '',
-        badge: outputType && outputType !== 'none' ? outputType : undefined,
-        badgeClass:
-          outputType === 'light' ? 'badge-warning'
-          : outputType === 'switch' ? 'badge-info'
-          : outputType === 'valve' ? 'badge-accent'
-          : 'badge-ghost',
+        badge: outputTypeBadge(t, output.output_type),
+        badgeClass: outputBadgeClass(output.output_type),
       };
     });
 }

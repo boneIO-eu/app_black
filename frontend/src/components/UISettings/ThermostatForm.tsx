@@ -105,8 +105,8 @@ const ThermostatForm: React.FC<TemplateSubFormProps<ThermostatData>> = ({
   /** Output items for the single-select picker. */
   const picker = useRemoteOutputPicker(allOutputs, [formData.output_id || ''], allRemoteDevices, useZigbeeBridges(), t, SWITCHED_KINDS);
   const outputItems = useMemo(
-    () => [...buildOutputItems(picker.outputs as OutputConfigEntry[]), ...picker.items],
-    [picker.outputs, picker.items]
+    () => [...buildOutputItems(picker.outputs as OutputConfigEntry[], t), ...picker.items],
+    [picker.outputs, picker.items, t]
   );
 
   return (

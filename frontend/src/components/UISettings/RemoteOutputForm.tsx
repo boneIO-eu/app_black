@@ -20,7 +20,8 @@ import SimpleTimePeriodInput from './widgets/SimpleTimePeriodInput';
 import { sanitizeId } from './helpers/idValidation';
 import { TabsBox } from '@/components/ui/tabs-box';
 import { useZigbeeBridges } from '@/api/zigbee';
-import { remoteDeviceHasOutputs } from './ActionFields/helpers';
+import { coverSupportsTilt, remoteDeviceHasOutputs } from './ActionFields/helpers';
+import { coverTypeBadge } from './helpers/outputPicker';
 import { COVER_KINDS, OUTPUT_KINDS, entityLabel, outputCandidates } from './helpers/zigbeeEntries';
 import {
   Select,
@@ -218,6 +219,7 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
       id: z.entity.key,
       name: `${z.device.friendly_name} · ${entityLabel(z.entity)}`,
       supports_brightness: !!z.entity.features?.includes('brightness'),
+      supports_tilt: !!z.entity.features?.includes('tilt'),
     }));
 
   // ESPHome / MQTT / Zigbee switches & lights
@@ -438,7 +440,7 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
                             </SelectItem>
                             {availableCovers.map((cv) => (
                               <SelectItem key={`cv_${cv.id}`} value={cv.id}>
-                                🪟 {cv.name ? `${cv.name} (${cv.id})` : cv.id}
+                                🪟 {cv.name ? `${cv.name} (${cv.id})` : cv.id} · {coverTypeBadge(t, coverSupportsTilt(cv)).badge}
                               </SelectItem>
                             ))}
                           </>

@@ -18,6 +18,8 @@ import { SUN_EVENT_GROUPS } from '../helpers/scheduleTrigger';
 import { validateCondition } from './helpers';
 import { ThresholdsContext } from './thresholdsContext';
 import type { ActionCondition, ActionDef, ActionInput, ActionUpdate } from './types';
+import { coverTypeBadge, outputBadgeClass, outputTypeBadge } from '../helpers/outputPicker';
+import { withGroupPlatform } from '../helpers/coverUtils';
 
 type SingleCondition = ActionCondition;
 
@@ -269,7 +271,8 @@ const ActionConditions: React.FC<ActionConditionsProps> = ({
             })),
         ];
       case 'cover':
-        return allCovers
+        // A group is venetian when every member is, as in the action picker.
+        return withGroupPlatform(allCovers)
           .filter(c => !!(c.id || c.open_relay))
           .map(c => {
             const id = c.id || (c.open_relay && c.close_relay
@@ -279,6 +282,7 @@ const ActionConditions: React.FC<ActionConditionsProps> = ({
               id,
               name: c.name || id,
               area: c.area,
+              ...coverTypeBadge(t, c.platform === 'venetian'),
             };
           })
           .filter(item => !!item.id);
@@ -291,6 +295,8 @@ const ActionConditions: React.FC<ActionConditionsProps> = ({
               id: effectiveId,
               name: o.name || effectiveId,
               area: o.area,
+              badge: outputTypeBadge(t, o.output_type),
+              badgeClass: outputBadgeClass(o.output_type),
             };
           })
           .filter(item => !!item.id);

@@ -233,13 +233,13 @@ describe('buildOutputItems', () => {
       { id: 'OUT_01', name: 'Living Room Light', area: 'living_room', output_type: 'light' },
       { id: 'OUT_02', name: 'Heater Relay', output_type: 'switch' },
     ];
-    const result = buildOutputItems(outputs);
+    const result = buildOutputItems(outputs, t);
     expect(result).toHaveLength(2);
     expect(result[0]).toMatchObject({
       id: 'OUT_01',
       name: 'Living Room Light',
       area: 'living_room',
-      badge: 'light',
+      badge: 'outputs.output_types.light',
       badgeClass: 'badge-warning',
     });
     expect(result[1].badgeClass).toBe('badge-info');
@@ -249,7 +249,7 @@ describe('buildOutputItems', () => {
     const outputs = [
       { boneio_output: 'rel_01', name: 'Relay 1' },
     ];
-    const result = buildOutputItems(outputs);
+    const result = buildOutputItems(outputs, t);
     expect(result[0].id).toBe('rel_01');
   });
 
@@ -258,31 +258,31 @@ describe('buildOutputItems', () => {
       { name: 'Orphan Output' },
       { id: 'valid', name: 'Valid' },
     ];
-    const result = buildOutputItems(outputs);
+    const result = buildOutputItems(outputs, t);
     expect(result).toHaveLength(1);
     expect(result[0].id).toBe('valid');
   });
 
-  it('sets badge to undefined for output_type "none"', () => {
+  it('names a relay without a type as the output settings do', () => {
     const outputs = [{ id: 'OUT_01', output_type: 'none' }];
-    const result = buildOutputItems(outputs);
-    expect(result[0].badge).toBeUndefined();
+    const result = buildOutputItems(outputs, t);
+    expect(result[0].badge).toBe('outputs.output_types.none');
   });
 
   it('handles valve output type', () => {
     const outputs = [{ id: 'valve_01', output_type: 'valve' }];
-    const result = buildOutputItems(outputs);
+    const result = buildOutputItems(outputs, t);
     expect(result[0].badgeClass).toBe('badge-accent');
   });
 
   it('uses id as fallback name', () => {
     const outputs = [{ id: 'OUT_03' }];
-    const result = buildOutputItems(outputs);
+    const result = buildOutputItems(outputs, t);
     expect(result[0].name).toBe('OUT_03');
   });
 
   it('handles empty array', () => {
-    expect(buildOutputItems([])).toEqual([]);
+    expect(buildOutputItems([], t)).toEqual([]);
   });
 });
 

@@ -77,22 +77,24 @@ export async function enrichRemoteDevicesWithWled(devices: unknown): Promise<voi
 }
 
 /**
- * Add a slave Black's outputs and covers to each CAN remote device.
+ * Add the outputs and covers of a CAN slave, or of a controller used over its
+ * API, to its remote device.
  *
- * The configuration names only the slave's serial; what it has comes from
- * the slave itself, over CAN, so it is asked of the running master. Stored
- * under `_can_*`, which a save strips. Mutates the devices in place; without
+ * The configuration only says how to reach it; what it has comes from the
+ * controller itself, so it is asked of the running one here. Stored under
+ * `_can_*`, which a save strips. Mutates the devices in place; without
  * an answer the pickers offer nothing for that device.
  */
 export async function enrichRemoteDevicesWithCan(devices: unknown): Promise<void> {
-  if (!Array.isArray(devices) || !devices.some((d) => d?.protocol === 'can')) return;
+  const isLive = (d: { protocol?: string } | null | undefined) => d?.protocol === 'can' || d?.protocol === 'boneio_api';
+  if (!Array.isArray(devices) || !devices.some(isLive)) return;
   try {
     const { data } = await axios.get<{ devices?: Array<{ id: string; outputs?: unknown[]; covers?: unknown[] }> }>(
       '/api/remote-devices/all',
     );
     const live = new Map((data?.devices || []).map((d) => [d.id, d]));
     for (const device of devices) {
-      const found = device?.protocol === 'can' ? live.get(device.id) : undefined;
+      const found = isLive(device) ? live.get(device.id) : undefined;
       if (found) {
         device._can_outputs = Array.isArray(found.outputs) ? found.outputs : [];
         device._can_covers = Array.isArray(found.covers) ? found.covers : [];
