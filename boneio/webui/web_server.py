@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
+import gc
 import logging
 import os
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -16,8 +19,6 @@ if TYPE_CHECKING:
 
     from boneio.webui.app import BoneIOApp
 
-import contextlib
-
 from boneio.webui import bind
 from boneio.webui.bind import Exposure, immediate_binds
 from boneio.core.config import ConfigHelper
@@ -29,6 +30,76 @@ _LOGGER = logging.getLogger(__name__)
 #: started. Nothing
 #: waits on this any more, so it can outlast a slow cold boot of dockerd.
 LATE_BRIDGE_WAIT_SECONDS = bind.BRIDGE_WAIT_SECONDS * 5
+
+
+def _armv7_cpython() -> bool:
+    # These GC thresholds were measured on the Black's 3.13 interpreter.
+    return (
+        sys.implementation.name == "cpython"
+        and sys.version_info[:2] == (3, 13)
+        and sys.platform == "linux"
+        and os.uname().machine == "armv7l"
+    )
+
+
+@contextlib.contextmanager
+def _panel_gc():
+    """Shorten stop-the-world pauses while the panel shares the I/O process."""
+    previous = gc.get_threshold()
+    if previous != (2000, 10, 10) or not _armv7_cpython() or not gc.isenabled():
+        yield
+        return
+
+    # Generation 1 pauses can exceed 60 ms while importing the panel. Scan
+    # smaller batches (every 4 collections instead of 12). Scale the oldest
+    # generation's threshold as well, or a full scan would come much sooner.
+    # Keep the pair together for the server lifetime. Reverting at the end of
+    # the import would leave a large gen-2 counter and trigger a full scan.
+    thresholds = (2000, 2, 32)
+    gc.set_threshold(*thresholds)
+    try:
+        yield
+    finally:
+        if gc.get_threshold() == thresholds:
+            gc.set_threshold(*previous)
+
+
+def _import_panel(native_enabled: bool = False) -> None:
+    """Let the event loop run between chunks of CPU-bound import work."""
+    previous = sys.getswitchinterval()
+    shorten = previous > 0.001 and _armv7_cpython()
+    if shorten:
+        sys.setswitchinterval(0.001)
+    try:
+        _load_panel(native_enabled)
+    finally:
+        if shorten:
+            sys.setswitchinterval(previous)
+
+
+def _load_panel(native_enabled: bool) -> None:
+    import hypercorn.asyncio
+    import hypercorn.config
+
+    import boneio.webui.app
+    from boneio.core.auth.store import dummy_hash
+    from boneio.models import control, events
+
+    # init_app wires this router on the loop. Its first import alone costs
+    # ~320 ms of CPU on the Black. Leave it cold on installations without it.
+    if native_enabled:
+        import boneio.webui.routes.native_api
+
+    # Exercise attribute conversion and serialization in the worker, before
+    # the first subscriber. This sample never reaches the event bus or a socket.
+    state = control.InputState(
+        name="", state="released", type="event", pin="", timestamp=0.0, boneio_input=""
+    )
+    sample = control.InputEvent(entity_id="", state=state)
+    events.InputEvent.model_validate(sample, from_attributes=True).model_dump()
+
+    # Precompute the placeholder for unknown users before the first login.
+    dummy_hash()
 
 
 def _without_lifespan(app):
@@ -54,6 +125,36 @@ def _without_lifespan(app):
     return wrapped
 
 
+def _loading_page(local_inputs_ready: bool) -> bytes:
+    """Continue the proxy splash while the panel imports. No external assets."""
+    en = "Local input monitoring is active. " if local_inputs_ready else ""
+    pl = "Monitorowanie wejść lokalnych jest aktywne. " if local_inputs_ready else ""
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="2"><title>boneIO is starting…</title>
+<style>
+body {{margin:0;min-height:100vh;display:grid;place-items:center;text-align:center;
+background:#1a1a2e;color:#e0e0e0;font:1rem system-ui,sans-serif}}
+main {{padding:2rem}} p {{color:#a0a0b0;font-size:1.1rem;line-height:1.5}}
+.spin {{width:2.5rem;height:2.5rem;margin:1.5rem auto 0;border-radius:50%;
+border:.25rem solid #333;border-top-color:#e94560;animation:spin 1s linear infinite}}
+@keyframes spin {{to {{transform:rotate(360deg)}}}}
+@media (prefers-reduced-motion:reduce) {{.spin {{animation:none}}}}
+</style></head>
+<body><main><h1 id="title">boneIO is starting…</h1>
+<p id="message">{en}The panel will open automatically.</p>
+<div class="spin"></div></main>
+<script>
+if ((navigator.language || "").toLowerCase().startsWith("pl")) {{
+  document.documentElement.lang = "pl";
+  document.title = "boneIO startuje…";
+  document.getElementById("title").textContent = document.title;
+  document.getElementById("message").textContent = "{pl}Panel otworzy się automatycznie.";
+}}
+</script></body></html>""".encode("utf-8")
+
+
 class WebServer:
     def __init__(
         self,
@@ -67,6 +168,7 @@ class WebServer:
         debug_level: int = 0,
         initial_config: dict | None = None,
         expose: str = Exposure.ALL,
+        local_inputs_ready: bool = False,
     ) -> None:
         """Initialize the web server.
 
@@ -75,6 +177,7 @@ class WebServer:
             expose: Which addresses to answer on — see :class:`Exposure`.
         """
         self._expose = expose
+        self._local_inputs_ready = local_inputs_ready
         if logger is None:
             logger = {}
         if auth is None:
@@ -122,11 +225,26 @@ class WebServer:
 
     async def start_webserver(self) -> None:
         """Start the web server."""
+        with _panel_gc():
+            await self._serve()
+
+    async def _serve(self) -> None:
         _LOGGER.info("Starting HYPERCORN web server...")
         self._server_running = True
 
         # Start a dummy server to show a loading screen while heavy imports run
         # This prevents the web UI from appearing completely unresponsive for 20s
+        html = _loading_page(self._local_inputs_ready)
+        response = (
+            b"HTTP/1.1 503 Service Unavailable\r\n"
+            b"Content-Type: text/html; charset=utf-8\r\n"
+            b"Cache-Control: no-store\r\n"
+            b"Retry-After: 2\r\n"
+            b"Connection: close\r\n"
+            b"Content-Length: " + str(len(html)).encode() + b"\r\n"
+            b"\r\n" + html
+        )
+
         async def dummy_handler(
             reader: asyncio.StreamReader, writer: asyncio.StreamWriter
         ) -> None:
@@ -138,23 +256,6 @@ class WebServer:
                     line = await reader.readline()
                     if not line or line == b"\r\n":
                         break
-
-                html = (
-                    b"<html><head><meta http-equiv='refresh' content='2'>"
-                    b"<style>body{font-family:sans-serif;text-align:center;padding-top:20%;background:#1e1e2e;color:#cdd6f4;}</style>"
-                    b"</head><body><h1>BoneIO is starting...</h1>"
-                    b"<p>Please wait while the system initializes (this may take up to 30 seconds on BeagleBone).</p>"
-                    b"</body></html>"
-                )
-
-                response = (
-                    b"HTTP/1.1 503 Service Unavailable\r\n"
-                    b"Content-Type: text/html\r\n"
-                    b"Retry-After: 2\r\n"
-                    b"Connection: close\r\n"
-                    b"Content-Length: " + str(len(html)).encode() + b"\r\n"
-                    b"\r\n" + html
-                )
 
                 writer.write(response)
                 await writer.drain()
@@ -176,23 +277,9 @@ class WebServer:
 
         _LOGGER.info("Importing heavy web modules in background thread...")
 
-        def _do_heavy_imports():
-            import hypercorn.asyncio
-            import hypercorn.config
-
-            import boneio.webui.app
-
-            # While we are off the critical path anyway: the placeholder hash
-            # that makes an unknown username cost the same as a known one is a
-            # real password hash, about a second on a BeagleBone. Warming it
-            # here means the first login finds it ready without it having been
-            # computed while the controller was still bringing up its I/O.
-            from boneio.core.auth.store import dummy_hash
-
-            dummy_hash()
-
         loop = asyncio.get_running_loop()
-        await loop.run_in_executor(None, _do_heavy_imports)
+        native_enabled = getattr(self.config_helper, "native_api_enabled", False) is True
+        await loop.run_in_executor(None, _import_panel, native_enabled)
         self.stack_imported.set()
 
         if dummy_server:

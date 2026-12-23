@@ -31,7 +31,7 @@ from boneio.core import system_ops
 from boneio.core.config.yaml_util import load_yaml_file
 from boneio.core.diagnostics.collect import build
 from boneio.core.system import cpu_report, cpu_why
-from boneio.webui.routes.nodered import BACKUP_DIR as NODERED_BACKUP_DIR
+from boneio.webui.nodered_paths import BACKUP_DIR as NODERED_BACKUP_DIR
 
 _LOGGER = logging.getLogger(__name__)
 

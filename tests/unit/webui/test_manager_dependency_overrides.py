@@ -10,7 +10,7 @@ from __future__ import annotations
 from fastapi.routing import APIRoute
 
 import boneio.webui.routes as routes_pkg
-from boneio.webui.app import app
+from boneio.webui.app import app, optional_routes
 
 
 def _dependency_calls(dependant):
@@ -23,6 +23,7 @@ def test_every_placeholder_get_manager_is_overridden():
     # Walks the routers rather than app.routes: newer FastAPI keeps included
     # routers as lazy wrappers there. The dev-only router is overridden only
     # under BONEIO_DEV, together with being included.
+    optional_routes.load_all()
     routers = [
         getattr(routes_pkg, name)
         for name in routes_pkg.__all__

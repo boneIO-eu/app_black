@@ -60,6 +60,10 @@ def all_routes(app_or_router: Any) -> set[tuple[str, str]]:
 
 def _routes(app_or_router: Any) -> list[tuple[str, frozenset[str]]]:
     """Walk the route tree, returning each route's path and methods."""
+    from boneio.webui.app import optional_routes
+
+    if app_or_router is optional_routes.app:
+        optional_routes.load_all()
     found: list[tuple[str, frozenset[str]]] = []
     seen: set[int] = set()
     unknown: list[str] = []

@@ -65,6 +65,8 @@ from boneio.webui.middleware.auth import (
     set_user_store,
 )
 
+from boneio.webui.optional_routes import HttpGroup, LoadRoutes, OptionalRoutes
+
 # Import routes
 from boneio.webui.routes import (
     accounts_router,
@@ -72,35 +74,20 @@ from boneio.webui.routes import (
     proposals_router,
     learn_router,
     mcp_router,
-    remote_add_router,
     usage_router,
     auth_router,
-    can_router,
     config_router,
     covers_router,
     dashboard_router,
     entities_router,
-    dev_fake_device_router,
-    irrigation_router,
-    migrations_router,
-    modbus_router,
-    nodered_router,
     onboarding_router,
-    os_update_router,
-    proxy_router,
     mqtt_reference_router,
     mqtt_tls_router,
     outputs_router,
-    remote_devices_router,
     diagnostics_router,
-    schedule_router,
     security_router,
-    sensors_router,
     sun_router,
     system_router,
-    templates_router,
-    tools_router,
-    update_router,
 )
 from boneio.webui.routes import config as config_module
 from boneio.webui.routes import onboarding as onboarding_module
@@ -200,81 +187,143 @@ def get_config_helper():
     return app.state.config_helper
 
 
-# Include routers
-app.include_router(auth_router)
-app.include_router(accounts_router)
-app.include_router(api_keys_router)
-app.include_router(proposals_router)
-app.include_router(mcp_router)
-app.include_router(learn_router)
-app.include_router(remote_add_router)
-app.include_router(usage_router)
-app.include_router(entities_router)
-app.include_router(outputs_router)
-app.include_router(covers_router)
-app.include_router(dashboard_router)
-app.include_router(irrigation_router)
-app.include_router(system_router)
-app.include_router(config_router)
-app.include_router(update_router)
-app.include_router(modbus_router)
-app.include_router(sensors_router)
-app.include_router(security_router)
-app.include_router(diagnostics_router)
-app.include_router(nodered_router)
-app.include_router(onboarding_router)
-app.include_router(os_update_router)
-app.include_router(proxy_router)
-app.include_router(can_router)
-app.include_router(remote_devices_router)
-app.include_router(templates_router)
-app.include_router(tools_router)
-app.include_router(migrations_router)
-app.include_router(mqtt_reference_router)
-app.include_router(mqtt_tls_router)
-app.include_router(sun_router)
-app.include_router(schedule_router)
+# FastAPI builds included routes on the first match. Serve the shell and
+# its bundles first so opening the panel does not build every API endpoint.
+# Keep the SPA fallback after all API routes.
+APP_DIR = Path(__file__).parent
+FRONTEND_DIR = APP_DIR / "frontend-dist"
 
-if os.environ.get("BONEIO_DEV"):
-    app.include_router(dev_fake_device_router)
+_HAS_FRONTEND = (FRONTEND_DIR / "index.html").is_file()
+
+if _HAS_FRONTEND:
+    _LOGGER.info(f"Frontend found at {FRONTEND_DIR}, mounting static files")
+    app.mount("/assets", HashedAssets(directory=f"{FRONTEND_DIR}/assets"), name="assets")
+    app.mount("/schema", StaticFiles(directory=f"{APP_DIR}/schema"), name="schema")
+
+    @app.get("/", include_in_schema=False)
+    async def serve_index():
+        return FileResponse(
+            f"{FRONTEND_DIR}/index.html",
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )
+
+    @app.get("/manifest.webmanifest")
+    async def serve_manifest():
+        """Serve PWA manifest with dynamic device name.
+
+        Uses config name (e.g. 'boneIO Black 32x10A') as the app name.
+        Falls back to default 'boneIO Black'.
+        """
+        device_name = "boneIO Black"
+        pwa_short = "boneIO"
+        try:
+            config_helper = app.state.config_helper
+            if config_helper:
+                if config_helper.name and config_helper.name != "boneio":
+                    device_name = config_helper.name
+                pwa_short = config_helper.pwa_name
+        except Exception:
+            pass
+        manifest = {
+            "name": device_name,
+            "short_name": pwa_short,
+            "description": f"{device_name} - Smart Home Controller",
+            "start_url": "/",
+            "display": "standalone",
+            "background_color": "#1d232a",
+            "theme_color": "#570df8",
+            "orientation": "portrait-primary",
+            "icons": [
+                {
+                    "src": "/boneio-192.png",
+                    "sizes": "192x192",
+                    "type": "image/png",
+                },
+                {
+                    "src": "/boneio-512.png",
+                    "sizes": "512x512",
+                    "type": "image/png",
+                },
+                {
+                    "src": "/boneio-512.png",
+                    "sizes": "512x512",
+                    "type": "image/png",
+                    "purpose": "maskable",
+                },
+            ],
+            "categories": ["utilities", "lifestyle"],
+            "lang": "en",
+            "dir": "ltr",
+        }
+        return JSONResponse(
+            content=manifest,
+            media_type="application/manifest+json",
+            headers={"Cache-Control": "public, max-age=300"},
+        )
+
+    @app.get("/sw.js")
+    async def serve_sw():
+        """Serve PWA service worker."""
+        return FileResponse(
+            f"{FRONTEND_DIR}/sw.js",
+            media_type="application/javascript",
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )
+
+
+# Include routers
+for http_router in (
+    auth_router,
+    accounts_router,
+    api_keys_router,
+    proposals_router,
+    mcp_router,
+    learn_router,
+    usage_router,
+    entities_router,
+    outputs_router,
+    covers_router,
+    dashboard_router,
+    system_router,
+    config_router,
+    security_router,
+    diagnostics_router,
+    onboarding_router,
+    mqtt_reference_router,
+    mqtt_tls_router,
+    sun_router,
+):
+    for group in HttpGroup.for_panel(http_router):
+        app.include_router(group)
+
+# Register before the SPA fallback. Later middleware (including auth) runs first.
+optional_routes = OptionalRoutes(app, get_manager)
+if _DEV_MODE:
+    optional_routes.load_all()
+else:
+    app.add_middleware(LoadRoutes, registry=optional_routes)
+
+if _DEV_MODE:
+    from boneio.webui.routes import dev_fake_device as dev_fake_device_module
+
+    app.include_router(dev_fake_device_module.router)
 
 
 # Override get_manager dependency in routers using FastAPI dependency_overrides
-from boneio.webui.routes import can as can_module
 from boneio.webui.routes import covers as covers_module
 from boneio.webui.routes import dashboard as dashboard_module
-from boneio.webui.routes import irrigation as irrigation_module
-from boneio.webui.routes import migrations as migrations_module
-from boneio.webui.routes import modbus as modbus_module
 from boneio.webui.routes import mqtt_reference as mqtt_reference_module
 from boneio.webui.routes import outputs as outputs_module
-from boneio.webui.routes import remote_devices as remote_devices_module
-from boneio.webui.routes import schedule as schedule_module
-from boneio.webui.routes import sensors as sensors_module
 from boneio.webui.routes import sun as sun_module
-from boneio.webui.routes import templates as templates_module
-from boneio.webui.routes import tools as tools_module
-from boneio.webui.routes import update as update_module
 
 # Use dependency_overrides to replace the placeholder get_manager functions
 app.dependency_overrides[outputs_module.get_manager] = get_manager
-app.dependency_overrides[can_module.get_manager] = get_manager
 app.dependency_overrides[covers_module.get_manager] = get_manager
 app.dependency_overrides[dashboard_module.get_manager] = get_manager
-app.dependency_overrides[irrigation_module.get_manager] = get_manager
-app.dependency_overrides[modbus_module.get_manager] = get_manager
-app.dependency_overrides[sensors_module.get_manager] = get_manager
-app.dependency_overrides[remote_devices_module.get_manager] = get_manager
-app.dependency_overrides[update_module.get_manager] = get_manager
-app.dependency_overrides[migrations_module._get_manager] = get_manager
-app.dependency_overrides[templates_module.get_manager] = get_manager
-app.dependency_overrides[tools_module.get_manager] = get_manager
 app.dependency_overrides[mqtt_reference_module.get_manager] = get_manager
 app.dependency_overrides[sun_module.get_manager] = get_manager
-app.dependency_overrides[schedule_module.get_manager] = get_manager
 
-if os.environ.get("BONEIO_DEV"):
-    from boneio.webui.routes import dev_fake_device as dev_fake_device_module
+if _DEV_MODE:
     app.dependency_overrides[dev_fake_device_module.get_manager] = get_manager
 
 system_module.set_config_helper_getter(get_config_helper)
@@ -1149,77 +1198,7 @@ def init_app(
 # Static Files Setup
 # ============================================================================
 
-APP_DIR = Path(__file__).parent
-FRONTEND_DIR = APP_DIR / "frontend-dist"
-
-if FRONTEND_DIR.exists() and (FRONTEND_DIR / "index.html").exists():
-    _LOGGER.info(f"Frontend found at {FRONTEND_DIR}, mounting static files")
-    app.mount("/assets", HashedAssets(directory=f"{FRONTEND_DIR}/assets"), name="assets")
-    app.mount("/schema", StaticFiles(directory=f"{APP_DIR}/schema"), name="schema")
-
-    @app.get("/manifest.webmanifest")
-    async def serve_manifest():
-        """Serve PWA manifest with dynamic device name.
-
-        Uses config name (e.g. 'boneIO Black 32x10A') as the app name.
-        Falls back to default 'boneIO Black'.
-        """
-        device_name = "boneIO Black"
-        pwa_short = "boneIO"
-        try:
-            config_helper = app.state.config_helper
-            if config_helper:
-                if config_helper.name and config_helper.name != "boneio":
-                    device_name = config_helper.name
-                pwa_short = config_helper.pwa_name
-        except Exception:
-            pass
-        manifest = {
-            "name": device_name,
-            "short_name": pwa_short,
-            "description": f"{device_name} - Smart Home Controller",
-            "start_url": "/",
-            "display": "standalone",
-            "background_color": "#1d232a",
-            "theme_color": "#570df8",
-            "orientation": "portrait-primary",
-            "icons": [
-                {
-                    "src": "/boneio-192.png",
-                    "sizes": "192x192",
-                    "type": "image/png",
-                },
-                {
-                    "src": "/boneio-512.png",
-                    "sizes": "512x512",
-                    "type": "image/png",
-                },
-                {
-                    "src": "/boneio-512.png",
-                    "sizes": "512x512",
-                    "type": "image/png",
-                    "purpose": "maskable",
-                },
-            ],
-            "categories": ["utilities", "lifestyle"],
-            "lang": "en",
-            "dir": "ltr",
-        }
-        return JSONResponse(
-            content=manifest,
-            media_type="application/manifest+json",
-            headers={"Cache-Control": "public, max-age=300"},
-        )
-
-    @app.get("/sw.js")
-    async def serve_sw():
-        """Serve PWA service worker."""
-        return FileResponse(
-            f"{FRONTEND_DIR}/sw.js",
-            media_type="application/javascript",
-            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
-        )
-
+if _HAS_FRONTEND:
     #: FastAPI's own schema and docs routes. In dev mode they are registered
     #: ahead of this catch-all and answer first; otherwise nothing should.
     _API_DOC_PATHS = frozenset(
@@ -1251,10 +1230,7 @@ if FRONTEND_DIR.exists() and (FRONTEND_DIR / "index.html").exists():
             # is not one.
             return JSONResponse({"detail": "Not Found"}, status_code=404)
         # SPA fallback — never cache index.html
-        return FileResponse(
-            f"{FRONTEND_DIR}/index.html",
-            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
-        )
+        return await serve_index()
 else:
     _LOGGER.warning(
         f"Frontend not found at {FRONTEND_DIR}. "

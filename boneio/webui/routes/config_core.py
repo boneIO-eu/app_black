@@ -398,7 +398,7 @@ async def get_parsed_config(request: Request = None):  # type: ignore[assignment
             _LOGGER.debug("Returning cached configuration (mtime unchanged)")
             # Masked on the way out, always on a copy: the cache is shared with
             # the rest of the process, which needs the real values.
-            return {"config": _masked(_config_cache["data"], request)}
+            return {"config": await asyncio.to_thread(_masked, _config_cache["data"], request)}
 
         start = time.time()
         try:
@@ -419,7 +419,7 @@ async def get_parsed_config(request: Request = None):  # type: ignore[assignment
         _config_cache["mtime"] = current_mtime
 
         _LOGGER.info("Loaded and cached configuration in %.2fs (mtime: %.0f)", elapsed, current_mtime)
-        return {"config": _masked(config_data, request)}
+        return {"config": await asyncio.to_thread(_masked, config_data, request)}
 
     except Exception as e:
         _LOGGER.error(f"Error loading parsed configuration: {str(e)}")

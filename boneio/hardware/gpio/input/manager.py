@@ -508,6 +508,13 @@ class GpioManager:
         """
         return self._running
 
+    @property
+    def monitoring_all_inputs(self) -> bool:
+        """A failed chip can be skipped while the other readers keep running."""
+        return self._running and bool(self._inputs) and all(
+            item.chip in self._requests for item in self._inputs
+        )
+
     def register_on_start_callback(self, callback: Callable[[], None]) -> None:
         """Register a callback to be executed when GPIO manager starts.
 

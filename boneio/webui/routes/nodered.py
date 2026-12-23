@@ -23,15 +23,11 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from boneio.core import containers
+from boneio.webui.nodered_paths import BACKUP_DIR, COMPOSE_FILE_PATH, DATA_DIR
 
 _LOGGER = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/nodered", tags=["nodered"])
-
-NODERED_DIR = os.environ.get("NODERED_DIR", os.path.expanduser("~/docker/nodered"))
-COMPOSE_FILE_PATH = os.path.join(NODERED_DIR, "docker-compose.yaml")
-DATA_DIR = os.path.join(NODERED_DIR, "node-red", "data")
-BACKUP_DIR = os.path.join(NODERED_DIR, "backups")
 
 MAX_BACKUPS = 3
 

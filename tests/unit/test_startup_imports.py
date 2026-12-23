@@ -57,6 +57,34 @@ def test_response_models_validate_and_serialize_on_first_use():
     assert set(StateUpdate.model_json_schema()["properties"]) == {"type", "data"}
 
 
+def test_loading_page_only_reports_complete_local_input_monitoring():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from boneio.hardware.gpio.input.manager import GpioManager
+    from boneio.webui.web_server import _loading_page
+
+    gpio = GpioManager(loop=MagicMock())
+    gpio._running = True
+    assert not gpio.monitoring_all_inputs
+    gpio._inputs = [SimpleNamespace(chip=1), SimpleNamespace(chip=2)]
+    gpio._requests = {1: MagicMock()}
+    assert not gpio.monitoring_all_inputs
+    waiting = _loading_page(gpio.monitoring_all_inputs).decode()
+    assert "Monitorowanie wejść" not in waiting
+    assert "Local input monitoring" not in waiting
+    assert "Panel otworzy się automatycznie." in waiting
+
+    gpio._requests[2] = MagicMock()
+    assert gpio.monitoring_all_inputs
+    ready = _loading_page(gpio.monitoring_all_inputs).decode()
+    assert "Monitorowanie wejść lokalnych jest aktywne." in ready
+    assert "Local input monitoring is active." in ready
+    assert 'http-equiv="refresh" content="2"' in ready
+    gpio._running = False
+    assert not gpio.monitoring_all_inputs
+
+
 def test_idle_serial_bus_does_not_load_drivers_and_first_use_skips_simulator():
     subprocess.run(
         [
