@@ -102,3 +102,22 @@ def test_the_append_route_is_for_an_administrator_only():
     path = "/api/config/remote_outputs/append"
     assert required_role("POST", path) is Role.ADMIN
     assert not any(key_allows(scope, "POST", path) for scope in KeyScope)
+
+
+@pytest.mark.parametrize("second", [
+    {**NEW, "output_id": "0x00158d0001a2b3c7/state"},  # one id, two entities
+    {**NEW, "id": "lampa_2"},  # one entity, two ids
+])
+async def test_two_entries_of_one_request_may_not_clash(device, second):
+    _, config_file = device
+    before = config_file.read_text()
+    with pytest.raises(HTTPException) as err:
+        await config_core.append_section_entries("remote_outputs", [NEW, second])
+    assert err.value.status_code == 409
+    assert config_file.read_text() == before
+
+
+async def test_one_entry_sent_twice_is_added_once(device):
+    _, config_file = device
+    await config_core.append_section_entries("remote_outputs", [NEW, dict(NEW)])
+    assert config_file.read_text().count("id: lampa") == 1

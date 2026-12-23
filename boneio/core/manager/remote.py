@@ -163,6 +163,8 @@ class RemoteDeviceManager:
     ) -> None:
         """Configure remote devices from config.
 
+        Of two entries with one id the first is used.
+
         Yields between devices. Building one is synchronous work - an ESPHome
         client is not cheap - and doing them back to back blocked the loop for
         4.6s, which landed exactly as the web server started listening, so the
@@ -173,11 +175,20 @@ class RemoteDeviceManager:
             config: List of remote device configurations
             kept: Devices to go on with instead of a new one, by id
         """
+        used: dict[str, str] = {}  # id -> name of the entry configured under it
         for device_config in config:
             await asyncio.sleep(0)
+            device_id = device_config.get("id", "")
+            if device_id in used:
+                _LOGGER.error(
+                    "Two remote devices have the id '%s': '%s' is used, '%s' is skipped",
+                    device_id, used[device_id], device_config.get("name") or device_id,
+                )
+                continue
             try:
                 device = (kept or {}).get(device_config.get("id", "")) or self._create_device(device_config)
                 if device:
+                    used[device.id] = device.name
                     self._devices[device.id] = device
                     _LOGGER.info("Configured remote device '%s' (protocol=%s)", device.name, device.protocol.value)
                     # Publish managed_by to the remote device
@@ -441,9 +452,11 @@ class RemoteDeviceManager:
         pending = self._pending_config
         if not pending:
             return set()
+        # Entries with one id start together, so that the first of them is the one used.
+        late = {config.get("id") for config in pending if self._heavy_backends([config])}
         light, heavy = [], []
         for config in pending:
-            (heavy if self._heavy_backends([config]) else light).append(config)
+            (heavy if config.get("id") in late else light).append(config)
         if not light or not heavy:
             return set()
         self._pending_config = heavy
@@ -1001,7 +1014,10 @@ class RemoteDeviceManager:
     def _kept_connections(self, config: list[dict[str, Any]]) -> dict[str, RemoteDevice]:
         """The connected controllers that stay at their address in ``config``, by id, under their name there."""
         kept: dict[str, RemoteDevice] = {}
+        first: dict[str, dict[str, Any]] = {}
         for device_config in config:
+            first.setdefault(device_config.get("id", ""), device_config)
+        for device_config in first.values():
             device = self._devices.get(device_config.get("id", ""))
             if (
                 device is None

@@ -408,8 +408,10 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
     // Two entities with one id share MQTT topics and HA entity: the second
     // silently replaces the first. A cover keeps the id generated from its
     // first relays, so changing the relays or copying it is enough to collide.
+    // An entry that already is a duplicate can still be edited under its id.
     const newId = getItemId(dataToSave);
-    if (newId && value.some((item, i) => i !== editingIndex && getItemId(item) === newId)) {
+    const keptId = editingIndex !== null && getItemId(value[editingIndex]) === newId;
+    if (newId && !keptId && value.some((item, i) => i !== editingIndex && getItemId(item) === newId)) {
       alert(t('array_table_widget.id_duplicate', { id: newId }));
       return;
     }
@@ -468,6 +470,9 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
     if (sectionType === 'output_group' || sectionType === 'cover_group') return item.id || '';
     if (sectionType === 'cover') return item.id || (item.open_relay && item.close_relay ? `cover_${item.open_relay}_${item.close_relay}`.toLowerCase() : '');
     if (sectionType === 'remote_outputs') return remoteOutputId(item);
+    if (sectionType === 'remote_inputs') {
+      return item.id || (item.device_id && item.input_id ? `${item.device_id}_${item.input_id}` : '');
+    }
     if (sectionType === 'remote_devices' || sectionType === 'modbus' || sectionType === 'threshold') return item.id || '';
     return '';
   };

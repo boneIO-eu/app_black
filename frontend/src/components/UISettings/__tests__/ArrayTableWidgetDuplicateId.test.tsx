@@ -38,12 +38,12 @@ const COVERS: ConfigRecord[] = [
   { id: 'cover_out_03_out_04', open_relay: 'out_03', close_relay: 'out_04', ...TIMES },
 ];
 
-async function save(item: ConfigRecord) {
+async function save(item: ConfigRecord, value: ConfigRecord[] = COVERS, sectionType: 'cover' | 'remote_inputs' = 'cover') {
   saved = item;
   const onChange = vi.fn();
   const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
   const user = userEvent.setup();
-  render(<ArrayTableWidget value={COVERS} onChange={onChange} schema={{}} sectionType="cover" />);
+  render(<ArrayTableWidget value={value} onChange={onChange} schema={{}} sectionType={sectionType} />);
   await user.click(screen.getByText('edit second'));
   await user.click(screen.getByText('save item'));
   return { onChange, alert };
@@ -71,5 +71,23 @@ describe('ArrayTableWidget duplicate id', () => {
     const { onChange, alert } = await save({ ...COVERS[1], name: 'Kitchen' });
     expect(alert).not.toHaveBeenCalled();
     expect(onChange).toHaveBeenCalledWith([COVERS[0], { ...COVERS[1], name: 'Kitchen' }]);
+  });
+
+  // A remote input without an id is reached as <device>_<input>.
+  const INPUT = { remote_source: 'can', device_id: 'ein', input_id: '1' };
+
+  it('refuses a remote input whose id another one has', async () => {
+    const value = [INPUT, { ...INPUT, input_id: '2' }];
+    const { onChange, alert } = await save({ ...value[1], id: 'ein_1' }, value, 'remote_inputs');
+    expect(alert).toHaveBeenCalledWith('array_table_widget.id_duplicate');
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('saves an entry that was already a duplicate and keeps its id', async () => {
+    const value = [{ ...INPUT }, { ...INPUT, name: 'Again' }];
+    const edited = { ...value[1], name: 'Renamed' };
+    const { onChange, alert } = await save(edited, value, 'remote_inputs');
+    expect(alert).not.toHaveBeenCalled();
+    expect(onChange).toHaveBeenCalledWith([value[0], edited]);
   });
 });

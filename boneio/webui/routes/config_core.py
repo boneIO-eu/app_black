@@ -26,7 +26,10 @@ from boneio.core.config import models as config_models
 from boneio.core.config.area_references import AREA_SECTIONS, dangling_area_errors
 from boneio.core.config.modbus_buses import bus_change_errors, bus_reference_errors
 from boneio.core.config.models.remote_devices import (
+    ENTRY_ID_SECTIONS,
     boneio_api_serial_errors,
+    duplicate_entry_errors,
+    entry_id,
     zigbee2mqtt_topic_errors,
 )
 from boneio.core.config.secret_masking import mask_secrets, restore_secrets
@@ -932,6 +935,12 @@ async def _section_errors(section: str, data: dict | list) -> list[str]:
         # new, so the check is skipped rather than made stricter.
         errors += unknown_targets(section, data, stored, target_check(_get_app_state().manager))
 
+    if section in ENTRY_ID_SECTIONS and isinstance(data, list):
+        # As with targets: unreadable stored section, no check rather than a stricter one.
+        current = await _stored_section(section) if stored is None else stored
+        if current is not None:
+            errors += duplicate_entry_errors(section, data, current)
+
     if section == "cover_group" and isinstance(data, list):
         # As with targets: unreadable stored section, no check rather than a stricter one.
         stored_groups = await _stored_section(section)
@@ -1193,7 +1202,8 @@ async def append_section_entries(section: str, entries: list[dict] = Body(...)):
     written back under the write lock: entries already there stay as they
     are, and a save from elsewhere in between is not lost. An entry already
     there as it is (same id, same entity) is skipped; one whose id or entity
-    is taken by another entry refuses the whole append. The reload failing is
+    is taken by another entry, in the file or in this request, refuses the
+    whole append. The reload failing is
     not an error: the file is written, ``reloaded`` says whether the
     controller runs it.
 
@@ -1213,14 +1223,19 @@ async def append_section_entries(section: str, entries: list[dict] = Body(...)):
 
     def append(config: dict) -> tuple[str | None, None]:
         current = [e for e in config.get(section) or [] if isinstance(e, dict)]
-        fresh = [e for e in entries if not any(c.get("id") == e.get("id") and target(c) == target(e) for c in current)]
+        ids = {entry_id(section, c) for c in current} - {""}
+        targets = {target(c) for c in current}
+        fresh: list[dict] = []
+        for entry in entries:
+            if any(c.get("id") == entry.get("id") and target(c) == target(entry) for c in [*current, *fresh]):
+                continue
+            if entry_id(section, entry) in ids or target(entry) in targets:
+                raise _EntryClash(entry_id(section, entry))
+            fresh.append(entry)
+            ids |= {entry_id(section, entry)} - {""}
+            targets.add(target(entry))
         if not fresh:
             return None, None
-        ids = {c.get("id") for c in current if c.get("id")}
-        targets = {target(c) for c in current}
-        clash = next((e for e in fresh if e.get("id") in ids or target(e) in targets), None)
-        if clash is not None:
-            raise _EntryClash(str(clash.get("id")))
         appended = [*(config.get(section) or []), *fresh]
         errors = validate_section(section, appended, boneio)
         if errors:
