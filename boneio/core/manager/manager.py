@@ -756,6 +756,26 @@ class Manager:
         self._config_helper.add_autodiscovery_msg(topic=topic, ha_type=ha_type, payload=payload)
         self.send_message(topic=topic, payload=payload, retain=True)
 
+    def announce_hidden(self, id: str, ha_type: str, payload: dict[str, Any] | None) -> None:
+        """Tell the native API alone of an entity hidden from Home Assistant, for another controller to use.
+
+        Neither the broker nor the discovery cache hears of it. Nothing
+        happens without the native API; callers build no payload then.
+
+        Args:
+            id: Entity identifier, as for ``publish_ha_discovery``.
+            ha_type: Home Assistant entity type it would be announced as.
+            payload: Discovery payload dict; None once the entity is gone.
+        """
+        topic = f"{self._config_helper.ha_discovery_prefix}/{ha_type}/{self._config_helper.serial_number}/{id}/config"
+        try:
+            for bus in self._message_bus.buses:
+                if hasattr(bus, "announce_hidden"):
+                    bus.announce_hidden(topic, payload)
+        except Exception as err:
+            # As a bus's failure to send: whatever is being set up goes on.
+            _LOGGER.error("Could not announce hidden %s %s to the native API: %s", ha_type, id, err)
+
     async def _handle_update_install_command(self, topic: str, payload: str) -> None:
         """Handle update install command from Home Assistant.
 

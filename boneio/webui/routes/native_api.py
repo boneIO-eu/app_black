@@ -481,7 +481,7 @@ async def native_api_socket(websocket: WebSocket) -> None:
     # The place is taken and hello made before the first await: a second
     # upgrade cannot slip past the count meanwhile, and a ``ready`` that
     # comes later is queued for this client.
-    client = Client(key_id=key.id, address=websocket.client.host if websocket.client else "")
+    client = Client(key_id=key.id, address=websocket.client.host if websocket.client else "", scope=key.scope)
     bus.clients.add(client)
     hello = serialize(bus.hello(key))
     code: int | None = None

@@ -330,10 +330,10 @@ class InputManager:
 
                 # Re-send HA discovery only if HA-relevant fields changed (name, area, mqtt_sequences)
                 # Actions are internal to the controller and don't need HA update
-                if not gpio.get(SHOW_HA, True):
-                    if was_shown:
-                        self._unpublish_input_ha_discovery(EVENT_ENTITY, input_id)
-                elif ha_fields_changed:
+                hidden = not gpio.get(SHOW_HA, True)
+                if hidden and was_shown:
+                    self._unpublish_input_ha_discovery(EVENT_ENTITY, input_id)
+                if hidden or ha_fields_changed:
                     _LOGGER.debug(f"HA-relevant fields changed for {input_id}, re-sending discovery")
                     self._publish_input_ha_discovery(
                         ha_type=EVENT_ENTITY,
@@ -343,6 +343,7 @@ class InputManager:
                         area=area,
                         mqtt_sequences=gpio.get("mqtt_sequences"),
                         enable_triple_click=gpio.get("enable_triple_click", False),
+                        hidden=hidden,
                     )
                 return existing_input
 
@@ -362,16 +363,16 @@ class InputManager:
             input_device.show_in_ha = gpio.get(SHOW_HA, True)
 
             # Register with Home Assistant
-            if gpio.get(SHOW_HA, True):
-                self._publish_input_ha_discovery(
-                    ha_type=EVENT_ENTITY,
-                    input_id=input_id,
-                    name=name,
-                    device_class=input_device.device_class,
-                    area=area,
-                    mqtt_sequences=gpio.get("mqtt_sequences"),
-                    enable_triple_click=gpio.get("enable_triple_click", False),
-                )
+            self._publish_input_ha_discovery(
+                ha_type=EVENT_ENTITY,
+                input_id=input_id,
+                name=name,
+                device_class=input_device.device_class,
+                area=area,
+                mqtt_sequences=gpio.get("mqtt_sequences"),
+                enable_triple_click=gpio.get("enable_triple_click", False),
+                hidden=not input_device.show_in_ha,
+            )
 
             return input_device
 
@@ -457,10 +458,10 @@ class InputManager:
 
                 # Re-send HA discovery only if HA-relevant fields changed (name, area)
                 # Actions are internal to the controller and don't need HA update
-                if not gpio.get(SHOW_HA, True):
-                    if was_shown:
-                        self._unpublish_input_ha_discovery(BINARY_SENSOR, input_id)
-                elif ha_fields_changed:
+                hidden = not gpio.get(SHOW_HA, True)
+                if hidden and was_shown:
+                    self._unpublish_input_ha_discovery(BINARY_SENSOR, input_id)
+                if hidden or ha_fields_changed:
                     _LOGGER.debug(f"HA-relevant fields changed for {input_id}, re-sending discovery")
                     self._publish_input_ha_discovery(
                         ha_type=BINARY_SENSOR,
@@ -468,6 +469,7 @@ class InputManager:
                         name=name,
                         device_class=existing_input.device_class,
                         area=area,
+                        hidden=hidden,
                     )
 
                 # Publish the current state when polarity flipped (the reported
@@ -495,14 +497,14 @@ class InputManager:
             input_device.show_in_ha = gpio.get(SHOW_HA, True)
 
             # Register with Home Assistant
-            if gpio.get(SHOW_HA, True):
-                self._publish_input_ha_discovery(
-                    ha_type=BINARY_SENSOR,
-                    input_id=input_id,
-                    name=name,
-                    device_class=input_device.device_class,
-                    area=area,
-                )
+            self._publish_input_ha_discovery(
+                ha_type=BINARY_SENSOR,
+                input_id=input_id,
+                name=name,
+                device_class=input_device.device_class,
+                area=area,
+                hidden=not input_device.show_in_ha,
+            )
 
             return input_device
 
@@ -748,6 +750,13 @@ class InputManager:
             self._manager.send_message(topic=topic, payload=None, retain=True)
             # Remove from internal cache
             self._manager._config_helper.remove_autodiscovery_msg(ha_type, topic)
+
+        # One hidden from HA is not in the cache; only the native API knows it.
+        device = self._inputs.get(input_id)
+        if not getattr(device, "show_in_ha", True) and self._manager._config_helper.native_api_enabled is True:
+            self._manager.announce_hidden(
+                input_id, EVENT_ENTITY if isinstance(device, GpioEventButton) else BINARY_SENSOR, None
+            )
 
     # Sequence click types that require mqtt_sequences configuration
     SEQUENCE_CLICK_TYPES = {"double_then_long", "single_then_long", "double_then_single"}
@@ -1067,8 +1076,9 @@ class InputManager:
                 _LOGGER.error("Failed to send HA discovery for input %s: %s", pin, err)
 
     def _announce_input(self, input_id: str, input_device: Any) -> None:
-        """Announce one input as it is now, unless it is hidden from HA."""
-        if not getattr(input_device, "show_in_ha", True):
+        """Announce one input as it is now; one hidden from HA to the native API only, a remote one not at all."""
+        hidden = not getattr(input_device, "show_in_ha", True)
+        if hidden and isinstance(input_device, RemoteInputBase):
             return
         input_name = input_device.name if hasattr(input_device, "name") else input_id
         input_area = getattr(input_device, "area", None)
@@ -1087,6 +1097,7 @@ class InputManager:
                     "_enable_triple_click",
                     False,
                 ),
+                hidden=hidden,
             )
         elif isinstance(input_device, RemoteInputBase):
             ha_type = EVENT_ENTITY if input_device.mode == "event" else BINARY_SENSOR
@@ -1110,6 +1121,7 @@ class InputManager:
                 name=input_name,
                 device_class=input_device.device_class,
                 area=input_area,
+                hidden=hidden,
             )
 
     async def move_to_area(self, input_id: str, area: str | None) -> None:
@@ -1186,6 +1198,7 @@ class InputManager:
         ha_device: dict | None = None,
         remote_device: str | None = None,
         remote_source: str | None = None,
+        hidden: bool = False,
     ) -> None:
         """Build and publish HA autodiscovery payload for an input.
 
@@ -1210,7 +1223,12 @@ class InputManager:
             remote_source: Its protocol. An input over CAN is part of this
                 installation (``can``); any other mirrors its device
                 (``remote``).
+            hidden: Hidden from HA: only the native API is told, if it is on.
+                The screen's own button is no input of the configuration, so
+                nobody is.
         """
+        if hidden and (input_id == "oled_button" or self._manager._config_helper.native_api_enabled is not True):
+            return
         extra: dict = {}
         if extra_availability_topic:
             extra = {
@@ -1245,7 +1263,8 @@ class InputManager:
             payload["name"] = name  # child-device mode names the entity after its device
         if remote_device:
             set_meta(payload, source="can" if remote_source == "can" else "remote", parent=remote_device)
-        self._manager.publish_ha_discovery(
+        announce = self._manager.announce_hidden if hidden else self._manager.publish_ha_discovery
+        announce(
             id=input_id,
             ha_type=ha_type,
             payload=payload,

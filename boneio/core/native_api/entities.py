@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from boneio.const import ONLINE
+from boneio.core.auth.api_keys import KeyScope
 from boneio.core.messaging.dispatch import PRIVATE_META_KEY
 from boneio.core.native_api.commands import commands_for
 from boneio.version import __version__
@@ -33,6 +34,9 @@ CHILD_SOURCES = frozenset({"output", "cover", "group", "irrigation", "template"}
 DYNAMIC_SOURCES = frozenset({"modbus", "can"})
 #: Platforms whose entities on a CAN device get a device of their own on it.
 _CAN_CHILD_PLATFORMS = frozenset({"switch", "light", "valve", "cover"})
+#: What another controller is offered: entities of these sources on these platforms.
+_CONTROLLER_SOURCES = frozenset({"output", "group", "cover", "input", "virtual_switch"})
+_CONTROLLER_PLATFORMS = frozenset({"switch", "light", "valve", "cover", "event", "binary_sensor"})
 #: (protocol field, discovery key) of the fields any entity may have.
 _COMMON = (
     ("device_class", "device_class"),
@@ -113,6 +117,7 @@ class Entity:
     config: dict[str, Any]         # copy of the discovery payload, for the command encoder
     device: dict[str, Any]         # the protocol's Device object this entity belongs to
     via: dict[str, Any] | None     # the via-device of a child of a Modbus/CAN device
+    hidden: bool = False           # kept from Home Assistant by the configuration
 
 
 class Skipped(Exception):
@@ -126,6 +131,23 @@ class Skipped(Exception):
     def __init__(self, reason: str, detail: str = "") -> None:
         super().__init__(detail or reason)
         self.reason = reason
+
+
+def offered(entity: Entity, scope: KeyScope) -> bool:
+    """Whether a client with a key of ``scope`` is told of the entity and may command it.
+
+    Home Assistant gets everything but what the configuration hides from it.
+    Another controller gets this controller's own outputs, groups, covers,
+    inputs and virtual switches, hidden or not, and nothing that is on
+    another device (``parent``): what this one uses remotely is not passed on.
+    """
+    if scope != KeyScope.CONTROLLER:
+        return not entity.hidden
+    return (
+        entity.public["source"] in _CONTROLLER_SOURCES
+        and entity.platform in _CONTROLLER_PLATFORMS
+        and not entity.config[PRIVATE_META_KEY].get("parent")
+    )
 
 
 def parse_discovery_topic(topic: str, discovery_prefix: str, serial: str) -> tuple[str, str] | None:
@@ -186,6 +208,7 @@ def describe(platform: str, payload: Mapping[str, Any], helper: ConfigHelper) ->
     device, via = _devices(platform, meta, block, name, helper, area)
     public: dict[str, Any] = {
         "id": unique_id,
+        "config_id": meta.get("id"),
         "platform": platform,
         "device": device["id"],
         "name": name,
@@ -213,6 +236,7 @@ def describe(platform: str, payload: Mapping[str, Any], helper: ConfigHelper) ->
         config=config,
         device=device,
         via=via,
+        hidden=meta.get("hidden") is True,
     )
 
 

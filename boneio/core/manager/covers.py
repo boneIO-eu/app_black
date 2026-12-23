@@ -19,7 +19,7 @@ from boneio.core.utils import TimePeriod, ensure_time_period, strip_accents
 from boneio.core.utils.util import registered_id
 from boneio.exceptions import CoverConfigurationException
 from boneio.integration import ha_cover_availabilty_message
-from boneio.integration.homeassistant import ha_cover_with_tilt_availabilty_message
+from boneio.integration.homeassistant import ha_cover_with_tilt_availabilty_message, set_meta
 
 if TYPE_CHECKING:
     from boneio.components.cover import TimeBasedCover, VenetianCover
@@ -175,32 +175,13 @@ class CoverManager:
                         was_shown = _cover.show_in_ha
                         old_area = _cover.area
                         self._store_ha_attributes(_cover, _config)
-                        if was_shown and not _cover.show_in_ha:
+                        # A new area is a new HA device: take the entity off
+                        # the old one first. Otherwise update in place — a
+                        # removal makes HA delete the entity and recreate it.
+                        if was_shown and (not _cover.show_in_ha or old_area != _cover.area):
                             self._remove_cover_ha_discovery(_id)
                         # Re-send HA autodiscovery with potentially new name/area
-                        if _cover.show_in_ha:
-                            # A new area is a new HA device: take the entity off
-                            # the old one first. Otherwise update in place — a
-                            # removal makes HA delete the entity and recreate it.
-                            if was_shown and old_area != _cover.area:
-                                self._remove_cover_ha_discovery(_id)
-                            # Send new autodiscovery
-                            if new_platform == "venetian":
-                                availability_msg_func = ha_cover_with_tilt_availabilty_message
-                            else:
-                                availability_msg_func = ha_cover_availabilty_message
-                            payload = availability_msg_func(
-                                id=_cover.id,
-                                name=_cover.name,
-                                config_helper=self._manager._config_helper,
-                                device_class=_cover.device_class,
-                                area=_cover.area,
-                            )
-                            self._manager.publish_ha_discovery(
-                                id=_cover.id,
-                                ha_type=COVER,
-                                payload=payload,
-                            )
+                        self._announce_cover(_id, _cover)
                         continue
 
                 self._covers[_id] = self._configure_cover(
@@ -322,7 +303,6 @@ class CoverManager:
                     )
                 },
             )
-            availability_msg_func = ha_cover_with_tilt_availabilty_message
         elif platform == "time_based":
             _LOGGER.debug("Configuring time-based cover %s", cover_id)
             restored_state = self._manager._state_manager.get(
@@ -354,7 +334,6 @@ class CoverManager:
                     if k not in ("id", "platform", RESTORE_STATE, SHOW_HA, DEVICE_CLASS, NAME, *FACADE_KEYS)
                 },
             )
-            availability_msg_func = ha_cover_availabilty_message
         else:
             _LOGGER.warning("Unknown cover platform '%s' for %s, falling back to time_based", platform, cover_id)
             restored_state = self._manager._state_manager.get(
@@ -386,24 +365,11 @@ class CoverManager:
                     if k not in ("id", "platform", RESTORE_STATE, SHOW_HA, DEVICE_CLASS, NAME, *FACADE_KEYS)
                 },
             )
-            availability_msg_func = ha_cover_availabilty_message
 
         self._store_ha_attributes(cover, config)
 
         # Send HA autodiscovery
-        if cover.show_in_ha:
-            payload = availability_msg_func(
-                id=cover.id,
-                name=cover.name,
-                config_helper=self._manager._config_helper,
-                device_class=cover.device_class,
-                area=cover.area,
-            )
-            self._manager.publish_ha_discovery(
-                id=cover.id,
-                ha_type=COVER,
-                payload=payload,
-            )
+        self._announce_cover(cover_id, cover)
 
         _LOGGER.debug("Configured cover %s", cover_id)
         return cover
@@ -441,6 +407,9 @@ class CoverManager:
             for ha_type, topic in self._manager._config_helper.get_autodiscovery_topics_for_id(cover_id)
             if ha_type == COVER
         ]
+        # One hidden from HA is not in the cache; only the native API knows it.
+        if not matching_topics and self._manager._config_helper.native_api_enabled is True:
+            self._manager.announce_hidden(cover_id, COVER, None)
 
         for ha_type, topic in matching_topics:
             _LOGGER.debug("Removing HA Discovery for cover %s: %s", cover_id, topic)
@@ -717,8 +686,10 @@ class CoverManager:
             self._announce_cover(group_id, group)
 
     def _announce_cover(self, cover_id: str, cover: Any) -> None:
-        """Announce one cover as it is now, unless it is hidden from HA."""
-        if not cover.show_in_ha:
+        """Announce one cover as it is now; one hidden from HA to the native API only, a remote one not at all."""
+        hidden = not cover.show_in_ha
+        is_remote = getattr(cover, "is_remote", False) is True
+        if hidden and (is_remote or self._manager._config_helper.native_api_enabled is not True):
             return
         is_group = cover.is_group is True if hasattr(cover, "is_group") else False
         # A group has tilt only while every member does
@@ -741,7 +712,10 @@ class CoverManager:
             topic = f"{self._manager._config_helper.topic_prefix}/{COVER}/{cover_id}/availability"
             payload["availability"] = [*payload["availability"], {"topic": topic}]
             payload["availability_mode"] = "all"
-        self._manager.publish_ha_discovery(
+        if is_remote:
+            set_meta(payload, parent=cover.device_id)
+        announce = self._manager.announce_hidden if hidden else self._manager.publish_ha_discovery
+        announce(
             id=cover_id,
             ha_type=COVER,
             payload=payload,

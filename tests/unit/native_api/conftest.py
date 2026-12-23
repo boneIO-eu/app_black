@@ -137,7 +137,8 @@ def bus(helper: ConfigHelper, caplog: pytest.LogCaptureFixture):
     """A ``NativeApiBus`` in a composite beside the local bus, as a controller without MQTT has it.
 
     ``announce(name)`` publishes a catalogue entry as ``Manager.publish_ha_discovery``
-    does; ``connect(entities)`` adds a subscribed client. The composite swallows
+    does, ``hide(name)`` as ``Manager.announce_hidden`` does; ``connect(entities, scope)``
+    adds a subscribed client. The composite swallows
     and logs a bus's exception, so any error it logged fails the test.
     """
     from boneio.core.messaging.composite import CompositeMessageBus
@@ -163,15 +164,18 @@ def bus(helper: ConfigHelper, caplog: pytest.LogCaptureFixture):
     def entity_id(name: str) -> str:
         return profile[name][2]["unique_id"]
 
-    def connect(entities: list[str] | None = None) -> Client:
-        client = Client()
+    def hide(name: str) -> None:
+        native.announce_hidden(discovery_topic(name), profile[name][2])
+
+    def connect(entities: list[str] | None = None, scope: KeyScope = KeyScope.INTEGRATION) -> Client:
+        client = Client(scope=scope)
         native.clients.add(client)
         native.subscribe(client, entities)
         return client
 
     yield SimpleNamespace(
         native=native, local=local, composite=composite, manager=manager, profile=profile,
-        publish=composite.send_message, announce=announce, discovery_topic=discovery_topic,
+        publish=composite.send_message, announce=announce, hide=hide, discovery_topic=discovery_topic,
         entity_id=entity_id, connect=connect,
     )
     errors = [r.getMessage() for r in caplog.get_records("call")

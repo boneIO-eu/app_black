@@ -518,6 +518,7 @@ those belong to.
   "entities": [
     {
       "id": "boneio_blk_test01_coverc2",
+      "config_id": "c2",
       "platform": "cover",
       "device": "blk_test01_cover_c2",
       "name": "Kitchen blind",
@@ -534,6 +535,7 @@ those belong to.
     },
     {
       "id": "boneio_blk_test01_can_outputcan_s1_led1",
+      "config_id": "led1",
       "platform": "light",
       "device": "blk_test01_can_s1_led1",
       "name": "Desk lamp",
@@ -660,6 +662,7 @@ so on). The entity's state follows in a `state` message of its own.
   "type": "entity_added",
   "entity": {
     "id": "boneio_blk_test01_outputout1",
+    "config_id": "out1",
     "platform": "switch",
     "device": "blk_test01_output_out1",
     "name": "Out 1",
@@ -676,6 +679,7 @@ so on). The entity's state follows in a `state` message of its own.
   "type": "entity_updated",
   "entity": {
     "id": "boneio_blk_test01_outputout1",
+    "config_id": "out1",
     "platform": "switch",
     "device": "blk_test01_output_out1",
     "name": "Hall light",

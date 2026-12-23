@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from boneio.core import cause as cause_context
 from boneio.core.auth import client_permissions
-from boneio.core.auth.api_keys import ApiKey
+from boneio.core.auth.api_keys import ApiKey, KeyScope
 from boneio.core.messaging.basic import MessageBus
 from boneio.core.native_api.commands import CommandError, encode
 from boneio.core.native_api.entities import (
@@ -34,8 +34,10 @@ from boneio.core.native_api.entities import (
     controller_device,
     decode_state,
     describe,
+    offered,
     parse_discovery_topic,
 )
+from boneio.integration.homeassistant import set_meta
 from boneio.version import __version__
 
 if TYPE_CHECKING:
@@ -75,9 +77,10 @@ class Client:
     instead, and the socket closes.
     """
 
-    def __init__(self, key_id: str = "", address: str = "") -> None:
+    def __init__(self, key_id: str = "", address: str = "", scope: KeyScope = KeyScope.INTEGRATION) -> None:
         self.key_id = key_id                         # the API key the socket was opened with
         self.address = address                       # the client's address, as the proxy forwarded it
+        self.scope = scope                           # the kind of that key: which entities it is told of
         self.since = time.time()                     # when it connected
         self.filter: frozenset[str] | None = None   # entity ids, None = all
         self.subscribed = False
@@ -120,10 +123,15 @@ class NativeApiBus(MessageBus):
     - an entity is removed only QUIET_SECONDS after the topic that announced
       it last was emptied, and only if nothing announced it meanwhile;
     - ``_sent`` is what the clients were last told of each entity. It is kept
-      current on every change while there is a client, and every subscribe
+      current on every change while there is a client, forgotten for an entity
+      that changes while there is none, and every subscribe
       rewrites it for the entities its snapshot holds; a snapshot taken for
       anyone else leaves it alone;
-    - a device is known while some entity names it, as its device or its via-device.
+    - a device is known while some entity names it, as its device or its via-device;
+    - a client is told of an entity only while ``offered`` says so for the kind
+      of its key, and of a device only while such an entity names it. An entity
+      that comes into a client's view is new to it, and one that leaves it is
+      removed for it, whatever the other clients see.
     """
 
     def __init__(self, helper: ConfigHelper) -> None:
@@ -154,8 +162,8 @@ class NativeApiBus(MessageBus):
 
     @property
     def entities(self) -> tuple[Entity, ...]:
-        """Every entity known now."""
-        return tuple(self._entities.values())
+        """Every entity Home Assistant is offered now."""
+        return tuple(e for e in self._entities.values() if offered(e, KeyScope.INTEGRATION))
 
     # MessageBus: a bus that records, never a broker.
 
@@ -219,6 +227,7 @@ class NativeApiBus(MessageBus):
                     # No client: nothing is decoded; the cause follows the published payload.
                     cause = cause_context.current()
                     for reader in readers:
+                        self._sent.pop(reader, None)   # nobody was told of this
                         if cause is None:
                             self._causes.pop(reader, None)
                         else:
@@ -226,6 +235,16 @@ class NativeApiBus(MessageBus):
             return
         if topic.startswith(self._discovery_head):
             self._discovery(topic, payload)
+
+    def announce_hidden(self, topic: str, payload: Mapping[str, Any] | None) -> None:
+        """Announce an entity the configuration hides from Home Assistant; None takes the announcement back.
+
+        ``topic`` is the one it would be announced on otherwise. It is told to
+        this bus alone: neither the broker nor the discovery cache knows it.
+        The announcement is kept apart from one Home Assistant gets on that
+        topic, which may be another entity's of the same id.
+        """
+        self._discovery(topic, None if payload is None else set_meta(dict(payload), hidden=True), f"{topic}#hidden")
 
     # Clients.
 
@@ -272,7 +291,7 @@ class NativeApiBus(MessageBus):
         kept = [text for text in client.queue if text.startswith(_NOT_STREAM)]
         client.queue.clear()
         client.states.clear()
-        snapshot = self.snapshot(client.filter)
+        snapshot = self.snapshot(client.filter, client.scope)
         for entity in snapshot["entities"]:
             self._sent[entity["id"]] = (entity["state"], entity["available"])
         client.push(serialize(snapshot))
@@ -282,10 +301,13 @@ class NativeApiBus(MessageBus):
     async def command(self, key: ApiKey, entity_id: str, command: str, args: Mapping[str, Any]) -> None:
         """Hand the command of a client with ``key`` to the controller, as caused by the API. Raises KeyError and CommandError.
 
+        An entity the key's kind is not offered is as unknown as one that does not exist.
         An alarm panel needs the key's ``alarm`` permission, an update or a button its ``system``,
         anything else its ``control``.
         """
         entity = self._entities[entity_id]
+        if not offered(entity, key.scope):
+            raise KeyError(entity_id)
         action = client_permissions.command_action(entity.platform)
         if not key.effective_permissions().get(action, False):
             raise CommandError("not_permitted", f"The key's permissions turn off {action}")
@@ -293,8 +315,10 @@ class NativeApiBus(MessageBus):
         with cause_context.caused("api"):
             await self._deliver(topic, payload)
 
-    def snapshot(self, entities: Iterable[str] | None = None) -> dict[str, Any]:
-        """Everything known now, or only ``entities`` and their devices, as a subscribing client gets it.
+    def snapshot(
+        self, entities: Iterable[str] | None = None, scope: KeyScope = KeyScope.INTEGRATION
+    ) -> dict[str, Any]:
+        """What a key of ``scope`` is offered now, or only ``entities`` of that, as a subscribing client gets it.
 
         It tells no client anything: what a subscribe told is recorded by ``subscribe``.
         """
@@ -303,7 +327,7 @@ class NativeApiBus(MessageBus):
         described = []
         devices = set()
         for entity in self._entities.values():
-            if wanted is not None and entity.id not in wanted:
+            if (wanted is not None and entity.id not in wanted) or not offered(entity, scope):
                 continue
             state = decode_state(entity, self._last, parsed)
             avail = available(entity, self._last)
@@ -315,23 +339,31 @@ class NativeApiBus(MessageBus):
             "type": "snapshot",
             "areas": self._areas(),
             "devices": [controller_device(self._helper)]
-            + [d for d in self._devices.values() if wanted is None or d["id"] in devices],
+            + [d for d in self._devices.values() if d["id"] in devices],
             "entities": described,
         }
 
     def _areas(self) -> list[dict[str, str]]:
         return [{"id": area_id, "name": name} for area_id, name in self._helper.areas.items()]
 
-    def _broadcast(self, message: Mapping[str, Any], entity_id: str | None = None) -> None:
-        """Queue one message for every subscribed client that wants it, serialised once."""
+    def _viewers(self, entity: Entity) -> set[KeyScope]:
+        """The kinds of client connected now that the entity is offered to."""
+        return {scope for scope in {client.scope for client in self.clients} if offered(entity, scope)}
+
+    def _broadcast(
+        self, message: Mapping[str, Any], entity_id: str | None = None, scopes: set[KeyScope] | None = None
+    ) -> None:
+        """Queue one message for every subscribed client, of ``scopes`` if given, that wants it, serialised once."""
         text = None
         for client in self.clients:
+            if scopes is not None and client.scope not in scopes:
+                continue
             if client.wants(entity_id) if entity_id else client.subscribed:
                 text = text or serialize(message)
                 client.push(text)
 
     def _push_state(self, entity: Entity, parsed: dict[str, Any]) -> None:
-        """Tell the clients the entity's state, if it is not what they were last told."""
+        """Tell the clients offered the entity its state, if it is not what they were last told."""
         current = (decode_state(entity, self._last, parsed), available(entity, self._last))
         if self._sent.get(entity.id) == current:
             return
@@ -343,7 +375,7 @@ class NativeApiBus(MessageBus):
             self._causes[entity.id] = cause
         text = None
         for client in self.clients:
-            if client.wants(entity.id):
+            if client.wants(entity.id) and offered(entity, client.scope):
                 message = {"type": "state", "entity": entity.id, "state": current[0], "available": current[1]}
                 if cause is not None:
                     message["cause"] = cause
@@ -375,20 +407,22 @@ class NativeApiBus(MessageBus):
         attributes = {key: value for key, value in payload.items() if key != "event_type"}
         cause = cause_context.current()
         for entity_id in entity_ids:
-            if event_type in self._entities[entity_id].public["event_types"]:
+            entity = self._entities[entity_id]
+            if event_type in entity.public["event_types"]:
                 message = {"type": "event", "entity": entity_id, "event_type": event_type, "attributes": attributes}
                 if cause is not None and cause["kind"] == "input":
                     message["seq"] = cause["seq"]
-                self._broadcast(message, entity_id)
+                self._broadcast(message, entity_id, self._viewers(entity))
 
     # The registry.
 
-    def _discovery(self, topic: str, payload: Any) -> None:
+    def _discovery(self, topic: str, payload: Any, announced_as: str | None = None) -> None:
+        """What a discovery topic carried; ``announced_as`` tells its announcement from another on the same topic."""
         parsed_topic = parse_discovery_topic(topic, self._discovery_prefix, self._serial)
         if parsed_topic is None:
             return
         if payload in _EMPTY:
-            self._schedule_removal(topic)
+            self._schedule_removal(announced_as or topic)
             return
         if not isinstance(payload, Mapping):
             return
@@ -406,7 +440,7 @@ class NativeApiBus(MessageBus):
         if self._helper.areas != self._areas_sent:
             self._areas_sent = dict(self._helper.areas)
             self._broadcast({"type": "areas", "areas": self._areas()})
-        self._upsert(entity, topic)
+        self._upsert(entity, announced_as or topic)
 
     def _upsert(self, entity: Entity, topic: str) -> None:
         if (removal := self._pending.pop(entity.id, None)) is not None:
@@ -421,20 +455,34 @@ class NativeApiBus(MessageBus):
         old = self._entities.get(entity.id)
         if old == entity:
             return
+        before = set() if old is None else self._viewers(old)
+        after = self._viewers(entity)
+        devices = _device_ids(old) | _device_ids(entity)
+        told = self._told_devices(devices)
         if old is not None:
             self._unlink(old)
         self._entities[entity.id] = entity
         self._link(entity)
-        for device in self._rebuild(_device_ids(old) | _device_ids(entity)):
-            self._broadcast({"type": "device_updated", "device": device})
+        if gone := before - after:
+            self._broadcast_removed(entity.id, gone)
+        self._rebuild(devices, told)
         if old is None:
             self._sent.pop(entity.id, None)
+        if old is None or (old.hidden and not entity.hidden):
             self._causes.pop(entity.id, None)
-            self._broadcast({"type": "entity_added", "entity": entity.public}, entity.id)
-        elif _described(old) != _described(entity):
-            self._broadcast({"type": "entity_updated", "entity": entity.public}, entity.id)
+        new = after - before
+        self._broadcast({"type": "entity_added", "entity": entity.public}, entity.id, new)
+        if old is not None and _described(old) != _described(entity):
+            self._broadcast({"type": "entity_updated", "entity": entity.public}, entity.id, after & before)
         if self.clients:
             self._push_state(entity, {})
+        # A state the other clients know already is news to those just told of the entity.
+        for client in self.clients:
+            if client.scope in new and client.wants(entity.id) and entity.id not in client.states:
+                state, avail = self._sent[entity.id]
+                client.push_state(entity.id, serialize(
+                    {"type": "state", "entity": entity.id, "state": state, "available": avail}
+                ))
 
     def _schedule_removal(self, topic: str) -> None:
         entity_id = self._announced.get(topic)
@@ -451,7 +499,9 @@ class NativeApiBus(MessageBus):
     def _remove(self, entity_id: str) -> None:
         """Forget an entity that stayed gone, and what only it kept; a device left without entities goes silently."""
         del self._pending[entity_id]
-        entity = self._entities.pop(entity_id)
+        entity = self._entities[entity_id]
+        viewers, told = self._viewers(entity), self._told_devices(_device_ids(entity))
+        del self._entities[entity_id]
         self._forget_topic(self._discovery_topic.pop(entity_id), entity_id)
         self._sent.pop(entity_id, None)
         self._causes.pop(entity_id, None)
@@ -459,11 +509,15 @@ class NativeApiBus(MessageBus):
         for topic in _topics(entity) | _event_topics(entity):
             if topic not in self._index and topic not in self._retained:
                 self._last.pop(topic, None)
+        self._broadcast_removed(entity_id, viewers)
+        self._rebuild(_device_ids(entity), told)
+
+    def _broadcast_removed(self, entity_id: str, scopes: set[KeyScope]) -> None:
+        """Tell the clients of ``scopes`` the entity is gone; a state still waiting for them goes with it."""
         for client in self.clients:
-            client.states.pop(entity_id, None)
-        self._broadcast({"type": "entity_removed", "entity": entity_id}, entity_id)
-        for device in self._rebuild(_device_ids(entity)):
-            self._broadcast({"type": "device_updated", "device": device})
+            if client.scope in scopes:
+                client.states.pop(entity_id, None)
+        self._broadcast({"type": "entity_removed", "entity": entity_id}, entity_id, scopes)
 
     def _link(self, entity: Entity) -> None:
         for topic in _topics(entity):
@@ -488,13 +542,26 @@ class NativeApiBus(MessageBus):
             if not holders:
                 del self._holders[device_id]
 
-    def _rebuild(self, device_ids: set[str]) -> list[dict[str, Any]]:
-        """Make each device again from the entities naming it; the changed ones, parents first.
+    def _told_devices(self, device_ids: set[str]) -> dict[str, set[KeyScope]]:
+        """The kinds of client connected now that see an entity naming each device, and so know the device."""
+        scopes = {client.scope for client in self.clients}
+        return {
+            device_id: {
+                scope for scope in scopes
+                if any(offered(self._entities[entity_id], scope) for entity_id in self._holders.get(device_id, ()))
+            }
+            for device_id in device_ids
+        }
 
-        Their device dicts are partial, so they are merged; a child is named
-        after its entity with the shortest id, the main one.
+    def _rebuild(self, device_ids: set[str], told: dict[str, set[KeyScope]]) -> None:
+        """Make each device again from the entities naming it, and tell who sees it, parents first.
+
+        A changed device is told to all who see it, an unchanged one to those
+        who did not know it before (``told``, from ``_told_devices``). The
+        entities' device dicts are partial, so they are merged; a child is
+        named after its entity with the shortest id, the main one.
         """
-        changed = []
+        sees = self._told_devices(device_ids)
         for device_id in sorted(device_ids, key=lambda i: (self._kind(i) != "via", i)):
             holders = sorted(self._holders.get(device_id, ()), key=lambda i: (len(i), i))
             if not holders:
@@ -506,10 +573,9 @@ class NativeApiBus(MessageBus):
                 device |= entity.device if entity.device["id"] == device_id else entity.via
             if device["kind"] == "child":
                 device["name"] = self._entities[holders[0]].device["name"]
-            if self._devices.get(device_id) != device:
-                self._devices[device_id] = device
-                changed.append(device)
-        return changed
+            news = sees[device_id] if self._devices.get(device_id) != device else sees[device_id] - told[device_id]
+            self._devices[device_id] = device
+            self._broadcast({"type": "device_updated", "device": device}, scopes=news)
 
     def _kind(self, device_id: str) -> str | None:
         for entity_id in self._holders.get(device_id, ()):

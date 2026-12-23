@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from boneio.components.virtual_switch import VirtualSwitch
 from boneio.const import VIRTUAL_SWITCH
+from boneio.core.messaging.dispatch import PRIVATE_META_KEY
 from boneio.core.utils.naming import resolve_id
 
 if TYPE_CHECKING:
@@ -148,11 +149,12 @@ class VirtualSwitchManager:
     # ── announcements ────────────────────────────────────────────────────
 
     def publish_discovery(self) -> None:
-        """Announce every switch to Home Assistant."""
+        """Announce every switch to Home Assistant, a hidden one to the native API only."""
         from boneio.integration.homeassistant import ha_switch_availabilty_message
 
+        native_api = self._manager._config_helper.native_api_enabled is True
         for switch in self._switches.values():
-            if not switch.show_in_ha:
+            if not switch.show_in_ha and not native_api:
                 continue
             payload = ha_switch_availabilty_message(
                 id=switch.id,
@@ -163,9 +165,23 @@ class VirtualSwitchManager:
             )
             if switch.icon:
                 payload["icon"] = switch.icon
-            self._manager.publish_ha_discovery(
-                id=switch.id, ha_type="switch", payload=payload
-            )
+            announce = self._manager.publish_ha_discovery if switch.show_in_ha else self._manager.announce_hidden
+            announce(id=switch.id, ha_type="switch", payload=payload)
+
+    def _remove_discovery(self, switch: VirtualSwitch) -> None:
+        """Take back the announcement of a switch that is gone, or is hidden now, from whoever it was made to."""
+        helper = self._manager._config_helper
+        if switch.show_in_ha:
+            topic = f"{helper.ha_discovery_prefix}/switch/{helper.serial_number}/{switch.id}/config"
+            # An output of the same id announces on the same topic, and may hold it now.
+            if any(
+                msg["topic"] == topic and msg["payload"].get(PRIVATE_META_KEY, {}).get("source") == VIRTUAL_SWITCH
+                for msg in helper.autodiscovery_msgs
+            ):
+                self._manager.send_message(topic=topic, payload=None, retain=True)
+                helper.remove_autodiscovery_msg("switch", topic)
+        elif helper.native_api_enabled is True:
+            self._manager.announce_hidden(switch.id, "switch", None)
 
     async def arm_returns(self, switch_ids) -> None:
         """Schedule again each switch's delayed step back to the other state.
@@ -239,5 +255,9 @@ class VirtualSwitchManager:
             if switch_id in self._entries and self._entries[switch_id] != entry
         )
 
+        for switch_id, old in previous.items():
+            switch = self._switches.get(switch_id)
+            if switch is None or (old.show_in_ha and not switch.show_in_ha):
+                self._remove_discovery(old)
         self.publish_discovery()
         await self.republish_states()

@@ -61,6 +61,7 @@ def set_meta(
     config_id: str | None = _KEEP,
     area: str | None = _KEEP,
     parent: str | None = _KEEP,
+    hidden: bool = False,
 ) -> dict[str, Any]:
     """Set what ``payload`` describes under ``PRIVATE_META_KEY`` and return it.
 
@@ -69,10 +70,13 @@ def set_meta(
     it belongs to (a CAN slave, a Modbus device, a remote device). Fields not
     given keep their value, or are None. The metadata dict is replaced, never
     changed in place, so a shallow copy of a payload can be given its own.
+    ``hidden`` adds ``"hidden": True``: the entity is not for Home Assistant.
     """
     given = {"source": source, "id": config_id, "area": area, "parent": parent}
     meta = dict.fromkeys(given) | payload.get(PRIVATE_META_KEY, {})
     meta |= {key: value for key, value in given.items() if value is not _KEEP}
+    if hidden:
+        meta["hidden"] = True
     payload[PRIVATE_META_KEY] = meta
     return payload
 
