@@ -135,11 +135,14 @@ class RemoteOutputBase:
         # An OFF is owed to the device: the disconnect policy turned the output
         # off here only, or an OFF command did not reach the device. Sent when
         # the device is back; a later ON that reaches the device cancels it.
+        # Only an output that may be on is owed one: see _may_be_on.
         self._forced_off: bool = False
         self._supports_brightness: bool = supports_brightness
         self._brightness: int | None = None  # 0-255, None if not a dimmable light
         # How many times the device reported this output's state.
         self._reports: int = 0
+        # What it reported last; None before it did, or if it never does.
+        self._reported: bool | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
 
         # Reference to remote device manager — set by register_remote_outputs().
@@ -373,9 +376,11 @@ class RemoteOutputBase:
         """
         if not self._resolve_device_manager():
             _LOGGER.error("Remote output '%s' has no device manager, cannot turn off", self._id)
-            self._forced_off = True
+            self._forced_off = self._forced_off or self._may_be_on()
             return
 
+        # Before the command: who turns it on while this waits means it to be on.
+        owed = self._may_be_on()
         # What the device reports while it answers is what the command did.
         reports = self._reports
         success = await self._device_manager.control_output(
@@ -392,8 +397,12 @@ class RemoteOutputBase:
             self._execute_momentary_turn(OFF)
             _LOGGER.debug("Remote output '%s' turned OFF", self._id)
         else:
-            self._forced_off = True
-            _LOGGER.warning("Failed to turn OFF remote output '%s', will send it when the device is back", self._id)
+            self._forced_off = self._forced_off or owed
+            _LOGGER.warning(
+                "Failed to turn OFF remote output '%s'%s",
+                self._id,
+                ", will send it when the device is back" if self._forced_off else "; it was off already",
+            )
 
     async def async_toggle(self, timestamp: float | None = None) -> None:
         """Toggle the remote output.
@@ -457,6 +466,7 @@ class RemoteOutputBase:
                 None says nothing about it.
         """
         self._reports += 1
+        self._reported = new_state
         new_state_str = ON if new_state else OFF
         if not new_state:
             # The device is off already: nothing is owed to it any more.
@@ -573,6 +583,20 @@ class RemoteOutputBase:
     # ------------------------------------------------------------------
     # Reconnect enforcement
     # ------------------------------------------------------------------
+
+    def _may_be_on(self) -> bool:
+        """Whether an OFF that does not reach the device is owed to it: not for an output known to be off.
+
+        It is known when the device said so last, no ON was taken since, and
+        none sent from here may still be carried out. An OFF sent later would
+        then switch off what somebody turned on meanwhile.
+        """
+        may_turn_on = getattr(self._device_manager, "may_still_turn_on", None)
+        return (
+            self._reported is not False
+            or self._state == ON
+            or (may_turn_on is not None and may_turn_on(self._output_id))
+        )
 
     def _cancel_owed_off(self) -> None:
         """Drop an owed OFF that did not reach the device, as an ON is asked for.

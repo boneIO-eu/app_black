@@ -214,6 +214,11 @@ class BoneioApiDevice(RemoteDevice):
         self._absent: set[str] = set()
         #: The same of a command that was sent and not answered on this connection.
         self._unanswered: set[tuple[str, str]] = set()
+        #: Counts the commands sent.
+        self._sent = 0
+        #: Output -> the number of the last command sent that turns it on, until it was carried out for certain:
+        #: the neighbour takes the commands of a connection in turn, so an answer settles those before it too.
+        self._turning_on: dict[str, int] = {}
         #: When the neighbour last sent anything.
         self._heard = 0.0
         #: Entity id -> the brightness or tilt just asked for, until the entity's next state.
@@ -391,6 +396,7 @@ class BoneioApiDevice(RemoteDevice):
             self._end_reconnect()
             self._loaded = True
             self._assumed.clear()
+            self._turning_on.clear()
             self._index()
             self._set_link(LinkState.CONNECTED)
             for key, listener in list(self._listeners.items()):
@@ -754,6 +760,10 @@ class BoneioApiDevice(RemoteDevice):
             self._assumed.pop(entity.id, None)
         else:
             self._assumed[entity.id] = level
+        self._sent += 1
+        number = self._sent
+        if command in ("turn_on", "toggle", "open") and key[0] == OUTPUT:
+            self._turning_on[key[1]] = number
         try:
             async with asyncio.timeout_at(deadline):
                 await client.command(entity.id, command, args or None)
@@ -766,15 +776,24 @@ class BoneioApiDevice(RemoteDevice):
             _LOGGER.warning("'%s' did not answer %s of %s in time", self.name, action, entity.id)
         except CommandError as err:
             self._was_heard()
+            self._settle(number)
             _LOGGER.warning("'%s' refused %s of %s: %s", self.name, action, entity.id, err.code)
         except BoneIOError as err:
             self._not_sent(key)
             _LOGGER.warning("%s of %s did not reach '%s': %s", action, entity.id, self.name, type(err).__name__)
         else:
             self._was_heard()
+            self._settle(number)
             return True
         self._assumed.pop(entity.id, None)
         return False
+
+    def _settle(self, number: int) -> None:
+        self._turning_on = {output: sent for output, sent in self._turning_on.items() if sent > number}
+
+    def may_still_turn_on(self, output_id: str) -> bool:
+        """Whether a command sent to the output that turns it on was not answered, so may be carried out yet."""
+        return output_id in self._turning_on
 
 
 def _cover_state(state: Any) -> dict[str, Any] | None:

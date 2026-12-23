@@ -1889,6 +1889,7 @@ class Manager:
                 if (previous.device_id, previous.output_id_on_device) == (device_id, output_id):
                     remote_output.take_over_momentary(previous)
                     remote_output._forced_off = previous._forced_off
+                    remote_output._reported = previous._reported
 
             # Register in shared interlock manager
             if interlock_groups:

@@ -190,6 +190,177 @@ async def test_an_output_turned_off_by_its_policy_is_turned_off_there_once_it_is
         assert lamp.state == "OFF" and _events(manager)[0].state == "OFF"
 
 
+# ── what is owed to an output that could not be reached ──────────────────
+
+
+@pytest.fixture
+async def deaf(peer, monkeypatch):  # noqa: F811
+    """The neighbour takes commands and neither answers nor obeys, until ``deaf.over()``; ``deaf.asked`` is what came."""
+    monkeypatch.setattr(boneio_api, "COMMAND_TIMEOUT", 0.05)
+    release, asked = asyncio.Event(), []
+
+    async def receive(topic, payload):
+        asked.append((topic.removeprefix(f"{P}/cmd/output/").removesuffix("/set"), payload.upper()))
+        await release.wait()
+
+    def over():
+        release.set()
+
+    yield SimpleNamespace(receive=receive, asked=asked, over=over)
+    release.set()
+
+
+async def _one_lamp(peer, started, port, state, **entry):  # noqa: F811
+    peer.fake._outputs["out1"]["state"] = state
+    peer.publish(f"{P}/output/out1", {"state": state}, retain=True)
+    manager = await started({"remote_devices": [_device(port)], "remote_outputs": [_entry("lamp", "out1", **entry)]})
+    lamp = manager.outputs.get_output("lamp")
+    await until(lambda: lamp.available and lamp.state == state)
+    return manager, lamp
+
+
+async def _comes_back(peer, manager, how, port, monkeypatch):  # noqa: F811
+    device, lamp = manager.remote_devices.get_device("cellar"), manager.outputs.get_output("lamp")
+    if how == "the next message":
+        peer.publish(f"{P}/output/out2", {"state": "OFF"}, retain=True)
+        await asyncio.sleep(0.05)
+        return
+    seen = await _attempts(monkeypatch)
+    if how == "a planned reconnect":
+        device._client.set_address("127.0.0.1", port)
+    else:
+        _break(peer)
+    await until(lambda: seen and _live(manager) and lamp.available)
+    await asyncio.sleep(0.05)
+
+
+@pytest.mark.parametrize("how", ["the next message", "a planned reconnect", "a loss"])
+@pytest.mark.parametrize("failed", ["unanswered", "not sent"])
+async def test_an_off_that_failed_for_a_lamp_that_was_off_is_not_owed(
+        peer, started, deaf, monkeypatch, failed, how):  # noqa: F811
+    async with serving(peer.app) as port:
+        manager, lamp = await _one_lamp(peer, started, port, "OFF")
+        peer.bus.manager.receive_message = deaf.receive
+        if failed == "not sent":
+            assert not await manager.remote_devices.control_output("cellar", "out4", "OFF")
+        await lamp.async_turn_off()
+        deaf.over()
+        peer.publish(f"{P}/output/out1", {"state": "ON"}, retain=True)      # by hand, over there
+        await until(lambda: lamp.state == "ON")
+        await _comes_back(peer, manager, how, port, monkeypatch)
+        assert [who for who, _ in deaf.asked] == (["out1"] if failed == "unanswered" else ["out4"])
+        assert lamp.state == "ON"
+
+
+async def test_a_lamp_turned_on_while_an_off_waits_for_its_answer_is_owed_none(
+        peer, started, deaf, monkeypatch):  # noqa: F811
+    async with serving(peer.app) as port:
+        manager, lamp = await _one_lamp(peer, started, port, "OFF")
+        peer.bus.manager.receive_message = deaf.receive
+        off = asyncio.create_task(lamp.async_turn_off())
+        await until(lambda: deaf.asked)
+        peer.publish(f"{P}/output/out1", {"state": "ON"}, retain=True)
+        await off
+        assert lamp.state == "ON"
+        deaf.over()
+        await _comes_back(peer, manager, "a loss", port, monkeypatch)
+        assert deaf.asked == [("out1", "OFF")] and lamp.state == "ON"
+
+
+@pytest.mark.parametrize("reload", [False, True])
+@pytest.mark.parametrize("asked", [("off",), ("on", "off")])
+async def test_an_off_asked_while_the_neighbour_is_away_is_not_owed_to_a_lamp_that_was_off(
+        peer, started, monkeypatch, asked, reload):  # noqa: F811
+    """An ON that never went out does not make it a lamp that may be on."""
+    async with serving(peer.app) as port:
+        manager, lamp = await _one_lamp(peer, started, port, "OFF")
+        limit = route.MAX_CLIENTS
+        monkeypatch.setattr(route, "MAX_CLIENTS", 0)
+        _break(peer)
+        await until(lambda: not lamp.available)
+        if reload:
+            await manager._reload_remote_outputs()
+            lamp = manager.outputs.get_output("lamp")
+        for what in asked:
+            await getattr(lamp, f"async_turn_{what}")()
+        peer.publish(f"{P}/output/out1", {"state": "ON"}, retain=True)
+        monkeypatch.setattr(route, "MAX_CLIENTS", limit)
+        await until(lambda: lamp.available)
+        await asyncio.sleep(0.05)
+        assert peer.commands == [] and lamp.state == "ON"
+
+
+@pytest.mark.parametrize("how", ["the next message", "a planned reconnect", "a loss"])
+async def test_an_off_after_an_on_that_may_still_be_carried_out_is_owed(
+        peer, started, deaf, monkeypatch, how):  # noqa: F811
+    async with serving(peer.app) as port:
+        manager, lamp = await _one_lamp(peer, started, port, "OFF")
+        peer.bus.manager.receive_message = deaf.receive
+        assert await lamp.async_turn_on() is False                          # sent, and not answered
+        await lamp.async_turn_off()                                         # not sent
+        deaf.over()
+        peer.publish(f"{P}/output/out1", {"state": "ON"}, retain=True)      # the late one
+        await _comes_back(peer, manager, how, port, monkeypatch)
+        await until(lambda: lamp.state == "OFF")
+        assert deaf.asked == [("out1", "ON"), ("out1", "OFF")]
+
+
+async def test_an_off_after_an_on_that_was_taken_and_not_reported_yet_is_owed(
+        peer, started, deaf, monkeypatch):  # noqa: F811
+    async with serving(peer.app) as port:
+        manager, lamp = await _one_lamp(peer, started, port, "OFF")
+        peer.bus.manager.receive_message = AsyncMock()                      # answered, nothing published
+        assert await lamp.async_turn_on() is True
+        peer.bus.manager.receive_message = deaf.receive
+        await lamp.async_turn_off()
+        deaf.over()
+        peer.publish(f"{P}/output/out1", {"state": "ON"}, retain=True)
+        await _comes_back(peer, manager, "a planned reconnect", port, monkeypatch)
+        await until(lambda: lamp.state == "OFF")
+        assert deaf.asked == [("out1", "OFF")] * 2
+
+
+async def test_an_on_that_a_new_connection_shows_was_not_carried_out_is_forgotten(
+        peer, started, deaf, monkeypatch):  # noqa: F811
+    async with serving(peer.app) as port:
+        manager, lamp = await _one_lamp(peer, started, port, "OFF")
+        peer.bus.manager.receive_message = deaf.receive
+        assert await lamp.async_turn_on() is False
+        await _comes_back(peer, manager, "a loss", port, monkeypatch)
+        limit = route.MAX_CLIENTS
+        monkeypatch.setattr(route, "MAX_CLIENTS", 0)
+        _break(peer)
+        await until(lambda: not lamp.available)
+        await lamp.async_turn_off()
+        peer.publish(f"{P}/output/out1", {"state": "ON"}, retain=True)
+        monkeypatch.setattr(route, "MAX_CLIENTS", limit)
+        await until(lambda: lamp.available)
+        await asyncio.sleep(0.05)
+        assert deaf.asked == [("out1", "ON")] and lamp.state == "ON"
+
+
+async def test_an_on_long_carried_out_or_refused_does_not_make_an_off_owed(peer, started, deaf, monkeypatch):  # noqa: F811
+    async with serving(peer.app) as port:
+        manager, lamp = await _one_lamp(peer, started, port, "OFF")
+        peer.bus.manager.receive_message = deaf.receive
+        assert await lamp.async_turn_on() is False
+        deaf.over()
+        peer.publish(f"{P}/output/out2", {"state": "OFF"}, retain=True)
+        await asyncio.sleep(0.05)
+        # Commands are carried out in order: with this one answered the ON is done with.
+        assert await manager.remote_devices.control_output("cellar", "out4", "OFF")
+        limit = route.MAX_CLIENTS
+        monkeypatch.setattr(route, "MAX_CLIENTS", 0)
+        _break(peer)
+        await until(lambda: not lamp.available)
+        await lamp.async_turn_off()
+        peer.publish(f"{P}/output/out1", {"state": "ON"}, retain=True)
+        monkeypatch.setattr(route, "MAX_CLIENTS", limit)
+        await until(lambda: lamp.available)
+        await asyncio.sleep(0.05)
+        assert deaf.asked == [("out1", "ON"), ("out4", "OFF")] and lamp.state == "ON"
+
+
 @pytest.mark.parametrize(("catalogue", "dims"), [
     ({"outputs": [{"id": "out3", "name": "Strip", "type": "light", "supports_brightness": True}]}, True),
     ({"outputs": [{"id": "out3", "name": "Strip", "type": "light", "supports_brightness": False}]}, False),
