@@ -3,8 +3,8 @@
 The controller's own API for a client that wants the entities of a boneIO Black
 controller, its state as it changes, and control of it: the Home Assistant
 integration first, and another boneIO Black. It carries the entities that MQTT
-discovery announces, with the same ids, and those hidden from Home Assistant,
-for another boneIO Black alone. It obeys a command exactly as the controller
+discovery announces, with the same ids, and, for another boneIO Black alone,
+the inputs, covers and virtual switches hidden from Home Assistant. It obeys a command exactly as the controller
 obeys the MQTT command Home Assistant would send. Which entities a client is
 told of depends on the kind of its key: see Kinds of key. MQTT keeps working
 beside it, unchanged.
@@ -66,7 +66,9 @@ an answer a client refuses, or the code's test vector; the tests check those too
 
 ## Kinds of key
 
-The API offers no entity of a remote device. An `integration` key is for Home
+The API does not offer remote outputs and inputs that mirror a device reached
+over MQTT, ESPHome, WLED or Zigbee. A CAN device's entities are offered, with
+the source `can`. An `integration` key is for Home
 Assistant: it is told of every entity the API offers except those the
 configuration hides from Home Assistant.
 
@@ -79,7 +81,8 @@ controller's own:
 - virtual switches.
 
 Inputs, covers, cover groups and virtual switches with `show_in_ha: false` are
-among them. Left out are entities of Modbus and CAN devices, remote entities,
+among them. A threshold is told as an input, but only when it is shown in Home
+Assistant. Left out are entities of Modbus and CAN devices, remote entities,
 the alarm panel, updates, buttons, every other entity (settings of outputs,
 sensors, irrigation, templates and so on), and a group with a member that is
 not this controller's own or that the controller does not know.
@@ -277,7 +280,8 @@ bits a character, the 16 characters grouped 5-5-6 after the prefix). It looks no
 like the comparison code. It is valid for 10 minutes and works once, one is
 held at a time (a new one voids the old), and it lives in the controller's
 memory only: a restart loses it. A client takes it with case, spaces, dashes
-and the prefix ignored, `i` and `l` read as `1`, `o` as `0`; anything
+and the prefix ignored (one that tells the kinds apart reads the prefix first,
+then drops it), `i` and `l` read as `1`, `o` as `0`; anything
 else, or another length than 16 characters, is not a code and nothing is sent.
 
 With `R` the code's 10 bytes, `K = HMAC-SHA256(R, "boneio-pair-v1 key")` and
@@ -1039,9 +1043,10 @@ with has `areas` on, by its permissions at that moment.
 
 ## Permissions
 
-Permissions are per key. The administrator sets them for each key in the panel
+Permissions are per key. The administrator sets an `integration` key's in the panel
 (Settings → Access → API keys → Permissions, or the Home Assistant page for the
-clients paired with a code), with the password; the key's own are announced in
+clients paired with a code), and any key's with
+`PUT /api/api-keys/<id>/permissions`, with the password; the key's own are announced in
 `hello.permissions` and in `permissions`. A key made without a choice has the
 defaults shown below; one made before permissions existed has them too, but
 with `names` off, as it had then. A key
@@ -1096,7 +1101,7 @@ shortest, as an output's `boneio_..._outputout1` is to its
 | Field | Type | |
 |---|---|---|
 | `id` | string | see Identity |
-| `config_id` | string or null | its id in the configuration |
+| `config_id` | string or null | the id of what it was made from: its entry in the configuration, or the Modbus entity. Not unique: an output and its duration share one |
 | `platform` | string | one of the rows of Platforms |
 | `device` | string | the id of its device |
 | `name` | string or null | |
