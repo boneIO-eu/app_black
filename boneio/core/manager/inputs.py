@@ -293,7 +293,7 @@ class InputManager:
                     (old_name != name) or (old_area != area)
                     or (old_device_class != new_device_class)
                     or (old_mqtt_sequences != new_mqtt_sequences)
-                    or not was_shown
+                    or was_shown != gpio.get(SHOW_HA, True)
                 )
 
                 # Update actions (always - this is internal to the controller)
@@ -334,7 +334,8 @@ class InputManager:
                 if hidden and was_shown:
                     self._unpublish_input_ha_discovery(EVENT_ENTITY, input_id)
                 if hidden or ha_fields_changed:
-                    _LOGGER.debug(f"HA-relevant fields changed for {input_id}, re-sending discovery")
+                    if ha_fields_changed:
+                        _LOGGER.debug(f"HA-relevant fields changed for {input_id}, re-sending discovery")
                     self._publish_input_ha_discovery(
                         ha_type=EVENT_ENTITY,
                         input_id=input_id,
@@ -431,7 +432,7 @@ class InputManager:
                 ha_fields_changed = (
                     (old_name != name) or (old_area != area)
                     or (old_device_class != new_device_class)
-                    or not was_shown
+                    or was_shown != gpio.get(SHOW_HA, True)
                 )
 
                 # Update actions (always - this is internal to the controller)
@@ -462,7 +463,8 @@ class InputManager:
                 if hidden and was_shown:
                     self._unpublish_input_ha_discovery(BINARY_SENSOR, input_id)
                 if hidden or ha_fields_changed:
-                    _LOGGER.debug(f"HA-relevant fields changed for {input_id}, re-sending discovery")
+                    if ha_fields_changed:
+                        _LOGGER.debug(f"HA-relevant fields changed for {input_id}, re-sending discovery")
                     self._publish_input_ha_discovery(
                         ha_type=BINARY_SENSOR,
                         input_id=input_id,
@@ -638,10 +640,8 @@ class InputManager:
         for input_id in inputs_to_remove | inputs_type_changed:
             input_device = self._inputs.get(input_id)
             if input_device:
-                old_area = getattr(input_device, "area", None)
-
                 # Remove HA Discovery
-                self._remove_input_ha_discovery(input_id, old_area)
+                self._remove_input_ha_discovery(input_id)
                 ha_discovery_changed = True
 
                 # Remove from internal state (GPIO detector will be replaced by new input class)
@@ -659,7 +659,7 @@ class InputManager:
             if old_area != new_area:
                 ha_discovery_changed = True
                 _LOGGER.info("Input %s area changed: %s -> %s, removing old HA Discovery", input_id, old_area, new_area)
-                self._remove_input_ha_discovery(input_id, old_area)
+                self._remove_input_ha_discovery(input_id, moving=True)
 
         # Wait for HA to process the removal before sending new discovery
         if ha_discovery_changed:
@@ -719,44 +719,24 @@ class InputManager:
             except Exception as e:
                 _LOGGER.debug("Error broadcasting input state %s: %s", input_.id, e)
 
-    def _remove_input_ha_discovery(self, input_id: str, old_area: str | None = None) -> None:
-        """Remove HA Discovery entries for an input.
-
-        This sends empty payloads to all discovery topics for the input,
-        which removes the entity from Home Assistant. This is needed when
-        an input's area changes (different area = different device identifier).
+    def _remove_input_ha_discovery(self, input_id: str, moving: bool = False) -> None:
+        """Take an input's announcement back, from whoever it was made to.
 
         Args:
-            input_id: ID of the input to remove from HA Discovery
-            old_area: The previous area of the input (used to construct old device identifier)
+            input_id: ID of the input, still registered as it was announced.
+            moving: It is announced again at once in another area, which is
+                another device to HA. With child devices the new announcement
+                replaces the old one in place.
         """
-        # Construct the old device identifier based on the old area
-        topic_prefix = self._manager._config_helper.topic_prefix
-        if old_area:
-            old_device_identifier = f"{topic_prefix}_{old_area}"
-        else:
-            old_device_identifier = topic_prefix  # If no area was set, it used the main device identifier
-
-        # Find all autodiscovery topics for this input ID with the old device identifier
-        _LOGGER.info(
-            f"Looking for autodiscovery topics for input_id={input_id}, old_device_identifier={old_device_identifier}"
-        )
-        matching_topics = self._manager._config_helper.get_autodiscovery_topics_for_id(input_id, old_device_identifier)
-        _LOGGER.info(f"Found {len(matching_topics)} matching topics: {matching_topics}")
-
-        for ha_type, topic in matching_topics:
-            _LOGGER.info(f"Removing HA Discovery for input {input_id} (old area: {old_area}): {topic}")
-            # Send empty/null payload to remove from HA (HA requires zero-length retained message)
-            self._manager.send_message(topic=topic, payload=None, retain=True)
-            # Remove from internal cache
-            self._manager._config_helper.remove_autodiscovery_msg(ha_type, topic)
-
-        # One hidden from HA is not in the cache; only the native API knows it.
+        config_helper = self._manager._config_helper
+        if moving and config_helper.ha_child_devices:
+            return
         device = self._inputs.get(input_id)
-        if not getattr(device, "show_in_ha", True) and self._manager._config_helper.native_api_enabled is True:
-            self._manager.announce_hidden(
-                input_id, EVENT_ENTITY if isinstance(device, GpioEventButton) else BINARY_SENSOR, None
-            )
+        ha_type = EVENT_ENTITY if isinstance(device, GpioEventButton) else BINARY_SENSOR
+        if getattr(device, "show_in_ha", True):
+            self._unpublish_input_ha_discovery(ha_type, input_id)
+        elif config_helper.native_api_enabled is True:
+            self._manager.announce_hidden(input_id, ha_type, None)
 
     # Sequence click types that require mqtt_sequences configuration
     SEQUENCE_CLICK_TYPES = {"double_then_long", "single_then_long", "double_then_single"}
@@ -1132,7 +1112,7 @@ class InputManager:
         Assistant given a pause, and the input announced again.
         """
         input_device = self._inputs[input_id]
-        self._remove_input_ha_discovery(input_id, input_device.area)
+        self._remove_input_ha_discovery(input_id, moving=True)
         await asyncio.sleep(DISCOVERY_REMOVAL_PAUSE)
         input_device.area = area
         self._announce_input(input_id, input_device)
@@ -1279,6 +1259,6 @@ class InputManager:
         """
         config_helper = self._manager._config_helper
         topic = f"{config_helper.ha_discovery_prefix}/{ha_type}/{config_helper.serial_number}/{input_id}/config"
-        _LOGGER.info("Input %s hidden from HA, removing discovery %s", input_id, topic)
+        _LOGGER.info("Input %s no longer announced to HA, removing discovery %s", input_id, topic)
         self._manager.send_message(topic=topic, payload=None, retain=True)
         config_helper.remove_autodiscovery_msg(ha_type, topic)

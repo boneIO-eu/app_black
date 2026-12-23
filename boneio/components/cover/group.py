@@ -51,6 +51,8 @@ class CoverGroup(BasicMqtt):
         self.area = area
         self.device_class = device_class
         self.show_in_ha = show_in_ha
+        # Whether it was last announced with only this controller's covers in it; None before that.
+        self.announced_own: bool | None = None
         self._on_tilt_change = on_tilt_change
         self._last_operation = CLOSING
         self._last_sent: tuple | None = None

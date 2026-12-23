@@ -299,7 +299,8 @@ class OutputManager:
             # Create a copy to avoid modifying the cached config
             group_copy = group.copy()
             
-            members = get_outputs(group_copy.pop("outputs"))
+            member_ids = group_copy.pop("outputs")
+            members = get_outputs(member_ids)
             if not members:
                 _LOGGER.warning(
                     "Output group %s doesn't have any members. Omitting.", group_copy.get(ID)
@@ -319,27 +320,15 @@ class OutputManager:
             
             # Store area on group object for later use
             output_group.area = area
+            output_group.all_members_known = all(
+                registered_id(x, self._outputs.get) in self._outputs for x in member_ids
+            )
             
             self._configured_output_groups[_id] = output_group
             _LOGGER.info("Created output group '%s' with %d members, area='%s'", _id, len(members), area)
             
             # Send HA autodiscovery for group
-            topic_prefix = self._manager._config_helper.topic_prefix
-            member_unique_ids = [
-                f"{topic_prefix.replace('/', '_')}_{OUTPUT}{m.id}"
-                for m in members
-            ]
-            payload = ha_group_availabilty_message(
-                id=_id,
-                name=_name,
-                config_helper=self._manager._config_helper,
-                output_type=output_group.output_type,
-                area=area,
-                member_unique_ids=member_unique_ids,
-            )
-            self._publish_discovery(
-                id=_id, ha_type=output_group.output_type, payload=payload,
-            )
+            _announce_group(self, _id, output_group)
             
             # Send initial state to WebSocket
             self._manager.loop.create_task(self._delayed_send_state(output_group))
@@ -1209,6 +1198,11 @@ def _announce_group(outputs: OutputManager, group_id: str, group: Any) -> None:
         area=getattr(group, 'area', None),
         member_unique_ids=member_unique_ids,
     )
+    # A member that was not found when the group was made may be a remote one.
+    if not getattr(group, "all_members_known", False) or any(
+        getattr(m, "is_remote", False) for m in group.group_members
+    ):
+        set_meta(payload, foreign_members=True)
     outputs._publish_discovery(
         id=group_id, ha_type=group.output_type, payload=payload,
     )

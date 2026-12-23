@@ -138,15 +138,18 @@ def offered(entity: Entity, scope: KeyScope) -> bool:
 
     Home Assistant gets everything but what the configuration hides from it.
     Another controller gets this controller's own outputs, groups, covers,
-    inputs and virtual switches, hidden or not, and nothing that is on
-    another device (``parent``): what this one uses remotely is not passed on.
+    inputs and virtual switches, hidden or not. What is on another device
+    (``parent``) is not passed on, nor is a group with a member that is, or
+    that was not known when the group was announced (``foreign_members``).
     """
     if scope != KeyScope.CONTROLLER:
         return not entity.hidden
+    meta = entity.config[PRIVATE_META_KEY]
     return (
         entity.public["source"] in _CONTROLLER_SOURCES
         and entity.platform in _CONTROLLER_PLATFORMS
-        and not entity.config[PRIVATE_META_KEY].get("parent")
+        and not meta.get("parent")
+        and not meta.get("foreign_members")
     )
 
 

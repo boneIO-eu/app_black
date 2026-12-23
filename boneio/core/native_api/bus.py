@@ -422,7 +422,7 @@ class NativeApiBus(MessageBus):
         if parsed_topic is None:
             return
         if payload in _EMPTY:
-            self._schedule_removal(announced_as or topic)
+            self._schedule_removal(self._announced.get(announced_as or topic))
             return
         if not isinstance(payload, Mapping):
             return
@@ -484,8 +484,12 @@ class NativeApiBus(MessageBus):
                     {"type": "state", "entity": entity.id, "state": state, "available": avail}
                 ))
 
-    def _schedule_removal(self, topic: str) -> None:
-        entity_id = self._announced.get(topic)
+    def withdraw(self, entity_id: str) -> None:
+        """Remove an entity as if its topic was emptied, when that topic announces another one now."""
+        if entity_id in self._entities:
+            self._schedule_removal(entity_id)
+
+    def _schedule_removal(self, entity_id: str | None) -> None:
         if entity_id is not None and entity_id not in self._pending:
             self._pending[entity_id] = asyncio.get_running_loop().call_later(
                 QUIET_SECONDS, self._remove, entity_id

@@ -180,6 +180,10 @@ class VirtualSwitchManager:
             ):
                 self._manager.send_message(topic=topic, payload=None, retain=True)
                 helper.remove_autodiscovery_msg("switch", topic)
+            elif helper.native_api_enabled is True:
+                self._manager.withdraw_from_native_api(
+                    f"{helper.topic_prefix.replace('/', '_')}_{VIRTUAL_SWITCH}{switch.id}"
+                )
         elif helper.native_api_enabled is True:
             self._manager.announce_hidden(switch.id, "switch", None)
 

@@ -19,6 +19,7 @@ sys.modules.setdefault("gpiod.line", sys.modules["gpiod"].line)
 from boneio.components.cover.remote import RemoteCoverOutput
 from boneio.components.input import binary_sensor as binary_sensor_module
 from boneio.components.input import event as event_module
+from boneio.components.output.remote import RemoteOutputBase
 from boneio.core.auth.api_keys import ApiKey, KeyScope
 from boneio.core.manager import covers as covers_module
 from boneio.core.manager import inputs as inputs_module
@@ -32,6 +33,7 @@ from boneio.core.native_api import bus as bus_module
 from boneio.core.native_api.areas import target_of
 from boneio.core.native_api.bus import Client, NativeApiBus
 from boneio.core.native_api.commands import CommandError
+from tests.mocks import area_controller
 
 from .conftest import A_KEY, make_helper, received
 
@@ -291,9 +293,9 @@ class Broker(LocalMessageBus):
         self.got.append((topic, payload))
 
 
-def _make(config: dict, native_api: bool = True) -> SimpleNamespace:
+def _make(config: dict, native_api: bool = True, child_devices: bool = False) -> SimpleNamespace:
     """A controller with the managers whose entities can be hidden, set up from ``config``."""
-    helper = make_helper(native_api_enabled=native_api)
+    helper = make_helper(native_api_enabled=native_api, ha_child_devices=child_devices)
     helper.get_config = lambda *_, **__: config
     composite, broker, native = CompositeMessageBus(), Broker(), None
     composite.add_bus(broker)
@@ -346,11 +348,11 @@ def make(monkeypatch):
     return _make
 
 
-async def _house(make, section: str, **changes) -> SimpleNamespace:
+async def _house(make, section: str, child_devices: bool = False, **changes) -> SimpleNamespace:
     """Every thing of THINGS, ``changes`` on the entry of ``section``, announced, with both kinds connected."""
     config = {name: [dict(entry)] for name, (entry, _, _) in THINGS.items()}
     config[section][0].update(changes)
-    house = make(config)
+    house = make(config, child_devices=child_devices)
     await house.announce()
     await house.mgr.virtual_switches.republish_states()
     house.mgr.covers._broadcast_all_states()
@@ -471,6 +473,128 @@ async def test_an_input_changing_kind_and_visibility_at_once(make, before, after
     assert messages[0]["entity"]["platform"] == "binary_sensor"
 
 
+async def test_an_input_changing_kind_and_hidden_at_once_stays_hidden_with_child_devices(make):
+    house = await _house(make, "event", child_devices=True)
+    house.config["binary_sensor"].append({**house.config["event"].pop(), "show_in_ha": False})
+    await house.reload()
+    house.mgr.resend_autodiscovery()
+    await _quiet()
+    assert not house.helper.is_topic_in_autodiscovery(house.topic)
+    assert [payload for topic, payload in house.broker.got if topic == house.topic] == [None]
+    assert house.uid not in _ids(house.native.snapshot())
+    assert house.uid in _ids(house.native.snapshot(scope=CONTROLLER))
+
+
+@pytest.mark.parametrize("section", ["event", "binary_sensor"])
+async def test_a_hidden_input_nothing_changed_on_is_not_logged_as_changed(make, section, caplog):
+    house = await _house(make, section, show_in_ha=False)
+    caplog.set_level("DEBUG", logger=inputs_module.__name__)
+    await house.reload()
+    assert "HA-relevant fields changed" not in caplog.text
+    house.entry["name"] = "Renamed"
+    await house.reload()
+    assert caplog.text.count("HA-relevant fields changed") == 1
+
+
+# Groups: one with a member of another device would pass that device on.
+
+
+def _remote_cover(cover_id: str, source: str) -> RemoteCoverOutput:
+    cover = RemoteCoverOutput(id=cover_id, name=cover_id, device_id="dev", cover_id="c", remote_source=source,
+                              event_bus=MagicMock())
+    cover.device_class = None
+    return cover
+
+
+async def _cover_group(make) -> SimpleNamespace:
+    house = await _house(make, "cover_group")
+    house.mgr.covers._covers |= {"far": _remote_cover("far", "mqtt"), "slave": _remote_cover("slave", "can")}
+
+    async def regroup(*members):
+        house.entry["covers"] = list(members)
+        house.mgr.covers.reload_cover_groups()
+
+    house.regroup, house.own, house.command = regroup, "blind", "open"
+    return house
+
+
+async def _output_group(make) -> SimpleNamespace:
+    """A real output manager, with a remote output and one on a CAN slave beside its own."""
+    ctl = await area_controller.build()
+    ctl.helper._native_api_enabled = True
+    config = {"output": area_controller.OUTPUTS, "output_group": [{"id": "all", "outputs": ["out1"]}]}
+    ctl.helper.get_config = lambda *_, **__: config
+    native, broker, composite = NativeApiBus(ctl.helper), Broker(), CompositeMessageBus()
+    composite.add_bus(broker)
+    composite.add_bus(native)
+    ctl.mgr._message_bus, ctl.mgr.send_message = composite, composite.send_message
+    ctl.mgr.outputs._outputs |= {
+        name: RemoteOutputBase(id=name, name=name, device_id="dev", output_id="o", remote_source=source,
+                               event_bus=MagicMock(), message_bus=composite, topic_prefix=ctl.helper.topic_prefix)
+        for name, source in (("far", "mqtt"), ("slave", "can"))
+    }
+
+    async def regroup(*members):
+        config["output_group"][0]["outputs"] = list(members)
+        await ctl.mgr.outputs.reload_outputs()
+        # A full announcement reads the group again.
+        await ctl.mgr.outputs.send_ha_autodiscovery()
+
+    await regroup("out1")
+    house = SimpleNamespace(mgr=ctl.mgr, native=native, broker=broker, regroup=regroup, own="out1",
+                            command="turn_on", uid="boneio_blk0001_groupall")
+    for name, scope in (("ha", KeyScope.INTEGRATION), ("other", CONTROLLER)):
+        client = Client(scope=scope)
+        native.clients.add(client)
+        native.subscribe(client, None)
+        setattr(house, name, client)
+        setattr(house, f"{name}_first", received(client)[0])
+    return house
+
+
+def _of(messages: list[dict], uid: str) -> list[str]:
+    """The kinds of the messages about one entity."""
+    return [m["type"] for m in messages
+            if m.get("entity") == uid or (isinstance(m.get("entity"), dict) and m["entity"]["id"] == uid)]
+
+
+@pytest.mark.parametrize("build", [_cover_group, _output_group])
+@pytest.mark.parametrize("member", ["far", "slave", "nowhere"])
+async def test_a_group_with_a_member_not_its_own_is_not_passed_on(make, build, member):
+    house = await build(make)
+    assert house.uid in _ids(house.ha_first) & _ids(house.other_first)
+
+    await house.regroup(house.own, member)
+    await _quiet()
+    assert _of(received(house.other), house.uid) == ["entity_removed"]
+    assert not {"entity_removed", "entity_added"} & set(_of(received(house.ha), house.uid))
+    assert house.uid in _ids(house.native.snapshot())
+    assert house.uid not in _ids(house.native.snapshot(scope=CONTROLLER))
+    house.native._deliver = deliver = AsyncMock()
+    with pytest.raises(KeyError):
+        await house.native.command(CONTROLLER_KEY, house.uid, house.command, {})
+    deliver.assert_not_called()
+    await house.native.command(A_KEY, house.uid, house.command, {})
+    deliver.assert_called_once()
+
+    await house.regroup(house.own)
+    await _quiet()
+    assert _of(received(house.other), house.uid) == ["entity_added", "state"]
+    assert not {"entity_removed", "entity_added"} & set(_of(received(house.ha), house.uid))
+
+
+async def test_a_cover_replaced_by_a_remote_one_takes_its_group_out_of_view(make):
+    """The group's own entry did not change, so its reload keeps it as it is."""
+    house = await _cover_group(make)
+    house.config["cover"].clear()
+    house.mgr.covers.reload_covers()
+    assert _of(received(house.other), house.uid)[0] == "entity_removed"
+    house.mgr.covers._covers["blind"] = _remote_cover("blind", "mqtt")
+    house.mgr.covers.refresh_cover_groups()
+    assert house.uid not in _ids(house.native.snapshot(scope=CONTROLLER))
+    assert house.uid in _ids(house.native.snapshot())
+
+
 async def test_a_cover_changing_type_while_hidden_stays(make):
     house = await _house(make, "cover", show_in_ha=False)
     house.entry.update(platform="venetian", tilt_duration="1s")
@@ -497,8 +621,11 @@ async def test_a_virtual_switch_going_leaves_an_output_of_its_id(make, bus, chan
     await _quiet()
     assert house.helper.is_topic_in_autodiscovery(house.topic)
     assert (house.topic, None) not in house.broker.got
+    # The switch itself goes, from whoever it is not for any more.
     for scope in (KeyScope.INTEGRATION, CONTROLLER):
-        assert f"{UID}outputaway" in _ids(house.native.snapshot(scope=scope))
+        left = _ids(house.native.snapshot(scope=scope))
+        assert f"{UID}outputaway" in left
+        assert (house.uid in left) is (change == "hide" and scope is CONTROLLER)
 
 
 async def test_remote_entities_are_offered_to_nobody(make, bus):

@@ -62,6 +62,7 @@ def set_meta(
     area: str | None = _KEEP,
     parent: str | None = _KEEP,
     hidden: bool = False,
+    foreign_members: bool = False,
 ) -> dict[str, Any]:
     """Set what ``payload`` describes under ``PRIVATE_META_KEY`` and return it.
 
@@ -71,12 +72,16 @@ def set_meta(
     given keep their value, or are None. The metadata dict is replaced, never
     changed in place, so a shallow copy of a payload can be given its own.
     ``hidden`` adds ``"hidden": True``: the entity is not for Home Assistant.
+    ``foreign_members`` adds ``"foreign_members": True``: the group has a member
+    that is on another device, or that is not known.
     """
     given = {"source": source, "id": config_id, "area": area, "parent": parent}
     meta = dict.fromkeys(given) | payload.get(PRIVATE_META_KEY, {})
     meta |= {key: value for key, value in given.items() if value is not _KEEP}
     if hidden:
         meta["hidden"] = True
+    if foreign_members:
+        meta["foreign_members"] = True
     payload[PRIVATE_META_KEY] = meta
     return payload
 

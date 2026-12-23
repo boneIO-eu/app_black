@@ -768,13 +768,20 @@ class Manager:
             payload: Discovery payload dict; None once the entity is gone.
         """
         topic = f"{self._config_helper.ha_discovery_prefix}/{ha_type}/{self._config_helper.serial_number}/{id}/config"
+        self._on_native_bus("announce_hidden", topic, payload)
+
+    def withdraw_from_native_api(self, unique_id: str) -> None:
+        """Remove an entity from the native API alone, when its discovery topic announces another one now."""
+        self._on_native_bus("withdraw", unique_id)
+
+    def _on_native_bus(self, method: str, *args: Any) -> None:
+        """Call the native API's bus, if there is one; its failure stops nothing, as a bus's failure to send."""
         try:
             for bus in self._message_bus.buses:
-                if hasattr(bus, "announce_hidden"):
-                    bus.announce_hidden(topic, payload)
+                if hasattr(bus, method):
+                    getattr(bus, method)(*args)
         except Exception as err:
-            # As a bus's failure to send: whatever is being set up goes on.
-            _LOGGER.error("Could not announce hidden %s %s to the native API: %s", ha_type, id, err)
+            _LOGGER.error("Native API: %s of %s failed: %s", method, args[0], err)
 
     async def _handle_update_install_command(self, topic: str, payload: str) -> None:
         """Handle update install command from Home Assistant.

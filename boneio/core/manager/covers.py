@@ -550,9 +550,21 @@ class CoverManager:
             self._broadcast_group_states()
 
     def refresh_cover_groups(self) -> None:
-        """Recompute every group, after covers were added, removed or replaced."""
-        for group in self._groups.values():
+        """Recompute every group, after covers were added, removed or replaced.
+
+        One whose members became, or stopped being, all this controller's own
+        is announced again: the native API passes on only those that are.
+        """
+        native_api = self._manager._config_helper.native_api_enabled is True
+        for group_id, group in self._groups.items():
             group.recompute()
+            if native_api and group.announced_own != self._only_own_members(group):
+                self._announce_cover(group_id, group)
+
+    def _only_own_members(self, group: CoverGroup) -> bool:
+        """Whether every member is registered now and is a cover of this controller, not a remote one."""
+        members = [self.get_cover(member_id) for member_id in group.members]
+        return all(member is not None and not getattr(member, "is_remote", False) for member in members)
 
     @staticmethod
     def _halt_cover(cover: Any) -> None:
@@ -712,6 +724,9 @@ class CoverManager:
             topic = f"{self._manager._config_helper.topic_prefix}/{COVER}/{cover_id}/availability"
             payload["availability"] = [*payload["availability"], {"topic": topic}]
             payload["availability_mode"] = "all"
+            cover.announced_own = self._only_own_members(cover)
+            if not cover.announced_own:
+                set_meta(payload, foreign_members=True)
         if is_remote:
             set_meta(payload, parent=cover.device_id)
         announce = self._manager.announce_hidden if hidden else self._manager.publish_ha_discovery

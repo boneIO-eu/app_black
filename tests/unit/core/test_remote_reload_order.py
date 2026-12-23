@@ -415,7 +415,8 @@ def test_an_output_group_finds_a_member_by_its_id_as_written_or_by_its_name() ->
     outputs._outputs = {"Gniazdko łazienka": remote, "Lampakuchnia": local}
     outputs._outputs_group = [{"id": "grupa", "outputs": ["Gniazdko łazienka", "Lampa kuchnia"]}]
     built = {}
-    outputs._create_output_group = lambda **kw: built.setdefault("group", SimpleNamespace(output_type="switch", **kw))
+    outputs._create_output_group = lambda **kw: built.setdefault(
+        "group", SimpleNamespace(output_type="switch", group_members=kw["members"], **kw))
     outputs._publish_discovery = MagicMock()
     outputs._delayed_send_state = MagicMock()
 
