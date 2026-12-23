@@ -423,8 +423,17 @@ async def send_initial_states(
         True if all states sent successfully, False if connection lost
     """
 
+    loop = asyncio.get_running_loop()
+    yield_at = loop.time() + 0.02
+
     async def send_state_update(update: Event) -> bool:
         """Send state update and return True if successful."""
+        nonlocal yield_at
+        # A writable WebSocket can send the whole snapshot without suspending.
+        # Let timers and input callbacks run between short bursts.
+        if loop.time() >= yield_at:
+            await asyncio.sleep(0)
+            yield_at = loop.time() + 0.02
         try:
             if websocket.application_state == WebSocketState.CONNECTED:
                 await websocket.send_json(update.model_dump())
@@ -852,6 +861,7 @@ async def websocket_endpoint(websocket: WebSocket, boneio_manager: Manager = Dep
         _LOGGER.error(f"Unexpected error in WebSocket handler: {type(e).__name__} - {e}")
     finally:
         _LOGGER.debug("Cleaning up WebSocket connection")
+        await websocket_manager.disconnect(websocket)
         if not websocket_manager.active_connections:
             remove_all_websocket_listeners(boneio_manager=boneio_manager)
 

@@ -1,13 +1,15 @@
 """Regression cases for degraded operation on the controller."""
 
 import asyncio
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from boneio.core.manager.usage_history import UsageHistory
 from boneio.core.messaging.queue import UniqueQueue
+from boneio.models.events import InputEvent, OutputEvent
 from boneio.models.mqtt import MQTTMessageSend
+from boneio.webui.websocket_manager import WebSocketManager
 
 
 async def test_backlog_keeps_latest_state_and_each_click():
@@ -45,6 +47,58 @@ def test_invalid_history_is_preserved_and_does_not_prevent_start(tmp_path, data)
     assert path.with_suffix(".invalid").read_text() == data
     history.configure({"enabled": False})
     assert not path.with_suffix(".invalid").exists()
+
+
+async def test_failed_initial_state_cleans_up(monkeypatch):
+    from boneio.webui import app as module
+
+    manager = WebSocketManager()
+    monkeypatch.setattr(module.app.state, "websocket_manager", manager, raising=False)
+    monkeypatch.setattr(module, "send_initial_states", AsyncMock(return_value=False))
+    await module.websocket_endpoint(AsyncMock(), MagicMock())
+    assert not manager.active_connections
+
+
+async def test_slow_websocket_cannot_hold_up_state_dispatch():
+    manager = WebSocketManager()
+    slow, fast = AsyncMock(), AsyncMock()
+    gate = asyncio.Event()
+
+    async def blocked(payload):
+        await gate.wait()
+
+    slow.send_json.side_effect = blocked
+    manager.active_connections = [slow, fast]
+    async with asyncio.timeout(0.5):
+        for _ in range(2):
+            await manager.broadcast_state(InputEvent.model_construct(entity_id="in1"))
+            await manager.broadcast_state(OutputEvent.model_construct(entity_id="out1"))
+        await asyncio.sleep(0)
+        assert fast.send_json.await_count == 3
+        assert slow.send_json.await_count == 1
+        gate.set()
+        await asyncio.gather(*manager._senders.values())
+    assert not manager._pending and not manager._senders
+
+
+async def test_overflow_closes_only_the_behind_client(monkeypatch):
+    monkeypatch.setattr("boneio.webui.websocket_manager.MAX_PENDING_STATES", 2)
+    manager = WebSocketManager()
+    slow, fast = AsyncMock(), AsyncMock()
+    gate = asyncio.Event()
+
+    async def blocked(payload):
+        await gate.wait()
+
+    slow.send_json.side_effect = blocked
+    manager.active_connections = [slow, fast]
+    for _ in range(4):
+        await manager.broadcast_state(InputEvent.model_construct(entity_id="in1"))
+        await asyncio.sleep(0)
+    gate.set()
+    await asyncio.gather(*manager._senders.values())
+    assert manager.active_connections == [fast]
+    assert fast.send_json.await_count == 4
 
 
 async def test_offline_commands_do_not_build_up():

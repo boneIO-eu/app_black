@@ -54,3 +54,20 @@ async def test_dump_sends_unavailable_group_at_its_members_last_position():
     sent = await dump({"g": group})
     (state,) = [p["state"] for p in sent if p.get("state", {}).get("id") == "g"]
     assert state["available"] is False and state["position"] == 50 and state["current_operation"] == "idle"
+
+
+async def test_busy_snapshot_lets_pending_callbacks_run_before_completion(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from boneio.webui import app as panel
+
+    # Simulate a slow controller without making the test sleep.
+    times = iter((0.0, 0.001, 0.04, 0.041))
+    clock = SimpleNamespace(time=lambda: next(times, 0.042))
+    monkeypatch.setattr(panel, "asyncio", SimpleNamespace(get_running_loop=lambda: clock, sleep=asyncio.sleep))
+    group = make_group({"a": member(40)})
+    seen = []
+    asyncio.get_running_loop().call_soon(seen.append, "timer")
+    result = await dump({"a": group, "b": group})
+    assert seen == ["timer"]
+    assert result[-1] == {"event_type": "states_sent"}

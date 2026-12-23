@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import logging
 import weakref
+from collections import OrderedDict
 from datetime import UTC, datetime
 from collections.abc import Callable
 from typing import Any
@@ -21,11 +22,8 @@ JWT_ALGORITHM = "HS256"
 # How long a single frame may take to reach one client before that client is
 # treated as gone. A socket whose peer stopped being routable does not raise —
 # the kernel buffer fills and the write waits, for as long as TCP keeps
-# retrying. Every entity event on this device is dispatched by one worker task
-# that awaits this broadcast, so an unbounded wait here stops inputs, outputs,
-# covers and sensors until the service is restarted, while the click detector
-# upstream keeps logging clicks that no longer do anything. A frame of a few
-# hundred bytes reaches any working client in well under a second.
+# retrying. One slow socket must never stall the event worker or exhaust memory.
+MAX_PENDING_STATES = 256
 WS_SEND_TIMEOUT = 5.0
 
 # How often an open socket's session is looked at again, so one signed out,
@@ -57,7 +55,8 @@ class WebSocketManager:
         self.active_connections: list[WebSocket] = []
         self._lock = asyncio.Lock()
         self._closing = False
-        self._cleanup_tasks: list[asyncio.Task] = []
+        self._pending: dict[WebSocket, OrderedDict[object, dict[str, Any]]] = {}
+        self._senders: dict[WebSocket, asyncio.Task] = {}
         self._jwt_secret = jwt_secret
         self._auth_required = auth_required
         # The session each socket opened with a token was accepted under. Weak,
@@ -200,9 +199,14 @@ class WebSocketManager:
         try:
             if websocket in self.active_connections:
                 self.active_connections.remove(websocket)
+                self._pending.pop(websocket, None)
+                sender = self._senders.pop(websocket, None)
+                if sender and sender is not asyncio.current_task():
+                    sender.cancel()
                 if websocket.application_state == WebSocketState.CONNECTED:
                     try:
-                        await websocket.close(code=1000)
+                        async with asyncio.timeout(1):
+                            await websocket.close(code=1000)
                     except Exception as e:
                         _LOGGER.error(f"Error closing WebSocket: {e}")
         except ValueError:
@@ -218,9 +222,7 @@ class WebSocketManager:
         self._closing = True
         _LOGGER.info("Closing all WebSocket connections...")
 
-        for websocket in list(self.active_connections):
-            with contextlib.suppress(Exception):
-                await self.disconnect(websocket)
+        await asyncio.gather(*(self.disconnect(ws) for ws in self.active_connections[:]))
 
     async def _send_one(self, connection: WebSocket, payload: dict[str, Any], what: str) -> WebSocket | None:
         """Send one payload to one client.
@@ -284,18 +286,45 @@ class WebSocketManager:
         if not dead:
             return
 
-        async with self._lock:
-            for connection in dead:
-                if connection in self.active_connections:
+        await asyncio.gather(*(self.disconnect(connection) for connection in dead))
+
+    async def _drain_states(self, connection: WebSocket) -> None:
+        """One writer per busy socket. No task stays around for idle clients."""
+        try:
+            while pending := self._pending.get(connection):
+                _, payload = pending.popitem(last=False)
+                if await self._send_one(connection, payload, "state") is not None:
                     await self.disconnect(connection)
+                    return
+            if connection not in self._pending:
+                # The queue overflowed. Reconnecting requests a fresh snapshot.
+                await self.disconnect(connection)
+        finally:
+            self._senders.pop(connection, None)
+            self._pending.pop(connection, None)
 
     async def broadcast_state(self, event: Event):
-        if self._closing:
+        if self._closing or not self.active_connections:
             return
         if not isinstance(event, Event):
             return
-
-        await self._fan_out(event.model_dump(), "state")
+        payload = event.model_dump()
+        # Merge snapshots only. Two button presses must remain two events.
+        key = (event.event_type, event.entity_id) if event.event_type in {
+            "output", "cover", "sensor", "host", "group"
+        } else object()
+        for connection in self.active_connections:
+            pending = self._pending.get(connection)
+            if pending is None:
+                if connection in self._senders:
+                    continue  # already marked for disconnection
+                pending = self._pending[connection] = OrderedDict()
+                self._senders[connection] = asyncio.create_task(self._drain_states(connection))
+            pending.pop(key, None)
+            if len(pending) >= MAX_PENDING_STATES:
+                del self._pending[connection]
+                continue
+            pending[key] = payload
 
     async def broadcast(self, data: dict[str, Any]):
         """Broadcast a raw dict message to all connected WebSocket clients.
