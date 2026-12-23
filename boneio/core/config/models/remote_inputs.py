@@ -22,7 +22,7 @@ class RemoteInput(Model):
 
     id: Str = Field(None, description="Input ID")
     name: str | None = Field(None, description="Display Name")
-    remote_source: Literal["esphome_api", "can", "mqtt", "zigbee2mqtt"] = Field(description="Remote Source Protocol")
+    remote_source: Literal["esphome_api", "can", "mqtt", "zigbee2mqtt", "boneio_api"] = Field(description="Remote Source Protocol")
     device_id: str = Field(description="Remote Device ID")
     input_id: str = Field(description="Input/Sensor ID")
     topic: str | None = Field(None, description="MQTT topic (mqtt source only)")

@@ -308,9 +308,10 @@
               "esphome_api",
               "wled",
               "can",
-              "zigbee2mqtt"
+              "zigbee2mqtt",
+              "boneio_api"
             ],
-            "markdownDescription": "Protocol\n\nCommunication protocol to use:\n- mqtt: Standard MQTT (boneIO Black, ESPHome, other MQTT devices)",
+            "markdownDescription": "Protocol\n\nCommunication protocol to use:\n- mqtt: Standard MQTT (boneIO Black, ESPHome, other MQTT devices)\n- boneio_api: another boneIO Black over its native API",
             "type": "string",
             "title": "Protocol"
           },
@@ -824,6 +825,49 @@
               ]
             },
             "title": "Zigbee2mqtt"
+          },
+          "boneio_api": {
+            "properties": {
+              "host": {
+                "description": "Host",
+                "minLength": 1,
+                "type": "string",
+                "title": "Host"
+              },
+              "port": {
+                "default": 8443,
+                "description": "Port",
+                "maximum": 65535,
+                "minimum": 1,
+                "type": [
+                  "integer",
+                  "string"
+                ],
+                "title": "Port"
+              },
+              "serial": {
+                "description": "Controller Serial Number",
+                "minLength": 1,
+                "type": "string",
+                "title": "Serial"
+              }
+            },
+            "required": [
+              "host",
+              "serial"
+            ],
+            "type": [
+              "object",
+              "string"
+            ],
+            "description": "boneIO Black Native API",
+            "markdownDescription": "boneIO Black Native API\n\nAnother boneIO Black reached over its native API: its address (host,\nport) and serial number. The key from pairing is not written here.",
+            "x-dependencies": {
+              "protocol": [
+                "boneio_api"
+              ]
+            },
+            "title": "Boneio api"
           }
         },
         "required": [
@@ -863,9 +907,10 @@
               "esphome_api",
               "can",
               "mqtt",
-              "zigbee2mqtt"
+              "zigbee2mqtt",
+              "boneio_api"
             ],
-            "markdownDescription": "Remote Source Protocol\n\nProtocol used to receive input state:\n- esphome_api: ESPHome native API binary sensor\n- mqtt: a topic the device publishes its state on. Defaults to the\n  topic another boneIO uses for its own inputs, so mirroring a peer\n  needs nothing else; set `topic` for anything that is not a boneIO.\n- can: NOT IMPLEMENTED. The value still loads so an existing config\n  does not stop the controller from starting, but the input is\n  refused at startup with an error rather than created as one that\n  never changes state.",
+            "markdownDescription": "Remote Source Protocol\n\nProtocol used to receive input state:\n- esphome_api: ESPHome native API binary sensor\n- boneio_api: an input of another boneIO Black, over its native API\n- mqtt: a topic the device publishes its state on. Defaults to the\n  topic another boneIO uses for its own inputs, so mirroring a peer\n  needs nothing else; set `topic` for anything that is not a boneIO.\n- can: NOT IMPLEMENTED. The value still loads so an existing config\n  does not stop the controller from starting, but the input is\n  refused at startup with an error rather than created as one that\n  never changes state.",
             "type": "string",
             "title": "Remote source"
           },
@@ -2295,9 +2340,10 @@
               "can",
               "mqtt",
               "wled",
-              "zigbee2mqtt"
+              "zigbee2mqtt",
+              "boneio_api"
             ],
-            "markdownDescription": "Remote Source Protocol\n\nProtocol used to control the output:\n- esphome_api: ESPHome native API switch/light\n- can: CAN bus output control\n- mqtt: MQTT switch topic\n- wled: WLED HTTP/WebSocket API (main or segment)",
+            "markdownDescription": "Remote Source Protocol\n\nProtocol used to control the output:\n- esphome_api: ESPHome native API switch/light\n- boneio_api: an output or cover of another boneIO Black, over its native API\n- can: CAN bus output control\n- mqtt: MQTT switch topic\n- wled: WLED HTTP/WebSocket API (main or segment)",
             "type": "string",
             "title": "Remote source"
           },

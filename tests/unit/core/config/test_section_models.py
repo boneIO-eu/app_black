@@ -255,6 +255,8 @@ def _bases() -> list[tuple[str, dict, tuple, bool]]:
                        "hysteresis": 0.5, "show_in_ha": True, "area": "living", "device_class": "heat",
                        "actions": {"pressed": [dict(ACTIONS[0])], "released": [dict(ACTIONS[3])]}},
          (), False),
+        ("remote_devices", {"id": "cellar", "name": "Cellar", "protocol": "boneio_api", "device_type": "boneio_black",
+                            "boneio_api": {"host": "10.0.0.7", "port": 8443, "serial": "blk_269255"}}, (), False),
     ]
     return bases
 

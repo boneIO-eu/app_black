@@ -25,9 +25,10 @@
               "esphome_api",
               "wled",
               "can",
-              "zigbee2mqtt"
+              "zigbee2mqtt",
+              "boneio_api"
             ],
-            "markdownDescription": "Protocol\n\nCommunication protocol to use:\n- mqtt: Standard MQTT (boneIO Black, ESPHome, other MQTT devices)",
+            "markdownDescription": "Protocol\n\nCommunication protocol to use:\n- mqtt: Standard MQTT (boneIO Black, ESPHome, other MQTT devices)\n- boneio_api: another boneIO Black over its native API",
             "type": "string",
             "title": "Protocol"
           },
@@ -541,6 +542,49 @@
               ]
             },
             "title": "Zigbee2mqtt"
+          },
+          "boneio_api": {
+            "properties": {
+              "host": {
+                "description": "Host",
+                "minLength": 1,
+                "type": "string",
+                "title": "Host"
+              },
+              "port": {
+                "default": 8443,
+                "description": "Port",
+                "maximum": 65535,
+                "minimum": 1,
+                "type": [
+                  "integer",
+                  "string"
+                ],
+                "title": "Port"
+              },
+              "serial": {
+                "description": "Controller Serial Number",
+                "minLength": 1,
+                "type": "string",
+                "title": "Serial"
+              }
+            },
+            "required": [
+              "host",
+              "serial"
+            ],
+            "type": [
+              "object",
+              "string"
+            ],
+            "description": "boneIO Black Native API",
+            "markdownDescription": "boneIO Black Native API\n\nAnother boneIO Black reached over its native API: its address (host,\nport) and serial number. The key from pairing is not written here.",
+            "x-dependencies": {
+              "protocol": [
+                "boneio_api"
+              ]
+            },
+            "title": "Boneio api"
           }
         },
         "required": [

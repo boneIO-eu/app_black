@@ -27,6 +27,7 @@ class RemoteDeviceProtocol(StrEnum):
     ESPHOME_API = "esphome_api"
     WLED = "wled"
     ZIGBEE2MQTT = "zigbee2mqtt"
+    BONEIO_API = "boneio_api"
 
 
 class RemoteDeviceType(StrEnum):

@@ -2,8 +2,8 @@
 and Zigbee2MQTT bridges.
 
 A protocol's block
-(``mqtt``, ``esphome_api``, ``wled``, ``can``, ``zigbee2mqtt``) is only allowed
-on a device of that protocol.
+(``mqtt``, ``esphome_api``, ``wled``, ``can``, ``zigbee2mqtt``, ``boneio_api``) is
+only allowed on a device of that protocol.
 """
 
 from __future__ import annotations
@@ -101,6 +101,42 @@ class Zigbee2mqttBlock(Model):
         return value
 
 
+class BoneioApiBlock(Model):
+    host: str = Field(description="Host", min_length=1)
+    port: int = Field(8443, description="Port", ge=1, le=65535)
+    serial: str = Field(description="Controller Serial Number", min_length=1)
+
+
+def boneio_api_serial_errors(devices: list, own_serials: list[str]) -> list[str]:
+    """Why these neighbours' serials would clash; empty when they would not.
+
+    A neighbour is another controller, listed once. Serials are compared
+    ignoring case and the ``blk_`` / ``blk`` spelling.
+    """
+
+    def key(serial: str) -> str:
+        return serial.lower().replace("blk_", "blk", 1)
+
+    own = {key(serial) for serial in own_serials}
+    errors: list[str] = []
+    owners: dict[str, object] = {}
+    for device in devices:
+        if not isinstance(device, dict) or device.get("protocol") != "boneio_api":
+            continue
+        block = device.get("boneio_api")
+        serial = block.get("serial") if isinstance(block, dict) else None
+        if not isinstance(serial, str) or not serial:
+            continue
+        name = device.get("id")
+        if key(serial) in own:
+            errors.append(f"'{name}': serial {serial} is this controller.")
+        elif key(serial) in owners:
+            errors.append(f"'{name}': serial {serial} is already used by '{owners[key(serial)]}'.")
+        else:
+            owners[key(serial)] = name
+    return errors
+
+
 def zigbee2mqtt_topic_errors(devices: list, controller_topics: list[str]) -> list[str]:
     """Why these bridges' base topics would clash; empty when they would not.
 
@@ -133,7 +169,7 @@ class RemoteDevice(Model):
 
     id: Str = Field(description="Device ID")
     name: str = Field(description="Device Name")
-    protocol: Literal["mqtt", "esphome_api", "wled", "can", "zigbee2mqtt"] = Field(description="Protocol")
+    protocol: Literal["mqtt", "esphome_api", "wled", "can", "zigbee2mqtt", "boneio_api"] = Field(description="Protocol")
     device_type: Literal["boneio_black", "esphome", "wled", "generic", "edge_input4", "zigbee2mqtt"] = Field(
         "boneio_black", description="Device Type"
     )
@@ -156,11 +192,18 @@ class RemoteDevice(Model):
         description="Zigbee2MQTT Bridge",
         json_schema_extra={"x-dependencies": {"protocol": ["zigbee2mqtt"]}},
     )
+    boneio_api: BoneioApiBlock | None = Field(
+        None,
+        description="boneIO Black Native API",
+        json_schema_extra={"x-dependencies": {"protocol": ["boneio_api"]}},
+    )
 
     @model_validator(mode="after")
     def _block_fits_protocol(self) -> RemoteDevice:
         wrong = [
-            k for k in ("mqtt", "esphome_api", "wled", "can", "zigbee2mqtt") if getattr(self, k) is not None and self.protocol != k
+            k
+            for k in ("mqtt", "esphome_api", "wled", "can", "zigbee2mqtt", "boneio_api")
+            if getattr(self, k) is not None and self.protocol != k
         ]
         if wrong:
             raise ValueError(f"{', '.join(wrong)}: only allowed with protocol {' / '.join(wrong)}")
@@ -170,6 +213,11 @@ class RemoteDevice(Model):
             if self.device_type not in ("edge_input4", "boneio_black"):
                 raise ValueError("device_type: protocol can is an Edge Input 4 (edge_input4) or a Black (boneio_black)")
             self.can.serial = self.can.serial.lower()
+        if self.protocol == "boneio_api":
+            if self.boneio_api is None:
+                raise ValueError("boneio_api: required with protocol boneio_api (the controller's host and serial)")
+            if self.device_type != "boneio_black":
+                raise ValueError("device_type: protocol boneio_api is a boneIO Black (boneio_black)")
         return self
 
 

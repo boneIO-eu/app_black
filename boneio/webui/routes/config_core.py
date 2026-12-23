@@ -25,7 +25,10 @@ from boneio.core.auth.models import Role
 from boneio.core.config import models as config_models
 from boneio.core.config.area_references import AREA_SECTIONS, dangling_area_errors
 from boneio.core.config.modbus_buses import bus_change_errors, bus_reference_errors
-from boneio.core.config.models.remote_devices import zigbee2mqtt_topic_errors
+from boneio.core.config.models.remote_devices import (
+    boneio_api_serial_errors,
+    zigbee2mqtt_topic_errors,
+)
 from boneio.core.config.secret_masking import mask_secrets, restore_secrets
 from boneio.core.config.sections import ACCESS_SECTIONS, AGENT_SECRET_KEYS, RESTART_REQUIRED_SECTIONS
 from boneio.core.config.yaml_util import (
@@ -883,6 +886,13 @@ def _controller_topics() -> list[str]:
     return [topic for topic in topics if isinstance(topic, str)]
 
 
+def _controller_serials() -> list[str]:
+    """This controller's serials: the one it goes by and, under an override, its real one."""
+    helper = getattr(getattr(_get_app_state(), "manager", None), "config_helper", None)
+    serials = (getattr(helper, "serial_number", None), getattr(helper, "real_serial", None))
+    return [serial for serial in serials if isinstance(serial, str) and serial != "blk_unknown"]
+
+
 async def _cover_group_id_errors(covers: list) -> list[str]:
     """A cover may not take the id of a stored cover group: both answer to the same topics.
 
@@ -936,6 +946,7 @@ async def _section_errors(section: str, data: dict | list) -> list[str]:
 
     if section == "remote_devices" and isinstance(data, list):
         errors += zigbee2mqtt_topic_errors(data, _controller_topics())
+        errors += boneio_api_serial_errors(data, _controller_serials())
 
     if section in ("modbus", "modbus_devices") and isinstance(data, list):
         errors += await _modbus_bus_errors(section, data)
