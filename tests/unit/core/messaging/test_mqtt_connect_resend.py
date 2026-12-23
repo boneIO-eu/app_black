@@ -69,3 +69,59 @@ async def test_a_state_queued_before_the_broker_and_resent_on_connect_is_publish
     manager.resend_states.assert_awaited_once()
     published = [c.kwargs["topic"] for c in mqtt.publish.await_args_list]
     assert published.count(STATE_TOPIC) == 1
+
+
+def _discovery_client():
+    helper = MagicMock()
+    helper.ha_discovery = True
+    helper.ha_discovery_prefix = "ha"
+    helper.ha_types = ["light", "switch"]
+    helper.serial_number = "local"
+    helper.subscribe_topic = "local/cmd/#"
+    mqtt = MQTTClient(host="localhost", config_helper=helper)
+    mqtt.asyncio_client = _Connected()
+    mqtt.publish = AsyncMock()
+    mqtt.subscribe = AsyncMock()
+    mqtt.handle_messages = AsyncMock()
+    return mqtt
+
+
+async def test_only_cleanup_waits_for_the_discovery_cache():
+    mqtt = _discovery_client()
+    await mqtt.subscribe_and_listen("peer/in", AsyncMock())
+    session = asyncio.create_task(mqtt._subscribe_manager(_manager(mqtt)))
+    try:
+        await asyncio.wait_for(mqtt.wait_until_subscribed(), 1)
+        topics = mqtt.subscribe.await_args.kwargs["topics"]
+        assert {"peer/in", "local/cmd/#", "homeassistant/status"} <= set(topics)
+        assert not set(topics).intersection(mqtt._discovery_topics)
+        mqtt.release_discovery_cleanup()
+        mqtt.release_discovery_cleanup()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert mqtt.subscribe.await_count == 2
+        assert mqtt.subscribe.await_args.kwargs["topics"] == ["ha/light/local/#", "ha/switch/local/#"]
+    finally:
+        session.cancel()
+        await asyncio.gather(session, return_exceptions=True)
+
+
+async def test_disconnect_cancels_pending_cleanup_and_next_session_subscribes_once():
+    mqtt = _discovery_client()
+    session = asyncio.create_task(mqtt._subscribe_manager(_manager(mqtt)))
+    await asyncio.wait_for(mqtt.wait_until_subscribed(), 1)
+    session.cancel()
+    await asyncio.gather(session, return_exceptions=True)
+    mqtt.release_discovery_cleanup()
+    await asyncio.sleep(0)
+    assert mqtt.subscribe.await_count == 1
+    mqtt.subscribe.reset_mock()
+    session = asyncio.create_task(mqtt._subscribe_manager(_manager(mqtt)))
+    try:
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert mqtt.subscribe.await_count == 1
+        assert set(mqtt._discovery_topics) <= set(mqtt.subscribe.await_args.kwargs["topics"])
+    finally:
+        session.cancel()
+        await asyncio.gather(session, return_exceptions=True)

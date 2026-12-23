@@ -107,7 +107,7 @@ class MQTTClient(MessageBus):
         # Until startup has registered every entity, a retained config missing
         # from the cache may be one that just hasn't been registered yet. Such
         # topics wait here and are judged once release_discovery_cleanup() runs.
-        self._discovery_cleanup_held = True
+        self._discovery_cleanup_ready = asyncio.Event()
         self._held_discovery_topics: set[str] = set()
         self._running = True
         # The running session, so new credentials can end it on purpose.
@@ -491,8 +491,16 @@ class MQTTClient(MessageBus):
                     tasks.add(reconnect_task)
                 tasks.add(messages_task)
 
-                topics = self._topics + list(self._mqtt_energy_listeners.keys()) + self._discovery_topics
+                # Commands and remote inputs must work immediately. Our own
+                # HA configs are retained. Subscribe for cleanup once they
+                # are published, avoiding both the old replay and our echo.
+                topics = self._topics + list(self._mqtt_energy_listeners)
+                defer_cleanup = bool(self._discovery_topics) and not self._discovery_cleanup_ready.is_set()
+                if not defer_cleanup:
+                    topics.extend(self._discovery_topics)
                 await self.subscribe(topics=topics)
+                if defer_cleanup:
+                    tasks.add(asyncio.create_task(self._subscribe_for_cleanup()))
                 self._subscribed.set()
                 # Connected: the next outage starts the backoff from scratch
                 # instead of waiting as long as the worst one before it.
@@ -521,6 +529,11 @@ class MQTTClient(MessageBus):
         """State of MQTT Client."""
         return self._connection_established
 
+    async def _subscribe_for_cleanup(self) -> None:
+        """Owned by this MQTT session, cancelled with it on disconnect."""
+        await self._discovery_cleanup_ready.wait()
+        await self.subscribe(topics=self._discovery_topics)
+
     def release_discovery_cleanup(self) -> None:
         """Start removing discovery entities that aren't in the cache.
 
@@ -528,9 +541,9 @@ class MQTTClient(MessageBus):
         the broker replayed before then are removed now if they still aren't
         in the cache; from here on, an unknown topic is removed as it arrives.
         """
-        if not self._discovery_cleanup_held:
+        if self._discovery_cleanup_ready.is_set():
             return
-        self._discovery_cleanup_held = False
+        self._discovery_cleanup_ready.set()
         held, self._held_discovery_topics = self._held_discovery_topics, set()
         for topic in sorted(held):
             if not self._config_helper.is_topic_in_autodiscovery(topic):
@@ -565,7 +578,7 @@ class MQTTClient(MessageBus):
                         # Already removed, by us or by someone else.
                         self._held_discovery_topics.discard(topic)
                     elif not self._config_helper.is_topic_in_autodiscovery(topic):
-                        if self._discovery_cleanup_held:
+                        if not self._discovery_cleanup_ready.is_set():
                             self._held_discovery_topics.add(topic)
                         else:
                             self._remove_discovery_entity(topic)
