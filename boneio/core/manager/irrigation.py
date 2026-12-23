@@ -7,15 +7,6 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
-from boneio.components.irrigation import IrrigationController, IrrigationZone, WaterSource
-from boneio.components.irrigation.controller import (
-    MULTIPLIER_MAX,
-    MULTIPLIER_MIN,
-    REPEAT_MAX,
-    REPEAT_MIN,
-    ZONE_DURATION_MAX_MINUTES,
-    ZONE_DURATION_MIN_MINUTES,
-)
 from boneio.const import NEXT_VALVE, ON, PAUSE, RESUME
 from boneio.core.utils.timeperiod import parse_time_to_seconds
 from boneio.integration.homeassistant import (
@@ -31,6 +22,7 @@ from boneio.integration.homeassistant import (
 )
 
 if TYPE_CHECKING:
+    from boneio.components.irrigation import IrrigationController, IrrigationZone, WaterSource
     from boneio.components.output.basic import BasicOutput
     from boneio.core.manager import Manager
 
@@ -88,6 +80,8 @@ class IrrigationManager:
         if not isinstance(schedule, list):
             schedule = []
 
+        from boneio.components.irrigation import IrrigationController
+
         return IrrigationController(
             id=ctrl_id,
             name=name,
@@ -136,6 +130,8 @@ class IrrigationManager:
         run_every_n = int(zone_cfg.get("run_every_n", 1))
         run_every_n = max(1, run_every_n)
 
+        from boneio.components.irrigation import IrrigationZone
+
         return IrrigationZone(
             id=zone_id,
             name=str(zone_cfg.get("name", zone_id)),
@@ -173,6 +169,8 @@ class IrrigationManager:
                 _LOGGER.error("Water source '%s': output '%s' not found", ws_id, oid)
                 return None
             outputs.append(output)
+
+        from boneio.components.irrigation import WaterSource
 
         return WaterSource(
             id=ws_id,
@@ -475,6 +473,15 @@ class IrrigationManager:
             await self._subscribe_topic(ctrl._schedule_skip_cmd_topic(idx), handle_sched_skip)
 
     def _publish_discovery(self, ctrl: IrrigationController) -> None:
+        from boneio.components.irrigation.controller import (
+            MULTIPLIER_MAX,
+            MULTIPLIER_MIN,
+            REPEAT_MAX,
+            REPEAT_MIN,
+            ZONE_DURATION_MAX_MINUTES,
+            ZONE_DURATION_MIN_MINUTES,
+        )
+
         cfg = self._manager.config_helper
         # Resolve area name for HA suggested_area
         area_name = cfg.get_area_name(ctrl.area_id) if ctrl.area_id else None

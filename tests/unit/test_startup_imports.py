@@ -28,6 +28,27 @@ def test_the_modbus_cli_helper_still_comes_from_the_package():
     assert async_run_modbus_set is from_cli
 
 
+def test_run_skips_maintenance_imports():
+    # A fresh interpreter avoids inheriting imports from the test suite.
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+from boneio.bonecli import get_arguments
+sys.argv = ["boneio", "run", "-dd", "-c", "/tmp/example.yaml", "--mqttusername", "test"]
+args = get_arguments()
+assert (args.action, args.debug, args.config, args.mqttusername) == ("run", 2, "/tmp/example.yaml", "test")
+assert "boneio.core.auth.cli" not in sys.modules
+assert "boneio.modbus.client" not in sys.modules
+""",
+        ],
+        check=True,
+        timeout=30,
+    )
+
+
 def test_response_models_validate_and_serialize_on_first_use():
     from boneio.models import CoverResponse, InputsResponse, OutputsResponse, StateUpdate
 

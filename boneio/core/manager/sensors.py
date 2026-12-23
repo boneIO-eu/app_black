@@ -33,7 +33,6 @@ from boneio.const import (
 from boneio.core.config.yaml_util import normalize_section
 from boneio.core.utils import TimePeriod
 from boneio.exceptions import I2CError
-from boneio.hardware.onewire import DallasSensor
 from boneio.integration.homeassistant import (
     ha_adc_sensor_availabilty_message,
     ha_sensor_ina_availabilty_message,
@@ -43,6 +42,7 @@ from boneio.integration.homeassistant import (
 if TYPE_CHECKING:
     from boneio.components.sensor import VirtualEnergySensor
     from boneio.core.manager import Manager
+    from boneio.hardware.onewire import DallasSensor
     from boneio.hardware.sensor.temperature import MCP9808, PCT2075
     from boneio.models.control import OutputEvent
 
@@ -534,6 +534,8 @@ class SensorManager:
         sensor_id = sensor_id.replace(" ", "_").replace("-", "_")
 
         try:
+            from boneio.hardware.onewire import DallasSensor
+
             sensor = DallasSensor(
                 manager=self._manager,
                 message_bus=self._manager._message_bus,

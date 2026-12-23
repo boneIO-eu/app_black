@@ -10,38 +10,29 @@ These tests verify:
 from __future__ import annotations
 
 import asyncio
+import importlib
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-# ---------------------------------------------------------------------------
-# Module-level mocks — must be installed BEFORE importing Oled
-# ---------------------------------------------------------------------------
-
-# Create mock modules for hardware dependencies not available in test env
-_mock_modules = {
-    "luma": MagicMock(),
-    "luma.core": MagicMock(),
-    "luma.core.error": MagicMock(),
-    "luma.core.interface": MagicMock(),
-    "luma.core.interface.serial": MagicMock(),
-    "luma.core.render": MagicMock(),
-    "luma.oled": MagicMock(),
-    "luma.oled.device": MagicMock(),
-    "qrcode": MagicMock(),
-    "PIL": MagicMock(),
-    "PIL.ImageDraw": MagicMock(),
-    "smbus2": MagicMock(),
-}
-
-# Install mocks for missing modules (don't overwrite real ones)
-for mod_name, mock_mod in _mock_modules.items():
-    if mod_name not in sys.modules:
-        sys.modules[mod_name] = mock_mod
-
 from boneio.core.utils.timeperiod import TimePeriod
+
+
+@pytest.fixture(autouse=True)
+def _optional_display_dependencies(monkeypatch):
+    """Keep installed libraries real and never replace them during collection."""
+    for name in (
+        "luma", "luma.core", "luma.core.error", "luma.core.interface",
+        "luma.core.interface.serial", "luma.core.render", "luma.oled",
+        "luma.oled.device", "qrcode", "PIL", "PIL.ImageDraw", "smbus2",
+    ):
+        try:
+            importlib.import_module(name)
+        except ImportError:
+            monkeypatch.setitem(sys.modules, name, MagicMock())
+
 
 # ---------------------------------------------------------------------------
 # Helpers – lightweight fakes that avoid real I2C / PIL dependencies

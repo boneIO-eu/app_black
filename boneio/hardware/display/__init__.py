@@ -1,5 +1,7 @@
 """Display hardware components."""
 
+from typing import TYPE_CHECKING, Any
+
 from boneio.hardware.display.early_oled import (
     clear_display,
     draw_config_error,
@@ -12,12 +14,21 @@ from boneio.hardware.display.early_oled import (
     is_taken_over,
 )
 
-# Oled class requires luma (I2C hardware). Import lazily to avoid
-# ImportError when only early_oled functions are needed.
-try:
+if TYPE_CHECKING:
     from boneio.hardware.display.oled import Oled
-except ImportError:
-    Oled = None  # type: ignore[misc,assignment]
+
+
+def __getattr__(name: str) -> Any:
+    # The progress screen needs neither the full display driver nor its
+    # state models. Preserve the optional hardware API for DisplayManager.
+    if name == "Oled":
+        try:
+            from boneio.hardware.display.oled import Oled
+        except ImportError:
+            return None
+        return Oled
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "Oled",

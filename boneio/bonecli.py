@@ -51,9 +51,13 @@ def get_arguments() -> argparse.Namespace:
     )
     subparsers = parser.add_subparsers(dest=ACTION, required=True)
 
-    from boneio.core.auth.cli import add_accounts_parser
+    # The service always runs "boneio run". Other commands and top-level
+    # help still get the complete parser, including real Modbus choices.
+    run_only = sys.argv[1:2] == ["run"]
+    if not run_only:
+        from boneio.core.auth.cli import add_accounts_parser
 
-    add_accounts_parser(subparsers)
+        add_accounts_parser(subparsers)
 
     run_parser = subparsers.add_parser("run")
     run_parser.add_argument(
@@ -78,6 +82,9 @@ def get_arguments() -> argparse.Namespace:
         "--mqttpassword",
         help="Mqtt password to use if you don't want provide in file.",
     )
+    if run_only:
+        return parser.parse_args()
+
     modbus_parser = subparsers.add_parser("modbus")
     modbus_parser.add_argument(
         "--debug",
@@ -188,7 +195,6 @@ def get_arguments() -> argparse.Namespace:
         help="Register type",
         required=True,
     )
-    # Lazy import VALUE_TYPES only for modbus commands
     from boneio.modbus.client import VALUE_TYPES
     
     get_modbus_parser.add_argument(

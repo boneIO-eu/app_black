@@ -10,8 +10,10 @@ import os
 import re
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from boneio.models.logs import LogEntry
+if TYPE_CHECKING:
+    from boneio.models.logs import LogEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -207,6 +209,8 @@ async def get_systemd_logs(
     Returns:
         Tuple of (list of LogEntry objects, has_more flag).
     """
+    from boneio.models.logs import LogEntry
+
     # Fetch one extra to detect if there are more entries
     fetch_limit = limit + 1
     
@@ -297,6 +301,8 @@ def get_standalone_logs(
     Returns:
         Tuple of (list of LogEntry objects, has_more flag).
     """
+    from boneio.models.logs import LogEntry
+
     log_file = Path("/tmp/boneio.log")
     if not log_file.exists():
         return [], False
