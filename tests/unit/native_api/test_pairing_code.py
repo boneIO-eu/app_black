@@ -10,6 +10,7 @@ import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
+from boneio.core.auth.api_keys import KeyScope
 from boneio.core.native_api import pairing_code as pc
 from boneio.core.native_api.pairing_code import ALPHABET, PairingCodes, b64, client_answer, controller_proof, unb64
 from boneio.webui import rate_limit
@@ -23,7 +24,7 @@ SECRET = "bk_example_secret"
 
 def raw_of(code: str) -> bytes:
     """The code's 10 bytes back from its written form."""
-    text = code.removeprefix("HA-").replace("-", "")
+    text = code.removeprefix("HA-").removeprefix("BB-").replace("-", "")
     return sum(ALPHABET.index(c) << (5 * (15 - i)) for i, c in enumerate(text)).to_bytes(10, "big")
 
 
@@ -105,6 +106,23 @@ def test_the_code_has_the_written_form():
     assert re.fullmatch(r"HA-[0-9a-hjkmnp-tv-z]{5}-[0-9a-hjkmnp-tv-z]{5}-[0-9a-hjkmnp-tv-z]{6}", code)
 
 
+def test_a_controller_code_starts_with_bb():
+    held = PairingCodes()
+    code, _ = held.issue("pawel", KeyScope.CONTROLLER)
+    assert code.startswith("BB-")
+    answer = client_answer(raw_of(code), "pinned", CA, NONCE)
+    assert held.verify("pinned", CA, NONCE, answer) == ("pawel", raw_of(code), KeyScope.CONTROLLER)
+
+
+def test_a_kind_no_code_is_for_leaves_the_held_one():
+    held = PairingCodes()
+    code, _ = held.issue("pawel")
+    with pytest.raises(KeyError):
+        held.issue("pawel", KeyScope.WRITE)
+    answer = client_answer(raw_of(code), "pinned", CA, NONCE)
+    assert held.verify("pinned", CA, NONCE, answer) == ("pawel", raw_of(code), KeyScope.INTEGRATION)
+
+
 # ------------------------------------------------------------------ the routes
 
 
@@ -128,6 +146,55 @@ def test_an_administrator_issues_a_code(native_client):
     assert set(body) == {"code", "expires_at"}
     assert body["code"].startswith("HA-")
     assert datetime.fromisoformat(body["expires_at"]) > datetime.now(UTC)
+
+
+def test_a_controller_code_makes_a_controller_key(native_client):
+    nc = native_client
+    issued = nc.tc.post(route.PAIRING_CODE_PATH, headers=nc.panel.admin, json={"scope": "controller"})
+    assert issued.status_code == 200, issued.text
+    assert issued.json()["code"].startswith("BB-")
+    # What the client asks for changes nothing: the kind is the administrator's choice.
+    body = pair_body(nc, raw_of(issued.json()["code"]), "Garage") | {"scope": "integration"}
+    made = nc.tc.post(route.PAIR_PATH, json=body).json()
+    assert made["key"]["scope"] == "controller"
+    assert made["key"]["permissions"] == {"control": True}
+    assert nc.keys.authenticate(made["secret"]).scope is KeyScope.CONTROLLER
+    kind, event = nc.events[-1]
+    assert kind == "api_key_created" and "controller" in event["where"]
+
+
+def test_a_client_cannot_ask_for_another_kind_than_the_code_is_for(native_client):
+    nc = native_client
+    body = pair_body(nc, issue(nc)) | {"scope": "controller"}
+    assert nc.tc.post(route.PAIR_PATH, json=body).json()["key"]["scope"] == "integration"
+
+
+@pytest.mark.parametrize("sent", [
+    {}, {"content": b""}, {"content": b"", "headers": {"content-type": "application/json"}},
+    {"json": {}}, {"json": {"scope": "integration"}},
+])
+def test_a_code_without_a_body_is_for_home_assistant(native_client, sent):
+    nc = native_client
+    answer = nc.tc.post(route.PAIRING_CODE_PATH, **{**sent, "headers": nc.panel.admin | sent.get("headers", {})})
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["code"].startswith("HA-")
+    made = nc.tc.post(route.PAIR_PATH, json=pair_body(nc, raw_of(answer.json()["code"]))).json()
+    assert made["key"]["scope"] == "integration"
+
+
+@pytest.mark.parametrize("content", [
+    b'{"scope": "write"}', b'{"scope": "read"}', b'{"scope": "nope"}', b'{"scope": null}', b'{"scope": 5}',
+    b'["controller"]', b"not json",
+])
+def test_a_code_for_another_kind_is_422_and_keeps_the_held_one(native_client, content):
+    nc = native_client
+    raw = issue(nc)
+    held = pc.codes._held
+    answer = nc.tc.post(route.PAIRING_CODE_PATH, content=content,
+                        headers=nc.panel.admin | {"content-type": "application/json"})
+    assert answer.status_code == 422, answer.text
+    assert pc.codes._held == held
+    assert nc.tc.post(route.PAIR_PATH, json=pair_body(nc, raw)).status_code == 200
 
 
 def test_issuing_wants_an_administrator(native_client):

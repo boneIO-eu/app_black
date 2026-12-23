@@ -30,6 +30,7 @@ def test_a_key_that_predates_permissions_has_what_earlier_keys_had():
     assert _key(KeyScope.WRITE).effective_permissions() == {"control": True, "areas": True, "names": True}
     assert _key(KeyScope.READ).effective_permissions() == {}
     assert _key(KeyScope.PROPOSE).effective_permissions() == {}
+    assert _key(KeyScope.CONTROLLER).effective_permissions() == {"control": True}
 
 
 def test_a_field_with_no_stored_value_is_off_so_a_later_permission_is_never_granted_silently():

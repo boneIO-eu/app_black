@@ -492,7 +492,7 @@ def test_the_entities_route_is_for_the_panel_and_keys_that_read(native_client, m
     for headers in (nc.panel.admin, nc.panel.viewer):
         assert nc.tc.get(ENTITIES, headers=headers).status_code == 200
     for scope, secret in nc.secrets.items():
-        expected = 403 if scope is KeyScope.INTEGRATION else 200
+        expected = 403 if scope in (KeyScope.INTEGRATION, KeyScope.CONTROLLER) else 200
         assert nc.tc.get(ENTITIES, headers=_bearer(secret)).status_code == expected, scope
 
 

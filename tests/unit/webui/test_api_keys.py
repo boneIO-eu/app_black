@@ -151,6 +151,7 @@ class TestStore:
 
     @pytest.mark.parametrize(("scope", "changes"), [
         (KeyScope.READ, {"control": True}), (KeyScope.PROPOSE, {}), (KeyScope.WRITE, {"area_names": True}),
+        (KeyScope.CONTROLLER, {"alarm": True}), (KeyScope.CONTROLLER, {"names": True}),
         (KeyScope.INTEGRATION, {"config": True}), (KeyScope.WRITE, {"names": "no"}), (KeyScope.WRITE, {"config": False}),
     ])
     def test_a_permission_outside_the_scope_or_not_a_boolean_is_refused(self, keys, scope, changes):
@@ -185,7 +186,7 @@ class TestStore:
         """A newer version's kind must not void this version's keys, nor be lost by them."""
         _, secret = keys.create("Agent", "pawel", KeyScope.READ, 30)
         raw = json.loads(keys._path.read_text(encoding="utf-8"))
-        foreign = {**raw["keys"][0], "id": "f0f0f0f0", "name": "Peer", "scope": "controller"}
+        foreign = {**raw["keys"][0], "id": "f0f0f0f0", "name": "Later", "scope": "later_kind"}
         raw["keys"].append(foreign)
         keys._path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
 
@@ -198,7 +199,7 @@ class TestStore:
         again.create("Home Assistant", "pawel", KeyScope.INTEGRATION, 365)
         kept = json.loads(keys._path.read_text(encoding="utf-8"))["keys"]
         assert foreign in kept
-        assert sorted(e["scope"] for e in kept) == ["controller", "integration", "read"]
+        assert sorted(e["scope"] for e in kept) == ["integration", "later_kind", "read"]
 
     def test_a_renewed_key_keeps_name_owner_and_kind_and_its_lifetime(self, keys):
         for days in api_keys_module.LIFETIMES_DAYS:
@@ -209,6 +210,14 @@ class TestStore:
             lifetime = api_keys_module.datetime.fromisoformat(new.expires_at) - api_keys_module.datetime.fromisoformat(
                 new.created_at)
             assert lifetime == timedelta(days=days)
+
+    def test_rotation_keeps_the_controller_scope(self, keys):
+        old, _ = keys.create("Garage", "pawel", KeyScope.CONTROLLER, 365)
+        assert old.effective_permissions() == {"control": True}
+        keys.set_permissions(old.id, {"control": False})
+        new, secret = keys.rotate(old.id)
+        assert new.scope is KeyScope.CONTROLLER and new.effective_permissions() == {"control": False}
+        assert keys.authenticate(secret).scope is KeyScope.CONTROLLER
 
     def test_a_lifetime_not_offered_is_renewed_as_the_nearest_one(self, keys):
         old, _ = keys.create("HA", "pawel", KeyScope.INTEGRATION, 365)
@@ -384,8 +393,12 @@ def test_a_scope_reaches_its_routes_and_no_others(scope, method, path, allowed):
     assert policy.key_allows(scope, method, path) is allowed
 
 
-def test_only_an_integration_key_opens_the_socket():
-    assert [s for s in KeyScope if policy.key_opens_native_api(s)] == [KeyScope.INTEGRATION]
+def test_a_controller_key_opens_the_socket():
+    assert policy.key_opens_native_api(KeyScope.CONTROLLER)
+
+
+def test_only_an_integration_or_a_controller_key_opens_the_socket():
+    assert {s for s in KeyScope if policy.key_opens_native_api(s)} == {KeyScope.INTEGRATION, KeyScope.CONTROLLER}
 
 
 @pytest.fixture
@@ -417,6 +430,12 @@ def test_an_integration_key_reaches_no_http_route(app_routes):
     for method, path in app_routes:
         assert not policy.key_allows(KeyScope.INTEGRATION, method, path), (method, path)
     assert not set(policy._KEY_ROUTES[KeyScope.INTEGRATION]) & set(policy._KEY_READ)  # no /api/mcp
+
+
+def test_a_controller_key_reaches_no_http_route(app_routes):
+    for method, path in app_routes:
+        assert not policy.key_allows(KeyScope.CONTROLLER, method, path), (method, path)
+    assert policy._KEY_ROUTES[KeyScope.CONTROLLER] == ()
 
 
 # -------------------------------------------------------------- middleware

@@ -26,9 +26,10 @@ a client which authority to pin and the code a person compares with the
 panel, and nothing else. Reading that authority asks a root helper, so the
 answer is kept and one read serves everybody asking meanwhile.
 ``POST /api/native/pairing-code`` is an administrator's: it issues the code a
-person pastes into the client. ``POST /api/native/pair`` is the other route
-without a login: the client proves it knows that code and gets a key, and
-proves the controller knew it too.
+person pastes into the client, for the kind of key the administrator names.
+``POST /api/native/pair`` is the other route without a login: the client
+proves it knows that code and gets a key, and proves the controller knew it
+too.
 ``GET /api/native/clients`` lists who is connected, for an administrator.
 ``GET /api/native/areas`` lists the areas the connected clients told of with
 ``client_areas``, for an administrator to import in the panel: only those of a
@@ -51,16 +52,17 @@ import logging
 import time
 from datetime import UTC, datetime
 from functools import partial
-from typing import Any
+from typing import Any, Literal
 
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from fastapi import APIRouter, Request, WebSocket
+from pydantic import BaseModel
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnect
 
-from boneio.core.auth.api_keys import ApiKey, ApiKeyError
+from boneio.core.auth.api_keys import ApiKey, ApiKeyError, KeyScope
 from boneio.core.auth.models import Role
 from boneio.core.config.models.misc import Area
 from boneio.core.config.yaml_util import edit_config_section, load_yaml_file
@@ -232,15 +234,23 @@ def _error(status: int, code: str, **headers: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"detail": code, "code": code}, headers=headers)
 
 
+class PairingCodeRequest(BaseModel):
+    #: The kind of key the code makes: Home Assistant's, or another controller's.
+    scope: Literal[KeyScope.INTEGRATION, KeyScope.CONTROLLER] = KeyScope.INTEGRATION
+
+
 @router.post(PAIRING_CODE_PATH)
-async def native_api_pairing_code(request: Request) -> Any:
+async def native_api_pairing_code(request: Request, body: PairingCodeRequest | None = None) -> Any:
     """Issue the one pairing code, for the administrator asking; it replaces any held.
 
-    An administrator's only (policy), and the native API must be on.
+    An administrator's only (policy), and the native API must be on. Without a
+    body the code is for Home Assistant; one that is refused leaves the held
+    code as it was.
     """
     if _bus is None:
         return _not_served()
-    code, expires_at = codes.issue(getattr(request.state, "user", None) or "")
+    scope = body.scope if body is not None else KeyScope.INTEGRATION
+    code, expires_at = codes.issue(getattr(request.state, "user", None) or "", scope)
     return {"code": code, "expires_at": expires_at}
 
 
@@ -252,7 +262,8 @@ async def native_api_pair(request: Request) -> Any:
     one an intruder put in the middle fails here; the ``proof`` returned binds
     it to the key, so a client keeps the key only from a controller that knew
     the code. A wrong answer costs the address one failed attempt and leaves
-    the code as it was; the right one uses it up. Neither the code nor an
+    the code as it was; the right one uses it up. The key is of the kind the
+    code was issued for, whatever the client sends. Neither the code nor an
     answer is logged.
     """
     if _bus is None:
@@ -293,14 +304,14 @@ async def native_api_pair(request: Request) -> Any:
             pairing_rate_limiter.record_failure(bucket)
             return _error(401, "wrong_code")
         return _error(409, "no_pairing_code")
-    issuer, raw = verified
+    issuer, raw, scope = verified
     users = get_user_store()
     owner = users.get_user(issuer) if users is not None else None
     if owner is None or owner.role is not Role.ADMIN:
         # The issuer is no longer an administrator: the code is spent with nobody to own what it makes.
         return _error(409, "no_pairing_code")
     try:
-        key, secret = await asyncio.to_thread(_store().create, name.strip(), issuer, "integration", 365)
+        key, secret = await asyncio.to_thread(_store().create, name.strip(), issuer, scope, 365)
     except Exception:
         _LOGGER.exception("Could not make the key for a native API client pairing with a code")
         return _error(500, "internal")
@@ -694,7 +705,7 @@ async def _set_area(websocket: WebSocket, bus: NativeApiBus, client: Client, sec
     request_id, key = _area_request(client, secret, data)
     if key is None:
         return
-    if not key.effective_permissions()["areas"]:
+    if not key.effective_permissions().get("areas", False):
         _answer(client, request_id, "not_permitted")
         return
     raw = data.get("area_name", "")
@@ -808,7 +819,7 @@ async def _rename_area(websocket: WebSocket, client: Client, secret: str, data: 
     request_id, key = _area_request(client, secret, data)
     if key is None:
         return
-    if not key.effective_permissions()["area_names"]:
+    if not key.effective_permissions().get("area_names", False):
         _answer(client, request_id, "not_permitted")
         return
     old, new = clean_name(data.get("area_name")), clean_name(data.get("new_name"))
@@ -889,7 +900,7 @@ async def _set_name(websocket: WebSocket, bus: NativeApiBus, client: Client, sec
     request_id, key = _area_request(client, secret, data)
     if key is None:
         return
-    if not key.effective_permissions()["names"]:
+    if not key.effective_permissions().get("names", False):
         _answer(client, request_id, "not_permitted")
         return
     name = clean_name(data.get("name"))

@@ -97,6 +97,23 @@ def test_areas_and_area_names_are_separate_fields(api):
     _error(_rename(api, "Kuchnia", "Jadalnia"), "not_permitted")
 
 
+def test_a_controller_key_may_not_rename_or_move(api):
+    """It has none of these permissions: each is refused, and the socket stays open for the next."""
+    device = _device("output", "out1")
+    with _open(api.nc, api.nc.secrets[KeyScope.CONTROLLER]) as ws:
+        assert ws.receive_json()["permissions"] == {"control": True}
+        for request_id, message in enumerate((
+            {"type": "set_area", "device": device, "area_name": "Kuchnia"},
+            {"type": "rename_area", "area_name": "Salon", "new_name": "Pokój"},
+            {"type": "rename", "device": device, "name": "Lampa"},
+        )):
+            ws.send_json({**message, "id": request_id})
+            assert ws.receive_json() == {
+                "type": "result", "id": request_id, "ok": False, "error": "not_permitted"}, message["type"]
+    _unchanged(api)
+    assert api.ctl.sent == [] and api.reloads == []
+
+
 # ------------------------------------------------------- what a client is told
 
 

@@ -48,6 +48,8 @@ class KeyScope(StrEnum):
     WRITE = "write"
     #: The controller's own API (/api/native/ws), and no HTTP route.
     INTEGRATION = "integration"
+    #: The same socket for another boneIO Black, which may do less there; no HTTP route either.
+    CONTROLLER = "controller"
 
 
 #: What a key may be allowed to do beyond its scope, with the default of each. A
@@ -58,6 +60,7 @@ class KeyScope(StrEnum):
 PERMISSION_DEFAULTS: dict[KeyScope, dict[str, bool]] = {
     KeyScope.INTEGRATION: {"control": True, "alarm": True, "system": True, "areas": True, "area_names": True,
                            "names": True},
+    KeyScope.CONTROLLER: {"control": True},
     KeyScope.WRITE: {"control": True, "areas": True, "names": True},
     KeyScope.READ: {},
     KeyScope.PROPOSE: {},
@@ -70,6 +73,7 @@ PERMISSION_DEFAULTS: dict[KeyScope, dict[str, bool]] = {
 PERMISSIONS_OF_EARLIER_KEYS: dict[KeyScope, dict[str, bool]] = {
     KeyScope.INTEGRATION: {"control": True, "alarm": True, "system": True, "areas": True, "area_names": True,
                            "names": False},
+    KeyScope.CONTROLLER: {"control": True},
     KeyScope.WRITE: {"control": True, "areas": True, "names": True},
     KeyScope.READ: {},
     KeyScope.PROPOSE: {},
