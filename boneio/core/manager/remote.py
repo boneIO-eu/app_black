@@ -597,14 +597,17 @@ class RemoteDeviceManager:
         await asyncio.gather(self._stop_boneio_api_connections(), self._stop_connections())
 
     async def _stop_boneio_api_connections(self, kept: dict[str, RemoteDevice] | None = None) -> None:
-        """Close the connections to other controllers side by side, all but those in ``kept``."""
+        """Close the connections to other controllers side by side, all but those in ``kept``.
+
+        It is this controller that ends them: no output hears of a loss.
+        """
         closing = {
             device_id: cast(Any, device)
             for device_id, device in self._devices.items()
             if device.protocol == RemoteDeviceProtocol.BONEIO_API and device_id not in (kept or {})
         }
         results = await asyncio.gather(
-            *(device.disconnect() for device in closing.values()), return_exceptions=True
+            *(device.disconnect(tell=False) for device in closing.values()), return_exceptions=True
         )
         for device_id, result in zip(closing, results, strict=True):
             if isinstance(result, Exception):

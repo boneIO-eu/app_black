@@ -322,6 +322,26 @@ class RemoteOutputBase:
     # Core control methods (duck-type compatible with BasicOutput)
     # ------------------------------------------------------------------
 
+    def _command_taken(
+        self, state: str, reports: int, timestamp: float | None, brightness: int | None = None
+    ) -> None:
+        """Set and tell what the device was asked for and took, unless a report told it since ``reports``.
+
+        A device that reports before it answers has said by then what the
+        command did, whatever that was. A report of another may be about
+        something else, or tell a part.
+        """
+        if self._reports != reports and (
+            getattr(self._device_manager, "reports_before_answer", False) is True
+            or (self._state == state and brightness in (None, self._brightness))
+        ):
+            return
+        self._state = state
+        if brightness is not None:
+            self._brightness = brightness
+        self._last_timestamp = timestamp or time.time()
+        self._emit_state_event()
+
     async def async_turn_on(self, timestamp: float | None = None) -> bool:
         """Turn on the remote output.
 
@@ -345,7 +365,6 @@ class RemoteOutputBase:
             _LOGGER.error("Remote output '%s' has no device manager, cannot turn on", self._id)
             return False
 
-        # What the device reports while it answers is what the command did.
         reports = self._reports
         success = await self._device_manager.control_output(
             output_id=self._output_id,
@@ -354,10 +373,7 @@ class RemoteOutputBase:
         )
         if success:
             self._forced_off = False
-            if self._reports == reports:
-                self._state = ON
-                self._last_timestamp = timestamp or time.time()
-                self._emit_state_event()
+            self._command_taken(ON, reports, timestamp)
             self._execute_momentary_turn(ON)
             _LOGGER.debug("Remote output '%s' turned ON", self._id)
         else:
@@ -381,7 +397,6 @@ class RemoteOutputBase:
 
         # Before the command: who turns it on while this waits means it to be on.
         owed = self._may_be_on()
-        # What the device reports while it answers is what the command did.
         reports = self._reports
         success = await self._device_manager.control_output(
             output_id=self._output_id,
@@ -390,10 +405,7 @@ class RemoteOutputBase:
         )
         if success:
             self._forced_off = False
-            if self._reports == reports:
-                self._state = OFF
-                self._last_timestamp = timestamp or time.time()
-                self._emit_state_event()
+            self._command_taken(OFF, reports, timestamp)
             self._execute_momentary_turn(OFF)
             _LOGGER.debug("Remote output '%s' turned OFF", self._id)
         else:
@@ -532,11 +544,7 @@ class RemoteOutputBase:
         if success:
             if brightness > 0:
                 self._forced_off = False
-            if self._reports == reports:
-                self._state = ON
-                self._brightness = brightness
-                self._last_timestamp = timestamp or time.time()
-                self._emit_state_event()
+            self._command_taken(ON, reports, timestamp, brightness)
             _LOGGER.debug("Remote output '%s' brightness set to %d", self._id, brightness)
         else:
             _LOGGER.warning("Failed to set brightness on remote output '%s'", self._id)

@@ -56,6 +56,9 @@ class RemoteDevice(ABC):
         config: Protocol-specific configuration
     """
     
+    #: Whether what a command does to an output is reported before the command is answered.
+    reports_before_answer: bool = False
+
     def __init__(
         self,
         id: str,

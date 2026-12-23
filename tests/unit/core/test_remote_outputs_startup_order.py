@@ -18,7 +18,9 @@ from boneio.components.cover.remote import RemoteCoverOutput
 from boneio.components.output.remote import RemoteOutputBase
 from boneio.core.manager import manager as manager_module
 from boneio.core.manager.manager import Manager
+from boneio.core.manager.remote import RemoteDeviceManager
 from boneio.core.manager.virtual_switches import VirtualSwitchManager
+from boneio.core.remote.controller_store import ControllerStore, PairedController
 
 
 class StateManager:
@@ -125,3 +127,27 @@ def test_a_remote_output_an_output_reload_drops_for_a_local_id_stops_following_i
     assert remote.unregistered is True and remote._remote_devices_ref is None
     device.unregister_output_callback.assert_called_once_with("0xa/state", remote.on_remote_state_change)
     device.unregister_availability_callback.assert_called_once_with("0xa/state", remote.on_device_availability_change)
+
+
+def test_the_pairings_of_other_controllers_are_kept_beside_the_configuration(monkeypatch, tmp_path):
+    for name, value in vars(manager_module).items():
+        if (
+            inspect.isclass(value)
+            and value.__module__.startswith("boneio")
+            and value not in (Manager, RemoteDeviceManager, ControllerStore)
+            and not issubclass(value, BaseException)
+        ):
+            monkeypatch.setattr(manager_module, name, MagicMock(name=name))
+    config_helper = MagicMock()
+    config_helper.topic_prefix = "boneio/test"
+    config_helper.get_config.return_value = {}
+    manager = Manager(
+        message_bus=MagicMock(),
+        event_bus=MagicMock(),
+        state_manager=StateManager(),
+        config_helper=config_helper,
+        config_file_path=str(tmp_path / "config.yaml"),
+    )
+    key = {"id": "k", "secret": "s", "created_at": "", "expires_at": ""}
+    manager.remote_devices.controllers.put(PairedController("blk_a", "pinned", None, key, {}))
+    assert ControllerStore(tmp_path / "controllers.json").get("blk_a").key == key

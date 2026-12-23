@@ -174,6 +174,8 @@ class BoneioApiDevice(RemoteDevice):
         store: Where its key, authority and catalogue are kept.
     """
 
+    reports_before_answer = True
+
     def __init__(self, id: str, name: str, host: str, port: int, serial: str, store: ControllerStore) -> None:
         super().__init__(id, name, RemoteDeviceProtocol.BONEIO_API, RemoteDeviceType.BONEIO_BLACK)
         self.link = LinkState.OFFLINE
@@ -246,12 +248,16 @@ class BoneioApiDevice(RemoteDevice):
         self._tasks.add(self._task)
         self._task.add_done_callback(self._tasks.discard)
 
-    async def disconnect(self) -> None:
+    async def disconnect(self, *, tell: bool = True) -> None:
         """End the connection, or the attempt at one, tell everything unavailable, and drop every callback.
+
+        With ``tell`` false nothing is told: this controller stops, the neighbour is not lost.
 
         All but the wait for the end is done at once, so a connection started meanwhile keeps its callbacks.
         """
         self._stop_listening()
+        if not tell:
+            self._listeners.clear()
         self._lost()
         self._listeners.clear()
         self._registered.clear()
@@ -553,6 +559,11 @@ class BoneioApiDevice(RemoteDevice):
     def _register_state(self, kind: str, entity_id: str, callback: Callable[..., None]) -> None:
         key = (kind, entity_id)
         listener = self._listeners.setdefault(key, _Listener())
+        if listener.on_state is not None:
+            _LOGGER.warning(
+                "%s '%s' of '%s' is used by more than one entry of remote_outputs: only the last of them follows it",
+                kind.capitalize(), entity_id, self.name,
+            )
         listener.on_state = callback
         listener.forget()
         self._registered[entity_id] = kind

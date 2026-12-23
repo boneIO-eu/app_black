@@ -11,6 +11,8 @@ import asyncio
 import logging
 import subprocess
 import sys
+import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -361,6 +363,78 @@ async def test_an_on_long_carried_out_or_refused_does_not_make_an_off_owed(peer,
         assert deaf.asked == [("out1", "ON"), ("out4", "OFF")] and lamp.state == "ON"
 
 
+# ── a stop is no loss ────────────────────────────────────────────────────
+
+
+async def test_stopping_this_controller_tells_nothing(peer, started):  # noqa: F811
+    """The neighbour's lamp stays lit, so no OFF is published for it, retained, by the policy for a loss."""
+    async with serving(peer.app) as port:
+        manager, lamp = await _one_lamp(peer, started, port, "ON", on_disconnect="turn_off")
+        links = []
+        manager.remote_devices.get_device("cellar").register_input_callback(
+            "in2", lambda *_: None, lambda *_: None, links.append)
+        manager._event_bus.reset_mock()
+        manager._message_bus.reset_mock()
+        await manager.remote_devices.stop_all_connections()
+        assert manager._event_bus.mock_calls == [] and manager._message_bus.mock_calls == []
+        assert lamp.state == "ON" and links == [True]
+        await until(lambda: not peer.bus.native.clients)
+
+
+async def test_replacing_the_device_on_a_reload_tells_no_loss(peer, started):  # noqa: F811
+    async with serving(peer.app) as port:
+        config = {"remote_devices": [_device(port)],
+                  "remote_outputs": [_entry("lamp", "out1", on_disconnect="turn_off")]}
+        peer.publish(f"{P}/output/out1", {"state": "ON"}, retain=True)
+        manager = await started(config)
+        await until(lambda: manager.outputs.get_output("lamp").available)
+        manager._event_bus.reset_mock()
+        peer.store.put(_paired_as(peer, SERIAL.upper()))
+        config["remote_devices"] = [_device(port) | {
+            "boneio_api": {"host": "127.0.0.1", "port": port, "serial": SERIAL.upper()}}]
+        await manager._reload_remote_devices()
+        await until(lambda: manager.outputs.get_output("lamp").available)
+        assert _events(manager) == [] and peer.commands == []
+
+
+async def test_a_second_entry_on_one_output_is_warned_of(peer, started, caplog):  # noqa: F811
+    async with serving(peer.app) as port:
+        manager = await started({"remote_devices": [_device(port)], "remote_outputs": [
+            _entry("lamp", "out1"), _entry("again", "out1"), _entry("other", "out2")]})
+        await until(lambda: manager.outputs.get_output("other").available)
+        warned = [r.getMessage() for r in caplog.records if "more than one entry" in r.getMessage()]
+        assert len(warned) == 1 and "'out1'" in warned[0]
+        caplog.clear()
+        manager._config_helper.get_config.return_value["remote_outputs"].pop(1)
+        await manager._reload_remote_outputs()
+        assert "more than one entry" not in caplog.text
+
+
+# ── what is known before a connection ────────────────────────────────────
+
+
+def test_a_writer_of_the_store_does_not_hold_up_a_registration(peer):  # noqa: F811
+    """A write waits for the disk with the store locked; the event loop must not wait with it."""
+    peer.pair(outputs=[{"id": "out3", "type": "light", "supports_brightness": False}])
+    held, release = threading.Event(), threading.Event()
+
+    def write():
+        with peer.store._lock:
+            held.set()
+            release.wait(5)
+
+    writer = threading.Thread(target=write)
+    writer.start()
+    held.wait(5)
+    start = time.monotonic()
+    try:
+        assert peer.store.output(SERIAL, "out3")["supports_brightness"] is False
+        assert time.monotonic() - start < 1
+    finally:
+        release.set()
+        writer.join()
+
+
 @pytest.mark.parametrize(("catalogue", "dims"), [
     ({"outputs": [{"id": "out3", "name": "Strip", "type": "light", "supports_brightness": True}]}, True),
     ({"outputs": [{"id": "out3", "name": "Strip", "type": "light", "supports_brightness": False}]}, False),
@@ -462,7 +536,8 @@ async def test_every_connection_is_closed_at_once_whatever_one_does(caplog):
     closing, both = [], asyncio.Event()
 
     def device(name, fails):
-        async def disconnect():
+        async def disconnect(*, tell=True):
+            assert tell is False
             closing.append(name)
             if len(closing) == 2:
                 both.set()
