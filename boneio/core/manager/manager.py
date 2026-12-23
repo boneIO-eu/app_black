@@ -2543,6 +2543,9 @@ class Manager:
                     # Handle open/close/stop/toggle actions; a tilt step may follow: "TILT_STEP_OPEN 25"
                     try:
                         name, step = split_cover_action(message)
+                    except ValueError:
+                        _LOGGER.warning("Invalid cover tilt step value: %s", message)
+                    else:
                         action = cover_actions.get(name.upper())
                         if step is not None:
                             await getattr(cover, action)(step)
@@ -2551,8 +2554,6 @@ class Manager:
                             await _f()
                         else:
                             _LOGGER.debug("Cover action not exist %s.", message.upper())
-                    except ValueError:
-                        _LOGGER.warning("Invalid cover tilt step value: %s", message)
             else:
                 _LOGGER.debug("Cover not found %s.", device_id)
             return
