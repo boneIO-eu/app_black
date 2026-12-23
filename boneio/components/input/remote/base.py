@@ -185,7 +185,9 @@ class RemoteInputBase:
             "Click detected on remote input %s: %s (duration=%s)",
             self._name, click_type, duration,
         )
-        self.press_callback(click_type=click_type, duration=duration, start_time=time.time())
+        # A device that detects its clicks itself has no detector here.
+        began = self._detector.press_began if self._detector is not None else None
+        self.press_callback(click_type=click_type, duration=duration, start_time=time.time(), began=began)
 
     # ------------------------------------------------------------------
     # press_callback & event emission (same interface as GpioBaseClass)
@@ -198,6 +200,7 @@ class RemoteInputBase:
         start_time: float | None = None,
         publish_only: bool = False,
         press: int | None = None,
+        began: float | None = None,
     ) -> None:
         """Schedule async event processing.
 
@@ -207,8 +210,11 @@ class RemoteInputBase:
             start_time: Start time of the press.
             publish_only: Publish the state, run no actions.
             press: Number of the press, from a source that numbers them; see ``InputEvent``.
+            began: Loop time a press detected here began.
         """
-        asyncio.create_task(self._handle_press_with_lock(click_type, duration, start_time, publish_only, press))
+        asyncio.create_task(
+            self._handle_press_with_lock(click_type, duration, start_time, publish_only, press, began)
+        )
 
     async def _handle_press_with_lock(
         self,
@@ -217,6 +223,7 @@ class RemoteInputBase:
         start_time: float | None = None,
         publish_only: bool = False,
         press: int | None = None,
+        began: float | None = None,
     ) -> None:
         """Emit InputEvent on EventBus (serialised with lock)."""
         async with self._event_lock:
@@ -236,6 +243,7 @@ class RemoteInputBase:
                     state=self._input_state(),
                     publish_only=publish_only,
                     press=press,
+                    began=began,
                 )
             )
 

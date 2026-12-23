@@ -54,6 +54,10 @@ _LOGGER = logging.getLogger(__name__)
 #: the input is announced on its new device.
 DISCOVERY_REMOVAL_PAUSE = 1.0
 
+#: Seconds after which a report of another controller's long press is no longer of the hold heard last, whatever
+#: its number: a hold ends at 30, a stalled link is given up after 20, and a restarted controller counts anew.
+HOLD_SECONDS = 60.0
+
 
 @dataclass(slots=True)
 class _Hold:
@@ -64,14 +68,22 @@ class _Hold:
     #: The cause of its first report.
     cause: dict | None
     #: Its number, from a source that numbers its presses.
-    press: int | None = None
+    press: int | None
+    #: When it began, from a detector here.
+    began: float | None
+    #: When its last report was made.
+    heard: float
     #: What has run in it, for such a source: the actions, and when each repeating one last did, in ms.
     executed: set[int] = field(default_factory=set)
     repeated: dict[int, float] = field(default_factory=dict)
 
-    def goes_on(self, press: int | None, duration: float) -> bool:
+    def goes_on(self, event: InputEvent, duration: float) -> bool:
         """Whether a long report belongs to this hold. A number tells it even if the rounded duration did not grow."""
-        return press == self.press and (duration > self.duration or bool(press and duration == self.duration))
+        if (event.press, event.began) != (self.press, self.began):
+            return False
+        if event.press is not None and event.made - self.heard > HOLD_SECONDS:
+            return False
+        return duration > self.duration or bool(event.press and duration == self.duration)
 
 
 class InputManager:
@@ -871,13 +883,13 @@ class InputManager:
         A state sync (``publish_only``) is caused by nothing. A long press held
         on is reported again with a growing duration; those reports belong to
         the same hold and carry the cause of its first long press. Any other
-        click, a duration that starts again, or another number of the press
-        ends the hold; a state sync does not.
+        click, a duration that starts again, or another press ends the hold; a
+        state sync does not.
         """
         hold = self._holds.get(event.entity_id)
         duration = event.duration or 0.0
-        if event.click_type == LONG and hold is not None and hold.goes_on(event.press, duration):
-            hold.duration = duration
+        if event.click_type == LONG and hold is not None and hold.goes_on(event, duration):
+            hold.duration, hold.heard = duration, event.made
             with resumed(hold.cause):
                 await self._handle_input_event(event, continued_hold=True)
             return
@@ -890,10 +902,9 @@ class InputManager:
             event_type=event.click_type,
         ):
             if event.click_type == LONG:
-                self._holds[event.entity_id] = _Hold(duration, current(), event.press)
-                if event.press is not None:
-                    # Two holds of such a source may tell any durations.
-                    self._long_press_mqtt_last_ts.pop(event.entity_id, None)
+                self._holds[event.entity_id] = _Hold(duration, current(), event.press, event.began, event.made)
+                # Its first report is published whatever the last hold's duration was.
+                self._long_press_mqtt_last_ts.pop(event.entity_id, None)
             elif event.click_type:
                 self._holds.pop(event.entity_id, None)
             await self._handle_input_event(event)

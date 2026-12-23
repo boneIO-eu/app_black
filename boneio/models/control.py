@@ -5,6 +5,7 @@ public API keep their validated models. WebSocket subscribers get validated
 copies only when a client is connected.
 """
 
+import time
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal, get_args
 
@@ -155,8 +156,10 @@ class InputEvent:
     """A press or a state of an input, for its actions and for who listens.
 
     ``press`` is set by a source that numbers its presses: reports of one hold
-    have the same number, and 0 says the neighbour gave none. ``hold_lost``,
-    with no click, says that a release can no longer be heard.
+    have the same number, and 0 says the neighbour gave none. ``began`` is
+    the loop time a press detected here began. ``made`` is when the event was,
+    monotonic. ``hold_lost``, with no click, says that a release can no longer
+    be heard.
     """
 
     event_type: ClassVar[Literal["input"]] = "input"
@@ -166,6 +169,8 @@ class InputEvent:
     state: InputState
     publish_only: bool = False
     press: int | None = None
+    began: float | None = None
+    made: float = field(default_factory=time.monotonic)
     hold_lost: bool = False
 
     def __post_init__(self) -> None:

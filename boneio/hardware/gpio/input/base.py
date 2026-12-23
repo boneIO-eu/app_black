@@ -121,7 +121,11 @@ class GpioBaseClass:
         return self._boneio_input or ""
 
     def press_callback(
-        self, click_type: ClickTypes, duration: float | None = None, start_time: float | None = None
+        self,
+        click_type: ClickTypes,
+        duration: float | None = None,
+        start_time: float | None = None,
+        began: float | None = None,
     ) -> None:
         """Handle press callback - schedule async processing.
 
@@ -132,11 +136,16 @@ class GpioBaseClass:
             click_type: Type of click (pressed, released, single, double, long)
             duration: Duration of the press in seconds (for long press)
             start_time: Start time of the press (for duration calculation)
+            began: Loop time the press began, from a click detector
         """
-        asyncio.create_task(self._handle_press_with_lock(click_type, duration, start_time))
+        asyncio.create_task(self._handle_press_with_lock(click_type, duration, start_time, began))
 
     async def _handle_press_with_lock(
-        self, click_type: ClickTypes, duration: float | None = None, start_time: float | None = None
+        self,
+        click_type: ClickTypes,
+        duration: float | None = None,
+        start_time: float | None = None,
+        began: float | None = None,
     ):
         """Handle press event with a lock to ensure sequential execution.
 
@@ -147,6 +156,7 @@ class GpioBaseClass:
             click_type: Type of click
             duration: Duration of the press
             start_time: Start time of the press
+            began: Loop time the press began
         """
         async with self._event_lock:
             self._last_timestamp = time.time()
@@ -178,6 +188,7 @@ class GpioBaseClass:
                     click_type=click_type,
                     duration=duration,
                     state=event,
+                    began=began,
                 )
             )
 

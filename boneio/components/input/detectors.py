@@ -143,6 +143,11 @@ class MultiClickDetector:
         """
         self._debounce_seconds = debounce_seconds
 
+    @property
+    def press_began(self) -> float | None:
+        """Loop time the last press began: the same for every report of one hold."""
+        return self._state.last_press_loop_ts
+
     def abort(self) -> None:
         """Forget the press, the clicks counted and any pending sequence; tells nothing, and the next press starts clean."""
         state, self._state = self._state, ClickState()

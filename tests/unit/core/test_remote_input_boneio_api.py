@@ -9,20 +9,23 @@ event bus, action parser and runner are real; what an action sends is counted.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import logging
 import subprocess
 import sys
 import time
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+from boneio.components.input import GpioEventButton
 from boneio.components.input.detectors import MultiClickDetector
 from boneio.components.input.remote.base import RemoteInputBase
 from boneio.components.input.remote.boneio_api import BoneioApiInput
 from boneio.const import INPUT
+from boneio.core import cause
 from boneio.core.events import EventBus
 from boneio.core.manager.inputs import InputManager
 from boneio.core.manager.remote_input_registrar import RemoteInputRegistrar
@@ -263,6 +266,88 @@ async def test_a_hold_is_one_through_a_reload_a_lost_link_and_a_state_sync(peer,
         await until(lambda: len(b.ran()) == 2)
 
 
+@pytest.mark.parametrize(("later", "runs"), [(45, 1), (61, 2)])
+async def test_a_number_heard_again_is_the_same_hold_only_while_one_can_last(peer, here, later, runs):  # noqa: F811
+    """A stalled report is of the old hold; after a minute the neighbour has restarted and counts anew."""
+    async with serving(peer.app) as port:
+        b = await here([_input(actions={"long": [_run("gate")]})], port)
+        for made in (0, later):
+            state = InputState(name="Door", state="long", type=INPUT, pin="x", timestamp=0.0, boneio_input="")
+            await b.manager.inputs.handle_input_event(InputEvent(
+                entity_id="door", click_type="long", duration=0.4, state=state, press=7, made=1000.0 + made))
+        assert b.ran() == ["gate"] * runs
+
+
+async def test_the_first_hold_after_the_neighbour_restarted_runs(peer, here, button, monkeypatch):  # noqa: F811
+    """It counts its presses from 1 again; one that is still starting has restarted since it was ready."""
+    async with serving(peer.app) as port:
+        b = await here([_input(actions={"long": [_run("gate")]})], port)
+        await _up(b)
+        for restarts in range(1, 4):
+            monkeypatch.setattr(cause, "_sequence", itertools.count(1))
+            await _hold(button, 0.4)
+            await until(lambda restarts=restarts: len(b.ran()) == restarts)
+            peer.bus.native.ready = False
+            _break(peer)
+            await until(lambda: b.device.link is not LinkState.CONNECTED)
+            await _up(b)
+            peer.bus.native.mark_ready()
+        # The same run of the neighbour, another device object here: the numbers go on.
+        await _hold(button, 0.4)
+        await until(lambda: len(b.ran()) == 4)
+        b.config["remote_devices"] = [_device(port) | {
+            "boneio_api": {"host": "localhost", "port": port, "serial": b.device._serial}}]
+        await b.manager._reload_remote_devices()
+        await until(lambda: b.manager.remote_devices.get_device("cellar").link is LinkState.CONNECTED)
+        await _hold(button, 0.8)
+        await _quiet()
+        assert len(b.ran()) == 4
+
+
+async def test_a_local_hold_after_a_reload_that_made_it_longer_is_a_new_one(peer, here):  # noqa: F811
+    events = EventBus(asyncio.get_running_loop())
+    with patch("boneio.components.input.event.get_gpio_manager"):
+        local = GpioEventButton(pin="P8_34", name="Hall button", id="in1", input_type=INPUT, event_bus=events,
+                                bounce_time="1ms", long_press_duration=60, actions={
+                                    "long": [{"action": "mqtt", "action_topic": "x", "action_mqtt_msg": "late",
+                                              "delay": 5, "delay_cancel_on": ["long"]}]})
+    there = _manager(peer.bus, MagicMock())
+    cancelled = []
+    there.cancel_delayed_actions = lambda key: cancelled.append(key)
+    inputs = _inputs(there, local)
+    causes = []
+    handle = inputs._handle_input_event
+
+    async def handled(event, **kw):
+        causes.append(cause.current()["seq"]) if event.click_type else None
+        await handle(event, **kw)
+
+    inputs._handle_input_event = handled
+    events.add_event_listener("input", "", "input_manager", inputs.handle_input_event)
+    await events.start()
+    try:
+        async with serving(peer.app) as port:
+            b = await here([_input(actions={"long": [_run("gate")]})], port)
+            await _up(b)
+            local._detector.handle_raw_state(True)
+            await until(b.ran)
+            local.update_timings(long_press_duration=300)
+            inputs._broadcast_all_input_states()
+            await _quiet(0.02)
+            local._detector.handle_raw_state(False)
+            await _quiet()
+            assert len(set(causes)) == 1 and cancelled == []
+            local._detector.handle_raw_state(True)
+            await until(lambda: len(b.ran()) == 2)
+            local._detector.handle_raw_state(False)
+            await _quiet()
+            assert len(set(causes)) == 2 and cancelled == ["in1"] and len(b.ran()) == 2
+    finally:
+        for task in there._pending_delayed_actions.get("in1", []):
+            task.cancel()
+        await events.stop()
+
+
 async def test_a_delayed_action_of_a_hold_is_scheduled_once(peer, here, button):  # noqa: F811
     async with serving(peer.app) as port:
         b = await here([_input(actions={"long": [_run("gate", delay=0.05)]})], port)
@@ -412,6 +497,34 @@ async def test_a_lost_link_ends_a_hold_without_a_press(peer, here, held_for, mon
         assert b.ran() == before
         await _click(peer)
         await until(lambda: b.ran() == [*before, "single"])
+
+
+async def test_a_state_that_becomes_unknown_ends_a_hold(peer, here):  # noqa: F811
+    async with serving(peer.app) as port:
+        b = await _detecting(peer, here, port)
+        _switch(peer, "pressed")
+        await until(b.ran)
+        _switch(peer, "?")
+        await _quiet(0.02)
+        before = b.ran()
+        await asyncio.sleep(0.5)
+        assert b.ran() == before and b.device.link is LinkState.CONNECTED
+        _switch(peer, "released")
+        await _quiet(0.02)
+        await _click(peer)
+        await until(lambda: b.ran() == [*before, "single"])
+
+
+async def test_stopping_this_controller_ends_a_hold(peer, here):  # noqa: F811
+    async with serving(peer.app) as port:
+        b = await _detecting(peer, here, port)
+        _switch(peer, "pressed")
+        await until(b.ran)
+        await b.manager.remote_devices.stop_all_connections()
+        await _quiet(0.02)
+        before = b.ran()
+        await asyncio.sleep(0.5)
+        assert b.ran() == before
 
 
 async def test_a_state_read_during_a_hold_ends_it():

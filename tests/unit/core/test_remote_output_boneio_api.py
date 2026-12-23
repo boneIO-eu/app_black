@@ -366,7 +366,7 @@ async def test_an_on_long_carried_out_or_refused_does_not_make_an_off_owed(peer,
 # ── a stop is no loss ────────────────────────────────────────────────────
 
 
-async def test_stopping_this_controller_tells_nothing(peer, started):  # noqa: F811
+async def test_stopping_this_controller_tells_outputs_nothing(peer, started):  # noqa: F811
     """The neighbour's lamp stays lit, so no OFF is published for it, retained, by the policy for a loss."""
     async with serving(peer.app) as port:
         manager, lamp = await _one_lamp(peer, started, port, "ON", on_disconnect="turn_off")
@@ -377,7 +377,8 @@ async def test_stopping_this_controller_tells_nothing(peer, started):  # noqa: F
         manager._message_bus.reset_mock()
         await manager.remote_devices.stop_all_connections()
         assert manager._event_bus.mock_calls == [] and manager._message_bus.mock_calls == []
-        assert lamp.state == "ON" and links == [True]
+        # An input is told, or a hold detected here would go on; that publishes nothing.
+        assert lamp.state == "ON" and links == [True, False]
         await until(lambda: not peer.bus.native.clients)
 
 

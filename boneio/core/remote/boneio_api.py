@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import ssl
+from collections import Counter
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -114,6 +115,9 @@ class LinkState(StrEnum):
     FULL = "full"
     VERSION = "version"
 
+
+#: Serial -> how often that controller was seen to have restarted. Not kept by the device, which a reload replaces.
+_restarts: Counter[str] = Counter()
 
 #: No further attempt is made in these.
 _GIVEN_UP = frozenset({LinkState.PAIR_AGAIN, LinkState.VERSION})
@@ -221,6 +225,8 @@ class BoneioApiDevice(RemoteDevice):
         #: Output -> the number of the last command sent that turns it on, until it was carried out for certain:
         #: the neighbour takes the commands of a connection in turn, so an answer settles those before it too.
         self._turning_on: dict[str, int] = {}
+        #: The neighbour had finished starting when last heard; it does so once a run.
+        self._was_ready = False
         #: When the neighbour last sent anything.
         self._heard = 0.0
         #: Entity id -> the brightness or tilt just asked for, until the entity's next state.
@@ -251,13 +257,13 @@ class BoneioApiDevice(RemoteDevice):
     async def disconnect(self, *, tell: bool = True) -> None:
         """End the connection, or the attempt at one, tell everything unavailable, and drop every callback.
 
-        With ``tell`` false nothing is told: this controller stops, the neighbour is not lost.
+        With ``tell`` false only inputs are told: this controller stops, the neighbour is not lost.
 
         All but the wait for the end is done at once, so a connection started meanwhile keeps its callbacks.
         """
         self._stop_listening()
         if not tell:
-            self._listeners.clear()
+            self._listeners = {key: listener for key, listener in self._listeners.items() if key[0] == INPUT}
         self._lost()
         self._listeners.clear()
         self._registered.clear()
@@ -394,6 +400,9 @@ class BoneioApiDevice(RemoteDevice):
             return
         self._was_heard()
         if isinstance(message, Connected):
+            if self._was_ready and not message.hello.ready:
+                _restarts[serial_key(self._serial)] += 1
+            self._was_ready = message.hello.ready
             if serial_key(message.hello.serial) != serial_key(self._serial):
                 _LOGGER.warning("'%s' is another controller: %s, not %s", self._host, message.hello.serial, self._serial)
                 self._set_link(LinkState.PAIR_AGAIN)
@@ -412,6 +421,7 @@ class BoneioApiDevice(RemoteDevice):
             self._warn_of_absent()
             self._catalogue_changed.set()
         elif isinstance(message, ControllerReady):
+            self._was_ready = True
             self._warn_of_absent()
             self._catalogue_changed.set()
         elif isinstance(message, StateChanged):
@@ -511,6 +521,8 @@ class BoneioApiDevice(RemoteDevice):
                 learnt, listener.on = snapshot or listener.on is None, on
                 if on is not None:
                     self._tell(listener.on_state, on, learnt)
+                elif listener.on_availability is not None:
+                    self._tell(listener.on_availability, False)
             return
         if key[0] == COVER:
             cover = _cover_state(state)
@@ -554,7 +566,9 @@ class BoneioApiDevice(RemoteDevice):
         if listener is not None and listener.on_event is not None:
             duration = message.attributes.get("duration")
             duration = duration if isinstance(duration, int | float) else None
-            self._tell(listener.on_event, message.event_type, duration, message.seq)
+            # It counts from 1 again after a restart: the same number is then another press.
+            seq = None if message.seq is None else (_restarts[serial_key(self._serial)] << 32) + message.seq
+            self._tell(listener.on_event, message.event_type, duration, seq)
 
     def _register_state(self, kind: str, entity_id: str, callback: Callable[..., None]) -> None:
         key = (kind, entity_id)
@@ -620,7 +634,8 @@ class BoneioApiDevice(RemoteDevice):
 
         ``on_state(on, learnt)``: ``learnt`` for a state read, not seen changing. ``on_event(event_type, duration, seq)``:
         a press as it happens; reports of one hold have the same ``seq``. ``on_link(up)``: whether the input is
-        available, now and on every change; a reconnect on purpose is one, as a release may fall into it.
+        available, now and on every change; a reconnect on purpose is one, as a release may fall into it. A sensor
+        whose state becomes unknown is told as not up; its next state then as learnt.
         """
         key = (INPUT, input_id)
         listener = self._listeners[key] = _Listener(on_state=on_state, on_event=on_event)

@@ -166,6 +166,7 @@ class GpioEventButton(GpioBaseClass):
             click_type=click_type,
             duration=duration,
             start_time=start_time,
+            began=self._detector.press_began,
         )
 
     def update_timings(
