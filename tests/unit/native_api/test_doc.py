@@ -31,6 +31,7 @@ def test_every_labelled_example_parses():
             "comparison-code", "rotate_key-result"} <= set(labelled)
     assert set(labelled["pairing"]) == set(labelled["pairing-two-authorities"]) == {"trust", "ca", "code"}
     assert labelled["api-keys"]["scope"] == "integration"
+    assert labelled["pairing-code-request"] == {"scope": "controller"}
     assert set(labelled["api-keys-result"]["key"]) == {f.name for f in fields(ApiKey)} - {"digest", "renews"}
 
 

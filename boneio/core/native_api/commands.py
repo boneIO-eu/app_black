@@ -102,6 +102,9 @@ def _encoders(platform: str, config: Mapping[str, Any]) -> dict[str, Encoder]:
             if tilt_topic:
                 actions += ["tilt_open", "tilt_close", "tilt_step_open", "tilt_step_close"]
             found |= {action: send(topic, action.upper()) for action in actions}
+            if tilt_topic:
+                for action in ("tilt_step_open", "tilt_step_close"):
+                    found[action] = lambda args, payload=action.upper(): (topic, _tilt_step(payload, args))
     elif platform == "button" and topic and template is None:
         found["press"] = send(topic, config.get("payload_press", "PRESS"))
     elif platform == "number" and topic and _renders(template, "value"):
@@ -140,6 +143,13 @@ def _light_on(config: Mapping[str, Any], topic: str, on: Any, off: Any, args: Ma
     if brightness == 0:
         return topic, str(off)
     return brightness_topic, str(round(brightness * config.get("brightness_scale", 255) / 255))
+
+
+def _tilt_step(payload: str, args: Mapping[str, Any]) -> str:
+    """The step's payload, with its size when ``step`` gives one: "TILT_STEP_OPEN 25"."""
+    if "step" not in args:
+        return payload
+    return f"{payload} {_number_text(_number(args, 'step', 1, 100, integer=True))}"
 
 
 def _alarm_payload(template: str | None, action: str, args: Mapping[str, Any]) -> str:

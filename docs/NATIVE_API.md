@@ -1,11 +1,13 @@
 # boneIO Black native API, protocol version 1
 
-The controller's own API for a client that wants every entity of a boneIO Black
+The controller's own API for a client that wants the entities of a boneIO Black
 controller, its state as it changes, and control of it: the Home Assistant
-integration first, another boneIO Black later. It carries the same entities
-that MQTT discovery announces, with the same ids, and obeys a command exactly
-as the controller obeys the MQTT command Home Assistant would send. MQTT keeps
-working beside it, unchanged.
+integration first, and another boneIO Black. It carries the entities that MQTT
+discovery announces, with the same ids, and those hidden from Home Assistant,
+for another boneIO Black alone. It obeys a command exactly as the controller
+obeys the MQTT command Home Assistant would send. Which entities a client is
+told of depends on the kind of its key: see Kinds of key. MQTT keeps working
+beside it, unchanged.
 
 The API is served only when the configuration turns it on:
 
@@ -26,16 +28,16 @@ an answer a client refuses, or the code's test vector; the tests check those too
 - **Address:** `wss://<controller>:8443/api/native/ws`, the panel's HTTPS port.
   The certificate is the panel's; how a client comes to trust it is under
   Pairing.
-- **Credential:** an API key of the kind `integration`, made when the client
-  pairs or by an administrator in the panel (Settings → Access → User
-  accounts), in the upgrade request's header:
+- **Credential:** an API key of the kind `integration` (Home Assistant) or
+  `controller` (another boneIO Black), made when the client pairs or by an
+  administrator, in the upgrade request's header:
 
   ```text
   Authorization: Bearer boneio_pat_...
   ```
 
   Only the header counts; a key in the query string is ignored. No other kind
-  of key, and no panel login, opens the socket. An `integration` key opens
+  of key, and no panel login, opens the socket. A key of these two kinds opens
   nothing else: every HTTP route, `/api/mcp` included, refuses it.
 - **Refusal:** the upgrade is answered with an HTTP response instead of
   `101 Switching Protocols`. The body is a JSON object `{"detail": "...",
@@ -61,6 +63,34 @@ an answer a client refuses, or the code's test vector; the tests check those too
   traffic, and before each command. A key revoked or expired, or whose owner is
   no longer an administrator, closes the socket with 4001 within 5 seconds,
   even while states keep flowing.
+
+## Kinds of key
+
+The API offers no entity of a remote device. An `integration` key is for Home
+Assistant: it is told of every entity the API offers except those the
+configuration hides from Home Assistant.
+
+A `controller` key is for another boneIO Black. It is told only of this
+controller's own:
+
+- outputs and output groups,
+- covers and cover groups,
+- inputs,
+- virtual switches.
+
+Inputs, covers, cover groups and virtual switches with `show_in_ha: false` are
+among them. Left out are entities of Modbus and CAN devices, remote entities,
+the alarm panel, updates, buttons, every other entity (settings of outputs,
+sensors, irrigation, templates and so on), and a group with a member that is
+not this controller's own or that the controller does not know.
+
+This goes for every message about an entity. A `command` for an entity the key
+is not told of is answered `unknown_entity`. `devices` holds the controller and
+the devices of the entities told; `areas` is always the whole list.
+
+A `controller` key has one permission, `control`: see Permissions. An
+administrator makes one by pairing with a code (below) or as an API key,
+`POST /api/api-keys` with `"scope": "controller"`.
 
 ## Pairing
 
@@ -217,6 +247,18 @@ POST https://192.168.1.50:8443/api/native/pairing-code
 Authorization: Bearer eyJhbGciOi...
 ```
 
+The body is optional and says which kind of key the code makes: `integration`,
+the default, or `controller`.
+
+```json pairing-code-request
+{
+  "scope": "controller"
+}
+```
+
+Another value is refused with 422, and the code held until then stays. The
+answer, here to a request without a body:
+
 ```json pairing-code
 {
   "code": "HA-04106-1050r-3gg28a",
@@ -224,14 +266,18 @@ Authorization: Bearer eyJhbGciOi...
 }
 ```
 
+A code for a `controller` key starts with `BB-` instead of `HA-`, so a client
+can refuse a code meant for the other kind before it sends anything. The kind
+is the one the code was issued for: the client cannot choose it.
+
 Only an administrator's token asks (and, like making a key, one issued in the
 last 10 minutes). The code is 80 random bits written in Crockford's base32
 (`0123456789abcdefghjkmnpqrstvwxyz`, the 10 bytes as one big-endian number, 5
-bits a character, the 16 characters grouped `HA-` 5-5-6). It looks nothing
+bits a character, the 16 characters grouped 5-5-6 after the prefix). It looks nothing
 like the comparison code. It is valid for 10 minutes and works once, one is
 held at a time (a new one voids the old), and it lives in the controller's
 memory only: a restart loses it. A client takes it with case, spaces, dashes
-and the `HA-` prefix ignored, `i` and `l` read as `1`, `o` as `0`; anything
+and the prefix ignored, `i` and `l` read as `1`, `o` as `0`; anything
 else, or another length than 16 characters, is not a code and nothing is sent.
 
 With `R` the code's 10 bytes, `K = HMAC-SHA256(R, "boneio-pair-v1 key")` and
@@ -255,10 +301,10 @@ POST https://192.168.1.50:8443/api/native/pair
 client_nonce)`; bytes are base64url without padding. `name` is up to 64
 characters, no control characters. The request needs no login and goes over
 HTTPS only. The controller computes `answer` for its own authority and
-compares it in constant time. If it matches, the code is used up, an
-`integration` key of 365 days named `name` is made for the administrator who
+compares it in constant time. If it matches, the code is used up, a key of the
+code's kind, of 365 days and named `name`, is made for the administrator who
 issued the code, and the answer is that of `POST /api/api-keys` plus a
-`proof`:
+`proof`. For an `integration` key:
 
 ```json pair-result
 {
@@ -399,7 +445,7 @@ lifetime it does not take.
 
 ## Keeping the key
 
-An `integration` key made in pairing lasts a year: its `expires_at` says
+A key made in pairing lasts a year: its `expires_at` says
 until when. A client renews it over the socket with `rotate_key`, with no
 password, well before then, for example once fewer than 30 days are left. The
 new key lasts as long as the old one did. The old key keeps working until the
@@ -469,9 +515,10 @@ as `control`, `alarm`, `system`, `areas` and `area_names` allowed and `names` no
 ### `snapshot`
 
 The answer to every `subscribe`, and always the first message after it: every
-area, device and entity, each entity with its `state` and `available`. With an
-`entities` filter only those entities come, with their devices and the devices
-those belong to.
+area, and every entity the key is told of (see Kinds of key) with their
+devices, each entity with its `state` and `available`. With an `entities`
+filter only those entities come, with their devices and the devices those
+belong to.
 
 ```json
 {
@@ -578,7 +625,8 @@ and never replayed in a `snapshot`. `event_type` is one of the entity's
 An input's events are exactly those MQTT gets on `<prefix>/input/<id>`, after
 the input's own filters (`mqtt_sequences`, `long_press_mqtt_mode`): a client
 moving from MQTT to this API sees the same events, no more and no fewer. An
-input hidden from Home Assistant has no entity and sends no events.
+input hidden from Home Assistant has no entity and sends no events for an
+`integration` key; a `controller` key has both.
 When the press started changes of state, the optional `seq` is the `seq` of
 their `cause` (see Cause).
 
@@ -655,7 +703,9 @@ without a new change, or that nothing started, has no `cause`.
 ### `entity_added`, `entity_updated`
 
 An entity was announced, or its description changed (name, area, options and
-so on). The entity's state follows in a `state` message of its own.
+so on). `entity_added` also comes when an entity the key was not told of
+becomes one it is, such as one that is no longer hidden from Home Assistant.
+The entity's state follows in a `state` message of its own.
 
 ```json
 {
@@ -693,7 +743,10 @@ so on). The entity's state follows in a `state` message of its own.
 
 ### `entity_removed`
 
-An entity stayed gone for the quiet period (see Removal).
+An entity stayed gone for the quiet period (see Removal). It also comes, at
+once, when the key is no longer told of an entity that is still there: one
+now hidden from Home Assistant, or for a `controller` key a group that got a
+member that is not this controller's own.
 
 ```json
 {
@@ -793,7 +846,7 @@ Starts or restarts the stream. The server answers with a `snapshot`, then
 sends changes as they happen. `entities`, optional, is a list of entity ids:
 `state`, `event`, `entity_added`, `entity_updated` and `entity_removed` then
 come for those entities only, while `device_updated`, `areas` and `ready` come
-always. Without `entities` the client gets everything. A later `subscribe`
+always. Without `entities` the client gets everything its key is told of. A later `subscribe`
 replaces the filter and brings a fresh `snapshot`.
 
 ```json
@@ -1004,6 +1057,10 @@ there is no message for it.
 | `area_names` | on | `rename_area` |
 | `names` | on | `rename` |
 
+The table is an `integration` key's. A `controller` key has `control` alone,
+and its `hello.permissions` and `permissions` hold only that field: `set_area`,
+`rename_area` and `rename` are answered `not_permitted`.
+
 A request the key's permissions do not allow is answered `not_permitted` and
 changes nothing: nothing is delivered, written or backed up. Permissions only
 narrow what the key's scope allows. MQTT does not pass through them: Home
@@ -1039,6 +1096,7 @@ shortest, as an output's `boneio_..._outputout1` is to its
 | Field | Type | |
 |---|---|---|
 | `id` | string | see Identity |
+| `config_id` | string or null | its id in the configuration |
 | `platform` | string | one of the rows of Platforms |
 | `device` | string | the id of its device |
 | `name` | string or null | |
@@ -1077,15 +1135,15 @@ fields are null while unknown. An entity whose discovery carries a
 more field in `state`: `attributes`, the whole JSON object, or null.
 
 `args` of a number must be finite and lie in `[min, max]`, where a bound the
-entity does not have does not bound it; a position or a tilt must be a whole
-number. A mode, an option or a value outside what the entity lists is refused
+entity does not have does not bound it; a position, a tilt or a slat step must
+be a whole number. A mode, an option or a value outside what the entity lists is refused
 with `invalid_args`.
 
 | Platform | Entity fields | `state` | Commands (`args`) |
 |---|---|---|---|
 | `switch` | `members` (a group: ids of its members) | `{on: bool\|null}` | `turn_on`, `turn_off`; `toggle` on an output, a group, a virtual switch and an output of a CAN device |
 | `light` | `brightness: bool` (dimmable), `members` (a group) | `{on: bool\|null, brightness: 0-255\|null}`, `brightness` when dimmable | `turn_on {brightness?: 0-255}` (0 turns it off; brightness on a light that is not dimmable is `invalid_args`), `turn_off`; `toggle` as `switch` |
-| `cover` | `position: bool`, `tilt: bool` | `{state: "open"\|"closed"\|"opening"\|"closing"\|"stop"\|null, position: 0-100\|null, tilt: 0-100\|null}`, `position` and `tilt` when it has them | `open`, `close`, `stop`; `set_position {position: 0-100}` with `position`; `set_tilt {tilt: 0-100}` with `tilt`. A cover of this controller or of a CAN device also: `toggle`, `toggle_open`, `toggle_close`, and with `tilt` `tilt_open`, `tilt_close`, `tilt_step_open`, `tilt_step_close`. A gate: `open`, `close`, `stop` only |
+| `cover` | `position: bool`, `tilt: bool` | `{state: "open"\|"closed"\|"opening"\|"closing"\|"stop"\|null, position: 0-100\|null, tilt: 0-100\|null}`, `position` and `tilt` when it has them | `open`, `close`, `stop`; `set_position {position: 0-100}` with `position`; `set_tilt {tilt: 0-100}` with `tilt`. A cover of this controller or of a CAN device also: `toggle`, `toggle_open`, `toggle_close`, and with `tilt` `tilt_open`, `tilt_close`, `tilt_step_open`, `tilt_step_close`; these two take `{step?: 1-100}`, the percent the slats turn, 10 without it. A gate: `open`, `close`, `stop` only |
 | `valve` | | `{open: bool\|null}` | `open`, `close` |
 | `binary_sensor` | | `{on: bool\|null}` | none |
 | `event` | `event_types: [string]` | `null`; events come as `event` messages | none |
@@ -1114,7 +1172,9 @@ not a topic, says the controller is there.
 The controller announces its entities again when a section is reloaded, and a
 Modbus or CAN device announces its entities only when it answers. So an entity
 that disappears is reported as `entity_removed` only after it stayed gone for
-30 seconds; announced again within that time, it was never removed.
+30 seconds; announced again within that time, it was never removed. An entity
+that is still there but that a kind of key is no longer told of (see
+`entity_removed`) is removed for that kind at once.
 
 A client removes an entity from its own registry only when the entity is not
 `dynamic`, and only after `ready`. A `dynamic` entity that is gone is simply
@@ -1127,7 +1187,7 @@ user to remove.
 
 | Code | |
 |---|---|
-| `unknown_entity` | no entity with that id |
+| `unknown_entity` | no entity with that id that the key is told of |
 | `unsupported_command` | the entity does not obey that command |
 | `invalid_args` | `args` missing, of the wrong type, or out of range; an area name missing or not one a name can be (`set_area`, `rename_area`); a device name missing or not one a name can be (`rename`) |
 | `not_permitted` | the key's permissions do not allow it, see Permissions (`command`, `set_area`, `rename_area`, `rename`) |
@@ -1168,7 +1228,8 @@ Close codes:
   `snapshot` holds what is announced so far, `entity_added` brings the rest as
   it comes, and `ready` comes last.
 - **Reloading a section** in the panel does not close the socket. Entities are
-  announced again; those that changed come as `entity_updated`, and none is
-  removed unless it stays gone for the quiet period.
+  announced again; those that changed come as `entity_updated`, and one that is
+  gone is removed only after the quiet period. One that the reload hides from a
+  kind of key is removed for it at once (see Removal).
 - **Restarting the controller** closes the socket with 1001, or the TCP
   connection simply drops. The client connects again and gets a fresh `hello`.

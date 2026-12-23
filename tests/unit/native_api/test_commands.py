@@ -121,6 +121,19 @@ def test_a_venetian_cover_steps_its_slats(catalogue, helper):
     assert "toggle_open" in plain.public["commands"]
 
 
+@pytest.mark.parametrize("command", ["tilt_step_open", "tilt_step_close"])
+def test_a_slat_step_takes_its_size(catalogue, helper, command):
+    e = _entity(catalogue, helper, "cover_tilt")
+    topic, payload = f"{P}/cmd/cover/c2/set", command.upper()
+    assert encode(e, command, {}) == (topic, payload)
+    assert encode(e, command, {"step": 25}) == (topic, f"{payload} 25")
+    assert encode(e, command, {"step": 25.0}) == (topic, f"{payload} 25")
+    for wrong in (0, 101, 2.5, "25", True, None):
+        assert _refused(e, command, {"step": wrong}) == "invalid_args", wrong
+    # No other command takes a step.
+    assert encode(e, "tilt_open", {"step": 25}) == (topic, "TILT_OPEN")
+
+
 def test_a_can_slave_cover_takes_the_same_actions_on_its_own_topic(catalogue, helper):
     e = _entity(catalogue, helper, "can_cover_tilt")
     assert e.public["commands"] == _entity(catalogue, helper, "cover_tilt").public["commands"]
@@ -337,6 +350,9 @@ async def test_the_manager_obeys_every_command_that_reaches_it(catalogue, helper
     m.cover.tilt_step_open.assert_awaited_once()
     await send("cover_tilt", "set_position", {"position": 40})
     m.cover.set_cover_position.assert_awaited_once_with(40)
+    m.cover.tilt_step_close.reset_mock()
+    await send("cover_tilt", "tilt_step_close", {"step": 25})
+    m.cover.tilt_step_close.assert_awaited_once_with(25)
     await send("group_switch", "toggle")
     await asyncio.sleep(0)
     m.group.async_toggle.assert_awaited_once()
