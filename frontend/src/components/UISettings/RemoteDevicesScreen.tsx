@@ -38,7 +38,7 @@ import type { ConfigRecord } from '@/types/jsonSchema';
 interface RemoteDevicesScreenProps {
   /** remote_devices as configured. */
   devices: Array<{ id: string; name?: string; protocol?: string }>;
-  remoteOutputs: Array<{ id?: string; name?: string; device_id?: string; output_id?: string }>;
+  remoteOutputs: Array<{ id?: string; name?: string; device_id?: string; output_id?: string; output_type?: string }>;
   remoteInputs: ConfigRecord[];
   /** Every id an output, group or cover is reached by, so a new entry's id is free. */
   takenOutputIds: string[];
@@ -225,9 +225,10 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
     );
   };
 
-  const entryItem = (section: 'remote_outputs' | 'remote_inputs', id: string, name: unknown) => (
-    <li key={`${section}:${id}`}>
-      <button type="button" className="link link-hover text-sm" onClick={() => openEntry(section, id)}>
+  // A remote cover and output may share an id; the link says which one is meant.
+  const entryItem = (section: 'remote_outputs' | 'remote_inputs', id: string, name: unknown, cover = false) => (
+    <li key={`${section}:${cover ? 'cover:' : ''}${id}`}>
+      <button type="button" className="link link-hover text-sm" onClick={() => openEntry(section, cover ? `cover:${id}` : id)}>
         {(name as string) || id}
       </button>
       <span className="text-xs opacity-50 ml-2">{t(`sections.${section}`)}</span>
@@ -265,7 +266,7 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
     }
     return <>
       <ul className="space-y-1">
-        {outputs.map((o) => entryItem('remote_outputs', remoteOutputId(o), o.name))}
+        {outputs.map((o) => entryItem('remote_outputs', remoteOutputId(o), o.name, o.output_type === 'cover'))}
         {inputs.map((i) => entryItem('remote_inputs', inputEntryId(i), i.name))}
       </ul>
       {adders}
@@ -315,7 +316,7 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
           <h4 className="font-semibold">{t('remote_screen.orphans')}</h4>
           <p className="text-sm opacity-60">{t('remote_screen.orphans_hint')}</p>
           <ul className="space-y-1">
-            {orphanOutputs.map((o) => entryItem('remote_outputs', remoteOutputId(o), o.name))}
+            {orphanOutputs.map((o) => entryItem('remote_outputs', remoteOutputId(o), o.name, o.output_type === 'cover'))}
             {orphanInputs.map((i) => entryItem('remote_inputs', inputEntryId(i), i.name))}
           </ul>
         </div>

@@ -134,7 +134,7 @@ describe('a remote device with live lists', () => {
     expect(option(container, 'd')).toContain('D');
     expect(option(container, 'sw')).toContain('Pump');
     expect(option(container, 'li')).toContain('Strip');
-    expect(option(container, 'co')).toContain('Żaluzja');
+    expect(option(container, 'cover:co')).toContain('Żaluzja');
   });
 
   it('labels a group of its venetian covers as one, in a schedule and its conditions', () => {

@@ -69,7 +69,7 @@ describe.each(['en', 'pl'] as const)('type labels (%s)', (lang) => {
       [{ id: 'salon_added', device_id: 'salon', output_id: 'added', output_type: 'cover' }],
       [salon],
     );
-    const free = deviceOutputCandidates([salon], ['cover'], [{ device_id: 'salon', output_id: 'added' }]);
+    const free = deviceOutputCandidates([salon], ['cover'], [{ device_id: 'salon', output_id: 'added', output_type: 'cover' }]);
     const zigbee = [{ device: { bridge: 'z', ieee: '0x1', friendly_name: 'Z' }, entity: { key: 'c', kind: 'cover' } }];
     render(
       <CoverAction

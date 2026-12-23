@@ -15,9 +15,17 @@ import type {
 import type { ConfigRecord } from '@/types/jsonSchema';
 import type { OutputGroupRecord } from '../ActionFields/types';
 
-/** Whether an action drives the entry with this id. */
-const targets = (action: { pin?: string; boneio_output?: string; boneio_cover?: string }, itemId: string): boolean =>
-  action.pin === itemId || action.boneio_output === itemId || action.boneio_cover === itemId;
+type TargetingAction = { action?: string; pin?: string; boneio_output?: string; boneio_cover?: string };
+
+/**
+ * Whether an action drives the entry with this id. A cover and an output may
+ * share one: a cover action means the cover, any other the output. `pin` is
+ * the older name of either field.
+ */
+const targets = (action: TargetingAction, itemId: string, isCover: boolean): boolean =>
+  isCover
+    ? action.boneio_cover === itemId || (action.action === 'cover' && action.pin === itemId)
+    : action.boneio_output === itemId || (action.action !== 'cover' && action.pin === itemId);
 
 interface AffectedAction {
   type: string;
@@ -155,42 +163,36 @@ export function useItemActions({
 
   /**
    * Find all actions in events and binary_sensors that reference the given item ID:
-   * an output, output group, cover or remote_outputs entry.
+   * an output, output group, cover or remote_outputs entry. `isCover` says
+   * which of a cover and an output with one id is meant.
    */
-  const findAffectedActions = useCallback((itemId: string): AffectedAction[] => {
+  const findAffectedActions = useCallback((itemId: string, isCover: boolean): AffectedAction[] => {
     const affected: AffectedAction[] = [];
 
-    allEvents.forEach((event) => {
-      const eventName = event.name || event.boneio_input || t('array_table_widget.unknown_event');
-      ['single', 'double', 'long'].forEach((pressType) => {
-        const actions = event.actions?.[pressType] || [];
-        actions.forEach((action) => {
-          if (targets(action, itemId)) {
+    const collect = (type: string, name: string, byPress: EventActions | BinarySensorActions | undefined) => {
+      Object.entries(byPress || {}).forEach(([pressType, actions]) => {
+        (actions || []).forEach((action) => {
+          if (targets(action, itemId, isCover)) {
             affected.push({
-              type: t('array_table_widget.event'),
-              name: eventName,
-              actionType: `${pressType} → ${action.action || 'output'}`
+              type,
+              name,
+              actionType: `${t(`quick_action.click_types.${pressType}`)} → ${t(`actions.type_${action.action || 'output'}`)}`
             });
           }
         });
       });
-    });
+    };
 
-    allBinarySensors.forEach((sensor) => {
-      const sensorName = sensor.name || sensor.boneio_input || t('array_table_widget.unknown_sensor');
-      ['pressed', 'released'].forEach((pressType) => {
-        const actions = sensor.actions?.[pressType] || [];
-        actions.forEach((action) => {
-          if (targets(action, itemId)) {
-            affected.push({
-              type: t('array_table_widget.binary_sensor'),
-              name: sensorName,
-              actionType: `${pressType} → ${action.action || 'output'}`
-            });
-          }
-        });
-      });
-    });
+    allEvents.forEach((event) => collect(
+      t('array_table_widget.event'),
+      event.name || event.boneio_input || t('array_table_widget.unknown_event'),
+      event.actions,
+    ));
+    allBinarySensors.forEach((sensor) => collect(
+      t('array_table_widget.binary_sensor'),
+      sensor.name || sensor.boneio_input || t('array_table_widget.unknown_sensor'),
+      sensor.actions,
+    ));
 
     return affected;
   }, [allEvents, allBinarySensors, t]);
@@ -199,31 +201,23 @@ export function useItemActions({
    * Remove actions that reference the given item ID from events and binary_sensors.
    * Returns the updated data for immediate saving.
    */
-  const removeOrphanedActions = useCallback((itemId: string): { updatedEvents: EventEntity[] | null, updatedSensors: BinarySensorEntity[] | null } => {
+  const removeOrphanedActions = useCallback((itemId: string, isCover: boolean): { updatedEvents: EventEntity[] | null, updatedSensors: BinarySensorEntity[] | null } => {
     let updatedEvents: EventEntity[] | null = null;
     let updatedSensors: BinarySensorEntity[] | null = null;
 
+    // Every press type stays, the sequences included.
+    const without = <T extends EventActions | BinarySensorActions>(byPress: T | undefined): T =>
+      Object.fromEntries(Object.entries(byPress || {}).map(
+        ([pressType, actions]) => [pressType, (actions || []).filter((action) => !targets(action, itemId, isCover))],
+      )) as T;
+
     if (onUpdateEvents) {
-      updatedEvents = allEvents.map((event) => {
-        const updatedActions: EventActions = {};
-        ['single', 'double', 'long'].forEach((pressType) => {
-          const actions = event.actions?.[pressType] || [];
-          updatedActions[pressType] = actions.filter((action) => !targets(action, itemId));
-        });
-        return { ...event, actions: updatedActions };
-      });
+      updatedEvents = allEvents.map((event) => ({ ...event, actions: without(event.actions) }));
       onUpdateEvents(updatedEvents);
     }
 
     if (onUpdateBinarySensors) {
-      updatedSensors = allBinarySensors.map((sensor) => {
-        const updatedActions: BinarySensorActions = {};
-        ['pressed', 'released'].forEach((pressType) => {
-          const actions = sensor.actions?.[pressType] || [];
-          updatedActions[pressType] = actions.filter((action) => !targets(action, itemId));
-        });
-        return { ...sensor, actions: updatedActions };
-      });
+      updatedSensors = allBinarySensors.map((sensor) => ({ ...sensor, actions: without(sensor.actions) }));
       onUpdateBinarySensors(updatedSensors);
     }
 

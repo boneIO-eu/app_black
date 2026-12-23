@@ -34,9 +34,9 @@ export function usePendingRemoteOutputs(): Entry[] {
   );
 }
 
-/** The id of the waiting entry on this device's output, made by `draft` when there is none. */
-function pick(deviceId: string, outputId: string, draft: (taken: string[]) => Entry, takenIds: Iterable<string>): string {
-  const found = pending.find((e) => e.device_id === deviceId && e.output_id === outputId);
+/** The id of the waiting entry on this device's output or cover, made by `draft` when there is none. */
+function pick(deviceId: string, outputId: string, cover: boolean, draft: (taken: string[]) => Entry, takenIds: Iterable<string>): string {
+  const found = pending.find((e) => e.device_id === deviceId && e.output_id === outputId && (e.output_type === 'cover') === cover);
   if (found) return found.id;
   const entry = draft([...takenIds, ...pending.map((e) => e.id)]);
   changed([...pending, entry]);
@@ -48,11 +48,11 @@ function pick(deviceId: string, outputId: string, draft: (taken: string[]) => En
  * @param takenIds ids an output can already be reached by (outputs, groups, covers).
  */
 export const pickZigbeeTarget = (target: ZigbeeTarget, takenIds: Iterable<string>): string =>
-  pick(target.bridgeId, target.entity.key, (taken) => draftRemoteOutput(target, taken), takenIds);
+  pick(target.bridgeId, target.entity.key, target.entity.kind === 'cover', (taken) => draftRemoteOutput(target, taken), takenIds);
 
 /** The same for an output or cover a remote device reports. */
 export const pickDeviceTarget = (target: DeviceTarget, takenIds: Iterable<string>): string =>
-  pick(target.device.id, target.id, (taken) => draftDeviceOutput(target, taken), takenIds);
+  pick(target.device.id, target.id, target.kind === 'cover', (taken) => draftDeviceOutput(target, taken), takenIds);
 
 /**
  * Every string `data` holds. A waiting entry's id is unique among outputs,

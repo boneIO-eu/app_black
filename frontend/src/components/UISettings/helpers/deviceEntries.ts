@@ -56,12 +56,14 @@ function reportedTargets(device: RemoteDevice): DeviceTarget[] {
 export function deviceOutputCandidates(
   devices: RemoteDevice[],
   kinds: DeviceOutputKind[],
-  outputs: Array<{ device_id?: string; output_id?: string }>,
+  outputs: Array<{ device_id?: string; output_id?: string; output_type?: string }>,
 ): DeviceTarget[] {
-  const used = new Set(outputs.filter((o) => o.device_id).map((o) => `${o.device_id}\n${o.output_id}`));
+  // A cover and an output may have one id on a device: two entities.
+  const key = (device?: string, id?: string, cover?: boolean) => `${device}\n${id}\n${!!cover}`;
+  const used = new Set(outputs.filter((o) => o.device_id).map((o) => key(o.device_id, o.output_id, o.output_type === 'cover')));
   return devices
     .flatMap(reportedTargets)
-    .filter((t) => kinds.includes(t.kind) && !used.has(`${t.device.id}\n${t.id}`));
+    .filter((t) => kinds.includes(t.kind) && !used.has(key(t.device.id, t.id, t.kind === 'cover')));
 }
 
 /** The picker id of a target that has no entry yet; never a valid entry id. */

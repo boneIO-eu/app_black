@@ -202,7 +202,9 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
     }
     if (value.length === 0 || editItemProcessedRef.current === editItemName) return;
 
-    const index = value.findIndex((item: ItemKeys) => {
+    // `cover:<id>` asks for the cover of a remote cover and output with one id.
+    const exact = sectionType === 'remote_outputs' ? value.findIndex((item: ItemKeys) => claim(item) === editItemName) : -1;
+    const index = exact !== -1 ? exact : value.findIndex((item: ItemKeys) => {
       if (item.name === editItemName || item.id === editItemName) return true;
       if (item.boneio_input === editItemName || item.boneio_output === editItemName) return true;
       // Opened from the Remote devices screen by the id the entry is registered under.
@@ -410,11 +412,6 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
     // silently replaces the first. A cover keeps the id generated from its
     // first relays, so changing the relays or copying it is enough to collide.
     // An entry that already is a duplicate can still be edited under its id.
-    // Remote covers are registered apart from remote outputs: one id may name one of each.
-    const claim = (item: ItemKeys) => {
-      const id = getItemId(item);
-      return id && sectionType === 'remote_outputs' && item.output_type === 'cover' ? `cover:${id}` : id;
-    };
     const newId = getItemId(dataToSave);
     const taken = claim(dataToSave);
     const keptId = editingIndex !== null && claim(value[editingIndex]) === taken;
@@ -484,6 +481,16 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
     return '';
   };
 
+  const isCoverItem = (item: ItemKeys): boolean =>
+    sectionType === 'cover' || sectionType === 'cover_group'
+    || (sectionType === 'remote_outputs' && item.output_type === 'cover');
+
+  // Remote covers are registered apart from remote outputs: one id may name one of each.
+  const claim = (item: ItemKeys): string => {
+    const id = getItemId(item);
+    return id && sectionType === 'remote_outputs' && isCoverItem(item) ? `cover:${id}` : id;
+  };
+
   const handleDelete = (index: number) => {
     const item = value[index];
 
@@ -518,7 +525,7 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
 
     if (['output', 'output_group', 'cover', 'cover_group', 'remote_outputs'].includes(sectionType)) {
       const itemId = getItemId(item);
-      const affected = findAffectedActions(itemId);
+      const affected = findAffectedActions(itemId, isCoverItem(item));
       if (affected.length > 0) {
         setDeleteIndex(index);
         setAffectedActions(affected);
@@ -547,7 +554,7 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
     const itemId = getItemId(item);
     const hasEventActions = affectedActions.some(a => a.type === t('array_table_widget.event'));
     const hasBSActions = affectedActions.some(a => a.type === t('array_table_widget.binary_sensor'));
-    const { updatedEvents, updatedSensors } = removeOrphanedActions(itemId);
+    const { updatedEvents, updatedSensors } = removeOrphanedActions(itemId, isCoverItem(item));
 
     const newValue = value.filter((_, i) => i !== deleteIndex);
     onChange(newValue);

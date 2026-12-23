@@ -268,7 +268,10 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
   const isCoverType = data.output_type === 'cover';
 
   /* ---------- selected output capabilities ---------- */
-  const selectedOutput = allAvailableOutputs.find(o => o.id === data.output_id);
+  // A cover and an output of one device may share an id, so covers are their own options.
+  const optionValue = (id: string, cover: boolean) => (cover ? `cover:${id}` : id);
+  const selectedOutput = allAvailableOutputs.find(o => o.id === data.output_id && (o._type === 'cover') === isCoverType)
+    ?? allAvailableOutputs.find(o => o.id === data.output_id);
   // A cover entity can only be a cover, and only a cover entity can be one.
   const isCoverEntity = selectedOutput?._type === 'cover';
   const isLightEntity = selectedOutput?._type === 'light';
@@ -395,11 +398,11 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
                       <span className="label-text font-medium">{t('remote_outputs.output_entity')}</span>
                     </label>
                     <Select
-                      value={data.output_id || '_none_'}
+                      value={data.output_id ? optionValue(data.output_id, selectedOutput?._type === 'cover') : '_none_'}
                       onValueChange={(v) => {
-                        const outputId = v === '_none_' ? '' : v;
                         // Auto-detect output type from source
-                        const found = allAvailableOutputs.find(o => o.id === outputId);
+                        const found = allAvailableOutputs.find(o => optionValue(o.id, o._type === 'cover') === v);
+                        const outputId = v === '_none_' ? '' : found?.id ?? v;
                         const autoType = found?._type === 'cover'
                           ? 'cover'
                           : found?._type === 'light'
@@ -450,7 +453,7 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
                               🪟 {t('outputs.categories.covers')}
                             </SelectItem>
                             {availableCovers.map((cv) => (
-                              <SelectItem key={`cv_${cv.id}`} value={cv.id}>
+                              <SelectItem key={`cv_${cv.id}`} value={optionValue(cv.id, true)}>
                                 🪟 {cv.name ? `${cv.name} (${cv.id})` : cv.id} · {coverTypeBadge(t, coverSupportsTilt(cv)).badge}
                               </SelectItem>
                             ))}
