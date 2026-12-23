@@ -8,6 +8,7 @@ thermostat sends a remote output its state again when it reports another.
 from __future__ import annotations
 
 import asyncio
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -150,7 +151,7 @@ def test_a_device_that_does_not_report_reachability_counts_as_reachable():
 
 async def test_energy_is_not_counted_while_the_output_is_unreachable(monkeypatch):
     now = [1000.0]
-    monkeypatch.setattr(virtual_energy, "time", SimpleNamespace(time=lambda: now[0]))
+    monkeypatch.setattr(virtual_energy, "time", SimpleNamespace(time=time.time, monotonic=lambda: now[0]))
     output = SimpleNamespace(id="grzalka", state=ON, available=True)
     sensor = VirtualEnergySensor(
         id="licznik", name="Licznik", output=output, message_bus=None, event_bus=MagicMock(),
@@ -176,7 +177,7 @@ async def test_energy_is_not_counted_while_the_output_is_unreachable(monkeypatch
 
 async def test_a_local_output_without_reachability_is_always_counted(monkeypatch):
     now = [1000.0]
-    monkeypatch.setattr(virtual_energy, "time", SimpleNamespace(time=lambda: now[0]))
+    monkeypatch.setattr(virtual_energy, "time", SimpleNamespace(time=time.time, monotonic=lambda: now[0]))
     output = SimpleNamespace(id="out_01", state=ON)
     sensor = VirtualEnergySensor(
         id="licznik", name="Licznik", output=output, message_bus=None, event_bus=MagicMock(),
@@ -265,7 +266,7 @@ async def test_thermostat_alarm_and_energy_sensor_start_on_a_remote_outputs_entr
 
     sensors = SensorManager.__new__(SensorManager)
     sensors._manager = SimpleNamespace(outputs=manager.outputs, _message_bus=None, _event_bus=MagicMock(),
-                                       loop=asyncio.get_running_loop(), _topic_prefix="boneio")
+                                       loop=asyncio.get_running_loop(), _topic_prefix="boneio", state_manager=None)
     sensors._virtual_energy_sensor_configs = [
         {"name": "Gniazdko", "output_id": "gniazdko", "sensor_type": "power", "power_usage": 100.0},
     ]

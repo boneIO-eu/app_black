@@ -9,6 +9,7 @@ import logging
 import os
 import tempfile
 import threading
+import time
 from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
@@ -34,6 +35,7 @@ class StateManager:
         self._write_lock = threading.Lock()
         self._snapshot_seq = 0
         self._written_seq = 0
+        self._snapshot_at = time.monotonic()
 
     def load_states(self) -> dict:
         """Load state file.
@@ -123,6 +125,16 @@ class StateManager:
             1, lambda: self._loop.create_task(self.save_state())
         )
 
+    def keep_attribute(self, attr_type: str, attribute: str, value: Any, within: float) -> None:
+        """Save an attribute that changes all the time, sparing the flash.
+
+        In memory at once, so every save made for any other reason carries
+        it; a save of its own only when the file is ``within`` seconds old.
+        """
+        self._state.setdefault(attr_type, {})[attribute] = value
+        if time.monotonic() - self._snapshot_at >= within:
+            self.save_attribute(attr_type, attribute, value)
+
     def get(self, attr_type: str, attr: str, default_value: Any = None) -> Any:
         """Retrieve attribute from json."""
         attrs = self._state.get(attr_type)
@@ -142,6 +154,7 @@ class StateManager:
         key added meanwhile raises "dictionary changed size during iteration".
         """
         self._snapshot_seq += 1
+        self._snapshot_at = time.monotonic()
         return self._snapshot_seq, json.dumps(self._state, indent=2)
 
     def _save_state(self) -> bool:
@@ -234,6 +247,15 @@ class StateManager:
                 # The final save at shutdown writes whatever is left.
                 if not self._save_again or self._shutting_down:
                     return saved
+
+    async def flush(self) -> bool:
+        """Write the state as it is now and return once the file holds it; whether it does."""
+        async with self._lock:
+            self._save_again = False
+            saved = await self._loop.run_in_executor(None, self._write, *self._snapshot())
+        if self._save_again:
+            await self.save_state()
+        return saved
 
     def cancel_pending_and_save(self) -> None:
         """Cancel any pending deferred save and do a final synchronous write.

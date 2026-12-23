@@ -941,6 +941,10 @@ async def async_run(
         # so any call_later(1, save_state) that fires later would crash with
         # RuntimeError: Executor shutdown has been called.
         try:
+            manager.sensors.store_energy_totals()
+        except Exception as e:
+            _LOGGER.error(f"Error storing energy totals: {e}")
+        try:
             manager._state_manager.cancel_pending_and_save()
         except Exception as e:
             _LOGGER.error(f"Error cancelling pending state saves: {e}")

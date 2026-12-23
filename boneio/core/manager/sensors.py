@@ -1210,6 +1210,7 @@ class SensorManager:
                 power_usage=power_usage,
                 flow_rate=flow_rate,
                 area=area,
+                state_manager=self._manager.state_manager,
             )
             self._virtual_energy_sensors.append(sensor)
 
@@ -1488,6 +1489,7 @@ class SensorManager:
             power_usage=power_usage,
             flow_rate=flow_rate,
             area=area,
+            state_manager=self._manager.state_manager,
         )
         self._virtual_energy_sensors.append(sensor)
 
@@ -1519,6 +1521,14 @@ class SensorManager:
             output_id,
             sensor_type,
         )
+
+    def store_energy_totals(self) -> None:
+        """Hand every virtual energy total, counted up to now, to the state file."""
+        for sensor in self._virtual_energy_sensors:
+            try:
+                sensor.store_total()
+            except Exception as e:
+                _LOGGER.error("Could not store the total of virtual energy sensor %s: %s", sensor.id, e)
 
     async def _broadcast_virtual_energy_states(self) -> None:
         """Broadcast current state of all virtual energy sensors via WebSocket."""

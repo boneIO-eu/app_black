@@ -91,3 +91,25 @@ async def test_an_older_write_does_not_land_over_the_final_one(tmp_path, monkeyp
     states._write(*older)
 
     assert json.loads(_on_disk(path)) == {"output": {"out_01": False}}
+
+
+async def test_a_save_asked_for_during_a_flush_follows_it(tmp_path, monkeypatch):
+    path = tmp_path / "state.json"
+    states = StateManager(str(path))
+    states._state["output"] = {"out_01": True}
+    in_fsync, release = threading.Event(), threading.Event()
+    real_fsync = module.os.fsync
+
+    def slow_fsync(fd):
+        in_fsync.set()
+        release.wait(5)
+        real_fsync(fd)
+
+    monkeypatch.setattr(module.os, "fsync", slow_fsync)
+    flush = asyncio.create_task(states.flush())
+    await asyncio.to_thread(in_fsync.wait, 5)
+    states._state["output"]["out_02"] = True
+    assert await states.save_state() is False
+    release.set()
+    assert await flush is True
+    assert json.loads(_on_disk(path)) == {"output": {"out_01": True, "out_02": True}}
