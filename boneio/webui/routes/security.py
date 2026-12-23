@@ -212,6 +212,7 @@ class _Refreshing:
         self._read = read
         self._ttl = ttl
         self._lock = threading.Lock()
+        self._first_read = threading.Lock()
         self._value: object = None
         self._at: float | None = None
         self._refreshing = False
@@ -220,7 +221,13 @@ class _Refreshing:
         with self._lock:
             at, value = self._at, self._value
         if at is None:
-            return self._refresh()
+            # The warm-up timer and simultaneous panel requests share the
+            # first helper call. Never hold the cache lock over a sudo call.
+            with self._first_read:
+                with self._lock:
+                    if self._at is not None:
+                        return self._value
+                return self._refresh()
         if time.monotonic() - at >= self._ttl:
             self.refresh_in_background()
         return value
@@ -292,8 +299,8 @@ def forget_service_password_state() -> None:
 
 
 def _system_states() -> tuple[str | None, dict | None]:
-    """Both slow reads, side by side when both have to be waited for."""
-    if _service_password.known or _os_update.known:
+    """Avoid two concurrent cold helper processes during controller boot."""
+    if time.monotonic() < _serial_until or _service_password.known or _os_update.known:
         return service_password_state(), _os_update_state()
     with ThreadPoolExecutor(max_workers=2) as pool:
         ssh = pool.submit(service_password_state)
@@ -304,7 +311,10 @@ def _system_states() -> tuple[str | None, dict | None]:
 #: How long after the server starts the caches are filled. Both reads are sudo
 #: calls, one a deliberately slow yescrypt, and on a single core they held the
 #: first page back by over ten seconds when started together with the server.
-WARM_DELAY_SECONDS = 30.0
+# On the BBB, Docker and migration checks are still busy 30 s after
+# WebUI starts. Let the timer run the two probes in sequence after that.
+WARM_DELAY_SECONDS = 75.0
+_serial_until = 0.0
 
 
 def warm_system_state(delay: float = WARM_DELAY_SECONDS) -> None:
@@ -317,14 +327,16 @@ def warm_system_state(delay: float = WARM_DELAY_SECONDS) -> None:
         delay: Seconds to leave the server alone first. A page that asks
             sooner just reads the value itself, as it would without a cache.
     """
+    global _serial_until
     if not os.path.exists(system_ops.HELPER_PATH):
         return
+    _serial_until = time.monotonic() + delay
 
     def warm() -> None:
         # A page opened in the meantime has already read them.
         for state in (_service_password, _os_update):
             if not state.known:
-                state.refresh_in_background()
+                state.get()
 
     timer = threading.Timer(delay, warm)
     timer.daemon = True

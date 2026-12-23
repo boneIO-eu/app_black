@@ -226,3 +226,35 @@ async def test_summary_describes_only_what_turned_the_sensor_on(device):
     assert "certificate" not in attrs["summary"].lower()
     assert "certificate" in attrs["advice"].lower()
     assert attrs["summary"].count(";") + 1 == attrs["actionable"]
+
+
+async def test_state_refresh_reads_off_loop_and_publishes_in_order(device, monkeypatch):
+    import asyncio
+    import threading
+
+    publisher = SecurityAlertPublisher(device)
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = threading.Event()
+    reads = []
+    evaluate = publisher._evaluate
+
+    def read():
+        reads.append(threading.get_ident())
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(3)
+        return evaluate()
+
+    monkeypatch.setattr(publisher, "_evaluate", read)
+    first = asyncio.create_task(publisher.publish_state())
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        second = asyncio.create_task(publisher.publish_state())
+        await asyncio.sleep(0)
+        assert len(reads) == 1
+        assert not device.published
+    finally:
+        release.set()
+    await asyncio.gather(first, second)
+    assert len(reads) == 2 and threading.get_ident() not in reads
+    assert len(device.published) == 4

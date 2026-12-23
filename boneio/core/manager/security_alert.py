@@ -14,6 +14,7 @@ the user can clear. The failures ride on the attributes topic instead.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -100,6 +101,7 @@ class SecurityAlertPublisher:
 
     def __init__(self, manager) -> None:
         self._manager = manager
+        self._publish_lock = asyncio.Lock()
 
     def _load_config(self) -> dict:
         """Read config.yaml.
@@ -201,8 +203,14 @@ class SecurityAlertPublisher:
         offline rather than an empty entity — a controller that has been
         unplugged is exactly the one nobody has hardened.
         """
+        # Read YAML and the user store off-loop. Serialize refreshes so a
+        # slower old read cannot overwrite a newer retained state.
+        async with self._publish_lock:
+            await self._refresh_state()
+
+    async def _refresh_state(self) -> None:
         try:
-            posture = self._evaluate()
+            posture = await asyncio.to_thread(self._evaluate)
             state_payload, attr_payload = build_payloads(posture)
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Could not evaluate the security posture: %s", err)

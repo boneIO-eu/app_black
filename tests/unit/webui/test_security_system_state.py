@@ -142,3 +142,31 @@ def test_warming_leaves_the_server_alone_while_it_starts(monkeypatch, tmp_path):
     assert called == []
     time.sleep(0.4)
     assert sorted(called) == ["os", "ssh"]
+
+
+def test_first_reads_are_shared_and_sequential_during_startup(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    entered = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def read_ssh():
+        calls.append("ssh")
+        entered.set()
+        release.wait(5)
+        return "set"
+
+    def read_os():
+        calls.append("os")
+        return {"running": False}
+
+    monkeypatch.setattr(security_module, "_serial_until", time.monotonic() + 10)
+    monkeypatch.setattr(security_module, "_service_password", _Refreshing("ssh", read_ssh, 60))
+    monkeypatch.setattr(security_module, "_os_update", _Refreshing("os", read_os, 60))
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = [pool.submit(security_module._system_states) for _ in range(3)]
+        assert entered.wait(2)
+        release.set()
+        assert all(f.result() == ("set", {"running": False}) for f in futures)
+    assert calls == ["ssh", "os"]
