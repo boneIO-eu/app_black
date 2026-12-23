@@ -20,6 +20,7 @@ Responsibilities:
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
 from boneio.components.input import (
@@ -102,17 +103,24 @@ class RemoteInputRegistrar:
             remote_inputs_config: List of remote input dicts from
                 ``config['remote_inputs']``.
         """
-        if not remote_inputs_config:
-            self._previous = {}
-            return
+        for _ in self.register_steps(inputs_dict, remote_device_manager, remote_inputs_config):
+            pass
 
+    def register_steps(
+        self,
+        inputs_dict: dict[str, Any],
+        remote_device_manager: Any,
+        remote_inputs_config: list[dict[str, Any]] | None,
+    ) -> Iterator[None]:
+        """Finish one input per step. A reload consumes all steps atomically."""
         count = 0
-        for ri_cfg in remote_inputs_config:
+        for ri_cfg in remote_inputs_config or ():
             registered = self._register_single(
                 inputs_dict, remote_device_manager, ri_cfg
             )
             if registered:
                 count += 1
+            yield
         # What a removed entry knew is not kept for a later reload.
         self._previous = {}
 

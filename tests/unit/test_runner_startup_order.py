@@ -95,3 +95,38 @@ async def test_a_cloud_start_that_fails_does_not_end_the_application(monkeypatch
     await _start_cloud_registration(helper, "blk123456", "192.0.2.7", asyncio.sleep(0))
 
     assert helper._cloud_reg is None
+
+
+async def test_cloud_leaves_the_first_page_to_the_panel(monkeypatch):
+    _fake_cloud(monkeypatch)
+    helper = SimpleNamespace(_cloud_reg=None, cloud_registration=True)
+    ready = asyncio.Event()
+    web = asyncio.create_task(ready.wait())
+    cloud = asyncio.create_task(_start_cloud_registration(helper, "blk1", "192.0.2.7", asyncio.sleep(0), web))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert not cloud.done() and not _FakeRegistration.started
+    ready.set()
+    await cloud
+    assert helper._cloud_reg is _FakeRegistration.started[0]
+
+
+async def test_stalled_panel_does_not_stop_cloud_or_cancel_shared_task(monkeypatch):
+    _fake_cloud(monkeypatch)
+    helper = SimpleNamespace(_cloud_reg=None, cloud_registration=True)
+    ready = asyncio.Event()
+    web = asyncio.create_task(ready.wait())
+    wait = asyncio.wait
+
+    async def immediate_timeout(tasks, timeout):
+        assert timeout == 30
+        return await wait(tasks, timeout=0)
+
+    monkeypatch.setattr(asyncio, "wait", immediate_timeout)
+    try:
+        await _start_cloud_registration(helper, "blk1", "192.0.2.7", asyncio.sleep(0), web)
+        assert not web.done()
+        assert helper._cloud_reg is _FakeRegistration.started[0]
+    finally:
+        ready.set()
+        await web

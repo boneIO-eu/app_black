@@ -401,7 +401,25 @@ class RemoteDeviceManager:
             segments=segments,
         )
 
-    async def initialize(self, delay_seconds: float = 10.0) -> None:
+    async def start_light_devices(self) -> set[str]:
+        """In a mixed installation bring CAN, MQTT and Zigbee up before web imports."""
+        pending = self._pending_config
+        if not pending:
+            return set()
+        light, heavy = [], []
+        for config in pending:
+            (heavy if self._heavy_backends([config]) else light).append(config)
+        if not light or not heavy:
+            return set()
+        self._pending_config = heavy
+        await self._configure_devices(light)
+        if self._pending_config is not heavy:
+            return set()  # a reload took ownership
+        await self._start_zigbee2mqtt()
+        await self._listen_for_zigbee2mqtt_bridges()
+        return {cfg["id"] for cfg in light if cfg.get("id")}
+
+    async def initialize(self, delay_seconds: float = 10.0, *, light_started: bool = False) -> None:
         """Initialize remote devices in background.
 
         Configures devices from pending config (importing ESPHome/WLED modules
@@ -410,6 +428,7 @@ class RemoteDeviceManager:
 
         Args:
             delay_seconds: Seconds to wait before starting connections
+            light_started: The early phase already subscribed Zigbee2MQTT.
         """
         # 1. Configure devices (this triggers lazy module imports)
         # A reload in between configures the devices itself and drops this.
@@ -425,8 +444,9 @@ class RemoteDeviceManager:
         # 2. Start WLED WebSocket listeners and Zigbee2MQTT subscriptions
         # immediately (lightweight)
         self._start_wled_ws_listeners()
-        await self._start_zigbee2mqtt()
-        await self._listen_for_zigbee2mqtt_bridges()
+        if not light_started:
+            await self._start_zigbee2mqtt()
+            await self._listen_for_zigbee2mqtt_bridges()
 
         # 3. Start ESPHome connections after delay
         esphome_devices = [

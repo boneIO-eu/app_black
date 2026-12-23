@@ -7,6 +7,7 @@ import contextlib
 import logging
 import os
 import signal
+import sys
 import time
 import warnings
 from collections.abc import Awaitable
@@ -174,14 +175,15 @@ async def start_automations_if_offline(manager: Manager, mqtt_bus: MQTTClient) -
 
 
 async def _start_cloud_registration(
-    config_helper: ConfigHelper, serial: str, local_ip: str, after: Awaitable[None]
+    config_helper: ConfigHelper, serial: str, local_ip: str, after: Awaitable[None],
+    web_settled: asyncio.Task[bool] | None = None,
 ) -> None:
     """Start cloud registration without holding up inputs or the broker connection.
 
     Its import alone is two seconds of CPU on a controller. Run on the event
     loop, right after the inputs come up, it left every click made in those
     two seconds waiting and put the broker connection as far away. So it
-    waits for ``after`` - the first discovery - and then imports in a worker
+    waits for ``after`` (local discovery and the panel) and then imports in a worker
     thread, which shares the CPU instead of taking it. Opt-in, so a
     controller without the cloud pays nothing.
     """
@@ -189,6 +191,13 @@ async def _start_cloud_registration(
         import importlib
 
         await after
+        if web_settled is not None:
+            # aiohttp also loads the system CA store on import. Let the
+            # panel have the single core first. This wait never cancels the
+            # shared task and a failed panel cannot keep DNS down.
+            await asyncio.wait({web_settled}, timeout=30)
+        if config_helper._cloud_reg is not None or not config_helper.cloud_registration:
+            return
         cloud = await asyncio.to_thread(importlib.import_module, "boneio.core.cloud")
         # The panel may have switched registration on or off meanwhile.
         if config_helper._cloud_reg is not None or not config_helper.cloud_registration:
@@ -569,6 +578,39 @@ async def async_run(
     manager_tasks = manager.get_tasks()
     tasks.update(manager_tasks.values())
 
+    # Arm the inputs and schedule CAN before the WebUI import worker can
+    # compete for the single core. CAN interface setup stays asynchronous.
+    _draw_startup_status(early_oled_device, "Starting GPIO...")
+    await manager.set_startup_status("starting_gpio", "Starting GPIO...")
+    gpio_manager = get_gpio_manager()
+    if gpio_manager and gpio_manager._inputs:  # Only start if there are inputs
+        _LOGGER.info("Starting GPIO manager")
+        try:
+            await gpio_manager.start()
+        except Exception as e:
+            _LOGGER.error(f"Failed to start GPIO manager: {e}")
+            _LOGGER.error("If lines are busy, run: sudo pkill -9 -f boneio")
+            # Don't fail the entire application, continue without GPIO
+            pass
+    local_inputs_ready = bool(gpio_manager and gpio_manager.monitoring_all_inputs)
+    inputs_ready_at = time.monotonic() if local_inputs_ready else None
+    pydantic_at_gpio = "pydantic" in sys.modules
+    core_at_gpio = "pydantic_core" in sys.modules
+    if local_inputs_ready:
+        with contextlib.suppress(Exception):
+            import psutil
+
+            _LOGGER.info(
+                "Inputs are live %.1f s after the process started",
+                time.time() - psutil.Process().create_time(),
+            )
+
+    # Start CAN bus if configured (non-blocking)
+    if manager.canopen is not None:
+        can_task = asyncio.create_task(manager.start_canopen())
+        tasks.add(can_task)
+        can_task.add_done_callback(tasks.discard)
+
     # --- Start web server EARLY (before MQTT/discovery) for fast UI access ---
     _draw_startup_status(early_oled_device, "Starting web server...")
     if not _show_station_notice(manager) and _warn_if_setup_required(
@@ -589,6 +631,7 @@ async def async_run(
             security=web_config.get("security", {}),
             logger=config.get("logger", {}),
             debug_level=debug,
+            local_inputs_ready=local_inputs_ready,
             initial_config=config,  # Pre-populate cache for fast first request
             # 'all' keeps the panel on every interface, which is what it has
             # always done. 'proxy' takes it off the LAN and leaves it reachable
@@ -608,34 +651,6 @@ async def async_run(
             manager._websocket_manager = getattr(web_server.app.state, "websocket_manager", None)
     else:
         _LOGGER.info("Web server not configured.")
-
-    # --- Start GPIO manager ---
-    _draw_startup_status(early_oled_device, "Starting GPIO...")
-    await manager.set_startup_status("starting_gpio", "Starting GPIO...")
-    gpio_manager = get_gpio_manager()
-    if gpio_manager and gpio_manager._inputs:  # Only start if there are inputs
-        _LOGGER.info("Starting GPIO manager")
-        try:
-            await gpio_manager.start()
-        except Exception as e:
-            _LOGGER.error(f"Failed to start GPIO manager: {e}")
-            _LOGGER.error("If lines are busy, run: sudo pkill -9 -f boneio")
-            # Don't fail the entire application, continue without GPIO
-            pass
-    # The number that matters after a restart: how long the buttons were dead.
-    with contextlib.suppress(Exception):
-        import psutil
-
-        _LOGGER.info(
-            "Inputs are live %.1f s after the process started",
-            time.time() - psutil.Process().create_time(),
-        )
-
-    # Start CAN bus if configured (non-blocking)
-    if manager.canopen is not None:
-        can_task = asyncio.create_task(manager.start_canopen())
-        tasks.add(can_task)
-        can_task.add_done_callback(tasks.discard)
 
     async def _wait_for_web_stack() -> bool:
         """Wait until the web stack is imported and the first page is out.
@@ -659,6 +674,17 @@ async def async_run(
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(web_server.stack_imported.wait(), timeout=120)
             imported = True
+            if inputs_ready_at is not None:
+                # The wall clock may jump when networking comes up on an RTC-less BBB.
+                _LOGGER.info(
+                    "Web stack imported %.2f s after local inputs (GPIO uptime %.3f s) "
+                    "Pydantic at GPIO=%s, core=%s, at WebUI=%s",
+                    time.monotonic() - inputs_ready_at,
+                    inputs_ready_at,
+                    pydantic_at_gpio,
+                    core_at_gpio,
+                    "pydantic" in sys.modules,
+                )
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(web_server.first_response.wait(), timeout=8)
             # Let the page finish pulling its assets before anyone takes the
@@ -689,27 +715,21 @@ async def async_run(
         on CAN is part of the installation's switches and has nothing to
         import, so its inputs start now rather than after the panel.
         """
-        waited_for_web = False
-        if manager.remote_devices.startup_imports_backends:
-            waited_for_web = await asyncio.shield(web_settled_task)
-        else:
-            # The broker connection and this controller's own entities come
-            # first: registering a few dozen remote inputs in their way put
-            # "online" seconds further off, and nothing on CAN can speak
-            # before the bus is up anyway.
-            await _after_first_discovery()
-        # initialize()'s own delay exists to keep these connections off the
-        # startup path. Having just waited for the web stack, that job is done -
-        # delaying again only keeps the remote entities away for longer.
-        #
-        # Caught here because this task sits in the main gather below: an
-        # exception escaping it ended the whole application, local outputs and
-        # all, and systemd restarted it into the same exception every 3s. A
-        # remote device is somebody else's hardware - it can take its own
-        # entities down, not this controller.
         try:
-            await manager.remote_devices.initialize(delay_seconds=0.0 if waited_for_web else 10.0)
-            await manager.register_esphome_binary_sensors()
+            # Give local discovery priority, even in a mixed installation.
+            await _after_first_discovery()
+            remote = manager.remote_devices
+            early_ids: set[str] = set()
+            waited_for_web = False
+            if remote.startup_imports_backends:
+                early_ids = await remote.start_light_devices()
+                if early_ids:
+                    await manager.register_remote_inputs(early_ids=early_ids)
+                waited_for_web = await asyncio.shield(web_settled_task)
+            await remote.initialize(
+                delay_seconds=0.0 if waited_for_web else 10.0, light_started=bool(early_ids)
+            )
+            await manager.register_remote_inputs(early_ids=early_ids, remaining=bool(early_ids))
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -813,7 +833,10 @@ async def async_run(
         serial = _config_helper.serial_number
         if local_ip and serial:
             cloud_task = asyncio.create_task(
-                _start_cloud_registration(_config_helper, serial, local_ip, _after_first_discovery())
+                _start_cloud_registration(
+                    _config_helper, serial, local_ip, _after_first_discovery(),
+                    web_settled_task if web_server is not None else None,
+                )
             )
         else:
             _LOGGER.warning("Cloud registration enabled but missing serial or IP")

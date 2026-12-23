@@ -1052,7 +1052,15 @@ class InputManager:
         This is typically handled during input configuration,
         but can be called manually if needed.
         """
-        for pin, input_device in self._inputs.items():
+        # A large announcement burst must leave time for GPIO and CAN.
+        # A reload between batches can replace or remove an input.
+        deadline = time.monotonic() + 0.015
+        for pin, input_device in tuple(self._inputs.items()):
+            if time.monotonic() >= deadline:
+                await asyncio.sleep(0)
+                deadline = time.monotonic() + 0.015
+            if self._inputs.get(pin) is not input_device:
+                continue
             try:
                 self._announce_input(input_device.id if hasattr(input_device, "id") else pin, input_device)
             except Exception as err:
@@ -1116,6 +1124,14 @@ class InputManager:
         await asyncio.sleep(DISCOVERY_REMOVAL_PAUSE)
         input_device.area = area
         self._announce_input(input_id, input_device)
+
+    async def register_startup_inputs(self, devices: Any, entries: list[dict[str, Any]]) -> None:
+        """Keep the loop responsive while binding a whole remote board."""
+        deadline = time.monotonic() + 0.015
+        for _ in self._remote_registrar.register_steps(self._inputs, devices, entries):
+            if time.monotonic() >= deadline:
+                await asyncio.sleep(0)
+                deadline = time.monotonic() + 0.015
 
     def register_remote_inputs(
         self,

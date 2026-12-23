@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from boneio.core.manager.remote import RemoteDeviceManager
 from boneio.core.manager.usage_history import UsageHistory
 from boneio.core.messaging.queue import UniqueQueue
 from boneio.hardware.can.client import CANopenClient
@@ -68,6 +69,23 @@ async def test_heartbeat_does_not_throttle_sends(caplog):
     assert "resumed after 61" in caplog.text
 
 
+async def test_mixed_devices_before_web(monkeypatch):
+    devices = RemoteDeviceManager(MagicMock(), [
+        {"id": "main", "protocol": "can", "can": {"serial": "aabb0001"}},
+        {"id": "peer", "protocol": "mqtt"},
+        {"id": "led", "protocol": "wled"},
+    ])
+    monkeypatch.setattr(devices, "_listen_for_zigbee2mqtt_bridges", AsyncMock())
+    assert await devices.start_light_devices() == {"main", "peer"}
+    assert devices.get_device("main") and devices.get_device("peer")
+    assert not devices.get_device("led")
+    configure = AsyncMock()
+    monkeypatch.setattr(devices, "_configure_devices", configure)
+    monkeypatch.setattr(devices, "_warm_backends", AsyncMock())
+    await devices.initialize(light_started=True)
+    configure.assert_awaited_once_with([{"id": "led", "protocol": "wled"}])
+
+
 async def test_failed_initial_state_cleans_up(monkeypatch):
     from boneio.webui import app as module
 
@@ -98,6 +116,24 @@ async def test_slow_websocket_cannot_hold_up_state_dispatch():
         gate.set()
         await asyncio.gather(*manager._senders.values())
     assert not manager._pending and not manager._senders
+
+
+async def test_mixed_registration_subscribes_once():
+    from boneio.core.manager.manager import Manager
+
+    manager = MagicMock()
+    manager.inputs.register_startup_inputs = AsyncMock()
+    manager.inputs._remote_registrar.start = AsyncMock()
+    manager.canopen.sync_module_modes = AsyncMock()
+    early = {"device_id": "peer", "remote_source": "mqtt"}
+    late = {"device_id": "esp", "remote_source": "esphome_api"}
+    manager._config_helper.get_config.return_value = {"remote_inputs": [early, late]}
+    await Manager.register_remote_inputs(manager, early_ids={"peer"})
+    await Manager.register_remote_inputs(manager, early_ids={"peer"}, remaining=True)
+    manager.inputs.register_startup_inputs.assert_awaited_once_with(manager.remote_devices, [early])
+    manager.inputs.register_remote_inputs.assert_called_once_with(manager.remote_devices, [late])
+    manager.inputs._remote_registrar.start.assert_awaited_once()
+    manager.canopen.sync_module_modes.assert_awaited_once()
 
 
 async def test_overflow_closes_only_the_behind_client(monkeypatch):
@@ -140,3 +176,51 @@ def test_online_backlog_compacts_on_disconnect_before_threshold():
     queue.set_connected(False)
     assert queue.qsize() == 1
     assert queue.get_nowait().payload == "OFF"
+
+
+async def test_remote_input_startup_yields_between_whole_registrations(monkeypatch):
+    from types import SimpleNamespace
+    from boneio.core.manager import inputs
+    from boneio.core.manager.remote_input_registrar import RemoteInputRegistrar
+
+    registrar = RemoteInputRegistrar(MagicMock())
+    manager = SimpleNamespace(_remote_registrar=registrar, _inputs={})
+    registrar._previous["old"] = MagicMock()
+    ticks = iter([0.0, 0.016, 0.017, 0.018])
+    monkeypatch.setattr(inputs, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+    seen = []
+
+    def register(registry, devices, entry):
+        assert "old" in registrar._previous
+        registry[entry["id"]] = entry
+        return True
+
+    monkeypatch.setattr(registrar, "_register_single", register)
+    asyncio.get_running_loop().call_soon(lambda: seen.extend(manager._inputs))
+    await inputs.InputManager.register_startup_inputs(manager, object(), [{"id": "a"}, {"id": "b"}])
+    assert seen == ["a"]
+    assert list(manager._inputs) == ["a", "b"]
+    assert registrar._previous == {}
+
+
+async def test_discovery_skips_entities_replaced_between_batches(monkeypatch):
+    from types import SimpleNamespace
+    from boneio.core.manager import inputs, outputs
+
+    for module, manager, announce, registry in (
+        (inputs, inputs.InputManager, "_announce_input", "_inputs"),
+        (outputs, outputs.OutputManager, "_announce_output", "_outputs"),
+    ):
+        ticks = iter([0.0, 0.001, 0.020, 0.025])
+        monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+        seen = []
+        entities = {"one": object(), "two": object()}
+        obj = SimpleNamespace(_configured_output_groups={})
+        setattr(obj, registry, entities)
+        if module is inputs:
+            obj._announce_input = lambda key, entity: seen.append(key)
+        else:
+            monkeypatch.setattr(module, announce, lambda owner, key, entity: seen.append(key))
+        asyncio.get_running_loop().call_soon(entities.pop, "two")
+        await manager.send_ha_autodiscovery(obj)
+        assert seen == ["one"]

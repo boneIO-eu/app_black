@@ -1114,10 +1114,17 @@ class OutputManager:
 
     async def send_ha_autodiscovery(self) -> None:
         """Send Home Assistant autodiscovery for all outputs and groups."""
-        for output_id, output in self._outputs.items():
-            _announce_output(self, output_id, output)
-        for group_id, group in self._configured_output_groups.items():
-            _announce_group(self, group_id, group)
+        deadline = time.monotonic() + 0.015
+        for items, announce in (
+            (self._outputs, _announce_output),
+            (self._configured_output_groups, _announce_group),
+        ):
+            for key, entity in tuple(items.items()):
+                if time.monotonic() >= deadline:
+                    await asyncio.sleep(0)
+                    deadline = time.monotonic() + 0.015
+                if items.get(key) is entity:
+                    announce(self, key, entity)
 
     async def move_to_area(self, kind: Literal["output", "group"], item_id: str, area: str | None) -> None:
         """Put one output or group in ``area`` and announce it there.

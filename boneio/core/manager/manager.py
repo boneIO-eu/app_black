@@ -1597,11 +1597,14 @@ class Manager:
         # Broadcast all input states so the panel picks up new/removed thresholds
         self.inputs._broadcast_all_input_states()
 
-    async def register_remote_inputs(self) -> None:
+    async def register_remote_inputs(
+        self, *, early_ids: set[str] | None = None, remaining: bool = False
+    ) -> None:
         """Register remote inputs from the ``remote_inputs`` config section.
 
         Delegates to :meth:`InputManager.register_remote_inputs`.
-        Should be called after :meth:`RemoteDeviceManager.initialize`.
+        With early_ids, run once for lightweight devices and then with
+        remaining=True for devices loaded after the web stack.
         """
         # At start the remote devices are built in the background, after the
         # remote outputs and covers: bind those to their devices now, or no
@@ -1611,7 +1614,18 @@ class Manager:
                 entity._resolve_device_manager()
         config = self._config_helper.get_config()
         remote_inputs_config = config.get("remote_inputs", [])
-        self.inputs.register_remote_inputs(self.remote_devices, remote_inputs_config)
+        if early_ids:
+            remote_inputs_config = [
+                cfg for cfg in remote_inputs_config if (cfg.get("device_id") in early_ids) != remaining
+            ]
+        # Only the initial batch runs before the panel. Keep reloads and
+        # their handover of previous states synchronous.
+        if early_ids is not None and not remaining:
+            await self.inputs.register_startup_inputs(self.remote_devices, remote_inputs_config)
+        else:
+            self.inputs.register_remote_inputs(self.remote_devices, remote_inputs_config)
+        if remaining:
+            return  # only ESPHome/WLED left, CAN and MQTT are already listening
         if self.canopen is not None:
             # A module recognised before its device existed (always at start)
             # gets bound now and its input states published.
