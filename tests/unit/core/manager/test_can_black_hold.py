@@ -19,6 +19,7 @@ import pytest
 
 from boneio.components.input import GpioEventButton
 from boneio.core.events import EventBus
+from boneio.core.manager import canopen
 from boneio.core.manager.canopen import CANopenManager
 from boneio.core.manager.inputs import InputManager
 from boneio.core.manager.manager import Manager
@@ -27,6 +28,7 @@ from boneio.hardware.can.node import NodeKind
 from tests.unit.core.manager.test_can_slave_description import SLAVE_SERIAL, make_slave, wait_for
 
 SINGLE, DOUBLE, TRIPLE, LONG = 3, 4, 5, 6
+GOES_ON = 0x02
 
 
 def _run(name: str, **more) -> dict:
@@ -82,11 +84,11 @@ class Master:
         node = self.mgr.nodes[11]
         node.kind, node.serial = self.kind, SLAVE_SERIAL
 
-    def frame(self, code: int, after: float = 0.0, lost: int = 0) -> None:
+    def frame(self, code: int, after: float = 0.0, lost: int = 0, flags: int = 0) -> None:
         self.now += after
         self.seq = (self.seq + 1 + lost) & 0xFF
-        flags = b"\0" if self.kind is NodeKind.BLACK else b""
-        self.mgr._on_pdo(0x28B, bytes([self.number, code, self.seq]) + flags)
+        last = [flags] if self.kind is NodeKind.BLACK else []
+        self.mgr._on_pdo(0x28B, bytes([self.number, code, self.seq, *last]))
 
     def hold(self, reports: int = 7, after: float = 2.0) -> None:
         self.frame(LONG, after)
@@ -129,17 +131,17 @@ async def test_a_hold_runs_a_plain_action_once_and_a_repeating_one_every_time(ma
 
 
 async def test_a_second_hold_as_early_as_can_be_is_another(master):
-    """Let go right after a report, pressed at once, and held for the 0.4 s of a long press."""
+    """Let go right after a report, pressed again 0.2 s later, and held for the 0.4 s of a long press."""
     m = await master()
     m.hold(3)
-    m.hold(3, after=0.45)
+    m.hold(3, after=0.61)
     assert (await m.ran()).count("gate") == 2
     assert m.told() == ["long", "long"]
 
 
 async def test_a_report_that_comes_late_is_still_of_the_hold(master):
     m = await master()
-    for after in (2.0, 0.35, 0.05, 0.39, 0.01, 0.2):
+    for after in (2.0, 0.55, 0.05, 0.59, 0.01, 0.2):
         m.frame(LONG, after)
     assert (await m.ran()).count("gate") == 1
 
@@ -158,6 +160,44 @@ async def test_a_press_long_after_lost_frames_is_one(master):
     m.hold(3)
     m.frame(LONG, 3.0, lost=2)
     assert (await m.ran()).count("gate") == 2
+
+
+@pytest.mark.parametrize(("after", "gates"), [(2.5, 1), (2.7, 2), (30.0, 2)])
+async def test_what_lost_frames_allow_has_an_end(master, after, gates):
+    """The count is of all the slave's inputs, and one that restarted unheard leaves any number."""
+    m = await master()
+    m.hold(3)
+    m.frame(LONG, after, lost=250)
+    assert (await m.ran()).count("gate") == gates
+
+
+@pytest.mark.parametrize(("after", "lost", "gates"), [
+    (5.0, 0, 1), (29.0, 0, 1), (31.0, 0, 2),              # late by as long as a hold can last
+    (2.9, 1, 1), (3.1, 1, 2),                             # the lost one may have been the first of another hold
+])
+async def test_a_report_marked_as_going_on_does_whatever_its_delay(master, after, lost, gates):
+    m = await master()
+    m.hold(2)
+    m.frame(LONG, after, lost=lost, flags=GOES_ON)
+    m.frame(LONG, 0.2, flags=GOES_ON)
+    assert (await m.ran()).count("gate") == gates
+
+
+async def test_a_report_without_the_mark_after_one_with_it_is_another_press(master):
+    """However soon: a slave that was held up sends the end of one hold just before the next."""
+    m = await master()
+    m.hold(2)
+    m.frame(LONG, 0.2, flags=GOES_ON)
+    m.frame(LONG, 0.1)
+    m.frame(LONG, 0.2, flags=GOES_ON)
+    assert (await m.ran()).count("gate") == 2
+
+
+async def test_a_hold_whose_first_report_was_never_heard_runs(master):
+    m = await master()
+    m.frame(LONG, 1, lost=1, flags=GOES_ON)
+    m.frame(LONG, 0.2, flags=GOES_ON)
+    assert (await m.ran()).count("gate") == 1
 
 
 async def test_another_press_between_two_holds_ends_the_first(master):
@@ -243,7 +283,9 @@ async def pair(master, monkeypatch):
     assert await slave.start()
     assert await m.mgr.start()
     await wait_for(lambda: 11 in m.mgr.nodes and m.mgr.nodes[11].kind is NodeKind.BLACK)
-    yield SimpleNamespace(master=m, press=button._detector.handle_raw_state)
+    frames = []
+    m.mgr._client.add_pdo_callback(lambda cob_id, data: frames.append(data) if cob_id == 0x28B else None)
+    yield SimpleNamespace(master=m, press=button._detector.handle_raw_state, events=events, frames=frames)
     await m.mgr.stop()
     await slave.stop()
     await events.stop()
@@ -253,7 +295,7 @@ async def test_a_real_button_held_and_held_again(pair):
     pair.press(True)
     await asyncio.sleep(1.5)
     pair.press(False)
-    await asyncio.sleep(0.06)                             # the contact's bounce time
+    await asyncio.sleep(0.25)
     ran = await pair.master.ran()
     assert ran.count("gate") == 1 and ran.count("dim") >= 6
     pair.press(True)
@@ -262,8 +304,58 @@ async def test_a_real_button_held_and_held_again(pair):
     assert (await pair.master.ran()).count("gate") == 2
 
 
+async def _held_through_a_stall(pair, seconds: float) -> list:
+    """What a 1.5 s hold runs when something else on the slave's event bus waits, from just before a report on."""
+    async def busy(_event):
+        await asyncio.sleep(seconds)
+
+    pair.events.add_event_listener("sensor", "", "busy", busy)
+    pair.press(True)
+    await asyncio.sleep(0.95)
+    pair.events.trigger_event(SimpleNamespace(event_type="sensor", entity_id="x"))
+    await asyncio.sleep(0.55)
+    pair.press(False)
+    await asyncio.sleep(max(0.1, seconds - 0.45))
+    assert len(pair.frames) >= 6
+    return await pair.master.ran()
+
+
+async def test_a_stalled_slave_s_hold_is_one(pair):
+    assert (await _held_through_a_stall(pair, 1.0)).count("gate") == 1
+    assert [frame[3] for frame in pair.frames] == [0] + [GOES_ON] * (len(pair.frames) - 1)
+    pair.press(True)
+    await asyncio.sleep(0.5)
+    pair.press(False)
+    assert (await pair.master.ran()).count("gate") == 2
+
+
+async def test_a_short_stall_of_a_slave_that_marks_nothing_is_one_hold(pair, monkeypatch):
+    monkeypatch.setattr(canopen, "BLACK_INPUT_GOES_ON", 0)
+    assert (await _held_through_a_stall(pair, 0.35)).count("gate") == 1
+    assert {frame[3] for frame in pair.frames} == {0}
+
+
+async def test_a_released_master_reads_the_frames_as_before(pair):
+    """How 1.7.0.dev1 to dev7 read a frame; 1.6 takes none on this COB-ID."""
+    def released(data):
+        number, code, _seq, flags = data
+        return (number, bool(code), bool(flags & 0x01)) if code in (0, 1) else (number, code)
+
+    pair.press(True)
+    await asyncio.sleep(0.9)
+    pair.press(False)
+    await asyncio.sleep(0.3)
+    pair.press(True)
+    await asyncio.sleep(0.07)
+    pair.press(False)
+    await asyncio.sleep(0.3)
+    read = [released(frame) for frame in pair.frames]
+    assert read == [(5, LONG)] * (len(read) - 1) + [(5, SINGLE)] and len(read) >= 4
+    assert [frame[2] for frame in pair.frames] == list(range(1, len(read) + 1))
+
+
 async def test_a_frame_counts_from_when_it_came_not_from_when_it_was_read(pair):
-    """The frames wait while the loop is busy: here the second for 0.5 s, though it came 0.2 s after the first."""
+    """The frames wait while the loop is busy: here the second for 0.8 s, though it came 0.2 s after the first."""
     m = pair.master
     client = m.mgr._client
     clock = SimpleNamespace(now=500.0)
@@ -273,6 +365,6 @@ async def test_a_frame_counts_from_when_it_came_not_from_when_it_was_read(pair):
         clock.now += 0.2
         await asyncio.sleep(0.01)
         client._on_frame(0x28B, bytearray([5, LONG, 2, 0]), 0.0)
-        clock.now += 0.5
+        clock.now += 0.8
         await asyncio.sleep(0.01)
     assert (await m.ran()).count("gate") == 1

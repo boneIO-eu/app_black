@@ -21,7 +21,7 @@ from collections import deque
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from boneio.const import INPUT_SENSOR, LED
+from boneio.const import INPUT_SENSOR, LED, LONG
 from boneio.core.atomic_file import write_atomically
 from boneio.core.auth import client_permissions
 from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
@@ -96,15 +96,27 @@ LSS_MASTER_COB_ID = 0x7E5
 BLACK_INPUT_CODES = {"released": 0, "pressed": 1, "single": 3, "double": 4, "triple": 5, "long": 6}
 BLACK_INPUT_PUBLISH_ONLY = 0x01
 
+# On a "long": it reports a hold again that an earlier frame told of. A slave
+# from before this never sets it, a master from before this does not look.
+BLACK_INPUT_GOES_ON = 0x02
+
 # A slave Black sends "long" for every report of a hold, one each LONG_REPORT
 # seconds and one at the release (MultiClickDetector). The first report of the
-# next hold comes at least its long_press_duration after that, 0.4 s unless
-# configured, and the bounce time and the finger's way on top. A report that
-# comes within HOLD_GAP of the last, longer by LONG_REPORT for each frame lost
-# in between, is of the same hold. The limit is at the long end: taking a late
-# report for a press runs an action twice, a gate would stop.
+# next hold comes its long_press_duration (0.4 s unless configured), the bounce
+# time and the finger's way after that. Without the mark above, a report that
+# comes within HOLD_GAP of the last is of the same hold: the limit is so long
+# because a slave that is held up sends late, and a hold taken for two presses
+# toggles a gate twice, while two taken for one run it once. Each frame lost
+# in between adds LONG_REPORT, up to LOST_REPORTS in all: the count is of all
+# the slave's inputs, and wrong after a restart nobody heard.
 LONG_REPORT = 0.2
-HOLD_GAP = 0.4
+HOLD_GAP = 0.6
+LOST_REPORTS = 2.0
+# With the mark it is the same hold for as long as one can last, or, with a
+# frame lost that may have been the first of another, for LOST_FIRST. After a
+# report with it, one without is the first of another press, however soon.
+LONGEST_HOLD = 30.0
+LOST_FIRST = 3.0
 # One count for all, so a press never has the number of one before a reload.
 _presses = itertools.count(1)
 
@@ -288,6 +300,8 @@ class CANopenManager:
         # Slave: what the inputs send the master (TPDO2) and leave in 0x2110.
         self._input_states = 0
         self._input_seq = 0
+        # Slave: input number -> when the hold it last sent began.
+        self._held: dict[int, float | None] = {}
         # Slave: the CRC of the description in 0x2120, and when it was last built.
         self._description_crc: int | None = None
         self._described_at = float("-inf")
@@ -1800,6 +1814,10 @@ class CANopenManager:
             self._client.set_input_states(self._input_states)
         self._input_seq = (self._input_seq + 1) & 0xFF
         flags = BLACK_INPUT_PUBLISH_ONLY if event.publish_only else 0
+        if event.click_type == LONG:
+            if event.began is not None and self._held.get(number) == event.began:
+                flags |= BLACK_INPUT_GOES_ON
+            self._held[number] = event.began
         task = asyncio.create_task(self._client.send_pdo(2, bytes([number, code, self._input_seq, flags])))
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
@@ -1820,7 +1838,7 @@ class CANopenManager:
             if node.input_states is not None:
                 node.input_states[number - 1] = code
         # Before the device: a hold goes on also while a reload replaces that.
-        press = self._black_press(node, number, code, lost)
+        press = self._black_press(node, number, code, lost, goes_on=bool(flags & BLACK_INPUT_GOES_ON))
         device = self._module_device(node)
         if device is None:
             return
@@ -1832,17 +1850,24 @@ class CANopenManager:
         else:
             device.feed_event(number, code, press)
 
-    def _black_press(self, node: BoneIOCANNode, number: int, code: int, lost: int) -> int | None:
+    def _black_press(self, node: BoneIOCANNode, number: int, code: int, lost: int, goes_on: bool) -> int | None:
         """The number of the press a ``long`` of a slave Black reports, the same in each report of one hold."""
         if code != BLACK_INPUT_CODES["long"]:
             return None
         held = node.holds.get(number)
         at = self._client.frame_at if self._client is not None else self._now()
-        if held is not None and at - held[1] < HOLD_GAP + LONG_REPORT * lost:
+        marked = held is not None and held[2]
+        if goes_on:
+            limit = LOST_FIRST if lost else LONGEST_HOLD
+        elif marked:
+            limit = 0.0
+        else:
+            limit = HOLD_GAP + min(LONG_REPORT * lost, LOST_REPORTS)
+        if held is not None and at - held[1] < limit:
             press = held[0]
         else:
             press = next(_presses)
-        node.holds[number] = (press, at)
+        node.holds[number] = (press, at, goes_on)
         return press
 
     def _module_frame(self, node: BoneIOCANNode, cob_id: int, data: bytes) -> None:
