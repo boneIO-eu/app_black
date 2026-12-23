@@ -8,7 +8,7 @@ The obvious use is mirroring another boneIO:
 
 ```yaml
 remote_devices:
-  - id: blk8c7df0          # the peer's topic prefix, i.e. its serial
+  - id: blk8c7df0          # the peer's serial, the part after boneio/ in its topics
     name: Garage boneIO
     protocol: mqtt
 
@@ -26,7 +26,8 @@ remote_inputs:
 ```
 
 No topic is given because the default is exactly where a boneIO publishes its
-own inputs: `<device_id>/input/<input_id>`. A button on one controller drives a
+own inputs: `boneio/<device_id>/input/<input_id>` (without `boneio/` for a device
+whose `device_type` is not `boneio_black`). A button on one controller drives a
 relay on another with nothing in between but the broker.
 
 ## Anything else that publishes a state

@@ -235,10 +235,11 @@ class RemoteInputRegistrar:
         }
 
         if remote_source == "mqtt":
-            # Default to the topic a boneIO publishes its own inputs on, so
-            # mirroring a peer needs no topic at all; `topic` overrides it for
-            # anything that is not a boneIO.
-            topic = ri_cfg.get("topic") or f"{device_id}/input/{input_id}"
+            # Default to the topic a boneIO publishes its own inputs on
+            # (boneio/<id>/input/<input>), so mirroring a peer needs no topic at
+            # all; `topic` overrides it for anything that is not a boneIO.
+            prefix = getattr(device, "topic_prefix", device_id)
+            topic = ri_cfg.get("topic") or f"{prefix}/input/{input_id}"
             remote_input = MqttBinarySensorInput(
                 topic=topic,
                 value_key=ri_cfg.get("value_key"),

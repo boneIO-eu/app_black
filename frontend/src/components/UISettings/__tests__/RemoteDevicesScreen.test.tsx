@@ -147,6 +147,22 @@ describe('RemoteDevicesScreen', () => {
     expect(screen.getByTestId('at').textContent).toBe('/settings/remote_outputs?add=esp');
   });
 
+  it('offers a new input on an MQTT device', () => {
+    render(
+      <MemoryRouter>
+        <RemoteDevicesScreen
+          devices={[{ id: 'blk_mix', name: 'Black_Mix', protocol: 'mqtt', mqtt: { outputs: [{ id: 'out_30' }] } }] as never}
+          remoteOutputs={[]}
+          remoteInputs={[]}
+          takenOutputIds={[]}
+        />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByText('Black_Mix'));
+    expect(screen.getByText('remote_screen.add_output')).toBeTruthy();
+    expect(screen.getByText('remote_screen.add_input')).toBeTruthy();
+  });
+
   it('asks for live values every 5 s only while a device is unfolded', async () => {
     vi.useFakeTimers();
     try {

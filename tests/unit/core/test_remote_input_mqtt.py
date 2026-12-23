@@ -15,6 +15,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from boneio.components.input.remote.mqtt import MqttBinarySensorInput
+from boneio.core.remote.base import RemoteDeviceType
+from boneio.core.remote.mqtt import MQTTRemoteDevice
 
 
 def make_input(mode: str = "binary_sensor", inverted: bool = False, topic: str = "peer/input/in_01", **fields):
@@ -365,7 +367,7 @@ def test_the_model_takes_the_fields_and_reads_numbers_as_text():
 # ── the registrar ────────────────────────────────────────────────────────
 
 
-def make_registrar(config):
+def make_registrar(config, device=None):
     from boneio.core.manager.remote_input_registrar import RemoteInputRegistrar
 
     manager = MagicMock()
@@ -373,19 +375,23 @@ def make_registrar(config):
     registrar = RemoteInputRegistrar(manager=manager)
     inputs: dict = {}
     devices = MagicMock()
-    devices.get_device.return_value = MagicMock(spec=[])  # no ESPHome callback
+    devices.get_device.return_value = device or MagicMock(spec=[])  # no ESPHome callback
     registrar.register_all(inputs, devices, config)
     return registrar, inputs
 
 
 @pytest.mark.asyncio
-async def test_an_mqtt_input_gets_the_peer_topic_by_default():
-    """device_id is the peer's topic prefix, so mirroring another boneIO needs
-    no topic at all."""
+@pytest.mark.parametrize(
+    ("device_type", "topic"),
+    [("boneio_black", "boneio/blk_peer/input/in_01"), ("generic", "blk_peer/input/in_01")],
+)
+async def test_an_mqtt_input_gets_the_peer_topic_by_default(device_type, topic):
+    """A boneIO publishes under boneio/<id>, so mirroring one needs no topic at all."""
+    device = MQTTRemoteDevice(id="blk_peer", name="Peer", device_type=RemoteDeviceType(device_type))
     registrar, inputs = make_registrar(
-        [{"id": "peer_in01", "remote_source": "mqtt", "device_id": "blk_peer", "input_id": "in_01"}]
+        [{"id": "peer_in01", "remote_source": "mqtt", "device_id": "blk_peer", "input_id": "in_01"}], device
     )
-    assert inputs["peer_in01"].topic == "blk_peer/input/in_01"
+    assert inputs["peer_in01"].topic == topic
     assert len(registrar._mqtt_inputs) == 1
 
 

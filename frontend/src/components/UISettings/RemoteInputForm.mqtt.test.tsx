@@ -39,6 +39,23 @@ describe('RemoteInputForm - MQTT', () => {
     for (const label of FIELDS) expect(screen.queryByText(label)).toBeNull();
   });
 
+  it('shows the topic a boneIO Black publishes the input on, and the bare id for another device', () => {
+    const show = (device_type?: 'generic') => {
+      render(
+        <RemoteInputForm
+          data={{ id: 'x', device_id: 'blk_mix', input_id: 'in_01', remote_source: 'mqtt' }}
+          allRemoteDevices={[{ id: 'blk_mix', name: 'Mix', protocol: 'mqtt', device_type }]}
+          onChange={vi.fn()} onSave={vi.fn()} onCancel={vi.fn()} isNew={false}
+        />,
+      );
+    };
+    show();
+    expect(screen.getByPlaceholderText('boneio/blk_mix/input/in_01')).toBeTruthy();
+    cleanup();
+    show('generic');
+    expect(screen.getByPlaceholderText('blk_mix/input/in_01')).toBeTruthy();
+  });
+
   it('puts what is typed into the entry', () => {
     const onChange = renderForm({ remote_source: 'mqtt' });
     fireEvent.change(screen.getByLabelText('inputs.mqtt_value_key'), { target: { value: 'zones.0' } });

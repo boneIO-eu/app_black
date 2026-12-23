@@ -130,8 +130,11 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
   // timings, a slave Black with its own settings. No timings or sequences here.
   const isCan = data.remote_source === 'can';
   // No device_type is the schema default, boneio_black.
-  const canDevice = allRemoteDevices.find((d) => d.id === data.device_id);
-  const canBlack = isCan && !!canDevice && canDevice.device_type !== 'edge_input4';
+  const remoteDevice = allRemoteDevices.find((d) => d.id === data.device_id);
+  const canBlack = isCan && !!remoteDevice && remoteDevice.device_type !== 'edge_input4';
+  // Where the controller listens when no topic is given: a boneIO Black
+  // publishes under boneio/<id>, any other device under its bare id.
+  const mqttPrefix = (remoteDevice?.device_type ?? 'boneio_black') === 'boneio_black' ? `boneio/${data.device_id}` : data.device_id;
 
   // Determine mode from data (binary_sensor vs event)
   const mode: 'binary_sensor' | 'event' =
@@ -462,8 +465,8 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
               className="input input-bordered w-full font-mono"
               placeholder={
                 data.device_id && data.input_id
-                  ? `${data.device_id}/input/${data.input_id}`
-                  : 'device/input/in_01'
+                  ? `${mqttPrefix}/input/${data.input_id}`
+                  : 'boneio/blk_xxx/input/in_01'
               }
               value={data.topic || ''}
               onChange={(e) => updateField('topic', e.target.value || undefined)}

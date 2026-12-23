@@ -412,9 +412,12 @@ export const remoteDeviceHasOutputs = (device: RemoteDevice): boolean => {
   return sw.length > 0 || li.length > 0 || cv.length > 0;
 };
 
-/** A device the remote input form offers: one with inputs to pick from (a Zigbee bridge lists its own live). */
+/**
+ * A device the remote input form offers: one with inputs to pick from (a Zigbee
+ * bridge lists its own live), or on MQTT, where the input's id is typed in.
+ */
 export const remoteDeviceHasInputs = (device: RemoteDevice): boolean => {
-  if (device.protocol === 'can' || device.protocol === 'zigbee2mqtt') return true;
+  if (device.protocol === 'can' || device.protocol === 'zigbee2mqtt' || device.protocol === 'mqtt') return true;
   const bs = device.esphome_api?.binary_sensors || device.esphome_api?._discovered_binary_sensors;
   return !!bs && bs.length > 0;
 };
