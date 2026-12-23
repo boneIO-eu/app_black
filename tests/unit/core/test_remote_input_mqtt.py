@@ -22,6 +22,7 @@ from boneio.core.manager.inputs import InputManager
 from boneio.core.manager.manager import Manager
 from boneio.core.remote.base import RemoteDeviceType
 from boneio.core.remote.mqtt import MQTTRemoteDevice
+from boneio.models.control import InputEvent, InputState
 
 
 def make_input(mode: str = "binary_sensor", inverted: bool = False, topic: str = "peer/input/in_01", **fields):
@@ -717,8 +718,11 @@ async def button():
     manager._pending_delayed_actions = {}
     manager.sun, manager.templates, manager._config_helper = None, MagicMock(), MagicMock()
     manager._event_bus = EventBus(asyncio.get_running_loop())
+    manager._config_helper.topic_prefix = "boneio/here"
     ran: list = []
-    manager.send_message = lambda topic, payload, retain=False: ran.append(payload) if topic == "run" else None
+    published: list = []
+    manager.send_message = lambda topic, payload, retain=False: (
+        ran if topic == "run" else published).append(payload)
     manager.inputs = InputManager(manager, [], [])
     await manager._event_bus.start()
 
@@ -737,7 +741,7 @@ async def button():
             await remote.on_mqtt_message("peer/input/in_01", json.dumps(payload))
         await asyncio.sleep(0.02)
 
-    yield SimpleNamespace(told=told, ran=ran, remote=remote)
+    yield SimpleNamespace(told=told, ran=ran, remote=remote, published=published, manager=manager, action=action)
     await manager._event_bus.stop()
 
 
@@ -767,3 +771,27 @@ async def test_a_long_press_without_a_duration_runs_each_time(button):
     await button.remote.on_mqtt_message("peer/input/in_01", '{"event_type": "single"}')
     await button.told("x")
     assert button.ran == ["gate", "gate", "single", "gate"]
+
+
+@pytest.mark.parametrize(("later", "runs"), [(19, 1), (21, 2)])
+async def test_a_longer_report_far_too_late_is_another_press(button, later, runs):
+    """Told once a hold, one press may last a step longer than the last; a stalled report of a hold looks the same."""
+    state = InputState(name="x", state="long", type="input", pin="x", timestamp=0.0, boneio_input="")
+    for duration, made in ((0.4, 1000.0), (0.551, 1000.151 + later)):
+        await button.manager.inputs.handle_input_event(InputEvent(
+            entity_id=button.remote.id, click_type="long", duration=duration, state=state, press=0, made=made))
+    assert button.ran == ["gate"] * runs
+
+
+async def test_a_repeating_action_keeps_its_interval(button):
+    button.remote.set_actions(button.manager.parse_actions("peer_in01", {
+        "long": [button.action("dim", repeat=True, repeat_interval=500)]}))
+    await button.told(*(round(0.4 + 0.2 * step, 3) for step in range(9)))      # 0.4 to 2.0 s
+    assert button.ran == ["dim"] * 3                      # at 0.4, 1.0 and 1.6 s
+
+
+@pytest.mark.parametrize(("mode", "published"), [("single", [0.4]), ("periodic", [0.4, 0.6, 0.8])])
+async def test_a_hold_is_published_once_unless_the_entry_is_periodic(button, mode, published):
+    button.remote._long_press_mqtt_mode = mode
+    await button.told(0.4, 0.6, 0.8)
+    assert [json.loads(payload)["duration"] for payload in button.published] == published

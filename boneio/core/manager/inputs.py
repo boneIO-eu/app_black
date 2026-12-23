@@ -58,9 +58,12 @@ DISCOVERY_REMOVAL_PAUSE = 1.0
 #: its number: a hold ends at 30, a stalled link is given up after 20, and a restarted controller counts anew.
 HOLD_SECONDS = 60.0
 #: Where a hold's reports have no number: reports of one hold are 0.2 s apart, the last may follow sooner. One that
-#: grew by less than ``SHORT_STEP`` seconds but came ``NEW_PRESS`` seconds later than that is of another press.
+#: grew by less than ``SHORT_STEP`` seconds but came ``NEW_PRESS`` seconds later than that is of another press. One
+#: that grew by more may have been held up on its way, for up to ``STALL_SECONDS``: a second press within that time
+#: that lasts a step longer than the first, from a source that tells each hold once, is taken for the same.
 SHORT_STEP = 0.15
 NEW_PRESS = 0.45
+STALL_SECONDS = 20.0
 
 
 @dataclass(slots=True)
@@ -90,6 +93,8 @@ class _Hold:
         if event.press is not None and event.made - self.heard > HOLD_SECONDS:
             return False
         grown = duration - self.duration
+        if event.press == 0 and event.made - self.heard - grown > STALL_SECONDS:
+            return False
         if event.press == 0 and not self.periodic and grown < SHORT_STEP:
             # Told once a hold, two presses last nearly the same.
             return event.duration is not None and grown >= 0 and event.made - self.heard - grown < NEW_PRESS
