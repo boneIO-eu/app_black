@@ -153,6 +153,8 @@ class CANopenClient:
         self._heartbeat_report_at = 0.0
         self._heartbeat_callbacks: list[Callable[[int, str], None]] = []
         self._pdo_callbacks: list[Callable[[int, bytes], None]] = []
+        #: Monotonic time the frame now given to the callbacks came from the bus, however long it waited for the loop.
+        self.frame_at = 0.0
 
         # Callbacks for SDO commands (e.g. Node ID assignment, Config Reload)
         self._sdo_node_id_callback: Callable[[int], None] | None = None
@@ -530,12 +532,13 @@ class CANopenClient:
             return
         # RuntimeError: the loop closed between the check and the call.
         with contextlib.suppress(RuntimeError):
-            loop.call_soon_threadsafe(self._dispatch, can_id, bytes(data))
+            loop.call_soon_threadsafe(self._dispatch, can_id, bytes(data), time.monotonic())
 
-    def _dispatch(self, can_id: int, data: bytes) -> None:
+    def _dispatch(self, can_id: int, data: bytes, at: float) -> None:
         """Route one frame to the heartbeat or PDO callbacks (on the loop)."""
         if not self._running:
             return
+        self.frame_at = at
         if 0x701 <= can_id <= 0x77F:
             if not data:
                 return

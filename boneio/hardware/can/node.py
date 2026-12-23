@@ -189,6 +189,9 @@ class BoneIOCANNode:
     # events went missing (gaps in it).
     last_seq: int | None = None
     lost_events: int = 0
+    # A slave Black's buttons being held, by input number: (number of the
+    # press, monotonic time its last report came).
+    holds: dict[int, tuple[int, float]] = field(default_factory=dict)
     # Edge Input 4 availability last published (None: not yet).
     reported_online: bool | None = None
     # No heartbeat for longer than the manager's NODE_TIMEOUT; cleared by the next one.

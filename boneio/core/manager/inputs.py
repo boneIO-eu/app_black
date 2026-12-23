@@ -784,7 +784,10 @@ class InputManager:
     SEQUENCE_CLICK_TYPES = {"double_then_long", "single_then_long", "double_then_single"}
 
     def _publish_input_event_to_mqtt(
-        self, input_instance: GpioEventButton | GpioInputBinarySensor | RemoteInputBase, event: InputEvent
+        self,
+        input_instance: GpioEventButton | GpioInputBinarySensor | RemoteInputBase,
+        event: InputEvent,
+        continued_hold: bool = False,
     ) -> None:
         """Publish input event to MQTT for Home Assistant.
 
@@ -797,6 +800,7 @@ class InputManager:
         Args:
             input_instance: The input device instance
             event: The input event data
+            continued_hold: It reports a hold again that was published already
         """
         topic_prefix = self._manager._config_helper.topic_prefix
         input_id = input_instance.id
@@ -832,7 +836,7 @@ class InputManager:
                 if mqtt_mode == "single":
                     current_duration = event.duration or 0.0
                     last_duration = self._long_press_mqtt_last_ts.get(input_id, 0.0)
-                    if current_duration > last_duration and last_duration > 0.0:
+                    if continued_hold or (current_duration > last_duration and last_duration > 0.0):
                         # Duration is growing — this is a periodic update, skip it
                         _LOGGER.debug(
                             "Skipping periodic long press MQTT for %s (mode=single, duration=%.3f > last=%.3f)",
@@ -965,7 +969,7 @@ class InputManager:
         )
 
         # Send event to MQTT for Home Assistant
-        self._publish_input_event_to_mqtt(input_instance, event)
+        self._publish_input_event_to_mqtt(input_instance, event, continued_hold)
 
         # If publish_only is set, skip action execution AND template routing.
         # publish_only events come from initial state sync (binary_sensor

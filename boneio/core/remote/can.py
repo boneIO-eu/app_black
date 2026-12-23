@@ -280,17 +280,17 @@ class CANInputDevice(RemoteDevice):
         self.serial = serial
         self.node_id: int | None = None
         self.is_online = False
-        self._inputs: dict[str, tuple[Callable[[bool, bool], None], Callable[[int], None]]] = {}
+        self._inputs: dict[str, tuple[Callable[[bool, bool], None], Callable[..., None]]] = {}
         self._modes: dict[str, str] = {}
 
     def register_input_callback(
         self,
         input_id: str,
         on_state: Callable[[bool, bool], None],
-        on_event: Callable[[int], None],
+        on_event: Callable[..., None],
         mode: str = "event",
     ) -> None:
-        """Take state changes ``on_state(value, publish_only)`` and click events ``on_event(code)``."""
+        """Take state changes ``on_state(value, publish_only)`` and click events ``on_event(code[, press])``."""
         self._inputs[input_id] = (on_state, on_event)
         self._modes[input_id] = mode
 
@@ -310,11 +310,11 @@ class CANInputDevice(RemoteDevice):
         if callbacks is not None:
             callbacks[0](value, publish_only)
 
-    def feed_event(self, input_no: int, code: int) -> None:
-        """A click event of input ``input_no``."""
+    def feed_event(self, input_no: int, code: int, press: int | None = None) -> None:
+        """A click event of input ``input_no``; ``press`` numbers a hold that is reported more than once."""
         callbacks = self._inputs.get(str(input_no))
         if callbacks is not None:
-            callbacks[1](code)
+            callbacks[1](code, *(() if press is None else (press,)))
 
     async def control_output(self, output_id: str, action: str, message_bus: MessageBus | None = None) -> bool:
         return False  # inputs only

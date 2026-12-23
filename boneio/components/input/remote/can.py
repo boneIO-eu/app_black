@@ -5,7 +5,9 @@ The module counts clicks itself, with the same timings as Black's
 sends the result in TPDO2; its input states come in TPDO1. So in ``event``
 mode there is no detector here: the module's event codes map straight to
 click types. Sequences (``double_then_long`` ...) and periodic long-press
-events do not exist on the module.
+events do not exist on the module. A slave Black sends a long press for as
+long as it is held, without its duration: a repeating action runs at every
+report, one with ``min_duration`` never.
 """
 
 from __future__ import annotations
@@ -86,8 +88,14 @@ class CANInput(RemoteInputBase):
             return
         self._handle_binary_state_change(value, publish_only=publish_only)
 
-    def on_event(self, code: int) -> None:
-        """A click the module detected (event mode only)."""
+    def on_event(self, code: int, press: int | None = None) -> None:
+        """A click the module detected (event mode only).
+
+        Args:
+            code: The event code.
+            press: Number of the press, the same in each report of a hold. An
+                Edge Input 4 reports a hold once and has none.
+        """
         if self._mode != "event":
             return
         if code == EVENT_SINGLE:
@@ -103,7 +111,8 @@ class CANInput(RemoteInputBase):
             _LOGGER.debug("Unknown event code %d on %s", code, self._name)
             return
         for click in clicks:
-            self._on_click_detected(click, None)
+            _LOGGER.debug("Click on CAN input %s: %s", self._name, click)
+            self.press_callback(click_type=click, duration=None, press=press)
 
     @property
     def device_id(self) -> str:

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import importlib
+import itertools
 import logging
 import os
 import shutil
@@ -94,6 +95,18 @@ LSS_MASTER_COB_ID = 0x7E5
 # Codes 3-6 are the click events of an Edge Input 4; a binary sensor sends 0/1.
 BLACK_INPUT_CODES = {"released": 0, "pressed": 1, "single": 3, "double": 4, "triple": 5, "long": 6}
 BLACK_INPUT_PUBLISH_ONLY = 0x01
+
+# A slave Black sends "long" for every report of a hold, one each LONG_REPORT
+# seconds and one at the release (MultiClickDetector). The first report of the
+# next hold comes at least its long_press_duration after that, 0.4 s unless
+# configured, and the bounce time and the finger's way on top. A report that
+# comes within HOLD_GAP of the last, longer by LONG_REPORT for each frame lost
+# in between, is of the same hold. The limit is at the long end: taking a late
+# report for a press runs an action twice, a gate would stop.
+LONG_REPORT = 0.2
+HOLD_GAP = 0.4
+# One count for all, so a press never has the number of one before a reload.
+_presses = itertools.count(1)
 
 
 def _input_number(boneio_input: str) -> int | None:
@@ -1796,7 +1809,8 @@ class CANopenManager:
         number, code, seq, flags = data
         if seq == node.last_seq:
             return  # the same frame received twice
-        if node.last_seq is not None and (lost := (seq - node.last_seq - 1) & 0xFF):
+        lost = 0 if node.last_seq is None else (seq - node.last_seq - 1) & 0xFF
+        if lost:
             node.lost_events += lost
             _LOGGER.warning("CAN: lost %d input frame(s) from Black %s", lost, node.serial)
         node.last_seq = seq
@@ -1805,6 +1819,8 @@ class CANopenManager:
         if code in (0, 1):
             if node.input_states is not None:
                 node.input_states[number - 1] = code
+        # Before the device: a hold goes on also while a reload replaces that.
+        press = self._black_press(node, number, code, lost)
         device = self._module_device(node)
         if device is None:
             return
@@ -1814,7 +1830,20 @@ class CANopenManager:
         if code in (0, 1):
             device.feed_state(number, bool(code), publish_only=bool(flags & BLACK_INPUT_PUBLISH_ONLY))
         else:
-            device.feed_event(number, code)
+            device.feed_event(number, code, press)
+
+    def _black_press(self, node: BoneIOCANNode, number: int, code: int, lost: int) -> int | None:
+        """The number of the press a ``long`` of a slave Black reports, the same in each report of one hold."""
+        if code != BLACK_INPUT_CODES["long"]:
+            return None
+        held = node.holds.get(number)
+        at = self._client.frame_at if self._client is not None else self._now()
+        if held is not None and at - held[1] < HOLD_GAP + LONG_REPORT * lost:
+            press = held[0]
+        else:
+            press = next(_presses)
+        node.holds[number] = (press, at)
+        return press
 
     def _module_frame(self, node: BoneIOCANNode, cob_id: int, data: bytes) -> None:
         """TPDO1 (input states) or TPDO2 (click event) of an Edge Input 4."""
