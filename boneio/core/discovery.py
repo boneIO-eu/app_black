@@ -45,12 +45,14 @@ class BlackDiscoveryPublisher:
         self._base_topic = f"{manager._config_helper.topic_prefix}/discovery"
 
     def _publish(self, subtopic: str, payload: Any) -> None:
-        """Publish payload to discovery subtopic with retain.
+        """Publish payload to discovery subtopic with retain, unless the configuration turns the announcing off.
 
         Args:
             subtopic: Subtopic name (e.g., "device", "outputs")
             payload: Payload to publish (will be JSON encoded)
         """
+        if not self._manager._config_helper.send_boneio_autodiscovery:
+            return
         topic = f"{self._base_topic}/{subtopic}"
         payload_json = json.dumps(payload)
         self._message_bus.send_message(topic=topic, payload=payload_json, retain=True)
