@@ -1,0 +1,1 @@
+[{"action":"install_file","dst":"/etc/systemd/system/boneio-board-setup.service","expected_sha256":"497bca33e78eca7effb1a3f11c4bfa69ffd4dda94db1e5c5b37b914c8ed00c44","group":"root","mode":420,"owner":"root","src":"systemd/boneio-board-setup.service","template_vars":{}},{"action":"systemctl_daemon_reload"}]

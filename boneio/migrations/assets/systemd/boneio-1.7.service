@@ -1,0 +1,56 @@
+[Unit]
+Description=boneIO
+# NOT After=multi-user.target.
+#
+# multi-user.target is only reached once every other unit wanted by it has
+# started — including docker.service (~30 s) and containerd.service (~7 s).
+# Combined with WantedBy=multi-user.target below, that made boneIO wait for the
+# entire rest of the system before its first line of Python ran: measured start
+# at 89 s into boot, while network.target was ready at 36 s.
+#
+# Start alongside device permission setup and the optional local broker.
+# The kernel can expose devices well before udev assigns their groups.
+# Python retries late nodes and connects to MQTT after arming the inputs.
+# Keep the separate first-boot provisioning units ordered before boneIO.
+Wants=boneio-io.service
+After=network.target boneio-oled-boot.service
+# No start limit. The default, five starts in ten seconds, is what a one-second
+# RestartSec reaches when boneIO dies before it has got anywhere (a venv that
+# is not there, an interpreter that will not start), and a unit that has hit
+# it stays down until somebody logs in: a controller with no panel and no
+# outputs. Trying again every second costs nothing next to that.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# No ExecStartPre OLED message here.
+#
+# It used to run /usr/sbin/oled_msg.sh "boneIO Black" "is starting..." which
+# cost 2.96 s of measured startup: oled_msg.sh has a fast FIFO path, but the
+# daemon that serves it is not running yet at boot, so it fell back to spawning
+# Python with PIL.
+#
+# Nothing is lost. boneio-oled-boot.service already displays "OS is starting. /
+# Please wait...", its ExecStop switches to "App is loading...", and boneIO's own
+# early_oled then draws real progress ("Loading config...", "Importing
+# modules...", "Initializing...") from bonecli.py. The removed message was
+# near-duplicate text charged at 2.96 s on the critical path.
+ExecStart=${BONEIO_HOME}/boneio/venv/bin/boneio run -c ${BONEIO_HOME}/boneio/config.yaml
+ExecStopPost=-/bin/sh -c 'if ! systemctl is-system-running --quiet 2>/dev/null; then /usr/sbin/oled_msg.sh "boneIO Black" "Shutting down..."; fi'
+User=${BONEIO_USER}
+Restart=always
+# One second, not three: this delay is part of every restart, the ones the
+# panel asks for after a configuration change or an update included, and for
+# those two of the three seconds were outputs and inputs not being served.
+RestartSec=1
+
+# The BeagleBone Black is a single-core AM335x. Once boneIO starts in parallel
+# with dockerd/containerd instead of after them, it has to compete for that one
+# core. Default CPUWeight/IOWeight is 100, so these give boneIO a 10x share and
+# keep controller startup ahead of container startup.
+Nice=-5
+CPUWeight=1000
+IOWeight=1000
+
+[Install]
+WantedBy=multi-user.target

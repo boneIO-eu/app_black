@@ -1,0 +1,21 @@
+#!/bin/sh
+# Only defer ordinary boots with the native proxy. Leave container provisioning
+# and recovery from an interrupted Caddy switch alone.
+[ -f /etc/boneio/proxy-native ] || exit 0
+[ ! -e /var/lib/boneio/containers-pending ] || exit 0
+state=/var/lib/boneio/proxy/switch.json
+if [ -e "$state" ]; then
+    grep -Eq '"state"[[:space:]]*:[[:space:]]*"running"' "$state"
+    [ "$?" = 1 ] || exit 0
+fi
+
+# On the BBB the panel listened at ~94 s, dockerd started at ~55 s.
+# Bound the extra wait even on faster boards. No delay on later restarts.
+read -r uptime_s rest < /proc/uptime || exit 0
+seconds=${uptime_s%%.*}
+case "$seconds" in ''|*[!0-9]*) exit 0 ;; esac
+delay=$((95 - seconds))
+[ "$delay" -gt 0 ] || exit 0
+[ "$delay" -le 40 ] || delay=40
+echo "Deferring Docker for ${delay}s during boneIO startup"
+sleep "$delay"

@@ -1,0 +1,2 @@
+# Release signatures contain arbitrary bytes, including CR and LF.
+boneio/migrations/plans/*.sig binary

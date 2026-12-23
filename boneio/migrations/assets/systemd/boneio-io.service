@@ -1,0 +1,15 @@
+[Unit]
+Description=Apply boneIO device permissions while udev finishes coldplug
+# Only on images with the matching BeagleBone rules. The application
+# keeps retrying if a driver has not registered its device yet.
+ConditionPathExists=/etc/udev/rules.d/80-i2c-noroot.rules
+ConditionPathExists=/etc/udev/rules.d/85-gpio-noroot.rules
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/systemd-tmpfiles --create /etc/boneio/boneio-io.conf
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER

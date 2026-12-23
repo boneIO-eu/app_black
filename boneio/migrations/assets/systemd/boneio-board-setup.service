@@ -1,0 +1,20 @@
+# Installed by setup_boneio.sh. See /usr/local/sbin/boneio-board-setup.
+[Unit]
+Description=boneIO: fit the image to this board (first boot)
+DefaultDependencies=no
+Wants=boot-firmware.mount
+After=local-fs.target systemd-modules-load.service
+Before=boneio-mqtt-firstboot.service mosquitto.service boneio.service
+ConditionPathExists=!/var/lib/boneio/board-setup.done
+
+[Service]
+Type=oneshot
+# Conditions run after ordering dependencies. Wait for the nofail FAT mount
+# only on first boot, when boneio.txt can actually be used. Join its existing
+# start job without replacing conflicting jobs. If it fails, probe the board.
+ExecStartPre=-/usr/bin/systemctl --job-mode=fail start boot-firmware.mount
+ExecStart=/usr/local/sbin/boneio-board-setup
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
