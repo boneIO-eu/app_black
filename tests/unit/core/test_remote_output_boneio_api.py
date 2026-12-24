@@ -363,6 +363,126 @@ async def test_an_on_long_carried_out_or_refused_does_not_make_an_off_owed(peer,
         assert deaf.asked == [("out1", "ON"), ("out4", "OFF")] and lamp.state == "ON"
 
 
+# ── a reload of the configuration meanwhile ──────────────────────────────
+
+
+RELOADS = ["_reload_remote_outputs", "_reload_remote_devices"]
+
+
+@pytest.fixture
+def gate(peer):  # noqa: F811
+    """The neighbour's application; with ``gate.open`` cleared a new connection waits."""
+    is_open = asyncio.Event()
+    is_open.set()
+
+    async def app(scope, receive, send):
+        if scope["type"] == "websocket":
+            await is_open.wait()
+        await peer.app(scope, receive, send)
+
+    yield SimpleNamespace(app=app, open=is_open)
+    is_open.set()
+
+
+async def _reconnecting(manager, gate, port):
+    """The neighbour's device in a reconnect on purpose that waits for ``gate.open``."""
+    device = manager.remote_devices.get_device("cellar")
+    gate.open.clear()
+    device._client.set_address("127.0.0.1", port)
+    await until(lambda: device.link is LinkState.CONNECTING)
+    return device
+
+
+@pytest.mark.parametrize("reload", RELOADS)
+async def test_a_reload_in_a_reconnect_on_purpose_tells_no_loss(peer, started, gate, reload):  # noqa: F811
+    async with serving(gate.app) as port:
+        manager, before = await _one_lamp(peer, started, port, "ON", on_disconnect="turn_off")
+        config = manager._config_helper.get_config.return_value
+        device = await _reconnecting(manager, gate, port)
+        config["remote_outputs"].append(_entry("new", "out2", on_disconnect="turn_off"))
+        manager._event_bus.reset_mock()
+        for _ in range(2):
+            await getattr(manager, reload)()
+        lamp, new = manager.outputs.get_output("lamp"), manager.outputs.get_output("new")
+        assert lamp is not before and lamp.state == "ON" and not new.available
+        links = []
+        device.register_input_callback("in2", lambda *_: None, lambda *_: None, links.append)
+        assert links == [False]
+        gate.open.set()
+        await until(lambda: _live(manager) and lamp.available and new.available)
+        await asyncio.sleep(0.05)
+        assert manager.remote_devices.get_device("cellar") is device and links == [False, True]
+        assert lamp.state == "ON" and peer.commands == []
+        assert [event for event in _events(manager) if event.id == "lamp"] == []
+
+
+@pytest.mark.parametrize("reload", RELOADS)
+async def test_a_neighbour_that_stays_away_after_such_a_reload_is_a_loss(
+        peer, started, gate, monkeypatch, reload):  # noqa: F811
+    monkeypatch.setattr(boneio_api, "RECONNECT_SECONDS", 0.3)
+    async with serving(gate.app) as port:
+        manager, _ = await _one_lamp(peer, started, port, "ON", on_disconnect="turn_off")
+        await _reconnecting(manager, gate, port)
+        manager._event_bus.reset_mock()
+        await getattr(manager, reload)()
+        lamp = manager.outputs.get_output("lamp")
+        assert lamp.state == "ON"
+        await until(lambda: lamp.state == "OFF")
+        assert [event.state for event in _events(manager)] == ["OFF"] and not lamp.available
+        gate.open.set()
+        await until(lambda: peer.commands and lamp.available)
+        await asyncio.sleep(0.05)
+        assert peer.commands == [("output/out1/set", "OFF")]
+
+
+async def test_a_reload_replaces_a_device_still_making_its_first_connection(peer, started, gate):  # noqa: F811
+    """It may have been paired again since it read its key."""
+    async with serving(gate.app) as port:
+        gate.open.clear()
+        manager = await started({"remote_devices": [_device(port)], "remote_outputs": []})
+        device = manager.remote_devices.get_device("cellar")
+        assert device.link is LinkState.CONNECTING
+        await manager._reload_remote_devices()
+        assert manager.remote_devices.get_device("cellar") is not device and device._task.done()
+        gate.open.set()
+        await until(lambda: _live(manager))
+
+
+@pytest.mark.parametrize("reload", RELOADS)
+@pytest.mark.parametrize("when", ["while the OFF waits", "after it failed"])
+async def test_an_off_that_fails_is_owed_by_the_output_a_reload_put_there(
+        peer, started, deaf, monkeypatch, when, reload):  # noqa: F811
+    async with serving(peer.app) as port:
+        manager, before = await _one_lamp(peer, started, port, "ON")
+        peer.bus.manager.receive_message = deaf.receive
+        off = asyncio.create_task(before.async_turn_off())
+        await until(lambda: deaf.asked)
+        if when == "after it failed":
+            await off
+        for _ in range(2):
+            await getattr(manager, reload)()
+        lamp = manager.outputs.get_output("lamp")
+        assert lamp is not before and lamp.state == "ON"
+        await off
+        deaf.over()
+        await _comes_back(peer, manager, "a planned reconnect", port, monkeypatch)
+        await until(lambda: lamp.state == "OFF")
+        await asyncio.sleep(0.05)
+        assert deaf.asked == [("out1", "OFF")] * 2
+
+
+async def test_an_entry_moved_to_another_output_owes_nothing_of_the_last(peer, started, deaf):  # noqa: F811
+    async with serving(peer.app) as port:
+        manager, before = await _one_lamp(peer, started, port, "ON")
+        peer.bus.manager.receive_message = deaf.receive
+        off = asyncio.create_task(before.async_turn_off())
+        await until(lambda: deaf.asked)
+        manager._config_helper.get_config.return_value["remote_outputs"][0]["output_id"] = "out2"
+        await manager._reload_remote_outputs()
+        await off
+        assert before._forced_off and not manager.outputs.get_output("lamp")._forced_off
+
+
 # ── an impulse whose ON is answered late ────────────────────────────────
 
 

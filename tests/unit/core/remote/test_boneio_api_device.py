@@ -764,7 +764,7 @@ async def test_an_off_a_long_renewal_did_not_take_is_sent_once_after_it(peer, re
         await asyncio.sleep(0.05)
         assert peer.commands == [("output/out1/set", "OFF")]
         assert not lamp._forced_off and told == [False, True, True]
-        assert ups == [(False,), (True,)]
+        assert ups == [(True,)]                           # registered in the gap, told after it
 
 
 async def test_a_toggle_a_long_renewal_did_not_take_is_never_sent(peer, renewing, held, monkeypatch):

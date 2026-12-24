@@ -13,8 +13,9 @@ Invariants:
   entity is there and available. Its state is passed on only then, before the
   availability;
 - a reconnect the client makes on purpose, for a renewed key or a new address,
-  is a loss only if it fails or takes longer than ``RECONNECT_SECONDS``. An
-  input is told of it at once, as a release may fall into it;
+  is a loss only if it fails or takes longer than ``RECONNECT_SECONDS``, for a
+  callback registered meanwhile too. An input is told of it at once, as a
+  release may fall into it;
 - a command goes out at most once, and all of it, the wait for such a reconnect
   included, takes no longer than ``COMMAND_TIMEOUT``;
 - an entity a command was not sent to, or did not answer on a connection that
@@ -134,7 +135,8 @@ class _Listener:
     on_state: Callable[..., None] | None = None
     on_event: Callable[[str, float | None, int | None], None] | None = None
     on_availability: Callable[[bool], None] | None = None
-    available: bool = False
+    #: None while that waits for the end of a reconnect on purpose.
+    available: bool | None = False
     #: An input's last known state; None while it is not known.
     on: bool | None = None
     #: What ``on_state`` of an output or a cover was called with last; None after a loss.
@@ -236,6 +238,13 @@ class BoneioApiDevice(RemoteDevice):
     def is_at(self, host: str, port: int, serial: str) -> bool:
         """Whether this is the device for that controller at that address."""
         return (self._host, self._port, self._serial) == (host, port, serial)
+
+    @property
+    def goes_on(self) -> bool:
+        """Whether it is connected, or connecting again on purpose, which is no loss yet."""
+        return self.link is LinkState.CONNECTED or (
+            self.link is LinkState.CONNECTING and not self._settled.is_set()
+        )
 
     # Connection.
 
@@ -611,7 +620,7 @@ class BoneioApiDevice(RemoteDevice):
         self._unregister(COVER, cover_id)
 
     def register_availability_callback(self, entity_id: str, callback: Callable[[bool], None]) -> None:
-        """``callback(available)`` now and on every change.
+        """``callback(available)`` now and on every change; during a reconnect on purpose, once that is over.
 
         For the output or the cover of this id, whichever had its state callback registered last.
         """
@@ -621,6 +630,9 @@ class BoneioApiDevice(RemoteDevice):
     def _register_availability(self, key: tuple[str, str], callback: Callable[[bool], None]) -> None:
         listener = self._listeners.setdefault(key, _Listener())
         listener.on_availability = callback
+        if key[0] != INPUT and not self._settled.is_set():
+            listener.available = None
+            return
         listener.available = self._available(key)
         self._tell(callback, listener.available)
 

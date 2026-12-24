@@ -1011,7 +1011,10 @@ class RemoteDeviceManager:
         _LOGGER.info("Reloaded %d remote devices", len(self._devices))
 
     def _kept_connections(self, config: list[dict[str, Any]]) -> dict[str, RemoteDevice]:
-        """The connected controllers that stay at their address in ``config``, by id, under their name there."""
+        """The controllers whose connection goes on, at the address they have in ``config`` too, by id.
+
+        They get the name they have there.
+        """
         kept: dict[str, RemoteDevice] = {}
         # Of entries with one id the last is the one used.
         for device_config in {entry.get("id", ""): entry for entry in config}.values():
@@ -1020,7 +1023,7 @@ class RemoteDeviceManager:
                 device is None
                 or device.protocol != RemoteDeviceProtocol.BONEIO_API
                 or device_config.get("protocol") != RemoteDeviceProtocol.BONEIO_API
-                or cast(Any, device).link != "connected"
+                or not cast(Any, device).goes_on
             ):
                 continue
             try:
