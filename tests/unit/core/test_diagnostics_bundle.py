@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import tarfile
+import time
 
 import pytest
 
@@ -416,3 +417,40 @@ def test_a_reference_in_a_broken_file_is_not_taken_for_a_password(device):
 
     assert files["config/mqtt.yaml"].startswith("password: !secret mqtt_pass\ntoken: !include users.json\n")
     assert files["config/other.yaml"] == "- id: users.json\n  x: mqtt_pass\n"
+
+
+#: A broken file, and the password another file may repeat.
+ELSEWHERE = {
+    "flow mapping": ("{password: Sekret-123, host: y\n", "Sekret-123"),
+    "flow list": ("password: [abcd, Sekret-123]\nhost: [\n", "Sekret-123"),
+    "flow list over lines": ("password: [abcd,\n  Sekret-123]\nhost: [\n", "Sekret-123"),
+    "indented list": ("password:\n  - Sekret-123\nhost: [\n", "Sekret-123"),
+    "list at the key's column": ("password:\n- Sekret-123\nhost: [\n", "Sekret-123"),
+    "escaped quote": ('password: "Sek\\"ret-123"\nhost: [\n', 'Sek"ret-123'),
+    "doubled quote": ("password: 'Sek''ret-123'\nhost: [\n", "Sek'ret-123"),
+    "comma in a block value": ("password: abcd,Sekret-123\nhost: [\n", "abcd,Sekret-123"),
+    "after an alarm code": ("{code: 1234, password: Sekret-123\n", "Sekret-123"),
+    "after a reference": ("{password: !secret p, token: Sekret-123\n", "Sekret-123"),
+}
+
+
+@pytest.mark.parametrize(("broken", "password"), ELSEWHERE.values(), ids=ELSEWHERE)
+def test_a_broken_file_password_is_removed_from_the_other_files(device, monkeypatch, broken, password):
+    (device / "mqtt.yaml").write_text(broken, encoding="utf-8")
+    (device / "other.yaml").write_text(f"- topic: {password}\n", encoding="utf-8")
+    monkeypatch.setattr(collect, "_run", lambda command, **kwargs: f"journal: {password} refused")
+
+    for path, body in members(build({}, device / "config.yaml")[0]).items():
+        assert password not in body, f"password leaked into {path}"
+        assert "Sekret-123" not in body, f"password leaked into {path}"
+
+
+def test_a_list_after_a_value_is_not_part_of_it():
+    text = "password: abcd\n- id: kitchen\n"
+    assert collect._mask_by_line(text)[0].endswith("- id: kitchen\n")
+
+
+def test_an_unterminated_quote_full_of_backslashes_ends_at_once():
+    started = time.monotonic()
+    collect._mask_by_line('password: "' + "\\" * 2000)
+    assert time.monotonic() - started < 1

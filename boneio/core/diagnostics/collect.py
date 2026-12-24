@@ -251,6 +251,40 @@ _MASKED_KEY = re.compile(
 _KEY_LINE = re.compile(r"""^[ \t]*(?:-[ \t]+)?["']?[\w-]+["']?[ \t]*:(?:\s|$)""")
 
 
+#: A quoted scalar, or a plain one up to the next item of a flow collection.
+_DOUBLE = r'''"(?:\\.|[^"\\])*"'''
+_SINGLE = r"'(?:''|[^'])*'"
+_QUOTED = re.compile(f"{_DOUBLE}|{_SINGLE}")
+_FLOW_ITEM = re.compile(rf"{_DOUBLE}|{_SINGLE}|[^,\[\]{{}}\s][^,\[\]{{}}]*")
+
+
+def _scalar(token: str) -> set[str]:
+    """A scalar as written and as YAML reads it."""
+    if not _QUOTED.fullmatch(token):
+        return {token.split(" #")[0].strip(" \t,}]\"'")}
+    try:
+        return {token[1:-1], str(yaml.safe_load(token))}
+    except yaml.YAMLError:
+        return {token[1:-1]}
+
+
+def _mined(text: str, flow: bool) -> set[str]:
+    """The values that ``text``, what follows a secret key or continues it, may hold.
+
+    Args:
+        text: The rest of a line.
+        flow: Whether the key stands in a flow mapping, so a comma ends the value.
+    """
+    if quoted := _QUOTED.match(text):
+        return _scalar(quoted.group())
+    values = _scalar(text)
+    if flow or text.startswith("["):
+        items = _FLOW_ITEM.findall(text)
+        for item in items if text.startswith("[") else items[:1]:
+            values |= _scalar(item.rstrip())
+    return values
+
+
 def _mask_by_line(text: str) -> tuple[str, set[str]]:
     """Mask secret values in text that need not be YAML, and name them.
 
@@ -267,38 +301,53 @@ def _mask_by_line(text: str) -> tuple[str, set[str]]:
     """
     lines = text.split("\n")
     values: set[str] = set()
-    #: While inside a value: the column of its key, and whether every deeper
-    #: line is part of it.
-    value_of: tuple[int, bool, bool] | None = None
+    #: While inside a value: the column of its key, whether every deeper line is
+    #: part of it, whether it is named, and whether a dash at the column is too.
+    value_of: tuple[int, bool, bool, bool] | None = None
     for index, line in enumerate(lines):
         if value_of is not None:
-            column, everything, named = value_of
+            column, everything, named, dashes = value_of
             stripped = line.strip()
             if not stripped:
                 continue
             indent = len(line) - len(line.lstrip())
-            if indent > column and (everything or not _KEY_LINE.match(line)):
+            item = stripped == "-" or stripped.startswith("- ")
+            if (indent > column and (everything or not _KEY_LINE.match(line))) or (
+                dashes and item and indent == column
+            ):
                 lines[index] = f"{line[:indent]}{MASK}"
                 if named:
                     values.add(stripped.strip("\"'"))
+                    values |= _mined(stripped.removeprefix("- ").lstrip(), False)
                 continue
             value_of = None
-        match = _MASKED_KEY.search(line)
-        if match is None:
+        matches = [
+            (match, rest)
+            for match in _MASKED_KEY.finditer(line)
+            if not (rest := line[match.end() :].strip()).startswith(("!secret ", "!include"))
+            and rest not in ('""', "''", "null", "~")
+        ]
+        if not matches:
             continue
-        rest = line[match.end() :].strip()
-        if rest.startswith(("!secret ", "!include")) or rest in ('""', "''", "null", "~"):
-            continue
-        named = match.group(1).lower() != "code"
+        for match, rest in matches:
+            if match.group(1).lower() == "code":
+                continue
+            if rest and rest[0] not in "|>#":
+                before = line[: match.start()]
+                values |= _mined(rest, "{" in before or "[" in before)
+        match, rest = matches[-1]
         column = len(line) - len(line.lstrip(" \t-{"))
         block = not rest or rest[0] in "|>#"
-        quoted = re.match(r"""(["'])((?:\\.|(?!\1).)*)\1""", rest)
-        value_of = (column, block or (rest[0] in "\"'" and quoted is None), named)
-        if block:
-            continue
-        lines[index] = f"{line[: match.end()]} {MASK}"
-        if named:
-            values.add(quoted.group(2) if quoted else rest.split(" #")[0].strip(" \t,}]\"'"))
+        unterminated = rest.startswith(('"', "'")) and not _QUOTED.match(rest)
+        # A list may be written over lines, or under its key without indentation.
+        value_of = (
+            column,
+            block or unterminated or rest.startswith("["),
+            match.group(1).lower() != "code",
+            not rest or rest.startswith("#"),
+        )
+        if not block:
+            lines[index] = f"{line[: matches[0][0].end()]} {MASK}"
     return "\n".join(lines), values - {""}
 
 
