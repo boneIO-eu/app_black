@@ -64,6 +64,17 @@ describe('a controller over its API', () => {
     await waitFor(() => expect(document.activeElement?.textContent).toBe('controller_link.pair_again_button'));
   });
 
+  it('knows the same controller under an ID changed and not saved yet', async () => {
+    links = [{ id: 'cellar', serial: 'BLKa', link: 'pair_again' }];
+    post.mockResolvedValue({ data: { repaired: true, id: 'cellar', name: 'Cellar', serial: 'blk_a', host: '192.168.1.50', port: 8443 } });
+    show(undefined, [{ ...cellar, id: 'basement' }]);
+    await userEvent.click(await screen.findByRole('button', { name: 'controller_link.pair_again_button' }));
+    await userEvent.type(screen.getByLabelText('pair_controller.code'), 'BB-04106-1050r-3gg28a');
+    await userEvent.click(screen.getByRole('button', { name: 'pair_controller.pair' }));
+    expect(await screen.findByText('pair_controller.repaired')).toBeTruthy();
+    expect(screen.queryByText('pair_controller.replaced')).toBeNull();
+  });
+
   it('offers its outputs and inputs at once, before it has connected', async () => {
     links = [{ id: 'cellar', link: 'connecting' }];
     show();

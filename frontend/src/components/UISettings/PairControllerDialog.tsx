@@ -14,6 +14,7 @@ import {
   codeProblem,
   pairController,
   readPairFailure,
+  sameSerial,
   scanControllers,
   takeWrittenController,
   type FoundController,
@@ -32,7 +33,7 @@ export interface PairTarget {
   port?: number;
   name?: string;
   /** The configured device being paired again. */
-  again?: { id: string; name: string };
+  again?: { serial: string; name: string };
 }
 
 /** What a pairing came to: a device added, the same one with a new key, or another in the place of the one paired again. */
@@ -115,8 +116,8 @@ function Pairing({ target, onClose, onPaired, busy, setBusy, codeField }: Props 
     try {
       const paired = await pairController(request);
       setCode('');
-      // By the id: an entry written by a try that failed after it is found there by the next one, and is new all the same.
-      const again = target.again ? paired.id === target.again.id : paired.repaired && 'code' in request;
+      // By the serial: an entry written by a try that failed after it is found there by the next one, and is new all the same.
+      const again = target.again ? sameSerial(paired.serial, target.again.serial) : paired.repaired && 'code' in request;
       setDone({ ...paired, how: again ? 'repaired' : target.again ? 'replaced' : 'added' });
       onPaired(paired);
     } catch (err) {

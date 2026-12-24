@@ -87,6 +87,12 @@ export interface PairFailure {
   port?: number;
 }
 
+/** Whether two serials name one controller, as the server compares them: `blk_AB` and `BLKab` do. */
+export const sameSerial = (a: string | undefined, b: string | undefined): boolean => {
+  const key = (serial: string | undefined) => serial?.trim().toLowerCase().replace(/_/g, '');
+  return !!key(a) && key(a) === key(b);
+};
+
 export async function scanControllers(): Promise<FoundController[]> {
   // The search itself takes 3 s.
   const { data } = await axios.get<{ devices?: FoundController[] }>('/api/remote-devices/scan-boneio', { timeout: 20_000 });
@@ -100,6 +106,8 @@ export async function pairController(request: PairRequest): Promise<PairedContro
   const { data } = await axios.post<PairedController>('/api/remote-devices/pair-boneio', request, { timeout: 90_000 });
   invalidateConfigCache();
   forgetLiveRemoteDevices();
+  // One paired again is on the page already, perhaps under an ID changed there and not saved yet.
+  if (data.repaired) return data;
   const { id, name, host, port, serial } = data;
   announce({ id, name, protocol: 'boneio_api', device_type: 'boneio_black', boneio_api: { host, port, serial } });
   return data;

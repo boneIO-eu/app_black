@@ -248,13 +248,18 @@ describe('PairControllerDialog', () => {
   });
 
   it('pairs again at the address it is given, without searching', async () => {
+    const saved = vi.fn();
+    window.addEventListener(CONFIG_SAVED_ELSEWHERE, saved);
     post.mockResolvedValue({ data: { ...PAIRED, repaired: true } });
-    show({ host: '10.0.0.4', port: 444, again: { id: 'blk_abc123', name: 'Cellar' } });
+    show({ host: '10.0.0.4', port: 444, again: { serial: 'BLKabc123', name: 'Cellar' } });
     expect(get).not.toHaveBeenCalled();
     await waitFor(() => expect(document.activeElement).toBe(field('code')));
     await submit();
     expect(post).toHaveBeenCalledWith(PAIR, { host: '10.0.0.4', port: 444, code: CODE }, expect.anything());
     expect(await screen.findByText('pair_controller.repaired')).toBeTruthy();
+    // It is on the page, maybe under an ID changed there and not saved: not a second time.
+    window.removeEventListener(CONFIG_SAVED_ELSEWHERE, saved);
+    expect(saved).not.toHaveBeenCalled();
     // The key it had stays valid there: a person revokes it.
     expect(screen.getByText('pair_controller.old_key')).toBeTruthy();
     expect(screen.queryByText(/pair_controller\.replaced/)).toBeNull();
@@ -265,7 +270,7 @@ describe('PairControllerDialog', () => {
     // Written the first time, so finishing finds the entry that is there: still not the old device.
     ['after finishing', true],
   ])('says what to do when another controller answers in place of the one paired again, %s', async (_, finished) => {
-    show({ host: '10.0.0.4', again: { id: 'old', name: 'Old cellar' } });
+    show({ host: '10.0.0.4', again: { serial: 'blk_old', name: 'Old cellar' } });
     if (finished) refuse(500, { code: 'not_applied', detail: '', serial: 'blk_abc123' });
     else post.mockResolvedValueOnce({ data: PAIRED });
     await submit();

@@ -14,7 +14,7 @@ import React, { useEffect, useState } from 'react';
 import { FaPlus } from 'react-icons/fa';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import axios from '@/api/axios';
-import { DEFAULT_PORT, useControllerLinks, type ControllerLink } from '@/api/controllers';
+import { DEFAULT_PORT, sameSerial, useControllerLinks, type ControllerLink } from '@/api/controllers';
 import { appendSectionEntries, useLiveRemoteDevices } from '@/api/zigbee';
 import { useAuth } from '@/hooks/useAuth';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -44,7 +44,7 @@ import type { ConfigRecord } from '@/types/jsonSchema';
 
 interface RemoteDevicesScreenProps {
   /** remote_devices as configured. */
-  devices: Array<{ id: string; name?: string; protocol?: string; boneio_api?: { host: string; port?: number } }>;
+  devices: Array<{ id: string; name?: string; protocol?: string; boneio_api?: { host: string; port?: number; serial?: string } }>;
   remoteOutputs: Array<{ id?: string; name?: string; device_id?: string; output_id?: string; output_type?: string }>;
   remoteInputs: ConfigRecord[];
   /** Every id an output, group or cover is reached by, so a new entry's id is free. */
@@ -271,10 +271,11 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
   const orphanOutputs = remoteOutputs.filter((o) => o.device_id && !deviceIds.has(o.device_id));
   const orphanInputs = remoteInputs.filter((i) => i.device_id && !deviceIds.has(i.device_id as string));
 
-  /** The state of the link as the device list tells it. */
-  const readLink = (id: string): ControllerLink | undefined => {
+  /** The state of a controller's link: by its serial, as its ID may be changed here and not saved, or as the device list tells it. */
+  const linkOf = ({ id, boneio_api }: (typeof devices)[number]): ControllerLink | undefined => {
     const link = live.find((d) => d.id === id)?.link;
-    return typeof link === 'string' ? { id, link } : undefined;
+    return links[id] ?? Object.values(links).find((l) => sameSerial(l.serial, boneio_api?.serial))
+      ?? (typeof link === 'string' ? { id, link } : undefined);
   };
 
   /** The device's entries, and a new one on it in the section's own form. */
@@ -335,7 +336,7 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
       {devices.map((device) => {
         const id = device.id;
         const bridge = bridges.find((b) => b.id === id);
-        const link = device.protocol === 'boneio_api' ? links[id] ?? readLink(id) : undefined;
+        const link = device.protocol === 'boneio_api' ? linkOf(device) : undefined;
         return (
           <div key={id} className="bg-base-200 rounded-lg p-3 space-y-2">
             <button type="button" className="w-full text-left flex flex-wrap items-center gap-2" onClick={() => toggle(id)} aria-expanded={!!open[id]}>
@@ -352,7 +353,7 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
                 link={link}
                 onPairAgain={isAdmin ? () => pair({
                   ...(link.address ?? { host: device.boneio_api?.host, port: device.boneio_api?.port ?? DEFAULT_PORT }),
-                  again: { id, name: device.name || id },
+                  again: { serial: device.boneio_api?.serial ?? '', name: device.name || id },
                 }) : undefined}
               />
             )}
