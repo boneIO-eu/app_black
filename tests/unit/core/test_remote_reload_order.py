@@ -274,6 +274,34 @@ async def test_a_can_output_that_is_on_keeps_its_interlock_after_a_remote_output
     assert not manager.outputs._interlock_manager.can_turn_on(local, ["brama"])
 
 
+async def test_an_owed_off_under_way_at_a_reload_leaves_the_new_output_off() -> None:
+    """A slave on CAN says whether it is on the bus, but not here what its outputs do."""
+    manager, _ = _manager()
+    answer, sent = asyncio.Event(), []
+
+    async def control_output(output_id, action, message_bus=None) -> bool:
+        sent.append(action)
+        await answer.wait()
+        return True
+
+    manager.remote_devices.get_device.return_value = SimpleNamespace(
+        control_output=control_output, register_availability_callback=lambda _output_id, tell: tell(True))
+    manager.register_remote_outputs()
+    before = manager.outputs.get_output("slave_out_01")
+    before._state, before._forced_off = "ON", True
+    before.on_device_availability_change(True)
+    await asyncio.sleep(0)
+    assert sent == ["OFF"]
+
+    await manager._reload_remote_outputs()
+    await asyncio.sleep(0)
+    answer.set()
+    await asyncio.sleep(0.01)
+
+    output = manager.outputs.get_output("slave_out_01")
+    assert output is not before and output.state == "OFF" and not output._forced_off
+
+
 async def test_a_removed_remote_output_still_held_refuses_to_turn_on(caplog) -> None:
     """Out of remote_outputs it is out of its interlock group too, so it must not switch on."""
     manager, _ = _manager()

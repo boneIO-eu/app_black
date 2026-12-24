@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from boneio.const import OFF, ON, OUTPUT, STATE, SWITCH
@@ -28,17 +27,6 @@ if TYPE_CHECKING:
     from boneio.integration.interlock import SoftwareInterlockManager
 
 _LOGGER = logging.getLogger(__name__)
-
-
-@dataclass(slots=True)
-class _OwedOff:
-    """Whether an OFF is owed to an output of a device.
-
-    A reload hands it on to the copy it puts in place, so a command of the
-    replaced copy that fails only afterwards leaves its debt there too.
-    """
-
-    due: bool = False
 
 
 class RemoteOutputBase:
@@ -148,7 +136,10 @@ class RemoteOutputBase:
         # off here only, or an OFF command did not reach the device. Sent when
         # the device is back; a later ON that reaches the device cancels it.
         # Only an output that may be on is owed one: see _may_be_on.
-        self._owed_off = _OwedOff()
+        self._forced_off: bool = False
+        # The copy a reload put in this one's place on the same output. It owes
+        # the OFF of a command from here that fails only afterwards.
+        self._successor: RemoteOutputBase | None = None
         self._supports_brightness: bool = supports_brightness
         self._brightness: int | None = None  # 0-255, None if not a dimmable light
         # How many times the device reported this output's state.
@@ -162,14 +153,6 @@ class RemoteOutputBase:
         self._device_manager: Any = None
         # Fallback reference to resolve device manager lazily.
         self._remote_devices_ref: Any = None
-
-    @property
-    def _forced_off(self) -> bool:
-        return self._owed_off.due
-
-    @_forced_off.setter
-    def _forced_off(self, due: bool) -> None:
-        self._owed_off.due = due
 
     # ------------------------------------------------------------------
     # Lazy device manager resolution
@@ -416,7 +399,8 @@ class RemoteOutputBase:
         """
         if not self._resolve_device_manager():
             _LOGGER.error("Remote output '%s' has no device manager, cannot turn off", self._id)
-            self._forced_off = self._forced_off or self._may_be_on()
+            if self._may_be_on():
+                self._owe_off()
             return
 
         # Before the command: who turns it on while this waits means it to be on.
@@ -433,7 +417,8 @@ class RemoteOutputBase:
             self._execute_momentary_turn(OFF)
             _LOGGER.debug("Remote output '%s' turned OFF", self._id)
         else:
-            self._forced_off = self._forced_off or owed
+            if owed:
+                self._owe_off()
             _LOGGER.warning(
                 "Failed to turn OFF remote output '%s'%s",
                 self._id,
@@ -629,6 +614,13 @@ class RemoteOutputBase:
         """Whether the device says that it got an ON from here and may carry it out yet."""
         may_turn_on = getattr(self._device_manager, "may_still_turn_on", None)
         return may_turn_on is not None and may_turn_on(self._output_id) is True
+
+    def _owe_off(self) -> None:
+        """An OFF from here did not reach the device: this output owes it, and the one now in its place."""
+        output: RemoteOutputBase | None = self
+        while output is not None:
+            output._forced_off = True
+            output = output._successor
 
     def _cancel_owed_off(self) -> None:
         """Drop an owed OFF that did not reach the device, as an ON is asked for.
