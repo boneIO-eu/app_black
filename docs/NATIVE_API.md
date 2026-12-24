@@ -106,7 +106,9 @@ controller's own:
 - outputs and output groups,
 - covers and cover groups,
 - inputs,
-- virtual switches.
+- virtual switches,
+
+and of its clock (see Between two controllers).
 
 Inputs, covers, cover groups and virtual switches with `show_in_ha: false` are
 among them. A threshold is told as an input, but only when it is shown in Home
@@ -119,10 +121,116 @@ This goes for every message about an entity. A `command` for an entity the key
 is not told of is answered `unknown_entity`. `devices` holds the controller and
 the devices of the entities told; `areas` is always the whole list.
 
+A `controller` key is also told when things happened, so that nothing late runs
+on either side: see Between two controllers.
+
 A `controller` key has one permission, `control`: see Permissions. An
 administrator makes one by pairing with a code (below) or as an API key,
 `POST /api/api-keys` with `"scope": "controller"`. This version serves such a
 key, but as a client it cannot pair with another boneIO Black yet.
+
+## Between two controllers
+
+A connection that stalls, on Wi-Fi or while a switch restarts, and thaws within
+some 20 seconds is not lost: what was sent meanwhile arrives at once. A press
+that opens a gate, or a command that starts something, must not be carried out
+that late. So what a `controller` key gets and sends has three things more. An
+`integration` key gets none of them, and for it `before` is an argument like
+any other an entity does not take: ignored.
+
+Every time here is the serving controller's own monotonic clock in whole
+milliseconds. It starts anew when that controller restarts and has nothing to
+do with the time of day, so the two controllers need no common time. A client
+takes the lowest difference between its own monotonic clock at reception and
+the time told, on this connection, as the difference of the clocks; a message
+whose difference is larger is late by that much. The two clocks drift apart, so
+the lowest difference has to be let rise slowly: this controller, as a client,
+lets it rise by 1 ms a second.
+
+**`at`** says when a message was made: in the `attributes` of every `event`, and
+in the `state` object of every `state` message. A `state` that is null stays
+null, and the states of a `snapshot` have no `at`. A state that differs only in
+`at` is not sent.
+
+```json event-at
+{
+  "type": "event",
+  "entity": "boneio_blk_test01_inputin1",
+  "event_type": "long",
+  "attributes": {"duration": 1.2, "at": 81000000}
+}
+```
+
+```json state-at
+{
+  "type": "state",
+  "entity": "boneio_blk_test01_outputout1",
+  "state": {"on": true, "at": 81000000},
+  "available": true
+}
+```
+
+**The clock** is one more entity of the `snapshot`, known by `"clock": true`,
+with the clock as its value:
+
+```json snapshot-clock
+{
+  "id": "blk_test01_clock",
+  "config_id": null,
+  "platform": "sensor",
+  "device": "blk_test01",
+  "name": "Clock",
+  "source": "system",
+  "dynamic": false,
+  "area": null,
+  "commands": [],
+  "unit": "ms",
+  "clock": true,
+  "state": {"value": 81000000},
+  "available": true
+}
+```
+
+Its `state` follows right after the snapshot and then about every 30 seconds,
+so the difference stays known while nothing else happens. It has no `at`. A
+subscription to only some entities brings the clock only when it names it.
+
+```json state-clock
+{
+  "type": "state",
+  "entity": "blk_test01_clock",
+  "state": {"value": 81000000},
+  "available": true
+}
+```
+
+**`before`** in the `args` of any `command`, an integer, says until when the
+command counts. Past it, the command is not carried out and is answered
+`too_late`. Without it, or with anything but an integer, the command is carried
+out whenever it arrives. A client sends it with what starts something and
+leaves it out of what stops or turns off: a late stop is better than none.
+
+```json command-before
+{
+  "type": "command",
+  "id": 8,
+  "entity": "boneio_blk_test01_outputout1",
+  "command": "turn_on",
+  "args": {"before": 81002000}
+}
+```
+
+```json result-too-late
+{
+  "type": "result",
+  "id": 8,
+  "ok": false,
+  "error": "too_late"
+}
+```
+
+A controller that serves no clock entity is from before all this: its client
+then takes every message as fresh and sends no `before`.
 
 ## Pairing
 
@@ -894,7 +1002,8 @@ replaces the filter and brings a fresh `snapshot`.
 
 Tells an entity to do one of its `commands`. `id` is the client's own, an
 integer or a string, and comes back in the `result`. `args` depends on the
-command (see Platforms) and may be left out when it takes none. Commands work
+command (see Platforms) and may be left out when it takes none; another
+controller may add `before` (see Between two controllers). Commands work
 before `subscribe` too. A connection has one command in progress at a time:
 the next message is read when the `result` is out. The `result` says the
 command was passed on, not that it had an effect (see `result`).
@@ -1225,6 +1334,7 @@ user to remove.
 | `unsupported_command` | the entity does not obey that command |
 | `invalid_args` | `args` missing, of the wrong type, or out of range; an area name missing or not one a name can be (`set_area`, `rename_area`); a device name missing or not one a name can be (`rename`) |
 | `not_permitted` | the key's permissions do not allow it, see Permissions (`command`, `set_area`, `rename_area`, `rename`) |
+| `too_late` | the command's `before` is over, see Between two controllers (`command`) |
 | `unknown_device` | no device with that id (`set_area`, `rename`) |
 | `area_not_supported` | that device cannot be put in an area this way (`set_area`) |
 | `name_not_supported` | the name of that device cannot be changed this way (`rename`) |

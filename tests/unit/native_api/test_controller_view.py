@@ -44,7 +44,8 @@ UID = "boneio_blk_test01_"
 
 
 def _ids(snapshot: dict) -> set[str]:
-    return {e["id"] for e in snapshot["entities"]}
+    """Of the entities told; the clock every controller is told of is left out."""
+    return {e["id"] for e in snapshot["entities"] if "clock" not in e}
 
 
 def _types(messages: list[dict]) -> list[str]:
@@ -108,7 +109,7 @@ def test_a_hidden_input_reaches_a_controller_and_not_home_assistant(bus):
     assert _types(messages) == ["device_updated", "entity_added", "entity_added", "event", "state", "state"]
     assert messages[0]["device"]["id"] == "blk_test01_input_in2"
     assert messages[1]["entity"]["config_id"] == "in2"
-    assert messages[4]["state"] == {"on": True}
+    assert messages[4]["state"]["on"] is True
 
     (snapshot,) = received(bus.connect())
     assert snapshot["entities"] == [] and [d["kind"] for d in snapshot["devices"]] == ["controller"]
@@ -155,6 +156,7 @@ def test_the_socket_gives_a_client_the_view_of_its_key(native_client):
         ws.receive_json()
         ws.send_json({"type": "subscribe", "version": 1})
         assert _ids(ws.receive_json()) == {nc.bus.entity_id("switch_output"), nc.bus.entity_id("cover")}
+        assert ws.receive_json()["entity"] == "blk_test01_clock"
         ws.send_json({"type": "command", "id": 1, "entity": nc.bus.entity_id("alarm"), "command": "disarm"})
         assert ws.receive_json() == {"type": "result", "id": 1, "ok": False, "error": "unknown_entity"}
 
@@ -196,7 +198,7 @@ def test_a_snapshot_for_one_kind_takes_no_change_from_the_other(bus):
     assert [m["state"] for m in received(ha)] == [{"on": True}]
     received(other)
     bus.publish(topic, {"state": "OFF"}, retain=True)
-    assert [m["state"] for m in received(ha)] == [m["state"] for m in received(other)] == [{"on": False}]
+    assert [m["state"]["on"] for m in received(ha)] == [m["state"]["on"] for m in received(other)] == [False]
 
 
 def test_a_state_waiting_when_an_entity_is_hidden_is_not_sent_after_its_removal(bus):
@@ -647,7 +649,7 @@ async def test_remote_entities_are_offered_to_nobody(make, bus):
 
     bus.announce("remote_output")
     bus.hide("remote_output")
-    assert bus.native.snapshot(scope=CONTROLLER)["entities"] == bus.native.snapshot()["entities"] == []
+    assert _ids(bus.native.snapshot(scope=CONTROLLER)) == _ids(bus.native.snapshot()) == set()
 
 
 async def test_a_remote_cover_shown_in_ha_does_not_stop_what_is_announced_after_it(make):

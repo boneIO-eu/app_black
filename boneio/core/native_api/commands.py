@@ -34,7 +34,7 @@ Encoder = Callable[[Mapping[str, Any]], tuple[str, str]]
 
 
 class CommandError(Exception):
-    """A command the entity does not obey (``unsupported_command``) or whose args are wrong (``invalid_args``)."""
+    """A command not carried out: ``code`` is the ``error`` its ``result`` gives the client."""
 
     def __init__(self, code: str, detail: str = "") -> None:
         super().__init__(detail or code)

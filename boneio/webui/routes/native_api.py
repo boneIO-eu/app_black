@@ -516,7 +516,7 @@ async def _converse(websocket: WebSocket, bus: NativeApiBus, client: Client, sec
     """
     sides = (
         asyncio.create_task(_reader(websocket, bus, client, secret)),
-        asyncio.create_task(_sender(websocket, client, secret)),
+        asyncio.create_task(_sender(websocket, bus, client, secret)),
     )
     try:
         done, _ = await asyncio.wait(sides, return_when=asyncio.FIRST_COMPLETED)
@@ -534,8 +534,8 @@ async def _send(websocket: WebSocket, text: str) -> None:
         raise _Close(4008) from None
 
 
-async def _sender(websocket: WebSocket, client: Client, secret: str) -> None:
-    """Send what the bus queued for the client, and look at the key again as the clock says."""
+async def _sender(websocket: WebSocket, bus: NativeApiBus, client: Client, secret: str) -> None:
+    """Send what the bus queued for the client and the clock when that is due, and look at the key again as the clock says."""
     checked = time.monotonic()
     while True:
         with contextlib.suppress(TimeoutError):
@@ -549,8 +549,12 @@ async def _sender(websocket: WebSocket, client: Client, secret: str) -> None:
             raise _Close(1001)
         if client.overflowed:
             raise _Close(4008)
-        for text in client.drain():
+        waiting, clock = client.drain(), bus.due_clock(client)
+        for text in waiting:
             await _send(websocket, text)
+        if clock:
+            # Made only now: it may not wait behind the others.
+            await _send(websocket, bus.clock_message())
 
 
 async def _reader(websocket: WebSocket, bus: NativeApiBus, client: Client, secret: str) -> None:

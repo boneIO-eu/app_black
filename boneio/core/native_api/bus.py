@@ -53,6 +53,8 @@ MIN_VERSION = 1
 MAX_QUEUE = 1000
 #: How long an entity stays gone before it is removed: a reload announces it again sooner.
 QUIET_SECONDS = 30.0
+#: How often another controller is told this one's clock.
+CLOCK_SECONDS = 30.0
 #: Messages a new subscribe does not take away: they answer the client, not the stream.
 _NOT_STREAM = ('{"type":"result"', '{"type":"ready"', '{"type":"permissions"')
 #: Discovery payloads that remove an entity; Modbus sends the empty string.
@@ -66,6 +68,11 @@ ACCEPTS = ("client_areas",)
 def serialize(message: Mapping[str, Any]) -> str:
     """A protocol message as the text of one frame."""
     return json.dumps(message, separators=(",", ":"))
+
+
+def clock_ms() -> int:
+    """This controller's clock for the times it tells another: monotonic, so never set, and new after a restart."""
+    return int(time.monotonic() * 1000)
 
 
 class Client:
@@ -90,6 +97,7 @@ class Client:
         self.overflowed = False                      # the socket closes 4008
         self.closing = False                         # the controller is stopping: the socket closes 1001
         self.areas: list[str] | None = None          # the client's own area names, from ``client_areas``
+        self.clock_at = 0                            # by ``clock_ms``, when it is to be told the clock next
 
     def wants(self, entity_id: str) -> bool:
         return self.subscribed and (self.filter is None or entity_id in self.filter)
@@ -131,7 +139,10 @@ class NativeApiBus(MessageBus):
     - a client is told of an entity only while ``offered`` says so for the kind
       of its key, and of a device only while such an entity names it. An entity
       that comes into a client's view is new to it, and one that leaves it is
-      removed for it, whatever the other clients see.
+      removed for it, whatever the other clients see;
+    - another controller is told when each event and state was made, by
+      ``clock_ms``, and that clock itself, as an entity only its snapshot has:
+      ``_entities`` and ``_sent`` know neither.
     """
 
     def __init__(self, helper: ConfigHelper) -> None:
@@ -141,6 +152,7 @@ class NativeApiBus(MessageBus):
         self._discovery_prefix = helper.ha_discovery_prefix
         self._discovery_head = f"{helper.ha_discovery_prefix}/"
         self._serial = helper.serial_number
+        self._clock_id = f"{self._serial}_clock"
         self.ready = False
         self.clients: set[Client] = set()
         self._deliver: Callable[[str, str], Awaitable[None]] | None = None
@@ -288,11 +300,14 @@ class NativeApiBus(MessageBus):
         """
         client.filter = None if entities is None else frozenset(entities)
         client.subscribed = True
+        client.clock_at = 0
         kept = [text for text in client.queue if text.startswith(_NOT_STREAM)]
         client.queue.clear()
         client.states.clear()
         snapshot = self.snapshot(client.filter, client.scope)
         for entity in snapshot["entities"]:
+            if entity["id"] == self._clock_id:
+                continue
             self._sent[entity["id"]] = (entity["state"], entity["available"])
         client.push(serialize(snapshot))
         for text in kept:
@@ -304,6 +319,7 @@ class NativeApiBus(MessageBus):
         An entity the key's kind is not offered is as unknown as one that does not exist.
         An alarm panel needs the key's ``alarm`` permission, an update or a button its ``system``,
         anything else its ``control``.
+        One of another controller whose ``before`` is over by ``clock_ms`` as it would be handed on is not.
         """
         entity = self._entities[entity_id]
         if not offered(entity, key.scope):
@@ -312,6 +328,9 @@ class NativeApiBus(MessageBus):
         if not key.effective_permissions().get(action, False):
             raise CommandError("not_permitted", f"The key's permissions turn off {action}")
         topic, payload = encode(entity, command, args)
+        before = args.get("before") if key.scope == KeyScope.CONTROLLER else None
+        if type(before) is int and clock_ms() > before:
+            raise CommandError("too_late")
         with cause_context.caused("api"):
             await self._deliver(topic, payload)
 
@@ -335,6 +354,8 @@ class NativeApiBus(MessageBus):
             devices.add(entity.device["id"])
             if entity.via:
                 devices.add(entity.via["id"])
+        if scope == KeyScope.CONTROLLER and (wanted is None or self._clock_id in wanted):
+            described.append(self._clock())
         return {
             "type": "snapshot",
             "areas": self._areas(),
@@ -342,6 +363,37 @@ class NativeApiBus(MessageBus):
             + [d for d in self._devices.values() if d["id"] in devices],
             "entities": described,
         }
+
+    def _clock(self) -> dict[str, Any]:
+        """The clock as an entity of a snapshot."""
+        return {
+            "id": self._clock_id,
+            "config_id": None,
+            "platform": "sensor",
+            "device": self._serial,
+            "name": "Clock",
+            "source": "system",
+            "dynamic": False,
+            "area": None,
+            "commands": [],
+            "unit": "ms",
+            "clock": True,
+            "state": {"value": clock_ms()},
+            "available": True,
+        }
+
+    def due_clock(self, client: Client) -> bool:
+        """Whether the client is to be told the clock now; it then is not for CLOCK_SECONDS, or until it subscribes again."""
+        now = clock_ms()
+        if client.scope != KeyScope.CONTROLLER or not client.wants(self._clock_id) or now < client.clock_at:
+            return False
+        client.clock_at = now + round(CLOCK_SECONDS * 1000)
+        return True
+
+    def clock_message(self) -> str:
+        """The clock's ``state`` message, to be sent at once: it says what the clock is now."""
+        return serialize(
+            {"type": "state", "entity": self._clock_id, "state": {"value": clock_ms()}, "available": True})
 
     def _areas(self) -> list[dict[str, str]]:
         return [{"id": area_id, "name": name} for area_id, name in self._helper.areas.items()]
@@ -373,14 +425,13 @@ class NativeApiBus(MessageBus):
             self._causes.pop(entity.id, None)
         else:
             self._causes[entity.id] = cause
-        text = None
+        texts: dict[bool, str] = {}
         for client in self.clients:
             if client.wants(entity.id) and offered(entity, client.scope):
-                message = {"type": "state", "entity": entity.id, "state": current[0], "available": current[1]}
-                if cause is not None:
-                    message["cause"] = cause
-                text = text or serialize(message)
-                client.push_state(entity.id, text)
+                timed = client.scope == KeyScope.CONTROLLER
+                if timed not in texts:
+                    texts[timed] = _state_text(entity.id, *current, timed, cause)
+                client.push_state(entity.id, texts[timed])
 
     def last_cause(self, entity_id: str) -> dict[str, Any] | None:
         """The cause of the last state change sent for the entity; None when that change had none."""
@@ -405,6 +456,7 @@ class NativeApiBus(MessageBus):
             return
         event_type = payload["event_type"]
         attributes = {key: value for key, value in payload.items() if key != "event_type"}
+        at = clock_ms()
         cause = cause_context.current()
         for entity_id in entity_ids:
             entity = self._entities[entity_id]
@@ -412,7 +464,11 @@ class NativeApiBus(MessageBus):
                 message = {"type": "event", "entity": entity_id, "event_type": event_type, "attributes": attributes}
                 if cause is not None and cause["kind"] == "input":
                     message["seq"] = cause["seq"]
-                self._broadcast(message, entity_id, self._viewers(entity))
+                viewers = self._viewers(entity)
+                self._broadcast(message, entity_id, viewers - {KeyScope.CONTROLLER})
+                if KeyScope.CONTROLLER in viewers:
+                    timed = message | {"attributes": attributes | {"at": at}}
+                    self._broadcast(timed, entity_id, {KeyScope.CONTROLLER})
 
     # The registry.
 
@@ -479,10 +535,8 @@ class NativeApiBus(MessageBus):
         # A state the other clients know already is news to those just told of the entity.
         for client in self.clients:
             if client.scope in new and client.wants(entity.id) and entity.id not in client.states:
-                state, avail = self._sent[entity.id]
-                client.push_state(entity.id, serialize(
-                    {"type": "state", "entity": entity.id, "state": state, "available": avail}
-                ))
+                client.push_state(entity.id, _state_text(
+                    entity.id, *self._sent[entity.id], client.scope == KeyScope.CONTROLLER))
 
     def withdraw(self, entity_id: str) -> None:
         """Remove an entity as if its topic was emptied, when that topic announces another one now."""
@@ -586,6 +640,16 @@ class NativeApiBus(MessageBus):
             entity = self._entities[entity_id]
             return (entity.device if entity.device["id"] == device_id else entity.via)["kind"]
         return None
+
+
+def _state_text(
+    entity_id: str, state: dict[str, Any] | None, avail: bool, timed: bool, cause: Mapping[str, Any] | None = None
+) -> str:
+    """A ``state`` message; ``timed`` puts in the state, if there is one, when this is: ``at``, by ``clock_ms``."""
+    if timed and state is not None:
+        state = state | {"at": clock_ms()}
+    message = {"type": "state", "entity": entity_id, "state": state, "available": avail}
+    return serialize(message if cause is None else message | {"cause": cause})
 
 
 def _device_ids(entity: Entity | None) -> set[str]:
