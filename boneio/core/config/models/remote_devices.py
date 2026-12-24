@@ -8,11 +8,14 @@ only allowed on a device of that protocol.
 
 from __future__ import annotations
 
-from typing import Literal, Union
+import logging
+from typing import Any, Literal, Union
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 
 from boneio.core.config.models.base import Model, Str, section
+
+_LOGGER = logging.getLogger(__name__)
 
 Number = Union[float, int]
 
@@ -270,6 +273,27 @@ class RemoteDevice(Model):
         description="boneIO Black Native API",
         json_schema_extra={"x-dependencies": {"protocol": ["boneio_api"]}},
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_key_beside_the_address(cls, data: Any, info: ValidationInfo) -> Any:
+        # A key or certificate pasted here would stay in config.yaml and its
+        # backups. Written by hand it does not stop the start: it is not used.
+        # Only the names are told, as the values may be secrets.
+        block = data.get("boneio_api") if isinstance(data, dict) else None
+        unknown = [key for key in block if key not in BoneioApiBlock.model_fields] if isinstance(block, dict) else []
+        if unknown:
+            names = ", ".join(sorted(map(repr, unknown)))
+            if not (info.context or {}).get("at_start"):
+                raise ValueError(
+                    f"boneio_api: {names} cannot be here, only {', '.join(BoneioApiBlock.model_fields)}. "
+                    "A key or certificate is never written in the configuration."
+                )
+            _LOGGER.warning(
+                "Remote device '%s': %s in boneio_api is not used. If it is a key or a certificate, delete it "
+                "from the configuration.", data.get("id"), names,
+            )
+        return data
 
     @model_validator(mode="after")
     def _block_fits_protocol(self) -> RemoteDevice:

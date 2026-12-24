@@ -110,6 +110,7 @@ class LinkState(StrEnum):
     CONNECTING = "connecting"
     CONNECTED = "connected"
     OFFLINE = "offline"
+    NOT_PAIRED = "not_paired"
     PAIR_AGAIN = "pair_again"
     CERTIFICATE_CHANGED = "certificate_changed"
     API_OFF = "api_off"
@@ -121,7 +122,7 @@ class LinkState(StrEnum):
 _restarts: Counter[str] = Counter()
 
 #: No further attempt is made in these.
-_GIVEN_UP = frozenset({LinkState.PAIR_AGAIN, LinkState.VERSION})
+_GIVEN_UP = frozenset({LinkState.NOT_PAIRED, LinkState.PAIR_AGAIN, LinkState.VERSION})
 
 #: A native API command and its arguments; _NOTHING when the entity is already where the action would put it.
 Plan = tuple[str, dict[str, Any]]
@@ -301,8 +302,8 @@ class BoneioApiDevice(RemoteDevice):
     async def _connect(self) -> None:
         """Hold a client until cancelled, or until ``_attempts`` expires."""
         prepared = await asyncio.to_thread(self._prepare)
-        if prepared is None:
-            self._set_link(LinkState.PAIR_AGAIN)
+        if isinstance(prepared, LinkState):
+            self._set_link(prepared)
             return
         key, tls, self._catalogue = prepared
         async with aiohttp.ClientSession() as session:
@@ -323,16 +324,16 @@ class BoneioApiDevice(RemoteDevice):
                 self._lost()
                 self._client = None
 
-    def _prepare(self) -> tuple[Key, ssl.SSLContext | None, dict[str, list[dict[str, Any]]]] | None:
-        """The key, trust and catalogue from the store, or None when the controller has to be paired. In a thread."""
+    def _prepare(self) -> tuple[Key, ssl.SSLContext | None, dict[str, list[dict[str, Any]]]] | LinkState:
+        """The key, trust and catalogue from the store, or the link when the controller has to be paired. In a thread."""
         controller = self._store.get(self._serial)
         if controller is None:
-            return None
+            return LinkState.NOT_PAIRED
         try:
             return Key.from_dict(controller.key), _tls_context(controller.ca), controller.catalogue
         except BoneIOError as err:
             _LOGGER.warning("The stored pairing of '%s' cannot be used: %s", self.name, type(err).__name__)
-            return None
+            return LinkState.PAIR_AGAIN
 
     async def _first_connection(self, client: Client) -> None:
         """Try until connected once; from then on the client connects again by itself."""
@@ -362,6 +363,9 @@ class BoneioApiDevice(RemoteDevice):
         if link is self.link:
             return
         self.link = link
+        if link is LinkState.NOT_PAIRED:
+            _LOGGER.warning("Remote device '%s' (%s): not paired; this version cannot pair yet", self.id, self._host)
+            return
         level = logging.INFO if link in (LinkState.CONNECTING, LinkState.CONNECTED) else logging.WARNING
         _LOGGER.log(level, "Link to boneIO Black '%s' (%s): %s", self.name, self._host, link)
 

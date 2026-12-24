@@ -28,7 +28,7 @@
               "zigbee2mqtt",
               "boneio_api"
             ],
-            "markdownDescription": "Protocol\n\nCommunication protocol to use:\n- mqtt: Standard MQTT (boneIO Black, ESPHome, other MQTT devices)\n- boneio_api: another boneIO Black over its native API",
+            "markdownDescription": "Protocol\n\nCommunication protocol to use:\n- mqtt: Standard MQTT (boneIO Black, ESPHome, other MQTT devices)\n- boneio_api: another boneIO Black over its native API. Not usable yet:\n  the two controllers have to be paired, and this version cannot pair\n  them. Use mqtt, or can, for another boneIO Black.",
             "type": "string",
             "title": "Protocol"
           },
@@ -578,7 +578,7 @@
               "string"
             ],
             "description": "boneIO Black Native API",
-            "markdownDescription": "boneIO Black Native API\n\nAnother boneIO Black reached over its native API: its address (host,\nport) and serial number. The key from pairing is not written here.",
+            "markdownDescription": "boneIO Black Native API\n\nAnother boneIO Black reached over its native API: its address (host,\nport) and serial number, and nothing else. The key from pairing is not\nwritten here. This version cannot pair two controllers yet.",
             "x-dependencies": {
               "protocol": [
                 "boneio_api"

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import yaml
+from fastapi import HTTPException
 from pydantic import ValidationError
 
 from boneio.core.config.models import remote_devices, remote_inputs, remote_outputs
+from boneio.core.config.yaml_util import load_config_from_file, normalize_section, validate_section
 from boneio.core.manager.manager import Manager
 from boneio.core.manager.remote_input_registrar import RemoteInputRegistrar
 from boneio.webui.routes import config_core
@@ -55,6 +58,49 @@ def test_the_port_defaults_to_the_native_api_s():
 def test_a_neighbour_needs_a_host_a_serial_and_a_real_port(block):
     with pytest.raises(ValidationError):
         DEVICES.validate_python([{**_neighbour(), "boneio_api": block}])
+
+
+def _with_pasted_key(**more):
+    entry = _neighbour()
+    entry["boneio_api"] |= {"key": "PASTED-KEY", 5: "x", **more}
+    return entry
+
+
+async def test_a_pasted_key_is_refused_wherever_a_section_is_saved(monkeypatch):
+    """Its name is told, never its value."""
+    _controller(monkeypatch, serial_number="blk000001", real_serial="blk000001")
+    state = config_core._get_app_state()
+    state.yaml_config_file = "/nowhere"
+    monkeypatch.setattr(config_core, "_stored_boneio", AsyncMock(return_value=None))
+    monkeypatch.setattr(config_core, "_stored_section", AsyncMock(return_value=[]))
+    monkeypatch.setitem(config_core._config_cache, "data", {})
+    checked = await config_core.validate_section_content("remote_devices", [_with_pasted_key(ca="PASTED-CA")])
+    assert checked["valid"] is False and len(checked["errors"]) == 1
+    error = checked["errors"][0]
+    assert error.startswith("remote_devices[0]: boneio_api: ") and "'ca', 'key'" in error and "PASTED" not in error
+    with pytest.raises(HTTPException) as refused:
+        await config_core.update_section_content("remote_devices", [_with_pasted_key(secret="PASTED")])
+    assert refused.value.status_code == 422 and "PASTED" not in str(refused.value.detail)
+
+
+def test_a_block_with_fields_of_its_own_only_is_accepted():
+    assert validate_section("remote_devices", [_neighbour()], None) == []
+    assert validate_section("remote_devices", [
+        {"id": "w", "name": "W", "protocol": "wled", "wled": {"host": "h", "key": "x"}}], None) == []
+
+
+@pytest.mark.parametrize("pasted", [{}, {"ca": "PASTED-CA"}])
+def test_a_key_written_by_hand_does_not_stop_the_start(tmp_path, caplog, pasted):
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(
+        {"boneio": {"name": "b", "device_type": "32x10", "version": "1.1"}, "remote_devices": [_with_pasted_key(**pasted)]}))
+    [device] = load_config_from_file(str(path))["remote_devices"]
+    assert device["boneio_api"] == {"host": "192.168.1.50", "port": 8443, "serial": "blk_269255"}
+    [line] = [r.getMessage() for r in caplog.records if "boneio_api" in r.getMessage()]
+    assert "'key'" in line and "blk_269255" in line and "PASTED" not in caplog.text
+    caplog.clear()
+    assert normalize_section("remote_devices", [_with_pasted_key(**pasted)])[0]["id"] == "blk_269255"
+    assert "'key'" in caplog.text and "PASTED" not in caplog.text
 
 
 def test_the_block_belongs_to_its_protocol_only():

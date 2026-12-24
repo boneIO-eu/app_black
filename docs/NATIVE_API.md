@@ -121,7 +121,8 @@ the devices of the entities told; `areas` is always the whole list.
 
 A `controller` key has one permission, `control`: see Permissions. An
 administrator makes one by pairing with a code (below) or as an API key,
-`POST /api/api-keys` with `"scope": "controller"`.
+`POST /api/api-keys` with `"scope": "controller"`. This version serves such a
+key, but as a client it cannot pair with another boneIO Black yet.
 
 ## Pairing
 

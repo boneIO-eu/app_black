@@ -481,16 +481,26 @@ async def test_a_pairing_that_cannot_be_used_asks_to_pair_again(peer, monkeypatc
     await device.start_connection()
     await until(lambda: device.link is LinkState.PAIR_AGAIN)
 
-    nobody = peer.device(1, serial="blk_nobody")
-    await nobody.start_connection()
-    await until(lambda: nobody.link is LinkState.PAIR_AGAIN)
-    await until(nobody._task.done)
-
     monkeypatch.setattr(boneio_api, "_tls_context", lambda ca: None)
     peer.store.set_key(SERIAL, {"id": "k"})
     await device.start_connection()
     await until(device._task.done)
     assert device.link is LinkState.PAIR_AGAIN
+
+
+async def test_a_neighbour_never_paired_is_said_to_be_so_once(peer, caplog):
+    nobody = peer.device(1, serial="blk_nobody")
+    await nobody.start_connection()
+    await until(nobody._task.done)
+    assert nobody.link is LinkState.NOT_PAIRED
+    told = [(r.levelname, r.getMessage()) for r in caplog.records if r.name == boneio_api.__name__ and r.levelno > 20]
+    assert told == [("WARNING", "Remote device 'cellar' (127.0.0.1): not paired; this version cannot pair yet")]
+    assert await nobody.control_output("out1", "ON") is False
+    assert "pair_again" not in caplog.text
+    # Paired since, it connects.
+    peer.store.put(PairedController("blk_nobody", "pinned", None, peer.store.get(SERIAL).key, {}))
+    await nobody.start_connection()
+    await until(lambda: nobody.link is not LinkState.NOT_PAIRED)
 
 
 def test_a_stored_authority_that_does_not_load_is_no_authority():

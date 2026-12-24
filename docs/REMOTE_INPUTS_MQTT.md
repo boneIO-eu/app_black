@@ -31,10 +31,11 @@ whose `device_type` is not `boneio_black`). A button on one controller drives a
 relay on another with nothing in between but the broker.
 
 The other controller has to publish its inputs. One with `mqtt.publish_own:
-false` sends nothing of its own over MQTT, so it cannot be read this way; pair
-with it over the native API instead (`protocol: boneio_api`). It empties its
-input topics when that is turned off. An empty message on such a topic is no
-state: the input keeps the last one, and nothing runs.
+false` sends nothing of its own over MQTT, so it cannot be read this way.
+Reading it over its native API (`protocol: boneio_api`) needs the two
+controllers paired, which this version cannot do yet. A controller empties its
+input topics when `publish_own` is turned off. An empty message on such a topic
+is no state: the input keeps the last one, and nothing runs.
 
 ## Anything else that publishes a state
 
