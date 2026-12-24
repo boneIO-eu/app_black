@@ -77,7 +77,10 @@ class VirtualEnergySensor:
         state_manager: The state file, which keeps the total
         publishes: Whether the readings reach the broker. When not, nothing
             there can be overwritten and a total in the state file is sent at
-            once, to whoever else listens.
+            once, to whoever else listens. A stored 0 still waits for the
+            broker: it may have been saved before the broker was heard. After
+            a power cut the file can be behind the broker, so a smaller total
+            may show first.
     """
 
     def __init__(

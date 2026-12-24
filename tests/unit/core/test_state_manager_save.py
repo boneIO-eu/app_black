@@ -6,6 +6,8 @@ import asyncio
 import json
 import threading
 
+import pytest
+
 from boneio.core.state import manager as module
 from boneio.core.state.manager import StateManager
 
@@ -113,3 +115,64 @@ async def test_a_save_asked_for_during_a_flush_follows_it(tmp_path, monkeypatch)
     release.set()
     assert await flush is True
     assert json.loads(_on_disk(path)) == {"output": {"out_01": True, "out_02": True}}
+
+
+@pytest.mark.parametrize("asked", ["flush", "save_state"])
+async def test_a_save_under_way_at_the_stop_writes_nothing_after_the_final_one(tmp_path, monkeypatch, asked):
+    monkeypatch.setattr(module, "FLUSH_GATHER_SECONDS", 0)
+    path = tmp_path / "state.json"
+    states = StateManager(str(path))
+    states._state["output"] = {"out_01": True}
+    pending = asyncio.create_task(getattr(states, asked)())
+    if asked == "flush":
+        await asyncio.sleep(0)
+    states.cancel_pending_and_save()
+    states._state["output"]["out_01"] = False              # the stop itself turns it off
+    assert await pending is True
+    assert json.loads(_on_disk(path)) == {"output": {"out_01": True}}
+
+
+async def test_a_save_asked_for_during_a_flush_is_not_made_after_the_final_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(module, "FLUSH_GATHER_SECONDS", 0)
+    path = tmp_path / "state.json"
+    states = StateManager(str(path))
+    states._state["output"] = {"out_01": True}
+    in_fsync, release = threading.Event(), threading.Event()
+    real_fsync = module.os.fsync
+
+    def slow_fsync(fd):
+        in_fsync.set()
+        release.wait(5)
+        real_fsync(fd)
+
+    monkeypatch.setattr(module.os, "fsync", slow_fsync)
+    flush = asyncio.create_task(states.flush())
+    await asyncio.to_thread(in_fsync.wait, 5)
+    assert await states.save_state() is False
+    release.set()
+    states.cancel_pending_and_save()
+    states._state["output"]["out_01"] = False
+    assert await flush is True
+    assert json.loads(_on_disk(path)) == {"output": {"out_01": True}}
+
+
+async def test_a_flush_cut_by_a_final_save_that_failed_is_not_saved(tmp_path, monkeypatch):
+    monkeypatch.setattr(module, "FLUSH_GATHER_SECONDS", 0)
+    states = StateManager(str(tmp_path / "state.json"))
+    flush = asyncio.create_task(states.flush())
+    await asyncio.sleep(0)
+    monkeypatch.setattr(states, "_replace_file", lambda payload: False)
+    states.cancel_pending_and_save()
+    monkeypatch.undo()
+    assert await flush is False
+    assert not (tmp_path / "state.json").exists()
+
+
+async def test_a_flush_asked_for_after_the_final_save_is_not_saved(tmp_path):
+    """What changed since is not in the file, and whoever asks may give up the only other copy."""
+    path = tmp_path / "state.json"
+    states = StateManager(str(path))
+    states.cancel_pending_and_save()
+    states._state["output"] = {"out_01": True}
+    assert await asyncio.wait_for(states.flush(), 0.5) is False
+    assert json.loads(_on_disk(path)) == {}

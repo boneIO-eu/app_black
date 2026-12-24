@@ -30,7 +30,9 @@ class StateManager:
         _LOGGER.info("Loaded state file from %s", self._file)
         self._file_uptodate = False
         self._save_attributes_callback = None
+        # Set by the final save; nothing is written after it.
         self._shutting_down = False
+        self._final_saved = False
         # A save asked for while one is being written, done once that one is.
         self._save_again = False
         # Snapshots are numbered on the event loop, in the order the state
@@ -239,6 +241,8 @@ class StateManager:
             return False
         async with self._lock:
             while True:
+                if self._shutting_down:
+                    return self._final_saved
                 self._save_again = False
                 snapshot = self._snapshot()
                 try:
@@ -256,8 +260,11 @@ class StateManager:
     async def flush(self) -> bool:
         """Return once the file holds the state as it is now; whether it does.
 
-        Those who ask before the write starts share it.
+        Those who ask before the write starts share it. After the final save
+        nothing more reaches the file.
         """
+        if self._shutting_down:
+            return False
         if self._next_flush is None:
             self._next_flush = self._loop.create_task(self._flush())
         return await asyncio.shield(self._next_flush)
@@ -266,6 +273,9 @@ class StateManager:
         await asyncio.sleep(FLUSH_GATHER_SECONDS)
         async with self._lock:
             self._next_flush = None
+            if self._shutting_down:
+                # Asked for before the final save, which took the state with it.
+                return self._final_saved
             self._save_again = False
             saved = await self._loop.run_in_executor(None, self._write, *self._snapshot())
         if self._save_again:
@@ -284,5 +294,5 @@ class StateManager:
             self._save_attributes_callback.cancel()
             self._save_attributes_callback = None
         # Final synchronous save to persist any in-memory changes
-        self._save_state()
-        _LOGGER.debug("StateManager: pending save cancelled, final state written")
+        self._final_saved = self._save_state()
+        _LOGGER.debug("StateManager: pending save cancelled, final state written: %s", self._final_saved)
