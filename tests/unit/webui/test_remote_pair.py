@@ -73,9 +73,11 @@ TAIL = "# lamps\noutput: []\n"
 def _nothing_left_over():
     pairing_rate_limiter._failures.clear()
     remote_pair._spent.clear()
+    remote_pair._unwritten.clear()
     yield
     pairing_rate_limiter._failures.clear()
     remote_pair._spent.clear()
+    remote_pair._unwritten.clear()
     codes._held = None
 
 
@@ -393,6 +395,23 @@ async def test_a_kept_key_ends_by_itself_and_is_not_shown(here, there, monkeypat
     await until(lambda: not remote_pair._spent)                          # no other request was made
 
 
+async def test_a_key_that_could_not_be_stored_is_kept_as_long_as_it_says(here, there, monkeypatch):
+    monkeypatch.setattr(remote_pair, "KEEP_SECONDS", 0.2)
+    real_look, real_put = remote_pair._look, here.store.put
+
+    async def long_look(*args):
+        found = await real_look(*args)
+        await asyncio.sleep(0.3)
+        return found
+
+    monkeypatch.setattr(remote_pair, "_look", long_look)
+    monkeypatch.setattr(here.store, "put", lambda paired: (_ for _ in ()).throw(ControllerStoreError("full disk")))
+    code = there.code()
+    assert _refused(await here.pair(code=code), 500, "not_stored")["key_kept"] is True
+    monkeypatch.setattr(here.store, "put", real_put)
+    assert (await here.pair(code=code)).status_code == 200
+
+
 async def test_pairing_another_one_meanwhile_keeps_the_first_key(here, there, monkeypatch):
     monkeypatch.setattr(remote_pair, "CONNECT_SECONDS", 0)
     codes_made = []
@@ -608,6 +627,36 @@ async def test_the_serial_alone_moves_an_entry_only_to_finish_a_pairing(here, th
                                     "host": "127.0.0.1", "port": there.port}, link
             assert here.config.read_text(encoding="utf-8") == corrected
             await here.device("cellar").disconnect()
+
+
+@pytest.mark.parametrize("corrected", [False, True])
+async def test_after_a_failed_write_a_reload_does_not_keep_the_old_address(here, there, monkeypatch, corrected):
+    async with serving(there.app, tls=there.files) as port, serving(there.app, tls=there.files) as third:
+        await _listening(port)
+        await _paired(here, there)
+        real = yaml_patch.set_entry_scalars
+        monkeypatch.setattr(yaml_patch, "set_entry_scalars", lambda *a: (_ for _ in ()).throw(OSError("no space left")))
+        _refused(await here.pair(code=there.code(), port=port), 500, "not_saved")
+        _refused(await here.finish(SERIAL), 500, "not_saved")            # and again
+        monkeypatch.setattr(yaml_patch, "set_entry_scalars", real)
+        if corrected:
+            here.config.write_text(here.config.read_text().replace(f"port: {there.port}\n", f"port: {third}\n"))
+        await here.reload()
+        await until(lambda: here.device("cellar").link is LinkState.CONNECTED)
+        expected = third if corrected else port
+        assert (await here.finish(SERIAL)).json()["port"] == expected
+        assert f"port: {expected}\n" in here.config.read_text(encoding="utf-8") and not remote_pair._unwritten
+
+
+async def test_an_entry_a_person_wrote_after_a_failed_append_stays(here, there, monkeypatch):
+    real = yaml_patch.append_list_entries
+    monkeypatch.setattr(yaml_patch, "append_list_entries", lambda *a: (_ for _ in ()).throw(OSError("no space left")))
+    _refused(await here.pair(code=there.code()), 500, "not_saved")
+    monkeypatch.setattr(yaml_patch, "append_list_entries", real)
+    here.config.write_text(HEAD + "remote_devices:\n" + _yaml(1) + TAIL, encoding="utf-8")
+    before = here.config.read_text(encoding="utf-8")
+    assert (await here.finish(SERIAL)).json()["port"] == 1
+    assert here.config.read_text(encoding="utf-8") == before
 
 
 async def test_a_reload_during_the_pairing_does_not_undo_it(here, there, monkeypatch):

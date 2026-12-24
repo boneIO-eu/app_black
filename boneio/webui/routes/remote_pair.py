@@ -52,7 +52,7 @@ from boneio.core.net.mdns import browse
 from boneio.core.remote.base import RemoteDeviceProtocol
 from boneio.core.remote.controller_store import ControllerStore, ControllerStoreError, PairedController
 from boneio.core.security import certificate as certs
-from boneio.core.utils.naming import SERIAL_PATTERN, serial_key
+from boneio.core.utils.naming import is_serial, serial_key
 from boneio.webui import security_events
 from boneio.webui.routes import config_core, remote_add
 from boneio.webui.routes import proposals as proposal_routes
@@ -106,6 +106,8 @@ class _Spent:
 _pairing = asyncio.Lock()
 #: SHA-256 of the code -> the key it made.
 _spent: dict[bytes, _Spent] = {}
+#: Serials (``serial_key``) paired whose entry may not have the new address yet -> the one it had; None if not read.
+_unwritten: dict[str, tuple[Any, Any] | None] = {}
 
 
 def _keep(code: bytes, offer: PairingOffer, key: Key) -> _Spent:
@@ -170,36 +172,31 @@ def _entries(config_file: str) -> list:
     return (load_yaml_file(config_file) or {}).get(SECTION) or []
 
 
-def _repoint(config_file: str, paired: PairedController, just_paired: bool) -> tuple[dict | None, list]:
+def _repoint(config_file: str, paired: PairedController) -> tuple[dict | None, list]:
     """Put the address of the pairing in the controller's entry, if it has one; that entry, and all there are.
 
-    Unless ``just_paired``, not when the key is in use: the entry then has the address a person gave it since.
+    Only while that was not done since the pairing (``_unwritten``), nor the entry's address changed by a person.
     """
+    serial = serial_key(paired.serial)
     with CONFIG_WRITE_LOCK:
         entries = _entries(config_file)
         entry = neighbour_entry(entries, paired.serial)
-        if entry is not None and (just_paired or not _in_use(paired)):
+        if entry is not None and serial in _unwritten:
             now = {"port": 8443, **entry["boneio_api"]}
-            changed = {key: value for key, value in (("host", paired.host), ("port", paired.port)) if now.get(key) != value}
-            if changed:
-                index = next(i for i, other in enumerate(entries) if other is entry)
-                yaml_patch.set_entry_scalars(config_file, SECTION, index, "boneio_api", changed)
-                config_core.invalidate_config_cache()
-                entry["boneio_api"] |= changed
+            at = (now.get("host"), now["port"])
+            if _unwritten[serial] in (None, at):
+                _unwritten[serial] = at
+                changed = {key: value for key, value in (("host", paired.host), ("port", paired.port)) if now.get(key) != value}
+                if changed:
+                    index = next(i for i, other in enumerate(entries) if other is entry)
+                    yaml_patch.set_entry_scalars(config_file, SECTION, index, "boneio_api", changed)
+                    config_core.invalidate_config_cache()
+                    entry["boneio_api"] |= changed
+        _unwritten.pop(serial, None)
         return entry, entries
 
 
-def _in_use(paired: PairedController) -> bool:
-    """Whether the running device of this controller was started with the stored key."""
-    return any(
-        cast(Any, device)._key_id == paired.key.get("id")
-        for device in config_core._get_app_state().manager.remote_devices.get_all_devices().values()
-        if device.protocol == RemoteDeviceProtocol.BONEIO_API
-        and serial_key(cast(Any, device).serial) == serial_key(paired.serial)
-    )
-
-
-async def _configure(paired: PairedController, name: str | None, request: Request, *, just_paired: bool) -> dict:
+async def _configure(paired: PairedController, name: str | None, request: Request) -> dict:
     """Make the configuration reach the paired controller, and apply it.
 
     The key is stored: whatever is refused here is finished with the serial.
@@ -207,7 +204,7 @@ async def _configure(paired: PairedController, name: str | None, request: Reques
     """
     config_file = config_core._get_app_state().yaml_config_file
     try:
-        entry, entries = await asyncio.to_thread(_repoint, config_file, paired, just_paired)
+        entry, entries = await asyncio.to_thread(_repoint, config_file, paired)
     except Exception as err:  # noqa: BLE001 - say why, as a section save does
         raise _not_saved(paired, err) from err
     if entry is not None:
@@ -401,7 +398,7 @@ async def _pair(host: str, port: int, code: str) -> PairedController:
         _LOGGER.warning("Could not pair with a boneIO Black at %s:%s: %s", host, port, reason)
         raise Refused(status, reason, detail, **more) from None
     hello, offer = cast(Any, client.hello), spent.offer
-    if not re.fullmatch(SERIAL_PATTERN, hello.serial):
+    if not is_serial(hello.serial):
         _forget(kept)
         _LOGGER.warning("The controller at %s:%s has a serial that is none; not paired", host, port)
         raise Refused(502, "invalid_serial", "What answered there gives a serial number no boneIO Black has, so nothing "
@@ -424,8 +421,12 @@ async def _pair(host: str, port: int, code: str) -> PairedController:
     try:
         await asyncio.to_thread(_store().put, paired)
     except ControllerStoreError as err:
+        # Kept from now on, as the first time may be over.
+        _forget(kept)
+        _keep(kept, offer, spent.key)
         raise Refused(500, "not_stored", f"The key could not be stored: {err}.{_AGAIN}", key_kept=True) from err
     _forget(kept)
+    _unwritten[serial_key(paired.serial)] = None
     return paired
 
 
@@ -464,7 +465,7 @@ async def pair_boneio(request: Request) -> JSONResponse:
                     where=f"'{paired.name or paired.serial}' ({paired.serial})",
                 )
             name = security_events.clean_username(body.name or "") or None
-            return JSONResponse(await _configure(paired, name, request, just_paired=body.code is not None))
+            return JSONResponse(await _configure(paired, name, request))
     except Refused as err:
         headers = {"Retry-After": str(err.body["retry_after"])} if "retry_after" in err.body else None
         return JSONResponse(err.body, status_code=err.status, headers=headers)
