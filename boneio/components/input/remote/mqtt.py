@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 from boneio.components.input.remote.base import RemoteInputBase
 from boneio.const import LONG
@@ -32,6 +33,9 @@ _LOGGER = logging.getLogger(__name__)
 #: ESPHome publishes ON/OFF, and everything else publishes true/1.
 _TRUTHY = frozenset({"on", "true", "1", "pressed", "open", "opening", "active"})
 _FALSY = frozenset({"off", "false", "0", "released", "closed", "closing", "inactive"})
+
+#: Where a boneIO publishes an input: boneio/<its id>/input/<input id>.
+_BONEIO_INPUT_TOPIC = re.compile(r"boneio/[^/]+/input/[^/]+")
 
 
 def _word(value: object) -> str:
@@ -82,6 +86,11 @@ class MqttBinarySensorInput(RemoteInputBase):
         self._value_key = str(value_key) if value_key not in (None, "") else None
         self._payload_on = _word(payload_on) if payload_on not in (None, "") else None
         self._payload_off = _word(payload_off) if payload_off not in (None, "") else None
+        # A controller empties its input topics when it stops publishing. Anywhere
+        # else, or with "" given as a word, an empty message is the device's own.
+        self._empty_is_no_state = (
+            _BONEIO_INPUT_TOPIC.fullmatch(topic) is not None and "" not in (payload_on, payload_off)
+        )
         # The last state taken, after inversion; None until the first message.
         self._level: bool | None = None
 
@@ -192,8 +201,9 @@ class MqttBinarySensorInput(RemoteInputBase):
         A live state equal to the last one taken is dropped: many devices
         publish their state on a timer, and only a change is an event.
 
-        An empty message is a retained state taken back, as a controller does
-        that no longer publishes its inputs: it is never a word for on or off.
+        On a boneIO's input topic an empty message is a retained state taken
+        back, as a controller does that no longer publishes its inputs: it is
+        dropped. From another device it is a payload like any other.
 
         Args:
             _topic: The topic it arrived on; unused, one subscription per input.
@@ -202,7 +212,7 @@ class MqttBinarySensorInput(RemoteInputBase):
                 a live message.
         """
         text = (payload or "").strip()
-        if not text:
+        if not text and self._empty_is_no_state:
             return
 
         if retained and self._mode == "event":

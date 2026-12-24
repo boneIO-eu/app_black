@@ -75,7 +75,7 @@ def test_a_payload_that_means_nothing_is_not_guessed_at(payload):
 @pytest.mark.asyncio
 async def test_a_state_taken_back_is_no_change(words, mode, inverted, retained, caplog):
     """A controller that stops publishing empties its input topics: nothing may happen here, nor be logged."""
-    remote = make_input(mode, inverted, **words)
+    remote = make_input(mode, inverted, topic="boneio/peer/input/in_01", **words)
     await remote.on_mqtt_message(remote.topic, '{"state": "pressed"}' if "value_key" in words else "pressed")
     before = remote._level
     remote.press_callback = remote._feed_detector = MagicMock()
@@ -84,6 +84,45 @@ async def test_a_state_taken_back_is_no_change(words, mode, inverted, retained, 
     remote.press_callback.assert_not_called()
     assert remote._level is before
     assert not caplog.records
+
+
+@pytest.mark.parametrize(
+    ("words", "pressed", "topic"),
+    [
+        # Another device: whatever is not its word for on is off, and the other way round.
+        ({"payload_on": "x"}, "x", "bell/state"),
+        ({"payload_on": "x"}, "x", "peer/input/in_01"),
+        ({"payload_on": "x"}, "x", "boneio/peer/input/in_01/raw"),
+        ({"payload_off": "x"}, "", "bell/state"),
+        # An empty word given: an empty message is one the device sends.
+        ({"payload_on": "x", "payload_off": ""}, "x", "boneio/peer/input/in_01"),
+        ({"payload_on": "", "payload_off": "x"}, "", "boneio/peer/input/in_01"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_an_empty_message_of_another_device_is_a_state(words, pressed, topic):
+    released = "" if pressed else "x"
+    remote = make_input(topic=topic, **words)
+    seen: list = []
+    remote.press_callback = lambda click_type, duration=None, start_time=None, publish_only=False: seen.append(click_type)
+    for payload in (pressed, released, pressed):
+        await remote.on_mqtt_message(topic, payload)
+    assert seen == ["pressed", "released", "pressed"]
+
+    remote = make_input("event", topic=topic, **words)
+    remote._detector = MagicMock()
+    for payload in (pressed, released, pressed):
+        await remote.on_mqtt_message(topic, payload)
+    fed = [call.kwargs["is_pressed"] for call in remote._detector.handle_raw_state.call_args_list]
+    assert fed == [True, False, True]
+
+
+@pytest.mark.asyncio
+async def test_an_empty_message_without_words_on_another_topic_is_told_as_unreadable(caplog):
+    remote = make_input(topic="bell/state")
+    await remote.on_mqtt_message(remote.topic, "on")
+    await remote.on_mqtt_message(remote.topic, "")
+    assert remote.is_active is True and "cannot read" in caplog.text
 
 
 # ── binary sensor mode ───────────────────────────────────────────────────
