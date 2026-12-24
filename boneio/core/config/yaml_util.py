@@ -193,16 +193,27 @@ class BoneIOLoader(FastSafeLoader):
         filename = os.path.join(self._root, self.construct_scalar(node))
         _refuse_protected(filename, node)
 
-        with open(filename) as f:
+        try:
+            f = open(filename)
+        except FileNotFoundError as err:
+            raise MarkedYAMLError(
+                problem=f"there is no {filename} to include", problem_mark=node.start_mark
+            ) from err
+        with f:
             return load(f, BoneIOLoader)
 
     def _rel_path(self, *args):
         return os.path.join(self._root, *args)
 
     def construct_secret(self, node):
-        secrets = load_yaml_file(self._rel_path(SECRET_YAML))
+        try:
+            secrets = load_yaml_file(self._rel_path(SECRET_YAML))
+        except FileNotFoundError:
+            secrets = {}
         if node.value not in secrets:
-            raise MarkedYAMLError(f"Secret '{node.value}' not defined", node.start_mark)
+            raise MarkedYAMLError(
+                problem=f"secret '{node.value}' is not in {self._rel_path(SECRET_YAML)}", problem_mark=node.start_mark
+            )
         val = secrets[node.value]
         _SECRET_VALUES[str(val)] = node.value
         _SECRET_NAMES_LOADED.add(node.value)
@@ -325,24 +336,14 @@ def load_yaml_file(filename: str) -> Any:
         try:
             return load(stream, Loader=BoneIOLoader) or OrderedDict()
         except YAMLError as exception:
-            msg = ""
-            # Type: ignore[attr-defined] - YAMLError attributes are dynamic
-            if hasattr(exception, "problem_mark"):  # type: ignore[attr-defined]
-                mark = exception.problem_mark  # type: ignore[attr-defined]
-                msg = f" at line {mark.line + 1} column {mark.column + 1}"
-                if hasattr(exception, "context") and exception.context is not None:  # type: ignore[attr-defined]
-                    problem = getattr(exception, "problem", "Unknown error")  # type: ignore[attr-defined]
-                    context = getattr(exception, "context", "")  # type: ignore[attr-defined]
-                    msg = (
-                        "  parser says\n"
-                        + str(exception.problem_mark)
-                        + "\n  "  # type: ignore[attr-defined]
-                        + str(problem)
-                        + " "
-                        + str(context)
-                        + "\nPlease correct data and retry."
-                    )
-            raise ConfigurationException(f"Error loading yaml{msg}") from exception
+            mark = getattr(exception, "problem_mark", None) or getattr(exception, "context_mark", None)
+            if mark is None:
+                raise ConfigurationException(f"Error loading yaml: {exception}") from exception
+            said = (getattr(exception, "problem", None), getattr(exception, "context", None))
+            raise ConfigurationException(
+                f"Error loading yaml: {mark.name}, line {mark.line + 1}, column {mark.column + 1}: "
+                + " ".join(part for part in said if part)
+            ) from exception
 
 
 def get_board_config_path(board_name: str, version: str) -> str:

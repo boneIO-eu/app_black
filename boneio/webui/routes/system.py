@@ -355,7 +355,10 @@ async def get_init(
     has_templates = False
     has_location = False
     try:
-        config = config_helper.get_config()
+        try:
+            config = config_helper.get_config()
+        except Exception:  # noqa: BLE001 - the file does not load: the panel is what repairs it
+            config = config_helper.last_known
         has_boneio = "boneio" in config
         boneio_section = config.get("boneio", {})
         if isinstance(boneio_section, dict) and boneio_section.get("version"):

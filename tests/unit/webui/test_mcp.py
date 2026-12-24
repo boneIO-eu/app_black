@@ -587,6 +587,19 @@ def test_a_slave_black_on_can_is_added_by_its_serial(neighbours):
     assert stored["remote_inputs"][0]["name"] == "Drzwi"
 
 
+@pytest.mark.parametrize("tool, args", [
+    ("boneio_get_config", {"section": "output"}),
+    ("boneio_list_sections", {}),
+    ("boneio_validate", {"section": "output", "changes": [{"id": "out_1", "set": {"name": "x"}}]}),
+])
+def test_an_agent_is_told_why_the_configuration_does_not_load(neighbours, tool, args):
+    neighbours.config_file.write_text("areas: []\noutput: !include gone.yaml\n", encoding="utf-8")
+    neighbours.state.manager.config_helper.get_config.side_effect = RuntimeError("the same")
+    reply = _call(neighbours, _key(neighbours, KeyScope.WRITE), tool, **args)["result"]
+    assert reply["isError"] is True
+    assert all(part in _text({"result": reply}) for part in ("config.yaml, line 2", "gone.yaml"))
+
+
 def test_a_read_key_cannot_add_a_device(neighbours):
     reply = _call(neighbours, _key(neighbours, KeyScope.READ), "boneio_add_discovered_device",
                   kind="wled", host="192.168.1.50")

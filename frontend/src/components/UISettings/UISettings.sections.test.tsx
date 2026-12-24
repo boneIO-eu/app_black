@@ -30,6 +30,12 @@ vi.mock('@/hooks/useSecurityPosture', () => ({ useSecurityPosture: () => ({ post
 vi.mock('@/hooks/usePendingProposals', () => ({ usePendingProposals: () => 0 }));
 vi.mock('@/api/schemaCache', () => ({ fetchSchema: vi.fn(async () => ({ type: 'object', properties: { remote_devices: { type: 'array', items: { type: 'object', properties: {} } } } })), prefetchSchema: vi.fn() }));
 
+// The pages that can repair a configuration, which open without it.
+vi.mock('../ConfigEditor', () => ({ default: () => <p>the file editor</p> }));
+vi.mock('./SystemStateComponents/BackupSection', () => ({ default: () => <p>the backups</p> }));
+vi.mock('./SystemStateComponents/FactoryResetSection', () => ({ default: () => <p>the factory reset</p> }));
+vi.mock('./SystemStateComponents/DeviceControlSection', () => ({ default: () => <p>the restart</p> }));
+
 // jsdom has no matchMedia; a desktop-sized window.
 window.matchMedia = vi.fn((query: string) => ({
   matches: true, media: query, onchange: null,
@@ -357,6 +363,67 @@ describe('UISettings, unsaved changes and a reload', () => {
     reload();
     await waitFor(() => expect(notice()).toBeTruthy());
     expect(screen.queryAllByText('Cellar')).toHaveLength(0);
+  });
+});
+
+describe('UISettings and a configuration that does not load', () => {
+  const reason = 'Error loading configuration: event.yaml, line 3, column 1: expected a bracket';
+  const broken = async () => {
+    const { fetchConfig } = await import('@/api/configCache');
+    vi.mocked(fetchConfig).mockImplementation(() => Promise.reject({ response: { status: 500, data: { detail: reason } } }));
+  };
+  const repaired = async () => {
+    const { fetchConfig } = await import('@/api/configCache');
+    vi.mocked(fetchConfig).mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve({ config }), 30)));
+  };
+  afterEach(async () => {
+    cleanup();
+    await repaired();
+    for (const key of Object.keys(config)) delete config[key];
+  });
+
+  it.each([
+    ['yaml_editor', 'the file editor'], ['backup', 'the backups'], ['factory_reset', 'the factory reset'], ['power', 'the restart'],
+  ])('opens %s, which can repair it, all the same', async (section, page) => {
+    await broken();
+    renderAt(`/settings/${section}`);
+    expect(await screen.findByText(page)).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByText(page)).toBeTruthy();
+    expect(screen.queryByText(reason)).toBeNull();
+  });
+
+  it.each(['output', 'binding_matrix'])('says in %s why it does not, and leads to the file editor', async (section) => {
+    await broken();
+    renderAt(`/settings/${section}`);
+    expect(await screen.findByText(reason)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'settings.open_file_editor' }));
+    expect(await screen.findByText('the file editor')).toBeTruthy();
+    expect(screen.getByTestId('where').textContent).toBe('/settings/yaml_editor');
+  });
+
+  it('has the section once the file was repaired, without a page reload', async () => {
+    await broken();
+    Object.assign(config, { boneio: { name: 't', version: '1.1', device_type: '32x10A' }, areas: [{ id: 'salon', name: 'Salon' }] });
+    renderAt('/settings/areas');
+    expect(await screen.findByText(reason)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'settings.open_file_editor' }));
+    await screen.findByText('the file editor');
+    await repaired();
+    fireEvent.click(screen.getByText('settings.group_device'));
+    fireEvent.click(await screen.findByText('sections.areas'));
+    expect((await screen.findAllByText('Salon')).length).toBeGreaterThan(0);
+    expect(screen.queryByText(reason)).toBeNull();
+  });
+
+  it('has the section once a reload tells that it is repaired', async () => {
+    await broken();
+    Object.assign(config, { boneio: { name: 't', version: '1.1', device_type: '32x10A' }, areas: [{ id: 'salon', name: 'Salon' }] });
+    renderAt('/settings/areas');
+    await screen.findByText(reason);
+    await repaired();
+    for (const listener of socketListeners) listener({ event_type: 'config_reload', sections: ['all'] });
+    expect((await screen.findAllByText('Salon')).length).toBeGreaterThan(0);
   });
 });
 

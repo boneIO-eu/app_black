@@ -3,6 +3,7 @@ import { CONFIG_RELOAD_ASK, CONFIG_SAVED_ELSEWHERE, type ReloadAsk, type SavedEn
 import { ThresholdsContext } from '@/components/UISettings/ActionFields/thresholdsContext';
 import axios from '@/api/axios';
 import { fetchConfig, invalidateConfigCache } from '@/api/configCache';
+import { apiErrorMessage } from '@/api/errorMessage';
 import { describeSaveError, flushPendingRemoteOutputs } from '@/components/UISettings/helpers/pendingRemoteOutputs';
 import { namesUnsavedArea } from '@/components/UISettings/helpers/unsavedAreas';
 import { HaAreasContext, withAreas, type HaArea, type HaAreasContextValue } from '@/components/UISettings/helpers/haAreas';
@@ -291,7 +292,8 @@ export default function UISettings() {
   // its defaults, and a save replaced the whole section with them — on a
   // slow controller, a click in the first seconds wiped `web.expose`.
   const [formReady, setFormReady] = useState(false);
-  const [configLoadFailed, setConfigLoadFailed] = useState(false);
+  // Why the configuration could not be read; null while it is, or was.
+  const [configLoadError, setConfigLoadError] = useState<string | null>(null);
   const [loxFormValid, setLoxFormValid] = useState(true);
   const contentRef = useRef<HTMLDivElement>(null);
 
@@ -611,7 +613,17 @@ export default function UISettings() {
     // The schema is ~400 KB: ask for it alongside the config rather than
     // after the config and its enrichment have come back.
     prefetchSchema();
-    setConfigLoadFailed(false);
+    setConfigLoadError(null);
+    // Every section, not configSections: this runs once, before the config
+    // that decides which are shown has arrived, and would leave remote
+    // inputs and CAN out for good. The sidebar shows only configSections.
+    const sectionsOf = (configData: SettingsFormData): ConfigSection[] => ALL_SECTIONS.map(sectionConfig => ({
+      name: sectionConfig.name,
+      schema: { type: 'object' },
+      normalizedSchema: { type: 'object', properties: {} },
+      uiSchema: {},
+      data: (configData[sectionConfig.name] || {}) as ConfigRecord | ConfigRecord[],
+    }));
     try {
       // Check restart status from backend (non-blocking)
       axios.get<{ restart_required?: boolean }>('/api/status/restart')
@@ -654,17 +666,7 @@ export default function UISettings() {
       setOriginalData(JSON.parse(JSON.stringify(configData)));
 
       // Create initial sections without schema (for custom forms that don't need it)
-      // Every section, not configSections: this runs once, before the config
-      // that decides which are shown has arrived, and would leave remote
-      // inputs and CAN out for good. The sidebar shows only configSections.
-      const initialSections: ConfigSection[] = ALL_SECTIONS.map(sectionConfig => ({
-        name: sectionConfig.name,
-        schema: { type: 'object' },
-        normalizedSchema: { type: 'object', properties: {} },
-        uiSchema: {},
-        data: (configData[sectionConfig.name] || {}) as ConfigRecord | ConfigRecord[],
-      }));
-      setSections(initialSections);
+      setSections(sectionsOf(configData));
 
       // Load schema in background (lazy) - only needed for ArrayTableWidget
       // sections. Cached for the page's lifetime: it is a 434 KB static file
@@ -785,7 +787,9 @@ export default function UISettings() {
         });
     } catch (error) {
       console.error('Error loading configuration:', error);
-      setConfigLoadFailed(true);
+      // The menu has its sections all the same: some can put this right.
+      setSections(prev => (prev.length > 0 ? prev : sectionsOf({} as SettingsFormData)));
+      setConfigLoadError(apiErrorMessage(error));
     }
   }, []);
 
@@ -1452,13 +1456,24 @@ export default function UISettings() {
     return () => window.removeEventListener(CONFIG_SAVED_ELSEWHERE, reload);
   }, [loadConfiguration, mergeWrittenEntries]);
 
+  // It may have been repaired since, in the file editor or elsewhere.
+  const configLoadErrorRef = useRef(configLoadError);
+  configLoadErrorRef.current = configLoadError;
+  useEffect(() => {
+    if (configLoadErrorRef.current !== null && !(activeSection in STANDALONE_SECTIONS)) void loadConfiguration();
+  }, [activeSection, loadConfiguration]);
+
   // A change made elsewhere (Home Assistant, the MCP server, another tab)
   // reaches the editor as config_reload. A section with nothing unsaved takes
   // the stored version; one with unsaved edits keeps them and says so.
   useEffect(() => addGlobalMessageListener((message) => {
     if (!isConfigReloadEvent(message)) return;
+    if (configLoadErrorRef.current !== null) {
+      void loadConfiguration();
+      return;
+    }
     void followStoredSections(message.sections.includes('all') ? Object.keys(loadedRef.current) : message.sections);
-  }), [followStoredSections]);
+  }), [followStoredSections, loadConfiguration]);
 
   const takeChangedElsewhere = (section: string) => {
     void takeStoredSection(section);
@@ -1716,14 +1731,21 @@ export default function UISettings() {
         )}
 
         {/* Content area */}
-        {configLoadFailed ? (
-          /* Before the sections: they are built from the configuration, so
-             without it there is no section to show this in. */
+        {configLoadError !== null && !StandaloneComponent ? (
+          /* In place of the sections built from the configuration only. The
+             standalone ones open without it: the file editor, the backups
+             and the factory reset are what puts it right. */
           <div className="flex flex-col items-center gap-4 px-6 py-16 text-center">
             <p className="text-base-content/70 max-w-md">{t('settings.config_load_failed')}</p>
-            <button className="btn btn-primary btn-sm" onClick={() => void loadConfiguration()}>
-              {t('settings.config_load_retry')}
-            </button>
+            <p role="alert" className="max-w-2xl font-mono text-sm wrap-anywhere">{configLoadError}</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <button className="btn btn-primary btn-sm" onClick={() => navigateToSection('yaml_editor')}>
+                {t('settings.open_file_editor')}
+              </button>
+              <button className="btn btn-outline btn-sm" onClick={() => void loadConfiguration()}>
+                {t('settings.config_load_retry')}
+              </button>
+            </div>
           </div>
         ) : activeSection === 'yaml_editor' ? (
           <Suspense fallback={<div className="flex justify-center py-12"><span className="loading loading-ring loading-lg text-primary" /></div>}>

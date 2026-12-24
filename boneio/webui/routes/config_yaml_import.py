@@ -224,7 +224,13 @@ def _shown(section: str, data: Any) -> Any:
 def _plan(text: str, chosen: list[str] | None, config_file: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """What the text would change: the sections to write, and the report for the panel."""
     doc = _parse(text)
-    stored = load_yaml_file(config_file) or {}
+    try:
+        stored = load_yaml_file(config_file) or {}
+    except Exception as err:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "stored", "message": f"The configuration on the controller does not load. {err}"},
+        ) from err
     boneio = stored.get("boneio") if isinstance(stored.get("boneio"), dict) else {}
 
     theirs = doc.get("boneio") if isinstance(doc.get("boneio"), dict) else {}

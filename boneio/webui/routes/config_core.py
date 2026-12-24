@@ -401,6 +401,21 @@ async def current_config() -> dict:
     return config
 
 
+async def known_config() -> tuple[dict, str | None]:
+    """:func:`current_config`; when the files do not load, what was known before, and why they do not.
+
+    For what may put them right, as saving the section that does not load
+    does. Raises as :func:`current_config` when nothing is known.
+    """
+    try:
+        return await current_config(), None
+    except HTTPException as err:
+        known = _get_app_state().manager.config_helper.last_known
+        if known is None:
+            raise
+        return api_shape(known), str(err.detail)
+
+
 @router.get("/config")
 async def get_parsed_config(request: Request = None):  # type: ignore[assignment]
     """Get parsed configuration data with !include resolved, as the files hold it now."""
@@ -766,21 +781,25 @@ _SECTION_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
 async def _stored_section(section: str) -> list | None:
-    """The section as the files hold it now, or None when it cannot say."""
+    """The section as the files hold it now, or as last known when they do not load; None when it cannot say."""
+    helper = None
     try:
         helper = _get_app_state().manager.config_helper
         loop = asyncio.get_running_loop()
         stored = await loop.run_in_executor(None, helper.get_section, section)
     except Exception as err:  # noqa: BLE001 - a missing baseline only skips a check
         _LOGGER.warning("Could not read stored %s: %s", section, err)
-        return None
+        known = getattr(helper, "last_known", None)
+        if not isinstance(known, dict):
+            return None
+        stored = known.get(section)
     return stored if isinstance(stored, list) else []
 
 
 async def _stored_boneio() -> dict | None:
     """The stored ``boneio`` section, which names the board; None if unknown."""
     try:
-        stored = (await current_config()).get("boneio")
+        stored = (await known_config())[0].get("boneio")
     except Exception as err:  # noqa: BLE001 - without it only the board mapping goes unchecked
         _LOGGER.warning("Could not read stored boneio section: %s", err)
         return None
@@ -879,7 +898,7 @@ async def _section_errors(section: str, data: dict | list) -> list[str]:
         # A sun condition on a device with no coordinates fails open at
         # runtime, so the action keeps firing and nothing looks broken. Save
         # time is the only point where it is visible.
-        has_location = bool((await current_config()).get("location"))
+        has_location = bool((await known_config())[0].get("location"))
         errors += _validate_section_actions(section, data, has_location=has_location)
         if has_long_bounce_time(data):
             errors += validate_bounce_times(data, stored)
@@ -974,7 +993,7 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
     # posts the whole section back. Anything still carrying the placeholder is
     # resolved from what is stored, so saving an unrelated field cannot
     # overwrite a password with the mask that stood in for it.
-    current = await current_config()
+    current, unreadable = await known_config()
     try:
         data = restore_secrets(data, current.get(section))
     except Exception as err:  # noqa: BLE001 - a save must not fail over this
@@ -987,7 +1006,10 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
     # with no id one the file never had.
     stored = current.get(section)
     if section == "output":
-        raw = await asyncio.to_thread(load_yaml_file, _get_app_state().yaml_config_file) or {}
+        if unreadable:
+            raw = _get_app_state().manager.config_helper.last_known
+        else:
+            raw = await asyncio.to_thread(load_yaml_file, _get_app_state().yaml_config_file) or {}
         stored = raw.get(section)
         data = _without_served_ids(stored, data)
 

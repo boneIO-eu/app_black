@@ -611,6 +611,11 @@ class ConfigHelper:
         """Whether the configuration is held in memory; False after a failed reload emptied the cache."""
         return self._config_cache is not None
 
+    @property
+    def last_known(self) -> dict[str, Any] | None:
+        """The configuration in memory, else the one last read from the files; None when none was. Never loads one."""
+        return self._config_cache or (self._stored[1] if self._stored else None)
+
     def cached_section(self, section: str) -> Any:
         """A section of the configuration already in memory; None when it is not there. Never loads the file."""
         return (self._config_cache or {}).get(section)

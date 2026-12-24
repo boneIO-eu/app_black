@@ -85,7 +85,10 @@ async def file_proposal(section: str, data, rationale: str, request: Request) ->
     """Queue a checked section for approval, and tell Home Assistant it waits."""
     author = getattr(request.state, "user", None) or ""
     key = getattr(request.state, "api_key", None)
-    base = _digest(await _current(section))
+    try:
+        base = _digest(await _current(section))
+    except HTTPException:
+        base = ""  # the files do not load: whoever approves it is asked
     try:
         proposal = await asyncio.to_thread(
             _store().add, section, data, rationale, author, base, key.id if key else ""
@@ -145,14 +148,15 @@ async def count_proposals():
 async def list_proposals():
     """Pending proposals, each with a diff against the section as it is now."""
     proposals = await asyncio.to_thread(_store().list)
-    config = (await config_core.get_parsed_config())["config"] if proposals else {}
+    config, unreadable = await config_core.known_config() if proposals else ({}, None)
+    config = await asyncio.to_thread(config_core._masked, config, None)
     out = []
     for proposal in proposals:
         current = config.get(proposal.section)
         entry = asdict(proposal)
         del entry["data"], entry["base"], entry["key_id"]
         entry["diff"] = _diff(proposal.section, current, proposal.data)
-        entry["stale"] = _digest(current) != proposal.base
+        entry["stale"] = unreadable is not None or _digest(current) != proposal.base
         entry["restart_required"] = proposal.section in RESTART_REQUIRED_SECTIONS
         out.append(entry)
     return {"proposals": out}
@@ -171,15 +175,15 @@ async def approve_proposal(proposal_id: str, request: Request, body: Approval | 
             status_code=400,
             detail=f"{_where_a_person_sets(proposal.section)} It is not approved from a proposal: reject this one.",
         )
-    if not (body and body.force) and _digest(await _current(proposal.section)) != proposal.base:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "message": f"'{proposal.section}' changed since this was proposed; "
-                "approving it would undo those changes.",
-                "stale": True,
-            },
-        )
+    if not (body and body.force):
+        try:
+            changed = _digest(await _current(proposal.section)) != proposal.base
+            why = f"'{proposal.section}' changed since this was proposed; approving it would undo those changes."
+        except HTTPException as err:
+            changed = True
+            why = f"What '{proposal.section}' holds now is not known; approving this replaces it. {err.detail}"
+        if changed:
+            raise HTTPException(status_code=409, detail={"message": why, "stale": True})
     from boneio.webui.routes.config_backups import restore_point
 
     if not await restore_point(f"before approving proposal {proposal.id} for '{proposal.section}'"):
