@@ -13,7 +13,7 @@ import json
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from boneio.components.input import (
@@ -27,6 +27,7 @@ from boneio.const import (
     BINARY_SENSOR,
     DEVICE_CLASS,
     EVENT_ENTITY,
+    HOLD_SECONDS,
     ID,
     INPUT,
     INPUT_SENSOR,
@@ -54,9 +55,6 @@ _LOGGER = logging.getLogger(__name__)
 #: the input is announced on its new device.
 DISCOVERY_REMOVAL_PAUSE = 1.0
 
-#: Seconds after which a report of another controller's long press is no longer of the hold heard last, whatever
-#: its number: a hold ends at 30, a stalled link is given up after 20, and a restarted controller counts anew.
-HOLD_SECONDS = 60.0
 #: Where a hold's reports have no number: reports of one hold are 0.2 s apart, the last may follow sooner. One that
 #: grew by less than ``SHORT_STEP`` seconds but came ``NEW_PRESS`` seconds later than that is of another press. One
 #: that grew by more may have been held up on its way, for up to ``STALL_SECONDS``: a second press within that time
@@ -899,7 +897,8 @@ class InputManager:
     async def handle_input_event(self, event: InputEvent) -> None:
         """Handle an input event; its publication and everything it starts are caused by the input.
 
-        A state sync (``publish_only``) is caused by nothing. A long press held
+        A state sync (``publish_only``) is caused by nothing. What was told too
+        late to act on is caused by the input, and is of no hold. A long press held
         on is reported again with a growing duration; those reports belong to
         the same hold and carry the cause of its first long press. Any other
         click, a duration that starts again, or another press ends the hold; a
@@ -915,11 +914,12 @@ class InputManager:
             return
         input_instance = self._inputs.get(event.entity_id)
         name = getattr(input_instance, "name", None)
+        click = event.click_type or event.late
         with caused(
-            None if event.publish_only or not event.click_type else "input",
+            None if event.publish_only or not click else "input",
             id=event.entity_id,
             name=None if name == event.entity_id else name,
-            event_type=event.click_type,
+            event_type=click,
         ):
             if event.click_type == LONG:
                 self._holds[event.entity_id] = _Hold(duration, current(), event.press, event.began, event.made)
@@ -947,6 +947,9 @@ class InputManager:
                 - event_state: Input state information
         """
 
+        if event.late:
+            self._handle_late(event)
+            return
         if not event.entity_id or not event.click_type:
             # State-sync events (e.g. from _broadcast_all_input_states after reload)
             # have click_type=None — this is expected, not an error.
@@ -1062,6 +1065,24 @@ class InputManager:
         elif actions:
             # Non-long events - execute all actions normally
             await self._manager.execute_actions(actions=actions, input_id=event.entity_id)
+
+    def _handle_late(self, event: InputEvent) -> None:
+        """What was told too late to act on: no action runs, but what follows the input's state hears of it.
+
+        That is the alarm and the gate covers, and the delayed actions it
+        cancels, unless the input is muted. The state of a binary sensor is
+        published as any other, a press is not.
+        """
+        input_instance = self._inputs.get(event.entity_id)
+        if input_instance is None:
+            return
+        if input_instance.input_type == INPUT_SENSOR:
+            self._publish_input_event_to_mqtt(input_instance, replace(event, click_type=event.late))
+        if self.muted_for(event.entity_id):
+            _LOGGER.info("Input %s is muted for learning, a late %s reaches nothing", event.entity_id, event.late)
+            return
+        self._manager.templates.on_input_event(event.entity_id, event.late)
+        self._cancel_delayed_if_matching(input_instance, event.entity_id, event.late)
 
     def _cancel_delayed_if_matching(
         self,

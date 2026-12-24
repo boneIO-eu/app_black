@@ -893,10 +893,10 @@ async def test_a_renewed_key_does_not_turn_the_light_off(peer, renewing, monkeyp
         await asyncio.sleep(0.05)
         assert (lamp.state, told, peer.commands) == ("ON", [False, True], [])
         # An input is told of the gap: a release may have fallen into it.
-        assert len(covers) == 1 and states == [(False, True)] and links == [(False,), (True,)] * 2
+        assert len(covers) == 1 and states == [(False, True, False)] and links == [(False,), (True,)] * 2
         peer.publish(f"{P}/input/in2", "pressed", retain=True)
         await until(lambda: len(states) == 2)
-        assert states[-1] == (True, False)
+        assert states[-1] == (True, False, False)
 
 
 async def test_a_renewal_that_cannot_connect_again_is_a_loss(peer, renewing, monkeypatch):
@@ -1097,7 +1097,7 @@ async def test_only_what_changed_meanwhile_is_told_after_a_renewal(peer, renewin
         peer.publish(f"{P}/input/in2", "pressed", retain=True)
         held.release.set()
         await until(lambda: device.link is LinkState.CONNECTED)
-        assert states == [(False, True), (True, True)]    # read, not seen changing
+        assert states == [(False, True, False), (True, True, False)]    # read, not seen changing
         assert links == [(False,), (True,)] * 2 and told == [False, True] and lamp.state == "ON"
 
 
@@ -1368,16 +1368,16 @@ async def test_an_input_tells_what_it_learnt_from_what_changed(peer):
         assert states == [] and links == [(False,)]
         await device.start_connection()
         await until(lambda: links[-1] == (True,))
-        assert states == [(False, True)]
+        assert states == [(False, True, False)]
         peer.publish(f"{P}/input/in2", "pressed", retain=True)
         await until(lambda: len(states) == 2)
-        assert states[-1] == (True, False)
+        assert states[-1] == (True, False, False)
         # The link breaks and comes back: the state is learnt again.
         for client in peer.bus.native.clients:
             client.closing = True
             client.wake.set()
         await until(lambda: len(links) == 4)
-        assert links[2:] == [(False,), (True,)] and states[2:] == [(True, True)]
+        assert links[2:] == [(False,), (True,)] and states[2:] == [(True, True, False)]
         # Not known, then known: nothing was seen changing.
         peer.publish(f"{P}/input/in2", "?", retain=True)
         peer.publish(f"{P}/input/in2", "released", retain=True)
@@ -1396,7 +1396,7 @@ async def test_an_event_is_told_once_with_its_duration(peer):
         peer.publish(f"{P}/input/in1", {"event_type": "long", "duration": 1.2})
         peer.publish(f"{P}/input/in1", {"event_type": "single"})
         await until(lambda: len(events) == 2)
-        assert events == [("long", 1.2, None), ("single", None, None)] and states == []
+        assert events == [("long", 1.2, None, False), ("single", None, None, False)] and states == []
 
 
 async def test_a_callback_that_raises_does_not_stop_the_others(peer, caplog):

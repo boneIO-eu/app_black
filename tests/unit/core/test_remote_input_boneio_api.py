@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -29,11 +29,13 @@ from boneio.core import cause
 from boneio.core.events import EventBus
 from boneio.core.manager.inputs import InputManager
 from boneio.core.manager.remote_input_registrar import RemoteInputRegistrar
+from boneio.core.manager.templates import TemplateManager
 from boneio.core.manager.usage_history import UsageHistory
 from boneio.core.remote import boneio_api
 from boneio.core.remote.boneio_api import LinkState
 from boneio.core.remote.mqtt import MQTTRemoteDevice
 from boneio.integration.homeassistant import ha_binary_sensor_availabilty_message
+from boneio.models import events as panel_events
 from boneio.models.control import InputEvent, InputState
 from boneio.webui.routes import learn
 from boneio.webui.routes import native_api as route
@@ -251,6 +253,7 @@ async def test_a_hold_that_began_in_time_goes_on_after_a_stall(peer, here, butto
         await until(lambda: len(b.ran()) == 2)
         await _quiet()
         assert b.ran() == ["gate", "much later"]
+        assert len(b.told()) == 1                         # one hold, for who listens too
 
 
 async def test_a_number_dropped_long_ago_is_another_press(peer, here, button, clocks, monkeypatch):  # noqa: F811
@@ -267,6 +270,153 @@ async def test_a_number_dropped_long_ago_is_another_press(peer, here, button, cl
             await _quiet()
             assert b.ran() == ([] if late else ["light"])
             monkeypatch.setattr(boneio_api, "HOLD_SECONDS", 0.05)
+
+
+# ── what follows an input's state, told late ─────────────────────────────
+
+
+def _follow(b, wiring="normally_open") -> SimpleNamespace:
+    """An alarm, armed, with the door in its zone, and a gate whose closed contact the door is."""
+    b.manager._state_manager = MagicMock()
+    b.manager._state_manager.get.side_effect = lambda *_, default_value=None, **__: default_value
+    b.manager.outputs.get_output("siren").async_turn_on = siren = AsyncMock()
+    b.manager.templates = templates = TemplateManager(b.manager, [
+        {"platform": "alarm_control_panel", "id": "alarm", "arming_time": 0, "outputs": [{"id": "siren"}], "zones": [
+            {"name": "hall", "inputs": [{"id": "door", "type": wiring, "source": "remote"}]}]},
+        {"platform": "gate_cover", "id": "gate", "pulse_output": "siren", "closed_sensor": "door"},
+    ])
+    (alarm,), (gate,) = templates.alarm_manager.items, templates.gate_manager.items
+    alarm._state = "armed_away"
+    return SimpleNamespace(alarm=alarm, gate=gate, siren=siren)
+
+
+async def _late(peer, link, clocks, tell):  # noqa: F811
+    link.flowing.clear()
+    await tell()
+    await _quiet(0.02)
+    clocks.go_on(3)
+    link.flowing.set()
+
+
+@pytest.mark.parametrize("inverted", [False, True])
+async def test_a_change_told_late_reaches_the_alarm_and_the_gate(peer, here, clocks, inverted):  # noqa: F811
+    actions = {"pressed": [_run("on")], "released": [_run("off")]}
+    down, up = ("released", "pressed") if inverted else ("pressed", "released")
+    _switch(peer, up)
+    async with serving(peer.app) as port, relay(port) as link:
+        b = await here([_input("in2", "binary_sensor", actions=actions, inverted=inverted)], link.port,
+                       remote_outputs=[_entry("siren", "out1")])
+        await until(lambda: b.told() == ["released"])
+        house = _follow(b)
+        house.gate._state = "open"
+
+        async def tell(state):
+            _switch(peer, state)
+
+        await _late(peer, link, clocks, lambda: tell(down))
+        await until(lambda: house.alarm.state == "triggered")
+        await until(lambda: house.siren.await_count == 1)
+        assert house.gate.state == "closed" and b.told() == ["released", "pressed"]
+        await _late(peer, link, clocks, lambda: tell(up))
+        await until(lambda: house.gate.state == "open")
+        assert b.told() == ["released", "pressed", "released"] and b.ran() == []
+
+
+async def test_a_change_learnt_from_a_snapshot_reaches_neither(peer, here, monkeypatch):  # noqa: F811
+    async with serving(peer.app) as port:
+        b = await here([_input("in2", "binary_sensor")], port, remote_outputs=[_entry("siren", "out1")])
+        await until(lambda: b.told() == ["released"])
+        house = _follow(b)
+        house.gate._state = "open"
+        limit = route.MAX_CLIENTS
+        monkeypatch.setattr(route, "MAX_CLIENTS", 0)
+        _break(peer)
+        await until(lambda: b.device.link is not LinkState.CONNECTED)
+        _switch(peer, "pressed")
+        monkeypatch.setattr(route, "MAX_CLIENTS", limit)
+        await until(lambda: b.told() == ["released", "pressed"])
+        await _quiet()
+        assert (house.alarm.state, house.gate.state) == ("armed_away", "open")
+
+
+async def test_a_press_told_late_is_heard_by_the_alarm_alone(
+        peer, here, button, clocks, tmp_path, monkeypatch):  # noqa: F811
+    actions = {"long": [_run("gate")], "single": [_run("light")]}
+    async with serving(peer.app) as port, relay(port) as link:
+        b = await here([_input(actions=actions)], link.port, remote_outputs=[_entry("siren", "out1")])
+        await _up(b)
+        house = _follow(b)
+        history = UsageHistory(b.manager, tmp_path / "usage.json")
+        history.enabled = True
+        b.manager._event_bus.add_event_listener("input", "", "usage", history._on_event)
+        monkeypatch.setattr(learn, "_manager", lambda: b.manager)
+        learn._recent.clear()
+        b.manager._event_bus.add_event_listener("input", "", "learn", learn._record)
+        await _late(peer, link, clocks, lambda: _hold(button, 0.4, 0.6))
+        await until(lambda: house.alarm.state == "triggered")
+        house.alarm._state = "armed_away"                 # armed again while it is still held: as any hold, it is heard
+        await _hold(button, 3.6)
+        await until(lambda: house.alarm.state == "triggered")
+        assert b.ran() == b.told() == [] and not history._data and not learn._presses(0)
+        await button("single")
+        await until(lambda: b.ran() == ["light"])
+        assert house.alarm.state == "triggered" and history._data and len(learn._presses(0)) == 1
+
+
+@pytest.mark.parametrize("told_late", ["press", "release"])
+async def test_a_click_that_cannot_be_told_any_more_is_heard_by_the_alarm(peer, here, clocks, told_late):  # noqa: F811
+    async with serving(peer.app) as port, relay(port) as link:
+        b = await here([_input("in2", long_press_duration=5000, actions=DETECTED)], link.port,
+                       remote_outputs=[_entry("siren", "out1")])
+        await _up(b)
+        house = _follow(b)
+
+        async def tell(state):
+            _switch(peer, state)
+
+        if told_late == "release":
+            _switch(peer, "pressed")
+            await until(lambda: b.door()._detector._state.long_press_timer)
+            assert house.alarm.state == "armed_away"
+        await _late(peer, link, clocks, lambda: tell("released" if told_late == "release" else "pressed"))
+        await until(lambda: house.alarm.state == "triggered")
+        await _quiet(0.3)
+        assert b.ran() == b.told() == []
+
+
+async def test_a_hold_the_alarm_heard_is_not_heard_again_when_its_release_is_late(peer, here, clocks):  # noqa: F811
+    async with serving(peer.app) as port, relay(port) as link:
+        b = await here([_input("in2", long_press_duration=60, actions=DETECTED)], link.port,
+                       remote_outputs=[_entry("siren", "out1")])
+        await _up(b)
+        house = _follow(b)
+        _switch(peer, "pressed")
+        await until(lambda: house.alarm.state == "triggered")
+
+        async def release():
+            _switch(peer, "released")
+
+        await _late(peer, link, clocks, release)
+        await until(lambda: b.door()._detector._state.long_hold_periodic_timer is None)
+        house.alarm._state = "armed_away"
+        await _quiet()
+        assert house.alarm.state == "armed_away"
+
+
+async def test_a_muted_input_told_late_is_shown_and_reaches_nothing(peer, here, clocks):  # noqa: F811
+    async with serving(peer.app) as port, relay(port) as link:
+        b = await here([_input("in2", "binary_sensor")], link.port, remote_outputs=[_entry("siren", "out1")])
+        await until(lambda: b.told() == ["released"])
+        house = _follow(b)
+        b.manager.inputs.mute("door", 30)
+
+        async def press():
+            _switch(peer, "pressed")
+
+        await _late(peer, link, clocks, press)
+        await until(lambda: b.told() == ["released", "pressed"])
+        await _quiet()
+        assert house.alarm.state == "armed_away"
 
 
 # ── a hold ───────────────────────────────────────────────────────────────
@@ -486,7 +636,8 @@ async def test_inversion_turns_the_state_round(peer, here):  # noqa: F811
 
 
 @pytest.mark.parametrize("inverted", [False, True])
-async def test_a_change_told_late_is_shown_and_runs_nothing(peer, here, clocks, inverted):  # noqa: F811
+async def test_a_change_told_late_is_shown_and_runs_nothing(peer, here, clocks, inverted, caplog):  # noqa: F811
+    caplog.set_level(logging.INFO, "boneio.core.remote.boneio_api")
     actions = {"pressed": [_run("on")], "released": [_run("off")]}
     first, second = ("pressed", "released") if inverted else ("released", "pressed")
     _switch(peer, first)
@@ -500,6 +651,8 @@ async def test_a_change_told_late_is_shown_and_runs_nothing(peer, here, clocks, 
         link.flowing.set()
         await until(lambda: b.told() == ["released", "pressed"])
         assert b.door().is_active
+        (said,) = [r.getMessage() for r in caplog.records if "s late" in r.getMessage()]
+        assert "'in2'" in said and "Cellar" in said and "5.0 s" in said
         _switch(peer, first)                              # and this one in time
         await until(lambda: b.ran() == ["off"])
 
@@ -565,6 +718,58 @@ async def test_a_release_told_late_cancels_what_a_press_that_had_to_last_schedul
         await until(lambda: not b.manager._pending_delayed_actions)
         await _quiet(0.4)
         assert b.ran() == [] and b.told() == ["released", "pressed", "released"]
+
+
+async def test_a_press_told_late_cancels_what_the_release_before_it_scheduled(peer, here, clocks):  # noqa: F811
+    _switch(peer, "pressed")
+    async with serving(peer.app) as port, relay(port) as link:
+        b = await here([_input("in2", "binary_sensor", actions=HOLD_OPEN)], link.port)
+        await until(lambda: b.told() == ["pressed"])
+        _switch(peer, "released")
+        await until(lambda: b.manager._pending_delayed_actions)
+
+        async def press():
+            _switch(peer, "pressed")
+
+        await _late(peer, link, clocks, press)
+        await until(lambda: not b.manager._pending_delayed_actions)
+        await _quiet(0.4)
+        assert b.ran() == [] and b.told() == ["pressed", "released", "pressed"]
+
+
+async def test_a_late_press_cancels_what_an_earlier_one_scheduled_and_schedules_nothing(
+        peer, here, button, clocks):  # noqa: F811
+    actions = {"single": [_run("gate", delay=0.3, delay_cancel_on=["double"])], "double": [_run("double")]}
+    async with serving(peer.app) as port, relay(port) as link:
+        b = await here([_input(actions=actions)], link.port)
+        await _up(b)
+        await button("single")
+        await until(lambda: b.manager._pending_delayed_actions)
+        await _late(peer, link, clocks, lambda: button("double"))
+        await until(lambda: not b.manager._pending_delayed_actions)
+        await _quiet(0.4)
+        assert b.ran() == []
+
+
+async def test_late_reports_of_a_hold_leave_what_it_scheduled(peer, here, button, clocks):  # noqa: F811
+    actions = {"long": [_run("gate", delay=0.3, delay_cancel_on=["long"])]}
+    async with serving(peer.app) as port, relay(port) as link:
+        b = await here([_input(actions=actions)], link.port)
+        await _up(b)
+        await _hold(button, 0.4)
+        await until(lambda: b.manager._pending_delayed_actions)
+        await _late(peer, link, clocks, lambda: _hold(button, 0.6, 0.8))
+        await _hold(button, 3.6)
+        await until(b.ran)
+        await _quiet(0.4)
+        assert b.ran() == ["gate"]
+
+
+def test_the_panel_is_not_told_that_an_event_was_late():
+    state = InputState(name="Door", state="pressed", type=INPUT, pin="x", timestamp=0.0, boneio_input="")
+    told = panel_events.InputEvent.model_validate(
+        InputEvent(entity_id="door", state=state, late="pressed"), from_attributes=True).model_dump()
+    assert "late" not in told and told["click_type"] is None and told["state"]["state"] == "pressed"
 
 
 # ── presses detected here, from the neighbour's state ────────────────────
@@ -756,14 +961,14 @@ async def test_a_hold_does_not_go_on_while_the_key_is_renewed(peer, here, renewi
     async with serving(held.app) as port:
         b = await here([_input("in2", long_press_duration=150, actions=DETECTED)], port)
         await until(lambda: renewing.stored and b.device.link is LinkState.CONNECTING)
-        assert states == [(False, True), (True, False)] and b.ran() == []
+        assert states == [(False, True, False), (True, False, False)] and b.ran() == []
         await asyncio.sleep(0.3)
         assert b.ran() == []
         _switch(peer, "released")
         held.release.set()
         await _up(b)
         await asyncio.sleep(0.25)
-        assert b.ran() == [] and states[2:] == [(False, True)]
+        assert b.ran() == [] and states[2:] == [(False, True, False)]
 
 
 async def test_a_reload_during_a_hold_ends_it(peer, here):  # noqa: F811

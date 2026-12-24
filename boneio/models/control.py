@@ -159,7 +159,9 @@ class InputEvent:
     have the same number, and 0 says the neighbour gave none. ``began`` is
     the loop time a press detected here began. ``made`` is when the event was,
     monotonic. ``hold_lost``, with no click, says that a release can no longer
-    be heard.
+    be heard. ``late``, with no click either, is a press or a change told too
+    late to act on: whoever takes presses takes none, and only what follows
+    the input's state hears of it (``InputManager``).
     """
 
     event_type: ClassVar[Literal["input"]] = "input"
@@ -172,12 +174,14 @@ class InputEvent:
     began: float | None = None
     made: float = field(default_factory=time.monotonic)
     hold_lost: bool = False
+    late: ClickTypes | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.entity_id, str) or not isinstance(self.state, InputState):
             raise TypeError("Invalid input event")
-        if self.click_type is not None and self.click_type not in _CLICKS:
-            raise ValueError(f"Invalid click type {self.click_type!r}")
+        for click in (self.click_type, self.late):
+            if click is not None and click not in _CLICKS:
+                raise ValueError(f"Invalid click type {click!r}")
         if not isinstance(self.publish_only, bool):
             raise TypeError("publish_only must be a boolean")
         if self.duration is not None:

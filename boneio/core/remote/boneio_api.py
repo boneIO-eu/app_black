@@ -22,9 +22,9 @@ Invariants:
   has ended, is told available again once the neighbour can be reached, even if
   no loss was told;
 - nothing late runs on either side. How late a message is, is told by the
-  neighbour's own clock (``_NeighbourClock``). A press over ``MAX_LATE`` old is
-  not passed on, nor is any later report of it, as of a hold whose beginning
-  was dropped; an input's change that old is passed on as learnt. A command
+  neighbour's own clock (``_NeighbourClock``). A press or an input's change over
+  ``MAX_LATE`` old is passed on as late, and so is every later report of a hold
+  whose beginning was; a late report of a hold that began in time is not. A command
   that starts something tells the neighbour until when to carry it out:
   ``COMMAND_GRACE`` after the wait for its answer. One that stops or turns off
   is carried out however late. With a neighbour that tells no times all is
@@ -83,6 +83,7 @@ from boneio.const import (
     COVER,
     DEFAULT_TILT_STEP,
     EVENT_ENTITY,
+    HOLD_SECONDS,
     INPUT,
     LIGHT,
     OPENING,
@@ -109,13 +110,10 @@ FAIL_FAST_SECONDS = 5.0
 RECONNECT_SECONDS = 5.0
 #: Seconds the changes of the neighbour's entities are gathered for before the catalogue is stored.
 CATALOGUE_DELAY = 2.0
-#: Seconds after which nothing runs any more for a press, or for a change of an input.
+#: Seconds after which no action runs any more for a press, or for a change of an input.
 MAX_LATE = 2.0
 #: Seconds a command that starts something may still be carried out in after the wait for its answer.
 COMMAND_GRACE = 1.0
-#: Seconds after which a press of a number heard before is another one: a hold ends at 30, and a neighbour that
-#: restarted counts from 1 again.
-HOLD_SECONDS = 60.0
 #: How much slower the neighbour's clock may run than this one's: far more than those of two controllers differ.
 CLOCK_DRIFT = 0.001
 
@@ -185,7 +183,7 @@ class _Listener:
     """The callbacks of one (kind, id), and what they were last told."""
 
     on_state: Callable[..., None] | None = None
-    on_event: Callable[[str, float | None, int | None], None] | None = None
+    on_event: Callable[[str, float | None, int | None, bool], None] | None = None
     on_availability: Callable[[bool], None] | None = None
     #: None while that waits for the end of a reconnect on purpose.
     available: bool | None = False
@@ -284,7 +282,7 @@ class BoneioApiDevice(RemoteDevice):
         self._was_ready = False
         #: The clock of the neighbour on this connection: after a restart it is another one.
         self._clock = _NeighbourClock()
-        #: Input -> (number, whether it is passed on, when it was heard) of its last press; a reload of the inputs keeps it.
+        #: Input -> (number, whether its first report was in time, when it was heard) of its last press; a reload of the inputs keeps it.
         self._presses: dict[str, tuple[int, bool, float]] = {}
         #: When the neighbour last sent anything.
         self._heard = 0.0
@@ -498,7 +496,7 @@ class BoneioApiDevice(RemoteDevice):
             self._warn_of_absent()
             self._catalogue_changed.set()
         elif isinstance(message, StateChanged):
-            late = self._lateness(message.entity) > MAX_LATE
+            late = self._lateness(message.entity)
             self._assumed.pop(message.entity.id, None)
             key = self._key_of(message.entity)
             if key is not None and self._ids.get(key) == message.entity.id and (listener := self._listeners.get(key)):
@@ -588,11 +586,11 @@ class BoneioApiDevice(RemoteDevice):
             _LOGGER.exception("A callback of remote device '%s' failed", self.name)
 
     def _tell_state(
-        self, key: tuple[str, str], listener: _Listener, snapshot: bool = False, late: bool = False
+        self, key: tuple[str, str], listener: _Listener, snapshot: bool = False, late: float = 0.0
     ) -> None:
         """Pass the entity's state on if it is available and its state is known; one from a snapshot, if it is news.
 
-        An input's from a snapshot or a ``late`` one was not seen changing.
+        An input's from a snapshot was not seen changing. ``late``: how many seconds late it is.
         """
         entity = self._entity(key)
         if entity is None or not entity.available:
@@ -605,9 +603,12 @@ class BoneioApiDevice(RemoteDevice):
         if key[0] == INPUT:
             if on != listener.on:
                 # A state that becomes known was not seen changing.
-                learnt, listener.on = snapshot or late or listener.on is None, on
+                learnt, listener.on = snapshot or listener.on is None, on
                 if on is not None:
-                    self._tell(listener.on_state, on, learnt)
+                    too_late = late > MAX_LATE and not learnt
+                    if too_late:
+                        self._log_late(logging.INFO, "on" if on else "off", key[1], late)
+                    self._tell(listener.on_state, on, learnt, too_late)
                 elif listener.on_availability is not None:
                     self._tell(listener.on_availability, False)
             return
@@ -655,12 +656,15 @@ class BoneioApiDevice(RemoteDevice):
             duration = duration if isinstance(duration, int | float) else None
             # It counts from 1 again after a restart: the same number is then another press.
             seq = None if message.seq is None else (_restarts[serial_key(self._serial)] << 32) + message.seq
-            if self._is_over(key[1], message.event_type, seq, late):
-                return
-            self._tell(listener.on_event, message.event_type, duration, seq)
+            too_late = self._too_late(key[1], message.event_type, seq, late)
+            if too_late is not None:
+                self._tell(listener.on_event, message.event_type, duration, seq, too_late)
 
-    def _is_over(self, input_id: str, event_type: str, seq: int | None, late: float) -> bool:
-        """Whether a report comes too late to be passed on, or the first one of its press did."""
+    def _too_late(self, input_id: str, event_type: str, seq: int | None, late: float) -> bool | None:
+        """Whether a report of a press is too late to act on, as every one is of a press whose first was.
+
+        None for a late one of a press that was not: it tells nothing new.
+        """
         number, passed, heard = self._presses.get(input_id, (None, False, 0.0))
         known = seq is not None and seq == number and self._heard - heard <= HOLD_SECONDS
         if not known:
@@ -669,11 +673,12 @@ class BoneioApiDevice(RemoteDevice):
             self._presses[input_id] = (seq, passed, self._heard)
         if passed and late <= MAX_LATE:
             return False
+        self._log_late(logging.DEBUG if known else logging.WARNING, event_type, input_id, late)
+        return None if passed else True
+
+    def _log_late(self, level: int, what: str, input_id: str, late: float) -> None:
         _LOGGER.log(
-            logging.DEBUG if known else logging.WARNING,
-            "'%s' of input '%s' of '%s' came %.1f s late; nothing runs for it", event_type, input_id, self.name, late,
-        )
-        return True
+            level, "'%s' of input '%s' of '%s' came %.1f s late; no action runs for it", what, input_id, self.name, late)
 
     def _register_state(self, kind: str, entity_id: str, callback: Callable[..., None]) -> None:
         key = (kind, entity_id)
@@ -734,15 +739,15 @@ class BoneioApiDevice(RemoteDevice):
     def register_input_callback(
         self,
         input_id: str,
-        on_state: Callable[[bool, bool], None],
-        on_event: Callable[[str, float | None, int | None], None],
+        on_state: Callable[[bool, bool, bool], None],
+        on_event: Callable[[str, float | None, int | None, bool], None],
         on_link: Callable[[bool], None],
     ) -> None:
         """Follow an input of the neighbour.
 
-        ``on_state(on, learnt)``: ``learnt`` for a state read or told late, not seen changing.
-        ``on_event(event_type, duration, seq)``:
-        a press as it happens; reports of one hold have the same ``seq``. ``on_link(up)``: whether the input is
+        ``on_state(on, learnt, late)``: ``learnt`` for a state read, not seen changing. ``on_event(event_type,
+        duration, seq, late)``: a press as it happens; reports of one hold have the same ``seq``. ``late`` for a
+        change or a press told too late to act on. ``on_link(up)``: whether the input is
         available, now and on every change; a reconnect on purpose is one, as a release may fall into it. A sensor
         whose state becomes unknown is told as not up; its next state then as learnt.
         """

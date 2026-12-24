@@ -308,3 +308,6 @@ PINS = {
     "P9_41": {"chip": 3, "line": 20},
 }
 NAME = "name"
+#: Seconds after which a report of another controller's long press is no longer of the hold heard last, whatever
+#: its number: a hold ends at 30, a stalled link is given up after 20, and a restarted controller counts anew.
+HOLD_SECONDS = 60.0

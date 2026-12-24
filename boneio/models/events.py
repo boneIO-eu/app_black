@@ -33,7 +33,7 @@ class InputEvent(BaseModel):
         duration: Duration of the press in seconds (optional)
         state: Current state of the input
         publish_only: If True, only publish to MQTT without executing actions
-        press, began, made, hold_lost: As in ``models.control.InputEvent``; not sent to the panel
+        press, began, made, hold_lost, late: As in ``models.control.InputEvent``; not sent to the panel
     """
     
     event_type: Literal["input"] = "input"
@@ -46,6 +46,7 @@ class InputEvent(BaseModel):
     began: float | None = Field(default=None, exclude=True)
     made: float = Field(default_factory=time.monotonic, exclude=True)
     hold_lost: bool = Field(default=False, exclude=True)
+    late: ClickTypes | None = Field(default=None, exclude=True)
 
 
 class OutputEvent(BaseModel):

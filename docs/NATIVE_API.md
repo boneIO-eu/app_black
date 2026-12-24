@@ -145,9 +145,9 @@ takes the lowest difference between its own monotonic clock at reception and
 the time told, on this connection, as the difference of the clocks; a message
 whose difference is larger is late by that much. The two clocks drift apart, so
 the lowest difference has to be let rise slowly. This controller, as a client,
-lets it rise by 1 ms a second. A press over 2 seconds late runs nothing on it,
-nor does any later report of the same hold, and an input's state that late is
-only shown, though a release still ends a hold.
+lets it rise by 1 ms a second. A press or an input's change over 2 seconds late
+runs no action on it, nor does any later report of the same hold. Its alarm and
+gate covers still hear of it, and a release still ends a hold.
 
 **`at`** says when a message was made: in the `attributes` of every `event`, and
 in the `state` object of every `state` message. A `state` that is null stays

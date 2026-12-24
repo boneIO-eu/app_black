@@ -148,14 +148,18 @@ class MultiClickDetector:
         """Loop time the last press began: the same for every report of one hold."""
         return self._state.last_press_loop_ts
 
-    def abort(self) -> None:
-        """Forget the press, the clicks counted and any pending sequence; tells nothing, and the next press starts clean."""
+    def abort(self) -> bool:
+        """Forget the press, the clicks counted and any pending sequence; tells nothing, and the next press starts clean.
+
+        Returns whether any of that had not been told.
+        """
         state, self._state = self._state, ClickState()
         for timer in (
             state.finalizer, state.long_press_timer, state.pending_click_timer, state.long_hold_periodic_timer
         ):
             if timer is not None:
                 timer.cancel()
+        return bool(state.long_press_timer or state.click_count or state.pending_click_type)
 
     def _finalize_clicks(self) -> None:
         """Finalize a multi-click sequence."""
