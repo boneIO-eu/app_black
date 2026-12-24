@@ -99,6 +99,13 @@ class MessageBus(ABC):
         means nothing. Buses without a broker return at once.
         """
 
+    async def wait_until_caught_up(self) -> None:
+        """Return once everything the broker had sent by now was handled.
+
+        Raises when the broker cannot be asked, or was lost meanwhile. Buses
+        without a broker return at once.
+        """
+
     async def deliver(self, topic: str, payload: str, *, retained: bool = False) -> None:
         """Hand an incoming message to this bus's listeners by the broker's rules.
 

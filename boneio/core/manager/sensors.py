@@ -1211,6 +1211,7 @@ class SensorManager:
                 flow_rate=flow_rate,
                 area=area,
                 state_manager=self._manager.state_manager,
+                publishes=self._manager._config_helper.publish_own is not False,
             )
             self._virtual_energy_sensors.append(sensor)
 
@@ -1322,6 +1323,10 @@ class SensorManager:
 
                     # Stop tracking
                     sensor.stop_tracking()
+                    try:
+                        await sensor.close()
+                    except Exception as e:
+                        _LOGGER.debug("Unsubscribing energy sensor %s failed: %s", sensor_id, e)
 
                     # Remove event listener
                     self._manager._event_bus.remove_event_listener(
@@ -1490,6 +1495,7 @@ class SensorManager:
             flow_rate=flow_rate,
             area=area,
             state_manager=self._manager.state_manager,
+            publishes=self._manager._config_helper.publish_own is not False,
         )
         self._virtual_energy_sensors.append(sensor)
 

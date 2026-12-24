@@ -1174,7 +1174,7 @@
     "publish_own": "Send this controller's states over MQTT",
     "publish_own_help": "Off, the controller stays connected to the broker and still uses Shelly, Zigbee2MQTT and other boneIO Black controllers, but sends nothing of its own: no states, no events, no discovery. Takes effect after a restart.",
     "publish_own_off_title": "Stop sending over MQTT?",
-    "publish_own_off_confirm": "First pair Home Assistant over the native API (Settings > Home Assistant): the entities it has over MQTT will disappear. Node-RED and other boneIO Black controllers that read this one over MQTT will no longer get its states; controllers paired over the native API still will. Takes effect after you save and restart.",
+    "publish_own_off_confirm": "First pair Home Assistant over the native API (Settings > Home Assistant): the entities it has over MQTT will disappear. Node-RED and other boneIO Black controllers that read this one over MQTT will no longer get its states; controllers paired over the native API still will. Takes effect after you save and restart. While it is off, going back to an older app version starts virtual energy counters from 0.",
     "publish_own_no_native": "The native API is off: after this change Home Assistant will not see this controller at all.",
     "publish_own_overrides": "Not used while \"Send this controller's states over MQTT\" is off.",
     "ha_discovery": "Home Assistant Discovery",

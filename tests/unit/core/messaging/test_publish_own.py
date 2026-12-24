@@ -13,6 +13,7 @@ import logging
 import os
 import signal
 import sys
+import time
 from collections import Counter
 from types import SimpleNamespace
 from typing import Any
@@ -37,6 +38,7 @@ from boneio.core.manager.remote import RemoteDeviceManager  # noqa: E402
 from boneio.core.messaging import mqtt as mqtt_module  # noqa: E402
 from boneio.core.messaging.mqtt import OWN_RETAINED, MQTTClient  # noqa: E402
 from boneio.core.native_api.bus import NativeApiBus  # noqa: E402
+from boneio.core.state import manager as state_module  # noqa: E402
 from boneio.core.state.manager import StateManager  # noqa: E402
 from tests.mocks.i2c import MockSMBus2I2C  # noqa: E402
 
@@ -179,10 +181,19 @@ class _Client:
         self.filters -= set(topics)
 
     @property
-    async def messages(self):
-        while (message := await self.inbox.get()) is not None:
-            yield message
-        raise MqttError("connection lost")
+    def messages(self) -> _Client:
+        return self
+
+    def __len__(self) -> int:
+        return self.inbox.qsize()
+
+    def __aiter__(self) -> _Client:
+        return self
+
+    async def __anext__(self):
+        if (message := await self.inbox.get()) is None:
+            raise MqttError("connection lost")
+        return message
 
 
 @pytest.fixture
@@ -197,6 +208,7 @@ def broker(monkeypatch) -> Broker:
     monkeypatch.setattr(mqtt_module, "AsyncioClient", client)
     monkeypatch.setattr(mqtt_module, "REPLAY_SECONDS", 0.1)
     monkeypatch.setattr(virtual_energy, "RESTORE_GRACE_SECONDS", 0.2)
+    monkeypatch.setattr(state_module, "FLUSH_GATHER_SECONDS", 0.05)
     monkeypatch.setattr(manager_module, "SMBus2I2C", MockSMBus2I2C)
     monkeypatch.setattr("boneio.core.nodered_guard.ensure_admin_auth", AsyncMock())
     monkeypatch.setattr("boneio.core.proxy_switch.run", AsyncMock())
@@ -351,6 +363,12 @@ async def test_the_native_api_gets_the_same_stream_either_way(broker, tmp_path, 
             (topic, retain, str(payload)) for topic, payload, retain in ctl.native
             if not topic.startswith((f"{P}/sensor/", f"{P}/energy/", f"{P}/cover/"))
         ))
+        # An energy total is measured too, and it is sent more often with publishing off: this API is then
+        # its only way out. What is the same is what it says, and that it never falls.
+        energy = [(retain, payload) for topic, payload, retain in ctl.native if topic == f"{P}/energy/ves"]
+        assert energy and {(retain, *payload) for retain, payload in energy} == {(True, "power", "energy")}
+        totals = [payload["energy"] for _, payload in energy]
+        assert totals == sorted(totals)
     assert len(streams[0]) > 60
     assert streams[0] == streams[1]
 
@@ -395,6 +413,64 @@ async def test_an_energy_total_the_broker_alone_has_is_read_before_it_is_cleared
         assert sensor.get_total_energy() == 16429.0
 
 
+MANY = [f"m{n:02}" for n in range(20)]
+
+
+@pytest.mark.parametrize("extra", ["", ", publish_own: false"])
+async def test_a_slow_disk_costs_no_total(broker, tmp_path, monkeypatch, extra):
+    """The first start after the update: every total is on the broker alone, and a write takes longer than the grace."""
+    broker.hold({f"{P}/energy/{ves}": '{"power": 0, "energy": 1000.0}' for ves in MANY})
+    monkeypatch.setitem(globals(), "CONFIG", CONFIG.replace(
+        "virtual_energy_sensor: [", "virtual_energy_sensor: [" + ", ".join(
+            f"{{id: {ves}, name: {ves}, output_id: lamp, sensor_type: power, power_usage: 60W}}" for ves in MANY
+        ) + ", "))
+    replace = StateManager._replace_file
+    writes = []
+
+    def slow(self, payload):
+        writes.append(payload)
+        time.sleep(0.3)  # the grace is 0.2 s here
+        return replace(self, payload)
+
+    monkeypatch.setattr(StateManager, "_replace_file", slow)
+    async with running(broker, tmp_path, monkeypatch, extra) as ctl:
+        sensors = {s.id: s for s in ctl.manager.sensors.get_virtual_energy_sensors()}
+        broker.send(f"{P}/cmd/output/lamp/set", b"ON")
+        await until(lambda: sensors["m00"]._last_on is not None)
+        broker.send(f"{P}/cmd/output/lamp/set", b"OFF")
+        await until(lambda: sensors["m00"]._last_on is None)
+        await settled(ctl)
+        assert [ves for ves in MANY if sensors[ves].get_total_energy() < 1000.0] == []
+        # The broker is let go of them once they are on disk, by a write or two for all.
+        if extra:
+            await until(lambda: not any(f"{P}/energy/{ves}" in broker.retained for ves in MANY))
+    assert len(writes) < 10
+    sent = [json.loads(p)["energy"] for t, p, *_ in broker.published if t.startswith(f"{P}/energy/m") and p]
+    assert (min(sent) >= 1000.0) if not extra else sent == []
+
+
+async def test_a_total_still_queued_when_the_grace_ends_is_waited_for(broker, tmp_path, monkeypatch):
+    """The event loop was busy for longer than the grace, with the broker's answer unread."""
+    broker.hold({f"{P}/energy/ves": '{"power": 0, "energy": 1000.0}'})
+    held = asyncio.Event()
+    take = _Client.__anext__
+
+    async def later(self):
+        await held.wait()
+        return await take(self)
+
+    monkeypatch.setattr(_Client, "__anext__", later)
+    async with running(broker, tmp_path, monkeypatch) as ctl:
+        [sensor] = ctl.manager.sensors.get_virtual_energy_sensors()
+        await ctl.manager.outputs.get_output("lamp").async_turn_on()
+        await asyncio.sleep(0.5)  # the grace is 0.2 s
+        assert broker.sent_to(f"{P}/energy/ves") == []
+        held.set()
+        await until(lambda: broker.sent_to(f"{P}/energy/ves"))
+        await ctl.manager.outputs.get_output("lamp").async_turn_off()
+    assert min(json.loads(p)["energy"] for p in broker.sent_to(f"{P}/energy/ves")) >= 1000.0
+
+
 async def test_an_energy_total_that_cannot_be_stored_stays_on_the_broker(broker, tmp_path, monkeypatch):
     """A full disk on the first start with publishing off: the broker's copy is the only one that lasts."""
     total = '{"power": 0, "energy": 16429.0}'
@@ -402,7 +478,7 @@ async def test_an_energy_total_that_cannot_be_stored_stays_on_the_broker(broker,
     monkeypatch.setattr(StateManager, "_replace_file", lambda self, payload: False)
     async with running(broker, tmp_path, monkeypatch, ", publish_own: false") as ctl:
         [sensor] = ctl.manager.sensors.get_virtual_energy_sensors()
-        await until(sensor._restore_done.is_set)
+        await until(lambda: sensor.get_total_energy() == 16429.0)
         broker.send(f"{P}/cmd/output/lamp/set", b"ON")
         await until(lambda: sensor._last_on is not None)
         broker.send(f"{P}/cmd/output/lamp/set", b"OFF")

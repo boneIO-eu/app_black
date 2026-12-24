@@ -14,6 +14,9 @@ from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
 
+#: How long a flush waits for others to share its write.
+FLUSH_GATHER_SECONDS = 1.0
+
 
 class StateManager:
     """StateManager to load and save states to file."""
@@ -36,6 +39,8 @@ class StateManager:
         self._snapshot_seq = 0
         self._written_seq = 0
         self._snapshot_at = time.monotonic()
+        # The flush whose write has not started yet.
+        self._next_flush: asyncio.Task[bool] | None = None
 
     def load_states(self) -> dict:
         """Load state file.
@@ -249,8 +254,18 @@ class StateManager:
                     return saved
 
     async def flush(self) -> bool:
-        """Write the state as it is now and return once the file holds it; whether it does."""
+        """Return once the file holds the state as it is now; whether it does.
+
+        Those who ask before the write starts share it.
+        """
+        if self._next_flush is None:
+            self._next_flush = self._loop.create_task(self._flush())
+        return await asyncio.shield(self._next_flush)
+
+    async def _flush(self) -> bool:
+        await asyncio.sleep(FLUSH_GATHER_SECONDS)
         async with self._lock:
+            self._next_flush = None
             self._save_again = False
             saved = await self._loop.run_in_executor(None, self._write, *self._snapshot())
         if self._save_again:

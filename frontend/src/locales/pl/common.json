@@ -1174,7 +1174,7 @@
     "publish_own": "Wysyłaj stany tego sterownika przez MQTT",
     "publish_own_help": "Po wyłączeniu sterownik zostaje połączony z brokerem i dalej korzysta z Shelly, Zigbee2MQTT i innych sterowników boneIO Black, ale nie wysyła niczego od siebie: ani stanów, ani zdarzeń, ani discovery. Działa po restarcie.",
     "publish_own_off_title": "Wyłączyć wysyłanie przez MQTT?",
-    "publish_own_off_confirm": "Najpierw sparuj Home Assistant przez natywne API (Ustawienia > Home Assistant): encje, które ma przez MQTT, znikną. Node-RED i inne sterowniki boneIO Black, które czytają ten sterownik przez MQTT, przestaną dostawać jego stany; sterowniki sparowane przez natywne API dalej będą je dostawać. Zmiana zadziała po zapisaniu i restarcie.",
+    "publish_own_off_confirm": "Najpierw sparuj Home Assistant przez natywne API (Ustawienia > Home Assistant): encje, które ma przez MQTT, znikną. Node-RED i inne sterowniki boneIO Black, które czytają ten sterownik przez MQTT, przestaną dostawać jego stany; sterowniki sparowane przez natywne API dalej będą je dostawać. Zmiana zadziała po zapisaniu i restarcie. Dopóki wysyłanie jest wyłączone, powrót do starszej wersji aplikacji zaczyna liczniki wirtualnej energii od 0.",
     "publish_own_no_native": "Natywne API jest wyłączone: po tej zmianie Home Assistant w ogóle nie będzie widzieć tego sterownika.",
     "publish_own_overrides": "Nie działa, gdy „Wysyłaj stany tego sterownika przez MQTT” jest wyłączone.",
     "ha_discovery": "Autodiscovery Home Assistant",

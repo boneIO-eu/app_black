@@ -117,6 +117,11 @@ class MQTTClient(MessageBus):
         self.reconnect_interval = 1
         self._connection_established = False
         self._subscribed = asyncio.Event()
+        # Which session is subscribed now, counted from 1; 0 while none is.
+        self._session = 0
+        self._sessions = 0
+        self._taken = 0
+        self._handled = 0
         self.publish_queue: UniqueQueue = UniqueQueue()
         self._mqtt_energy_listeners: Listeners = {}
         self._discovery_topics = (
@@ -274,6 +279,31 @@ class MQTTClient(MessageBus):
     @override
     async def wait_until_subscribed(self) -> None:
         await self._subscribed.wait()
+
+    @override
+    async def wait_until_caught_up(self) -> None:
+        session = self._session
+        if not session:
+            raise MqttError("not subscribed")
+        # Its answer comes after everything the broker sent before it. Nobody
+        # subscribes this topic, so nothing else happens.
+        await self.unsubscribe([f"{self._config_helper.cmd_topic_prefix}caught_up"])
+        # A message just out of the client's queue takes a few passes of the
+        # event loop to be counted as taken.
+        for _ in range(10):
+            await asyncio.sleep(0)
+        waiting = self._taken + len(self.asyncio_client.messages)
+        while self._handled < waiting and self._session == session:
+            await asyncio.sleep(0.05)
+        if self._session != session:
+            raise MqttError("the session ended")
+
+    async def _counted(self, messages):
+        """The messages, counted as they are taken and again once handled."""
+        async for message in messages:
+            self._taken += 1
+            yield message
+            self._handled += 1
 
     @override
     async def unsubscribe_and_stop_listen(self, topic: str, owner: Hashable) -> None:
@@ -585,6 +615,7 @@ class MQTTClient(MessageBus):
                 publish_task = asyncio.create_task(self._handle_publish())
                 tasks.add(publish_task)
 
+                self._taken = self._handled = 0
                 # Messages that doesn't match a filter will get logged and handled here.
                 messages_task = asyncio.create_task(
                     self.handle_messages(self.asyncio_client.messages, manager.receive_message)
@@ -610,6 +641,8 @@ class MQTTClient(MessageBus):
                 elif defer_cleanup:
                     tasks.add(asyncio.create_task(self._subscribe_for_cleanup()))
                 self._subscribed.set()
+                self._sessions += 1
+                self._session = self._sessions
                 # Connected: the next outage starts the backoff from scratch
                 # instead of waiting as long as the worst one before it.
                 self.reconnect_interval = 1
@@ -624,6 +657,7 @@ class MQTTClient(MessageBus):
             # cycle's publish_task for the same publish_queue, calling publish()
             # against a client that isn't connected yet ("client is not currently
             # connected") even once the real connection was healthy again.
+            self._session = 0
             self.publish_queue.set_connected(False)
             for task in tasks:
                 if not task.done():
@@ -647,7 +681,9 @@ class MQTTClient(MessageBus):
 
         The broker is asked what it holds, because much of it is never sent
         again: a Modbus device that no longer answers, an entity since deleted.
-        :meth:`handle_messages` clears each answer. The entities first, so
+        :meth:`handle_messages` clears each answer, but for a topic one of
+        this controller's own listeners reads: a remote input set to follow it
+        keeps its state. The entities first, so
         Home Assistant drops them before their states empty. The states once
         per process; the entities' filters stay subscribed, as with
         publishing on. Owned by this MQTT session, cancelled with it on
@@ -693,7 +729,7 @@ class MQTTClient(MessageBus):
         self, messages, callback: Callable[[str, str], Awaitable[None]]
     ):
         """Handle messages with callback or remove obsolete HA discovery messages."""
-        async for message in messages:
+        async for message in self._counted(messages):
             # Anything a client of the broker sends ends up here. An exception
             # left to escape ends the session, and one that isn't an MqttError
             # used to end the client with it — MQTT stayed down until restart.

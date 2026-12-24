@@ -266,7 +266,8 @@ async def test_thermostat_alarm_and_energy_sensor_start_on_a_remote_outputs_entr
 
     sensors = SensorManager.__new__(SensorManager)
     sensors._manager = SimpleNamespace(outputs=manager.outputs, _message_bus=None, _event_bus=MagicMock(),
-                                       loop=asyncio.get_running_loop(), _topic_prefix="boneio", state_manager=None)
+                                       loop=asyncio.get_running_loop(), _topic_prefix="boneio", state_manager=None,
+                                       _config_helper=SimpleNamespace(publish_own=True))
     sensors._virtual_energy_sensor_configs = [
         {"name": "Gniazdko", "output_id": "gniazdko", "sensor_type": "power", "power_usage": 100.0},
     ]

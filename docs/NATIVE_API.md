@@ -33,6 +33,17 @@ it left retained on the broker is cleared once, so its MQTT entities leave
 Home Assistant: pair over this API first. The API carries the same entities,
 states and events either way.
 
+The totals of virtual energy sensors are then kept on the controller alone, in
+its state file. An app version from before `publish_own` reads them only from
+the broker, so going back to one starts these counters from 0 while the switch
+is off.
+
+To reset a virtual energy counter, deleting its retained message is not enough,
+with the switch on or off. Stop boneIO, delete the sensor's entry under
+`virtual_energy` in the state file (the log names it at start: `Loaded state
+file from ...`) and the retained message `boneio/<serial>/energy/<id>` if there
+is one, then start boneIO again.
+
 Every ```` ```json ```` block in this document is one complete message. The
 tests of the controller compare the messages it really sends with these
 examples, so the examples are part of the contract. A block labelled after

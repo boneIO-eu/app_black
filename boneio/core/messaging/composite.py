@@ -122,3 +122,7 @@ class CompositeMessageBus(MessageBus):
     async def wait_until_subscribed(self) -> None:
         """Wait for every bus: one being up says nothing about another."""
         await asyncio.gather(*(bus.wait_until_subscribed() for bus in self._buses))
+
+    async def wait_until_caught_up(self) -> None:
+        """Wait for every bus."""
+        await asyncio.gather(*(bus.wait_until_caught_up() for bus in self._buses))

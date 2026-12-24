@@ -28,7 +28,8 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 # How long to wait, once the broker has the subscription, for a stored total.
-# None arriving means the counter has never been published.
+# None by then, and none among what the broker had sent, means the counter has
+# never been published.
 RESTORE_GRACE_SECONDS = 15.0
 
 # Between two readings of an output that is on.
@@ -57,7 +58,10 @@ class VirtualEnergySensor:
 
     The total is kept in the state file and, retained, on the broker. It only
     grows, so after a restart the larger of the two is the later one: counting
-    goes on from there.
+    goes on from there. A reading goes to the broker only once the broker's
+    total was heard, or the broker was heard out and had none. Should one
+    larger than anything sent since arrive even later, it is the stored one
+    and is taken all the same.
 
     Args:
         id: Unique sensor identifier
@@ -71,6 +75,9 @@ class VirtualEnergySensor:
         flow_rate: Flow rate in L/h (for sensor_type='water')
         area: Optional area ID for HA sub-device
         state_manager: The state file, which keeps the total
+        publishes: Whether the readings reach the broker. When not, nothing
+            there can be overwritten and a total in the state file is sent at
+            once, to whoever else listens.
     """
 
     def __init__(
@@ -87,6 +94,7 @@ class VirtualEnergySensor:
         flow_rate: float | None = None,
         area: str | None = None,
         state_manager: StateManager | None = None,
+        publishes: bool = True,
     ):
         self._id = id
         self._name = name
@@ -102,6 +110,7 @@ class VirtualEnergySensor:
 
         self._virtual_sensors_task = None
         self._restore_task: asyncio.Task | None = None
+        self._letting_go: asyncio.Task | None = None
 
         # Counters, from what the state file held at the start
         self._state_manager = state_manager
@@ -113,10 +122,12 @@ class VirtualEnergySensor:
         # On the monotonic clock: setting the time must not add or take anything.
         self._last_on: float | None = None
 
-        # State restore gate — prevents sending state=0 before
-        # the retained MQTT message with the real value is received.
-        self._restore_done = asyncio.Event()
-        self._send_once_restored = False
+        self._publishes = publishes
+        # Readings may go out: they cannot take the place of a larger total.
+        self._sending = asyncio.Event()
+        self._send_once_allowed = False
+        # The broker's total was taken; whatever comes on the topic now is our own.
+        self._heard = False
 
         # MQTT topic for this sensor
         self._sensor_topic = f"{topic_prefix}/energy/{id}"
@@ -198,8 +209,8 @@ class VirtualEnergySensor:
             self._virtual_sensors_task.cancel()
             self._virtual_sensors_task = None
 
-        # Send final state (only if restore is done)
-        if self._restore_done.is_set():
+        # Send final state (only if readings may go out)
+        if self._sending.is_set():
             self._send_state()
         _LOGGER.debug("Stopped tracking for virtual sensor %s", self._id)
 
@@ -209,9 +220,9 @@ class VirtualEnergySensor:
             # Publishing before the stored total is known would replace it
             # with what was counted since boot. Counted and stored meanwhile:
             # the broker may be away for days.
-            while not self._restore_done.is_set():
+            while not self._sending.is_set():
                 try:
-                    await asyncio.wait_for(self._restore_done.wait(), UPDATE_SECONDS)
+                    await asyncio.wait_for(self._sending.wait(), UPDATE_SECONDS)
                 except TimeoutError:
                     self._update_consumption()
 
@@ -263,67 +274,108 @@ class VirtualEnergySensor:
             self._state_manager.save_attribute(STATE_KEY, self._id, self._totals())
 
     def _subscribe_restore_state(self):
-        """Subscribe to retained MQTT topic to restore state on startup.
-
-        Sets _restore_done event when restore is complete (or if no retained
-        message is available). This gates _send_state() to prevent overwriting
-        the retained value with 0.
-        """
-
-        async def on_message(_topic, payload):
-            if self._restore_done.is_set():
-                return  # Late, after giving up: the counter is already published.
-            stored = True
-            try:
-                data = json.loads(payload)
-                if isinstance(data, dict):
-                    # The larger of the two totals, and added: the output may have been on since boot.
-                    before = self._totals()
-                    if "energy" in data:
-                        self._energy_consumed_Wh += self._ahead_of_file("energy", float(data["energy"]))
-                        _LOGGER.info("Restored energy state for %s: %.4f Wh", self._id, self._energy_consumed_Wh)
-                    if "water" in data:
-                        self._water_consumed_L += self._ahead_of_file("water", float(data["water"]))
-                        _LOGGER.info("Restored water state for %s: %.4f L", self._id, self._water_consumed_L)
-                    if self._state_manager is not None and self._totals() != before:
-                        # On disk before the topic is let go: the broker's copy may be the only one.
-                        self._state_manager.save_attribute(STATE_KEY, self._id, self._totals())
-                        stored = await self._state_manager.flush()
-            except Exception as e:
-                _LOGGER.warning("Failed to restore state for %s: %s", self._id, e)
-            finally:
-                self._end_restore()
-                if stored:
-                    await self._message_bus.unsubscribe_and_stop_listen(self._sensor_topic, self)
-                else:
-                    # Letting the topic go may clear it: the broker's copy is then the only one that lasts.
-                    _LOGGER.error("The total of %s could not be saved; the broker keeps its copy", self._id)
-
-        async def restore():
-            await self._message_bus.subscribe_and_listen(self._sensor_topic, on_message, owner=self)
-            # The grace starts once the broker has the subscription, not at
-            # boot: connecting can take longer than any fixed timeout.
-            await self._message_bus.wait_until_subscribed()
-            try:
-                await asyncio.wait_for(self._restore_done.wait(), timeout=RESTORE_GRACE_SECONDS)
-            except TimeoutError:
-                _LOGGER.info("No state for %s on the broker, counting from what is stored here", self._id)
-                self._end_restore()
-                await self._message_bus.unsubscribe_and_stop_listen(self._sensor_topic, self)
-
+        """Listen for the total the broker keeps, and let readings out once it is known."""
         if self._message_bus is not None:
-            self._restore_task = asyncio.create_task(restore())
+            self._restore_task = asyncio.create_task(self._restore())
 
-    def _ahead_of_file(self, key: str, total: float) -> float:
-        """How much the broker's total exceeds the one counting started from, which it then becomes."""
-        ahead = max(0.0, total - self._stored[key])
-        self._stored[key] += ahead
-        return ahead
+    async def _restore(self) -> None:
+        if not self._publishes and any(self._stored.values()):
+            self._allow_sending()
+        try:
+            await self._message_bus.subscribe_and_listen(
+                self._sensor_topic, self._on_message, retain_aware=True, owner=self
+            )
+        except Exception as e:
+            # Registered all the same: the next connection subscribes it.
+            _LOGGER.debug("Subscribing %s failed: %s", self._sensor_topic, e)
+        # The grace starts once the broker has the subscription, not at
+        # boot: connecting can take longer than any fixed timeout.
+        await self._message_bus.wait_until_subscribed()
+        while True:
+            await asyncio.sleep(RESTORE_GRACE_SECONDS)
+            if self._heard:
+                return
+            try:
+                # The time alone proves nothing: the total may wait unread, or
+                # the connection may be gone.
+                await self._message_bus.wait_until_caught_up()
+            except Exception as e:
+                _LOGGER.debug("The broker was not heard out about %s, waiting on: %s", self._id, e)
+                continue
+            break
+        # Listening goes on: a larger total may still come.
+        if not self._sending.is_set():
+            _LOGGER.info("No state for %s on the broker, counting from what is stored here", self._id)
+            self._allow_sending()
 
-    def _end_restore(self) -> None:
-        self._restore_done.set()
-        if self._send_once_restored:
-            self._send_once_restored = False
+    async def _on_message(self, _topic: str, payload: str, retained: bool = False) -> None:
+        """Take the total the broker keeps. Nothing here waits: the messages after this one would too."""
+        ours_is_out = self._publishes and self._sending.is_set()
+        if self._heard or not payload or (ours_is_out and not retained):
+            return
+        ahead = False
+        try:
+            data = json.loads(payload)
+            for key, total, attribute in (
+                ("energy", self.get_total_energy(), "_energy_consumed_Wh"),
+                ("water", self.get_total_water(), "_water_consumed_L"),
+            ):
+                if not isinstance(data, dict) or key not in data:
+                    continue
+                # As sent, or the rounding would look like a larger total at every start.
+                stored = round(_stored_total(float(data[key])), 3)
+                # Not larger than what is out, it may be what this run sent.
+                if stored > (total if ours_is_out else round(self._stored[key], 3)):
+                    # Added: the output may have been on since the start.
+                    setattr(self, attribute, getattr(self, attribute) + stored - self._stored[key])
+                    self._stored[key] = stored
+                    ahead = True
+                _LOGGER.info("Restored %s total for %s: %.4f", key, self._id, getattr(self, attribute))
+        except Exception as e:
+            _LOGGER.warning("Failed to restore state for %s: %s", self._id, e)
+        self._heard = True
+        self._letting_go = asyncio.create_task(self._store_and_let_go(ahead))
+        if self._sending.is_set():
+            if ahead:
+                self._send_state()
+        else:
+            self._allow_sending()
+
+    async def _store_and_let_go(self, ahead: bool) -> None:
+        """Stop listening; with publishing off, only once the file holds the total.
+
+        Letting go is then what clears the topic, and nothing puts the total
+        back there.
+        """
+        states = self._state_manager
+        try:
+            if ahead or not self._publishes:
+                if states is not None:
+                    states.keep_attribute(STATE_KEY, self._id, self._totals(), within=math.inf)
+                saved = states is not None and await states.flush()
+                if not saved and not self._publishes:
+                    _LOGGER.error("The total of %s could not be saved; the broker keeps its copy", self._id)
+                    return
+            await self._message_bus.unsubscribe_and_stop_listen(self._sensor_topic, self)
+        except Exception as e:
+            _LOGGER.error("The total of %s could not be stored or let go: %s", self._id, e)
+
+    async def close(self) -> None:
+        """Stop listening for the broker's total: the sensor is gone. One being stored is let go when it is."""
+        if self._restore_task is not None:
+            self._restore_task.cancel()
+        if self._message_bus is not None and not self._heard:
+            self._heard = True
+            await self._message_bus.unsubscribe_and_stop_listen(self._sensor_topic, self)
+
+    def _allow_sending(self) -> None:
+        """Let readings out, starting with one if one was wanted; with publishing off, always.
+
+        No retained copy tells a client of an output that stays off then.
+        """
+        self._sending.set()
+        if self._send_once_allowed or not self._publishes:
+            self._send_once_allowed = False
             self._send_state()
 
     def get_current_power(self) -> float:
@@ -352,8 +404,8 @@ class VirtualEnergySensor:
         Before the stored total is known, it would take that total's place on
         the broker: sent once it is.
         """
-        if not self._restore_done.is_set():
-            self._send_once_restored = True
+        if not self._sending.is_set():
+            self._send_once_allowed = True
             return
         payload = {}
         timestamp = int(time.time())

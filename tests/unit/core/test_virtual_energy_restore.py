@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sys
+import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -37,6 +38,9 @@ class _Bus:
 
     async def wait_until_subscribed(self):
         await self.subscribed.wait()
+
+    async def wait_until_caught_up(self):
+        """Everything this broker says is handled as it is said."""
 
     def send_message(self, topic, payload, retain=False, qos=0):
         self.sent.append((topic, payload))
@@ -115,11 +119,12 @@ def _stored(tmp_path) -> dict:
     return json.loads(path.read_text(encoding="utf-8")).get("virtual_energy", {}) if path.exists() else {}
 
 
-def _sensor(bus, states, state="OFF", **kwargs) -> VirtualEnergySensor:
+def _sensor(bus, states, state="OFF", publishes=True, **kwargs) -> VirtualEnergySensor:
     kwargs = kwargs or {"sensor_type": "power", "power_usage": 3600.0}  # 1 Wh a second
     return VirtualEnergySensor(
         id="lamp", name="Lamp", output=MagicMock(id="out_01", state=state), message_bus=bus, event_bus=MagicMock(),
-        loop=asyncio.get_running_loop(), topic_prefix="boneio/x", state_manager=states, **kwargs,
+        loop=asyncio.get_running_loop(), topic_prefix="boneio/x", state_manager=states,
+        publishes=publishes, **kwargs,
     )
 
 
@@ -127,13 +132,18 @@ async def _replay(bus, **payload) -> None:
     """The broker answers the subscription with what it holds."""
     bus.subscribed.set()
     await asyncio.sleep(0)
-    await bus.listeners[TOPIC](TOPIC, json.dumps(payload))
+    await bus.listeners[TOPIC](TOPIC, json.dumps(payload), retained=True)
     await asyncio.sleep(0)
 
 
 async def _no_replay(bus) -> None:
     bus.subscribed.set()
     await asyncio.sleep(0.05)
+
+
+@pytest.fixture(autouse=True)
+def quick_flush(monkeypatch):
+    monkeypatch.setattr(state_module, "FLUSH_GATHER_SECONDS", 0.01)
 
 
 @pytest.fixture
@@ -207,21 +217,142 @@ async def test_a_total_only_the_broker_had_is_on_disk_before_the_topic_is_let_go
         bus.listeners.pop(topic, None)
 
     bus.unsubscribe_and_stop_listen = unsubscribe
-    _sensor(bus, _states(tmp_path))
+    _sensor(bus, _states(tmp_path), publishes=False)
     await _replay(bus, energy=16429.0)
+    await asyncio.sleep(0.1)
     assert on_disk == [{"lamp": {"energy": 16429.0}}]
 
 
-async def test_a_total_that_could_not_be_saved_leaves_the_topic_alone(tmp_path, monkeypatch):
+@pytest.mark.parametrize("failure", ["refused", "raises", "endless"])
+async def test_only_a_confirmed_save_lets_the_only_copy_go(tmp_path, monkeypatch, failure):
     bus = _Bus()
     states = _states(tmp_path)
-    monkeypatch.setattr(states, "_replace_file", lambda payload: False)
-    sensor = _sensor(bus, states)
-    await _replay(bus, energy=16429.0)
-    assert TOPIC in bus.listeners  # not let go
-    assert sensor.get_total_energy() == 16429.0
-    await bus.listeners[TOPIC](TOPIC, json.dumps({"energy": 16430.0}))  # its own publications come back
-    assert sensor.get_total_energy() == 16429.0
+    release = threading.Event()
+
+    def replace(_payload):
+        if failure == "raises":
+            raise RuntimeError("no executor")
+        if failure == "endless":
+            release.wait(5)
+        return False
+
+    monkeypatch.setattr(states, "_replace_file", replace)
+    sensor = _sensor(bus, states, publishes=False)
+    try:
+        await _replay(bus, energy=16429.0)
+        await asyncio.sleep(0.1)
+        assert TOPIC in bus.listeners  # not let go
+        assert sensor.get_total_energy() == 16429.0
+        assert bus.sent[-1] == (TOPIC, {"power": 0.0, "energy": 16429.0})  # but in use
+    finally:
+        release.set()
+
+
+async def test_a_total_heard_after_giving_up_is_taken_when_larger(tmp_path, monkeypatch, short_grace):
+    """The rule: what is larger than anything this run has sent is the stored total, late."""
+    clock = _Clock(monkeypatch)
+    bus = _Bus()
+    sensor = _sensor(bus, _states(tmp_path), state=ON)
+    await _no_replay(bus)
+    sensor.start_tracking()
+    await asyncio.sleep(0)
+    clock.now += 5
+    sensor._update_consumption()
+    hear = bus.listeners[TOPIC]
+    await hear(TOPIC, json.dumps({"energy": 5.0}), retained=False)  # its own publication, coming back
+    await hear(TOPIC, "", retained=True)
+    assert sensor.get_total_energy() == 5.0
+    await hear(TOPIC, json.dumps({"energy": 1000.0}), retained=True)
+    assert sensor.get_total_energy() == 1005.0  # what was counted meanwhile is added
+    assert bus.sent[-1][1]["energy"] == 1005.0  # and the broker's copy is put right at once
+    sensor.stop_tracking()
+
+
+async def test_its_own_total_replayed_after_giving_up_counts_once(tmp_path, monkeypatch, short_grace):
+    clock = _Clock(monkeypatch)
+    bus = _Bus()
+    sensor = _sensor(bus, _states(tmp_path, energy=100.0), state=ON)
+    await _no_replay(bus)
+    sensor.start_tracking()
+    clock.now += 5
+    sensor._update_consumption()
+    await bus.listeners[TOPIC](TOPIC, json.dumps({"energy": 105.0}), retained=True)  # after a reconnect
+    assert sensor.get_total_energy() == 105.0
+    sensor.stop_tracking()
+
+
+async def test_the_grace_ends_only_once_the_broker_was_heard_out(tmp_path, short_grace):
+    """A connection lost during the grace proves nothing: the wait starts over with the next one."""
+    bus = _Bus()
+    heard_out = asyncio.Event()
+    asked = []
+
+    async def caught_up():
+        asked.append(1)
+        if not heard_out.is_set():
+            raise ConnectionError("lost")
+
+    bus.wait_until_caught_up = caught_up
+    sensor = _sensor(bus, _states(tmp_path), state=ON)
+    sensor.start_tracking()
+    await _no_replay(bus)
+    assert len(asked) > 1 and bus.sent == []
+    heard_out.set()
+    await asyncio.sleep(0.05)
+    assert bus.sent
+    sensor.stop_tracking()
+
+
+async def test_a_total_equal_as_sent_is_not_written_again(tmp_path, monkeypatch):
+    """The broker has the rounded total, the file the exact one."""
+    for in_file, retained in ((99.9996, 100.0), (100.0004, 100.0)):
+        states = _states(tmp_path, energy=in_file)
+        monkeypatch.setattr(states, "_replace_file", MagicMock(return_value=True))
+        bus = _Bus()
+        sensor = _sensor(bus, states)
+        await _replay(bus, energy=retained)
+        await asyncio.sleep(0.1)
+        states._replace_file.assert_not_called()
+        assert sensor.get_total_energy() == 100.0
+        assert TOPIC not in bus.listeners
+
+
+async def test_one_write_stores_the_totals_of_all(tmp_path, monkeypatch):
+    states = _states(tmp_path)
+    writes = []
+    monkeypatch.setattr(states, "_replace_file", lambda payload: writes.append(json.loads(payload)) or True)
+    results = await asyncio.gather(*(_flushed(states, n) for n in range(20)))
+    assert results == [True] * 20
+    assert [len(w["virtual_energy"]) for w in writes] == [20]
+
+
+async def _flushed(states, n) -> bool:
+    states._state.setdefault("virtual_energy", {})[f"ves{n}"] = {"energy": n}
+    return await states.flush()
+
+
+@pytest.mark.parametrize("state", ["OFF", ON])
+async def test_with_publishing_off_a_stored_total_goes_out_without_the_broker(tmp_path, state):
+    bus = _Bus()  # never answers
+    sensor = _sensor(bus, _states(tmp_path, energy=100.0), state=state, publishes=False)
+    if state == ON:
+        sensor.start_tracking()
+    await asyncio.sleep(0.02)
+    assert bus.sent[0][1]["energy"] == pytest.approx(100.0, abs=0.1)
+    assert bus.sent[0][1]["power"] == (3600.0 if state == ON else 0.0)
+    before = sensor.get_total_energy()
+    await _replay(bus, energy=16429.0)  # the broker, later, with more
+    assert bus.sent[-1][1]["energy"] >= 16429.0 + before - 100.0
+    sensor.stop_tracking()
+
+
+async def test_with_publishing_off_and_no_total_in_the_file_the_broker_is_asked_first(tmp_path):
+    bus = _Bus()
+    sensor = _sensor(bus, _states(tmp_path), state=ON, publishes=False)
+    sensor.start_tracking()
+    await asyncio.sleep(0.05)
+    assert bus.sent == []
+    sensor.stop_tracking()
 
 
 async def test_a_reload_before_the_restore_does_not_publish_over_the_stored_total(tmp_path):
@@ -307,3 +438,12 @@ async def test_the_manager_stores_every_total_even_if_one_fails():
     sensors._virtual_energy_sensors = [bad, good]
     sensors.store_energy_totals()
     good.store_total.assert_called_once_with()
+
+
+async def test_a_sensor_taken_out_stops_listening(tmp_path, short_grace):
+    bus = _Bus()
+    sensor = _sensor(bus, _states(tmp_path))
+    await _no_replay(bus)
+    assert TOPIC in bus.listeners  # still, after giving up
+    await sensor.close()
+    assert TOPIC not in bus.listeners

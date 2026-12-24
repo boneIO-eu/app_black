@@ -534,7 +534,7 @@ def _energy(bus, events, output) -> VirtualEnergySensor:
     sensor = VirtualEnergySensor(id="heater", name="Heater", output=output, message_bus=bus.composite,
                                  event_bus=events, loop=asyncio.get_running_loop(), topic_prefix=PREFIX,
                                  sensor_type="power", power_usage=100.0)
-    sensor._restore_done.set()
+    sensor._sending.set()
     events.add_event_listener(event_type="output", entity_id=output.id, listener_id="virtual_energy_heater",
                               target=lambda event: SensorManager._on_output_state_change(None, event, sensor))
     return sensor

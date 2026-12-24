@@ -16,6 +16,8 @@ import pytest
 
 pytest.importorskip("aiomqtt", reason="aiomqtt not installed in test environment")
 
+from aiomqtt import MqttError  # noqa: E402
+
 from boneio.core.manager.manager import Manager  # noqa: E402
 from boneio.core.messaging.mqtt import MQTTClient  # noqa: E402
 
@@ -125,3 +127,49 @@ async def test_disconnect_cancels_pending_cleanup_and_next_session_subscribes_on
     finally:
         session.cancel()
         await asyncio.gather(session, return_exceptions=True)
+
+
+async def test_caught_up_means_handled_and_in_one_session():
+    """What the broker sent before its answer is handled first; a session lost meanwhile proves nothing."""
+    mqtt = _discovery_client()
+    with pytest.raises(MqttError):
+        await mqtt.wait_until_caught_up()  # nobody to ask
+
+    class _Inbox:
+        def __init__(self):
+            self.queue = asyncio.Queue()
+
+        def __len__(self):
+            return self.queue.qsize()
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            return await self.queue.get()
+
+    go = asyncio.Event()
+
+    async def handle(messages, _callback):
+        async for _ in mqtt._counted(messages):
+            await go.wait()
+
+    mqtt.asyncio_client.messages = inbox = _Inbox()
+    mqtt.handle_messages = handle
+    mqtt.unsubscribe = AsyncMock(side_effect=lambda _topics: inbox.queue.put_nowait("before the answer"))
+    session = asyncio.create_task(mqtt._subscribe_manager(_manager(mqtt)))
+    await asyncio.wait_for(mqtt.wait_until_subscribed(), 1)
+    inbox.queue.put_nowait("first")
+    asked = asyncio.create_task(mqtt.wait_until_caught_up())
+    await asyncio.sleep(0.2)
+    assert not asked.done()
+    go.set()
+    await asyncio.wait_for(asked, 1)
+
+    go.clear()
+    asked = asyncio.create_task(mqtt.wait_until_caught_up())
+    await asyncio.sleep(0.1)
+    session.cancel()
+    await asyncio.gather(session, return_exceptions=True)
+    with pytest.raises(MqttError):
+        await asyncio.wait_for(asked, 1)
