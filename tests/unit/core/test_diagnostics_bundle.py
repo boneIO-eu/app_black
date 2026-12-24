@@ -431,6 +431,8 @@ ELSEWHERE = {
     "comma in a block value": ("password: abcd,Sekret-123\nhost: [\n", "abcd,Sekret-123"),
     "after an alarm code": ("{code: 1234, password: Sekret-123\n", "Sekret-123"),
     "after a reference": ("{password: !secret p, token: Sekret-123\n", "Sekret-123"),
+    "open list, two on a line": ("password: [\n  abcd, Sekret-123]\nhost: [\n", "Sekret-123"),
+    "flow mapping over lines": ("{password:\n  Sekret-123, host: y\n", "Sekret-123"),
 }
 
 
@@ -454,3 +456,13 @@ def test_an_unterminated_quote_full_of_backslashes_ends_at_once():
     started = time.monotonic()
     collect._mask_by_line('password: "' + "\\" * 2000)
     assert time.monotonic() - started < 1
+
+
+@pytest.mark.parametrize("line", ["code: 1234  # the password:", "{code: 1234, password:"])
+def test_a_key_with_nothing_after_it_leaves_the_line_masked(line):
+    assert "1234" not in collect._mask_by_line(f"{line}\n  abcd\n")[0]
+
+
+def test_an_unterminated_quote_holds_the_lines_after_it_whatever_follows_it():
+    masked = collect._mask_by_line('password: "abc token: d\n  host: Sekret-123"\n')[0]
+    assert "Sekret-123" not in masked

@@ -302,11 +302,12 @@ def _mask_by_line(text: str) -> tuple[str, set[str]]:
     lines = text.split("\n")
     values: set[str] = set()
     #: While inside a value: the column of its key, whether every deeper line is
-    #: part of it, whether it is named, and whether a dash at the column is too.
-    value_of: tuple[int, bool, bool, bool] | None = None
+    #: part of it, whether it is named, whether a dash at the column is too, and
+    #: the flow collection it stands in ("[", "{" or "").
+    value_of: tuple[int, bool, bool, bool, str] | None = None
     for index, line in enumerate(lines):
         if value_of is not None:
-            column, everything, named, dashes = value_of
+            column, everything, named, dashes, flow = value_of
             stripped = line.strip()
             if not stripped:
                 continue
@@ -318,7 +319,8 @@ def _mask_by_line(text: str) -> tuple[str, set[str]]:
                 lines[index] = f"{line[:indent]}{MASK}"
                 if named:
                     values.add(stripped.strip("\"'"))
-                    values |= _mined(stripped.removeprefix("- ").lstrip(), False)
+                    part = stripped.removeprefix("- ").lstrip()
+                    values |= _mined(f"[{part}" if flow == "[" else part, flow == "{")
                 continue
             value_of = None
         matches = [
@@ -335,19 +337,26 @@ def _mask_by_line(text: str) -> tuple[str, set[str]]:
             if rest and rest[0] not in "|>#":
                 before = line[: match.start()]
                 values |= _mined(rest, "{" in before or "[" in before)
-        match, rest = matches[-1]
+        # An open quote decides what the following lines are, else the last key.
+        match, rest = next(
+            (found for found in matches if found[1].startswith(('"', "'")) and not _QUOTED.match(found[1])),
+            matches[-1],
+        )
         column = len(line) - len(line.lstrip(" \t-{"))
         block = not rest or rest[0] in "|>#"
         unterminated = rest.startswith(('"', "'")) and not _QUOTED.match(rest)
+        flow = "[" if rest.startswith("[") else "{" if "{" in line[: match.start()] else ""
         # A list may be written over lines, or under its key without indentation.
         value_of = (
             column,
-            block or unterminated or rest.startswith("["),
+            block or unterminated or flow == "[",
             match.group(1).lower() != "code",
             not rest or rest.startswith("#"),
+            flow,
         )
-        if not block:
-            lines[index] = f"{line[: matches[0][0].end()]} {MASK}"
+        first, after = matches[0]
+        if after and after[0] not in "|>#":
+            lines[index] = f"{line[: first.end()]} {MASK}"
     return "\n".join(lines), values - {""}
 
 
