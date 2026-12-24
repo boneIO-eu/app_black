@@ -78,6 +78,10 @@ def resolve_id(entry: dict) -> str:
     return slugify_id(str(entry.get("name") or ""))
 
 
+#: What a controller's serial is made of.
+SERIAL_PATTERN = r"[A-Za-z0-9_-]{1,64}"
+
+
 def serial_key(serial: str) -> str:
     """A controller's serial as serials are compared: ignoring case, ``blk_`` / ``blk`` and white space around it."""
     return serial.strip().lower().replace("blk_", "blk", 1)

@@ -107,9 +107,8 @@ async def _pair_in_the_panel(body: NewDevice, current: list) -> HTTPException:
     from boneio.webui.routes import remote_pair
 
     host, port, name = body.host, body.port or 8443, body.name or ""
-    if any(host and host == (d.get("boneio_api") or {}).get("host") for d in current) or (
-        body.serial and remote_pair.neighbour_entry(current, body.serial)
-    ):
+    addresses = [(block.get("host"), block.get("port") or 8443) for d in current if (block := d.get("boneio_api"))]
+    if (host, port) in addresses or (body.serial and remote_pair.neighbour_entry(current, body.serial)):
         return HTTPException(status_code=409, detail="That controller is already configured over its native API.")
     if host:
         try:

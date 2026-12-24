@@ -19,7 +19,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from boneio.core.utils.naming import serial_key
+from boneio.core.utils.naming import SERIAL_PATTERN, serial_key
 
 if TYPE_CHECKING:
     from boneio.core.config.config_helper import ConfigHelper
@@ -120,7 +120,7 @@ async def advertise(config_helper: ConfigHelper) -> None:
 _TEXT_CAP = 64
 #: Most output of one search that is read.
 _OUTPUT_CAP = 1 << 20
-_SERIAL = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_SERIAL = re.compile(SERIAL_PATTERN)
 _TXT_RECORD = re.compile(rb'"((?:\\.|[^"\\])*)"')
 _ESCAPE = re.compile(rb"\\(\d{3}|.)")
 

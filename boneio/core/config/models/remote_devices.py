@@ -9,12 +9,12 @@ only allowed on a device of that protocol.
 from __future__ import annotations
 
 import logging
-from typing import Any, Literal, Union
+from typing import Annotated, Any, Literal, Union
 
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from pydantic import Field, StringConstraints, ValidationInfo, field_validator, model_validator
 
 from boneio.core.config.models.base import Model, Str, section
-from boneio.core.utils.naming import serial_key
+from boneio.core.utils.naming import SERIAL_PATTERN, serial_key
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -108,7 +108,9 @@ class Zigbee2mqttBlock(Model):
 class BoneioApiBlock(Model):
     host: str = Field(description="Host", min_length=1)
     port: int = Field(8443, description="Port", ge=1, le=65535)
-    serial: str = Field(description="Controller Serial Number", min_length=1)
+    serial: Annotated[str, StringConstraints(strip_whitespace=True, pattern=f"^{SERIAL_PATTERN}$")] = Field(
+        description="Controller Serial Number"
+    )
 
 
 def boneio_api_serial_errors(devices: list, own_serials: list[str]) -> list[str]:

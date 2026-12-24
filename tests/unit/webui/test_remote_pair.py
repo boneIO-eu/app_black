@@ -9,6 +9,7 @@ device manager and reload.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import subprocess
@@ -50,6 +51,9 @@ from tests.unit.core.remote.test_boneio_api_device import (  # noqa: F401
 )
 from tests.unit.core.test_remote_output_boneio_api import _controller, _entry
 
+#: The real one, which ``quick`` replaces.
+TLS_CONTEXT = boneio_api._tls_context
+
 HEAD = "boneio:\n  name: here  # mine\nmqtt:\n  password: !secret broker\n"
 GARAGE = """\
 # the devices
@@ -68,10 +72,10 @@ TAIL = "# lamps\noutput: []\n"
 @pytest.fixture(autouse=True)
 def _nothing_left_over():
     pairing_rate_limiter._failures.clear()
-    remote_pair._spent = None
+    remote_pair._spent.clear()
     yield
     pairing_rate_limiter._failures.clear()
-    remote_pair._spent = None
+    remote_pair._spent.clear()
     codes._held = None
 
 
@@ -95,7 +99,7 @@ async def there(peer, monkeypatch, tmp_path):  # noqa: F811
     files = tuple(str(path) for path in tls_material.make_leaf(ca).write(tmp_path, "other"))
     monkeypatch.setattr(route.certs, "root_ca", lambda: ca.cert)
     route.forget_pairing()
-    monkeypatch.setattr(boneio_api, "_tls_context", lambda pem: aioboneio.pinned_context(aioboneio.authority(pem)))
+    monkeypatch.setattr(boneio_api, "_tls_context", TLS_CONTEXT)
     asked = []
 
     async def app(scope, receive, send):
@@ -377,6 +381,110 @@ async def test_a_key_not_stored_is_forgotten_after_a_while_and_when_it_is_refuse
     _refused(await here.pair(code=code), 409, "no_pairing_code")
 
 
+async def test_a_kept_key_ends_by_itself_and_is_not_shown(here, there, monkeypatch):
+    monkeypatch.setattr(remote_pair, "CONNECT_SECONDS", 0)
+    monkeypatch.setattr(remote_pair, "KEEP_SECONDS", 0.2)
+    code = there.code()
+    _refused(await here.pair(code=code), 502, "unreachable")
+    [kept] = remote_pair._spent.values()
+    shown = repr(remote_pair._spent)
+    for secret in (code[3:].replace("-", ""), repr(aioboneio.normalize_code(code[3:])), kept.key.secret, kept.key.id):
+        assert secret not in shown
+    await until(lambda: not remote_pair._spent)                          # no other request was made
+
+
+async def test_pairing_another_one_meanwhile_keeps_the_first_key(here, there, monkeypatch):
+    monkeypatch.setattr(remote_pair, "CONNECT_SECONDS", 0)
+    codes_made = []
+    for _ in range(5):
+        codes_made.append(there.code())
+        _refused(await here.pair(code=codes_made[-1]), 502, "unreachable")
+    assert len(remote_pair._spent) == 4                                  # the oldest went
+    keys, kept = there.made(), list(remote_pair._spent.values())
+    monkeypatch.setattr(remote_pair, "CONNECT_SECONDS", 10)
+    assert (await here.pair(code=codes_made[1])).status_code == 200
+    assert here.store.get(SERIAL).key["id"] == kept[0].key.id and len(there.made()) == len(keys) == 5
+    assert kept[0].ending.cancelled() and len(remote_pair._spent) == 3
+    _refused(await here.pair(code=codes_made[0]), 409, "no_pairing_code")
+
+
+@contextlib.asynccontextmanager
+async def _recording(files):
+    """A server that keeps what it is asked, headers and all."""
+    seen = []
+
+    async def app(scope, receive, send):
+        if scope["type"] != "lifespan":
+            seen.append((scope["path"], scope["headers"]))
+
+    async with serving(app, tls=files) as port:
+        await _listening(port)
+        seen.clear()
+        yield SimpleNamespace(port=port, seen=seen)
+
+
+@pytest.fixture
+def public(there, monkeypatch, tmp_path):
+    """The other controller has a certificate this computer's own authorities vouch for, and says so."""
+    file = tmp_path / "public.pem"
+    file.write_bytes(there.ca.cert)
+    monkeypatch.setenv("SSL_CERT_FILE", str(file))
+    monkeypatch.setattr(route, "_pairing", (float("inf"), 200, {"trust": "hostname", "ca": None, "code": None}))
+    there.elsewhere = tuple(str(path) for path in tls_material.make_leaf(there.ca).write(tmp_path, "elsewhere"))
+
+
+async def test_one_trusted_by_its_host_name_is_paired_and_used(here, there, public):
+    reply = await here.pair(code=there.code(), host="localhost", name="Cellar")
+    assert reply.status_code == 200, reply.text
+    paired = here.store.get(SERIAL)
+    assert (paired.trust, paired.ca, paired.host) == ("hostname", None, "localhost")
+    await until(lambda: here.device().link is LinkState.CONNECTED)
+    assert await here.device().control_output("out1", "ON")
+    assert there.peer.commands == [("output/out1/set", "ON")]
+
+
+async def test_a_key_for_a_host_name_goes_only_where_the_code_went(here, there, public, monkeypatch):
+    """Anybody may have a certificate for a name of their own."""
+    monkeypatch.setattr(remote_pair, "CONNECT_SECONDS", 0)
+    code = there.code()
+    _refused(await here.pair(code=code, host="localhost"), 502, "unreachable")
+    monkeypatch.setattr(remote_pair, "CONNECT_SECONDS", 10)
+    async with _recording(there.elsewhere) as other:
+        for host, port in (("localhost", other.port), ("127.0.0.1", other.port), ("127.0.0.1", there.port)):
+            body = _refused(await here.pair(code=code, host=host, port=port), 409, "other_address")
+            assert body["key_kept"] is True and f"localhost:{there.port}" in body["detail"]
+            assert (body["host"], body["port"]) == ("localhost", there.port)
+        assert other.seen == []
+    assert (await here.pair(code=code, host="LOCALHOST")).status_code == 200
+
+
+async def test_a_key_for_an_authority_goes_to_any_address_that_has_it(here, there, monkeypatch, tmp_path):
+    monkeypatch.setattr(remote_pair, "CONNECT_SECONDS", 0)
+    code = there.code()
+    _refused(await here.pair(code=code), 502, "unreachable")
+    monkeypatch.setattr(remote_pair, "CONNECT_SECONDS", 10)
+    false = tuple(str(p) for p in tls_material.make_leaf(tls_material.make_ca("false")).write(tmp_path, "false"))
+    async with _recording(false) as other:
+        assert _refused(await here.pair(code=code, port=other.port), 502, "certificate")["key_kept"] is True
+        assert other.seen == []
+    async with serving(there.app, tls=there.files) as port:
+        await _listening(port)
+        reply = await here.pair(code=code, port=port)
+        assert (reply.status_code, reply.json()["port"]) == (200, port), reply.text
+
+
+@pytest.mark.parametrize("serial", ["blk_1\n  evil: yes", "", "a" * 65, "blk 1", "żółw"])
+async def test_a_serial_that_is_none_is_not_stored_or_told(here, there, monkeypatch, caplog, serial):
+    before = here.config.read_text(encoding="utf-8")
+    monkeypatch.setattr(there.peer.bus.native, "_serial", serial)
+    reply = await here.pair(code=there.code())
+    _refused(reply, 502, "invalid_serial")
+    assert here.config.read_text(encoding="utf-8") == before and here.events() == []
+    assert not (here.config.parent / "controllers.json").exists() and not remote_pair._spent
+    if serial:
+        assert serial not in reply.text and serial not in caplog.text
+
+
 async def test_after_a_failed_write_the_serial_alone_finishes_it(here, there, monkeypatch):
     before = here.config.read_text(encoding="utf-8")
     real = yaml_patch.append_list_entries
@@ -478,6 +586,30 @@ async def test_pairing_at_another_address_changes_only_that(here, there):
         assert here.device("cellar")._at == ("localhost", port)
 
 
+async def test_the_serial_alone_moves_an_entry_only_to_finish_a_pairing(here, there, monkeypatch):
+    async with serving(there.app, tls=there.files) as port:
+        await _listening(port)
+        await _paired(here, there)
+        real = yaml_patch.set_entry_scalars
+        monkeypatch.setattr(yaml_patch, "set_entry_scalars", lambda *a: (_ for _ in ()).throw(OSError("no space left")))
+        _refused(await here.pair(code=there.code(), port=port), 500, "not_saved")
+        monkeypatch.setattr(yaml_patch, "set_entry_scalars", real)
+        reply = await here.finish(SERIAL)
+        assert (reply.status_code, reply.json()["port"]) == (200, port) and f"port: {port}\n" in here.config.read_text()
+        await until(lambda: here.device("cellar").link is LinkState.CONNECTED)
+        # Corrected by a person since: that is where it is.
+        corrected = here.config.read_text(encoding="utf-8").replace(f"port: {port}\n", f"port: {there.port}\n")
+        here.config.write_text(corrected, encoding="utf-8")
+        await here.reload()
+        await until(lambda: here.device("cellar").link is LinkState.CONNECTED)
+        for link in (LinkState.CONNECTED, LinkState.OFFLINE):
+            reply = await here.finish(SERIAL)
+            assert reply.json() == {"saved": True, "repaired": True, "id": "cellar", "name": "Cellar", "serial": SERIAL,
+                                    "host": "127.0.0.1", "port": there.port}, link
+            assert here.config.read_text(encoding="utf-8") == corrected
+            await here.device("cellar").disconnect()
+
+
 async def test_a_reload_during_the_pairing_does_not_undo_it(here, there, monkeypatch):
     old = await _paired(here, there)
     real = remote_pair._look
@@ -493,6 +625,22 @@ async def test_a_reload_during_the_pairing_does_not_undo_it(here, there, monkeyp
     await until(lambda: here.device("cellar").link is LinkState.CONNECTED)
     assert here.device("cellar") is not old
     assert {client.key_id for client in there.peer.bus.native.clients} == {key.id for key in there.made()}
+
+
+async def test_a_reload_right_after_the_key_is_stored_does_not_keep_the_old_address(here, there, monkeypatch):
+    await _paired(here, there)
+    real = remote_pair._configure
+
+    async def reloaded_first(*args, **kwargs):
+        await here.reload()
+        await until(lambda: here.device("cellar").link is LinkState.CONNECTED)   # with the new key, at the old address
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(remote_pair, "_configure", reloaded_first)
+    async with serving(there.app, tls=there.files) as port:
+        await _listening(port)
+        assert (await here.pair(code=there.code(), port=port)).json()["port"] == port
+        assert f"port: {port}\n" in here.config.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("device_id", ["blk_test01", "BLKTEST01"])

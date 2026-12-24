@@ -679,6 +679,14 @@ def test_pairing_is_left_to_a_person_with_a_link(cellar, args, scope):
     assert cellar.config_file.read_text(encoding="utf-8") == before and proposal_routes._store().list() == []
 
 
+def test_another_port_of_a_host_is_another_controller(cellar):
+    token = _key(cellar, KeyScope.WRITE)
+    reply = _call(cellar, token, "boneio_add_discovered_device", kind="boneio_api", host="10.0.0.5", port=9443)
+    assert "?add=boneio_api&host=10.0.0.5&port=9443" in _text(reply)
+    reply = _call(cellar, token, "boneio_add_discovered_device", kind="boneio_api", host="10.0.0.5", port=8443)
+    assert "already configured" in _text(reply)
+
+
 @pytest.mark.parametrize(("args", "says"), [
     ({"serial": "blkcellar"}, "already configured"), ({"host": "10.0.0.5"}, "already configured"),
     ({"serial": "blk_nowhere"}, "announces itself"), ({}, "serial or host"),

@@ -12,6 +12,10 @@ Invariants:
   While the key is not stored, as the serial is only told on the first
   connection, it is kept in memory for ``KEEP_SECONDS`` and used when the same
   code is sent again;
+- the key goes only to who has the authority the code was bound to. Where a host
+  name is what is trusted, that is the address the code was sent to and no other:
+  anybody has a certificate for a name of their own;
+- what the other controller says it is, is checked before it is stored or told;
 - one pairing runs at a time;
 - neither the code, the key nor the authority is in an answer, a log line, an
   error's text or a security event. The request is therefore not described by
@@ -25,13 +29,14 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import ipaddress
 import logging
 import re
 import ssl
-import time
+from dataclasses import dataclass, field
 from importlib import import_module
-from typing import TYPE_CHECKING, Any, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
@@ -47,7 +52,7 @@ from boneio.core.net.mdns import browse
 from boneio.core.remote.base import RemoteDeviceProtocol
 from boneio.core.remote.controller_store import ControllerStore, ControllerStoreError, PairedController
 from boneio.core.security import certificate as certs
-from boneio.core.utils.naming import serial_key
+from boneio.core.utils.naming import SERIAL_PATTERN, serial_key
 from boneio.webui import security_events
 from boneio.webui.routes import config_core, remote_add
 from boneio.webui.routes import proposals as proposal_routes
@@ -64,6 +69,8 @@ SECTION = remote_add.SECTION
 CONNECT_SECONDS = 10
 #: Seconds a key that could not be stored is kept for the same code to be sent again.
 KEEP_SECONDS = 600
+#: Most such keys at a time; the oldest goes.
+MAX_KEPT = 4
 
 _LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 _HOST = re.compile(rf"(?=.{{1,253}}\Z){_LABEL}(?:\.{_LABEL})*")
@@ -86,17 +93,32 @@ _REASONS = {
 _AGAIN = " The code was used, but the key is kept: send the same code again within ten minutes."
 
 
-class _Spent(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class _Spent:
     """A key made with a code and not stored yet."""
 
-    code: bytes
-    offer: PairingOffer
-    key: Key
-    until: float
+    offer: PairingOffer = field(repr=False)
+    key: Key = field(repr=False)
+    #: Forgets it.
+    ending: asyncio.TimerHandle = field(repr=False)
 
 
 _pairing = asyncio.Lock()
-_spent: _Spent | None = None
+#: SHA-256 of the code -> the key it made.
+_spent: dict[bytes, _Spent] = {}
+
+
+def _keep(code: bytes, offer: PairingOffer, key: Key) -> _Spent:
+    ending = asyncio.get_running_loop().call_later(KEEP_SECONDS, _forget, code)
+    spent = _spent[code] = _Spent(offer, key, ending)
+    if len(_spent) > MAX_KEPT:
+        _forget(next(iter(_spent)))
+    return spent
+
+
+def _forget(code: bytes) -> None:
+    if (spent := _spent.pop(code, None)) is not None:
+        spent.ending.cancel()
 
 
 class PairRequest(BaseModel):
@@ -148,31 +170,44 @@ def _entries(config_file: str) -> list:
     return (load_yaml_file(config_file) or {}).get(SECTION) or []
 
 
-def _repoint(config_file: str, paired: PairedController) -> tuple[dict | None, list]:
-    """Put the address of the pairing in the controller's entry, if it has one; that entry, and all there are."""
+def _repoint(config_file: str, paired: PairedController, just_paired: bool) -> tuple[dict | None, list]:
+    """Put the address of the pairing in the controller's entry, if it has one; that entry, and all there are.
+
+    Unless ``just_paired``, not when the key is in use: the entry then has the address a person gave it since.
+    """
     with CONFIG_WRITE_LOCK:
         entries = _entries(config_file)
         entry = neighbour_entry(entries, paired.serial)
-        if entry is not None:
+        if entry is not None and (just_paired or not _in_use(paired)):
             now = {"port": 8443, **entry["boneio_api"]}
             changed = {key: value for key, value in (("host", paired.host), ("port", paired.port)) if now.get(key) != value}
             if changed:
                 index = next(i for i, other in enumerate(entries) if other is entry)
                 yaml_patch.set_entry_scalars(config_file, SECTION, index, "boneio_api", changed)
                 config_core.invalidate_config_cache()
+                entry["boneio_api"] |= changed
         return entry, entries
 
 
-async def _configure(paired: PairedController, name: str | None, request: Request) -> dict:
+def _in_use(paired: PairedController) -> bool:
+    """Whether the running device of this controller was started with the stored key."""
+    return any(
+        cast(Any, device)._key_id == paired.key.get("id")
+        for device in config_core._get_app_state().manager.remote_devices.get_all_devices().values()
+        if device.protocol == RemoteDeviceProtocol.BONEIO_API
+        and serial_key(cast(Any, device).serial) == serial_key(paired.serial)
+    )
+
+
+async def _configure(paired: PairedController, name: str | None, request: Request, *, just_paired: bool) -> dict:
     """Make the configuration reach the paired controller, and apply it.
 
     The key is stored: whatever is refused here is finished with the serial.
     A device already there is replaced by the reload if its key is not the stored one.
     """
     config_file = config_core._get_app_state().yaml_config_file
-    done = {"serial": paired.serial, "host": paired.host, "port": paired.port}
     try:
-        entry, entries = await asyncio.to_thread(_repoint, config_file, paired)
+        entry, entries = await asyncio.to_thread(_repoint, config_file, paired, just_paired)
     except Exception as err:  # noqa: BLE001 - say why, as a section save does
         raise _not_saved(paired, err) from err
     if entry is not None:
@@ -180,7 +215,9 @@ async def _configure(paired: PairedController, name: str | None, request: Reques
             await config_core.reload_configuration([SECTION])
         except HTTPException as err:
             raise _not_applied(paired, err) from err
-        return {"saved": True, "repaired": True, "id": str(entry.get("id")), "name": entry.get("name"), **done}
+        at = entry["boneio_api"]
+        return {"saved": True, "repaired": True, "id": str(entry.get("id")), "name": entry.get("name"),
+                "serial": paired.serial, "host": at.get("host"), "port": at.get("port") or 8443}
     if (mqtt := _mqtt_id(entries, paired.serial)) is not None:
         raise Refused(
             409, "configured_over_mqtt",
@@ -206,7 +243,8 @@ async def _configure(paired: PairedController, name: str | None, request: Reques
         except Exception:  # noqa: BLE001 - the first reason is the one to tell
             written = False
         raise (_not_applied if written else _not_saved)(paired, err) from err
-    return {"saved": True, "repaired": False, "id": entry["id"], "name": entry["name"], **done}
+    return {"saved": True, "repaired": False, "id": entry["id"], "name": entry["name"],
+            "serial": paired.serial, "host": paired.host, "port": paired.port}
 
 
 def _why(err: Exception) -> str:
@@ -319,52 +357,64 @@ async def _look(session: Any, host: str, port: int, spent: _Spent) -> tuple[Clie
 
 async def _pair(host: str, port: int, code: str) -> PairedController:
     """Spend the code on a key, or take the one it was spent on before, and store it."""
-    global _spent
     # Seconds of module-level work: off the event loop.
     boneio_api = await asyncio.to_thread(import_module, "boneio.core.remote.boneio_api")
     import aioboneio
     import aiohttp
 
     try:
-        raw = aioboneio.normalize_code(code)
+        kept = hashlib.sha256(aioboneio.normalize_code(code)).digest()
     except ValueError:
         raise _not_a_controller_code() from None
-    if _spent is not None and time.monotonic() >= _spent.until:
-        _spent = None
+    spent = _spent.get(kept)
+    if spent is not None and spent.offer.ca is None and (
+        (host.lower(), port) != (spent.offer.host.lower(), spent.offer.port)
+    ):
+        at = f"{spent.offer.host}:{spent.offer.port}"
+        raise Refused(
+            409, "other_address",
+            f"This code was used at {at} and its key is good only there, as that controller is known by its host name. "
+            f"Try again with {at}, or take a new code.",
+            key_kept=True, host=spent.offer.host, port=spent.offer.port,
+        )
     helper = config_core._get_app_state().manager.config_helper
     try:
         async with aiohttp.ClientSession() as session:
-            if _spent is None or _spent.code != raw:
+            if spent is None:
                 offer = await aioboneio.fetch_pairing(session, host, port)
                 if offer.ca is not None and offer.ca == await asyncio.to_thread(_own_authority):
                     raise _this_controller()
                 own_name = security_events.clean_username(helper.name or "") or helper.serial_number
                 key = await aioboneio.pair_with_code(session, offer, code, name=own_name)
-                _spent = _Spent(raw, offer, key, time.monotonic() + KEEP_SECONDS)
-            offer, key = _spent.offer, _spent.key
-            client, ready = await _look(session, host, port, _spent)
+                spent = _keep(kept, offer, key)
+            client, ready = await _look(session, host, port, spent)
     except aioboneio.BoneIOError as err:
         reason = _reason(err)
         status, detail = _REASONS[reason]
         if reason == "key_refused":
-            _spent = None
+            _forget(kept)
         more: dict[str, Any] = {}
-        if _spent is not None and _spent.code == raw:
+        if kept in _spent:
             more, detail = {"key_kept": True}, detail + _AGAIN
         if isinstance(err, aioboneio.RateLimited):
             more["retry_after"] = round(err.retry_after or 60)
         _LOGGER.warning("Could not pair with a boneIO Black at %s:%s: %s", host, port, reason)
         raise Refused(status, reason, detail, **more) from None
-    hello = cast(Any, client.hello)
+    hello, offer = cast(Any, client.hello), spent.offer
+    if not re.fullmatch(SERIAL_PATTERN, hello.serial):
+        _forget(kept)
+        _LOGGER.warning("The controller at %s:%s has a serial that is none; not paired", host, port)
+        raise Refused(502, "invalid_serial", "What answered there gives a serial number no boneIO Black has, so nothing "
+                      "was stored.")
     if serial_key(hello.serial) in {serial_key(serial) for serial in config_core._controller_serials()}:
-        _spent = None
+        _forget(kept)
         raise _this_controller()
     before = await asyncio.to_thread(_store().get, hello.serial)
     paired = PairedController(
         serial=hello.serial,
         trust=offer.trust,
         ca=ssl.DER_cert_to_PEM_cert(offer.ca) if offer.ca is not None else None,
-        key=key.to_dict(),
+        key=spent.key.to_dict(),
         # One still starting tells less than it has.
         catalogue=boneio_api.catalogue_of(client) if ready or before is None else before.catalogue,
         host=host,
@@ -375,7 +425,7 @@ async def _pair(host: str, port: int, code: str) -> PairedController:
         await asyncio.to_thread(_store().put, paired)
     except ControllerStoreError as err:
         raise Refused(500, "not_stored", f"The key could not be stored: {err}.{_AGAIN}", key_kept=True) from err
-    _spent = None
+    _forget(kept)
     return paired
 
 
@@ -414,7 +464,7 @@ async def pair_boneio(request: Request) -> JSONResponse:
                     where=f"'{paired.name or paired.serial}' ({paired.serial})",
                 )
             name = security_events.clean_username(body.name or "") or None
-            return JSONResponse(await _configure(paired, name, request))
+            return JSONResponse(await _configure(paired, name, request, just_paired=body.code is not None))
     except Refused as err:
         headers = {"Retry-After": str(err.body["retry_after"])} if "retry_after" in err.body else None
         return JSONResponse(err.body, status_code=err.status, headers=headers)

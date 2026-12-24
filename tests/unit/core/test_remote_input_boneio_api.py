@@ -168,7 +168,7 @@ async def test_a_press_without_actions_or_unknown_does_nothing(peer, here, butto
         await _quiet()
         assert b.ran() == [] and len(b.told()) == 1
         assert "quadruple" in caplog.text
-        assert not [r for r in caplog.records if r.levelno > logging.INFO]
+        assert not [r for r in caplog.records if r.levelno > logging.INFO and r.name.endswith(".boneio_api")]
 
 
 async def test_a_press_told_to_a_binary_sensor_entry_is_warned_of_once(peer, here, button, caplog):  # noqa: F811

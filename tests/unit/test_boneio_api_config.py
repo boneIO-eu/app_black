@@ -51,6 +51,9 @@ def test_the_port_defaults_to_the_native_api_s():
         {"serial": "blk_1"},
         {"host": "", "serial": "blk_1"},
         {"host": "h", "serial": ""},
+        {"host": "h", "serial": "blk_1\n  x: y"},
+        {"host": "h", "serial": "blk 1"},
+        {"host": "h", "serial": "a" * 65},
         {"host": "h", "serial": "blk_1", "port": 0},
         {"host": "h", "serial": "blk_1", "port": 65536},
     ],
@@ -58,6 +61,11 @@ def test_the_port_defaults_to_the_native_api_s():
 def test_a_neighbour_needs_a_host_a_serial_and_a_real_port(block):
     with pytest.raises(ValidationError):
         DEVICES.validate_python([{**_neighbour(), "boneio_api": block}])
+
+
+@pytest.mark.parametrize("serial", ["blk269255", "BLK_269255", "blk_unknown", " blk_269255\t"])
+def test_white_space_around_a_serial_is_dropped(serial):
+    assert DEVICES.validate_python([_neighbour(serial)])[0].boneio_api.serial == serial.strip()
 
 
 def _with_pasted_key(**more):
