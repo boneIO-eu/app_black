@@ -12,6 +12,8 @@ import threading
 import time
 from typing import Any
 
+from boneio.core.atomic_file import write_atomically
+
 _LOGGER = logging.getLogger(__name__)
 
 #: How long a flush waits for others to share its write.
@@ -46,8 +48,9 @@ class StateManager:
         # Set by the final save; nothing is written after it.
         self._shutting_down = False
         self._final_saved = False
-        # Set by start_over(); only the hardware's states are written from then on.
-        self._hardware_only = False
+        # Set by start_over() and restore(): what every later save writes,
+        # whatever the running application holds.
+        self._held: dict | None = None
         # A save asked for while one is being written, done once that one is.
         self._save_again = False
         # Snapshots are numbered on the event loop, in the order the state
@@ -157,15 +160,61 @@ class StateManager:
         if time.monotonic() - self._snapshot_at >= within:
             self.save_attribute(attr_type, attribute, value)
 
-    def start_over(self) -> None:
+    def start_over(self) -> bool:
         """Drop from the file every state but the hardware's, at once and for good.
 
         For when the configuration is replaced by another board's. The running
         application still holds the old states and goes on changing them until
         the restart; no save writes them again. Call on the event loop.
+
+        Returns:
+            bool: Whether the file was written.
         """
-        self._hardware_only = True
-        self._save_state()
+        held = self._state if self._held is None else self._held
+        return self._hold({key: value for key, value in held.items() if key == HARDWARE_SECTION})
+
+    def restore(self, path: str) -> bool:
+        """Put back the states ``backup`` wrote to ``path``, at once and for good.
+
+        They belong to the configuration restored with them, which the running
+        application takes on at the restart, so no save writes anything else.
+        The hardware's states stay as they are now. Call on the event loop.
+
+        Returns:
+            bool: Whether the file was written.
+        """
+        try:
+            with open(path, encoding="utf-8") as f:
+                states = json.load(f)
+            if not isinstance(states, dict):
+                raise ValueError("not a mapping")
+        except (OSError, ValueError) as err:
+            _LOGGER.error("The states in %s could not be read, keeping the present ones: %s", path, err)
+            return False
+        now = self._state if self._held is None else self._held
+        if HARDWARE_SECTION in now:
+            states[HARDWARE_SECTION] = now[HARDWARE_SECTION]
+        return self._hold(states)
+
+    def backup(self, path: str) -> None:
+        """Write the states as the file should hold them now to ``path``.
+
+        Raises:
+            OSError: ``path`` cannot be written.
+        """
+        write_atomically(path, self._snapshot()[1])
+
+    def _hold(self, states: dict) -> bool:
+        """Write ``states`` now and at every later save."""
+        self._held = json.loads(json.dumps(states))
+        saved = self._save_state()
+        if not saved:
+            _LOGGER.error(
+                "The state file %s still holds the old states. The next save writes it again; "
+                "a restart before one succeeds starts from the old states.",
+                self._file,
+            )
+        return saved
 
     def get(self, attr_type: str, attr: str, default_value: Any = None) -> Any:
         """Retrieve attribute from json."""
@@ -187,9 +236,7 @@ class StateManager:
         """
         self._snapshot_seq += 1
         self._snapshot_at = time.monotonic()
-        state = self._state
-        if self._hardware_only:
-            state = {key: value for key, value in state.items() if key == HARDWARE_SECTION}
+        state = self._state if self._held is None else self._held
         return self._snapshot_seq, json.dumps(state, indent=2)
 
     def _save_state(self) -> bool:
@@ -289,10 +336,10 @@ class StateManager:
         """Return once the file holds the state as it is now; whether it does.
 
         Those who ask before the write starts share it. After the final save
-        nothing more reaches the file. After start_over() the file does not hold
-        the state.
+        nothing more reaches the file. After start_over() or restore() the file
+        does not hold the state.
         """
-        if self._shutting_down or self._hardware_only:
+        if self._shutting_down or self._held is not None:
             return False
         if self._next_flush is None:
             self._next_flush = self._loop.create_task(self._flush())

@@ -357,11 +357,11 @@ async def set_board_type(
             detail=f"This system image has no {payload.type} configuration for board {revision}.",
         )
 
-    await asyncio.to_thread(_install_board_config, template, _config_dir)
     # Imported here: system imports this module.
-    from boneio.webui.routes.system import start_states_over
+    from boneio.webui.routes.system import states_of
 
-    start_states_over(str(_config_dir / "config.yaml"))
+    states_of(str(_config_dir / "config.yaml")).start_over()
+    await asyncio.to_thread(_install_board_config, template, _config_dir)
     _LOGGER.info("First-run wizard configured the controller as %s (board %s)", payload.type, revision)
 
     restarting = is_running_as_service()

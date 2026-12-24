@@ -84,18 +84,17 @@ def set_app_state(app_state):
     _app_state = app_state
 
 
-def start_states_over(config_file: str) -> None:
-    """Forget the states that belong to the configuration being replaced.
+def states_of(config_file: str) -> StateManager:
+    """The states of the configuration ``config_file``, to start over, back up or restore.
 
-    Through the running manager, which would otherwise save them again at the
-    restart; without one, in the file itself. Call on the event loop.
+    The running manager's, which would otherwise save them again at the
+    restart; without one, the file itself. Call on the event loop.
 
     Args:
-        config_file: Path to the config.yaml being replaced.
+        config_file: Path to config.yaml.
     """
     manager = getattr(_app_state, "manager", None)
-    states = manager.state_manager if manager is not None else StateManager(state_file_path(config_file))
-    states.start_over()
+    return manager.state_manager if manager is not None else StateManager(state_file_path(config_file))
 
 
 def set_config_helper_getter(getter):

@@ -30,7 +30,7 @@ from boneio.core.config.yaml_util import (
 )
 from boneio.factory_config import HARDWARE_SENSORS, OLDEST_REVISION, template_dir, type_folder
 from boneio.version import __version__
-from boneio.webui.routes.system import get_config_helper, start_states_over
+from boneio.webui.routes.system import get_config_helper, states_of
 from boneio.webui.services.logs import is_running_as_service
 
 if TYPE_CHECKING:
@@ -41,6 +41,9 @@ from boneio.core import system_ops
 _LOGGER = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["update"])
+
+#: The states, beside the YAML files in a factory reset's backup.
+STATE_BACKUP = "state.json"
 
 # ── GitHub releases cache ────────────────────────────────────────────────
 # Unauthenticated GitHub API allows 60 req/h per IP.
@@ -1115,6 +1118,7 @@ async def factory_reset(request: FactoryResetRequest):
             os.makedirs(backup_path, exist_ok=True)
             for yaml_file in yaml_files:
                 shutil.copy2(yaml_file, backup_path)
+            states_of(os.path.join(config_dir, "config.yaml")).backup(os.path.join(backup_path, STATE_BACKUP))
             _LOGGER.info(f"Configuration backup created at {backup_path}")
         
         # Step 2: Remove old configuration files. Not secrets.yaml:
@@ -1135,6 +1139,9 @@ async def factory_reset(request: FactoryResetRequest):
                 "message": f"No YAML files found in example config for {device_type}"
             }
         
+        # Before the new configuration is in place; the backup has them.
+        states_of(os.path.join(config_dir, "config.yaml")).start_over()
+
         copied_files = []
         adjusted_files = []
         for example_file in example_files:
@@ -1163,9 +1170,6 @@ async def factory_reset(request: FactoryResetRequest):
         
         if mqtt_password and os.path.exists(os.path.join(config_dir, "mqtt.yaml")):
             _keep_mqtt_password(config_dir, mqtt_password)
-
-        # Only now: a reset that failed above keeps the states.
-        start_states_over(os.path.join(config_dir, "config.yaml"))
 
         _LOGGER.info(f"Factory reset completed for device type: {device_type}, version: {version}")
         
@@ -1264,6 +1268,10 @@ async def restore_config_backup(request: RestoreConfigBackupRequest):
             shutil.copy2(yaml_file, dest_path)
             restored_files.append(filename)
             _LOGGER.info(f"Restored {filename} from backup")
+        
+        states_backup = os.path.join(backup_path, STATE_BACKUP)
+        if os.path.isfile(states_backup):
+            states_of(os.path.join(config_dir, "config.yaml")).restore(states_backup)
         
         return {
             "status": "success",

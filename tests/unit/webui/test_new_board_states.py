@@ -66,13 +66,9 @@ async def test_a_factory_reset_leaves_only_the_hardware_states(home, monkeypatch
     assert await _stop(running) == {"hardware": HARDWARE}
 
 
-async def test_a_reset_that_fails_keeps_the_states(home, monkeypatch):
+async def test_a_reset_with_nothing_to_copy_keeps_the_states(home, monkeypatch):
     running = _running(home, monkeypatch)
-
-    def _no_copy(*args):
-        raise OSError("disk full")
-
-    monkeypatch.setattr(update.shutil, "copy2", _no_copy)
+    monkeypatch.setattr(update.glob, "glob", lambda pattern: [])
     request = update.FactoryResetRequest(device_type="32x10", version="1.1")
     assert (await update.factory_reset(request))["status"] == "error"
     assert json.loads(running.path.read_text(encoding="utf-8")) == OLD
@@ -101,3 +97,99 @@ async def test_the_wizard_leaves_only_the_hardware_states(home, monkeypatch):
     await onboarding.set_board_type(onboarding.BoardTypeRequest(type="cover"), admin, None)
 
     assert await _stop(running) == {"hardware": HARDWARE}
+
+
+def _reset() -> update.FactoryResetRequest:
+    return update.FactoryResetRequest(device_type="32x10", version="1.1")
+
+
+def _old_config(home: Path) -> None:
+    (home / "boneio" / "config.yaml").write_text("boneio:\n  name: old\n")
+
+
+async def _restore(backup_path: str) -> None:
+    request = update.RestoreConfigBackupRequest(backup_path=backup_path)
+    assert (await update.restore_config_backup(request))["status"] == "success"
+
+
+async def test_restoring_the_backup_of_a_reset_brings_the_states_back(home, monkeypatch):
+    _old_config(home)
+    running = _running(home, monkeypatch)
+    backup = (await update.factory_reset(_reset()))["backup_path"]
+    await _restore(backup)
+    assert json.loads(running.path.read_text(encoding="utf-8")) == OLD
+    # Neither the relays going off nor the final save takes them away again.
+    assert await _stop(running) == OLD
+
+
+async def test_the_states_come_back_after_a_restart_too(home, monkeypatch):
+    _old_config(home)
+    running = _running(home, monkeypatch)
+    backup = (await update.factory_reset(_reset()))["backup_path"]
+    # The new board runs and has states of its own.
+    running.path.write_text(json.dumps({"hardware": {"mcp_0x21_inverted": False}, "output": {"out_01": False}}))
+    states = StateManager(str(running.path))
+    running.manager._state_manager = running.manager.state_manager = states
+    running.manager.sensors = SimpleNamespace(store_energy_totals=lambda: None)
+    running.states = states
+    await _restore(backup)
+    after = await _stop(running)
+    # How the relays switch is the controller's now, not the backup's.
+    assert after == {**OLD, "hardware": {"mcp_0x21_inverted": False}}
+
+
+async def test_a_backup_without_states_leaves_them_alone(home, monkeypatch):
+    running = _running(home, monkeypatch)
+    backup = home / "old_backup"
+    backup.mkdir()
+    (backup / "config.yaml").write_text("boneio:\n  name: old\n")
+    await _restore(str(backup))
+    assert json.loads(running.path.read_text(encoding="utf-8")) == OLD
+    running.states.save_attribute("output", "out_02", True)
+    running.manager.save_before_exit()
+    assert json.loads(running.path.read_text(encoding="utf-8"))["output"] == {"out_01": True, "out_02": True}
+
+
+async def test_a_reset_that_fails_while_copying_can_be_restored(home, monkeypatch):
+    _old_config(home)
+    running = _running(home, monkeypatch)
+    real_copy = update.shutil.copy2
+
+    def _no_templates(source, target):
+        if "factory_config" in str(source):
+            raise OSError("disk full")
+        return real_copy(source, target)
+
+    monkeypatch.setattr(update.shutil, "copy2", _no_templates)
+    assert (await update.factory_reset(_reset()))["status"] == "error"
+    monkeypatch.setattr(update.shutil, "copy2", real_copy)
+    (backup,) = (home / "boneio_config_backups").iterdir()
+    await _restore(str(backup))
+    assert await _stop(running) == OLD
+
+
+async def test_a_state_file_that_cannot_be_written_is_said(home, monkeypatch, caplog):
+    running = _running(home, monkeypatch)
+    monkeypatch.setattr(running.states, "_replace_file", lambda payload: False)
+    assert running.states.start_over() is False
+    assert "old states" in caplog.text
+
+
+async def test_the_wizard_clears_the_states_before_the_new_configuration(home, monkeypatch):
+    (home / "boneio" / onboarding.BOARD_TYPE_PENDING).write_text("0.8\n")
+    template = home / "templates" / "0.8" / "cover"
+    template.mkdir(parents=True)
+    (template / "config.yaml").write_text("# cover\n")
+    monkeypatch.setattr(onboarding, "FACTORY_TEMPLATE_DIR", home / "templates")
+    monkeypatch.setattr(onboarding, "is_running_as_service", lambda: False)
+    monkeypatch.setattr(onboarding, "_config_dir", home / "boneio")
+    running = _running(home, monkeypatch)
+    seen = []
+    monkeypatch.setattr(
+        onboarding, "_install_board_config", lambda *args: seen.append(json.loads(running.path.read_text()))
+    )
+    admin = SimpleNamespace(state=SimpleNamespace(role=Role.ADMIN))
+
+    await onboarding.set_board_type(onboarding.BoardTypeRequest(type="cover"), admin, None)
+
+    assert seen == [{"hardware": HARDWARE}]
