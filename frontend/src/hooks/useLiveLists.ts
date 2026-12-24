@@ -29,11 +29,12 @@ export function takeLists(device: RemoteDevice, reported: ReportedLists): Remote
  * One just paired has nothing to pick from until it connects, and one that
  * answers again no longer has its lists from the store: they are read again
  * while the page is shown. The same array until something changes, and as
- * given without such a controller, which then costs no request.
+ * given without such a controller, or while not `enabled`, which then costs no
+ * request.
  */
-export function useWithLiveLists<T extends RemoteDevice>(devices: T[]): T[] {
+export function useWithLiveLists<T extends RemoteDevice>(devices: T[], enabled = true): T[] {
   // A section written by hand may be no list at all; every section's page is under this hook.
-  const any = Array.isArray(devices) && devices.some((d) => d?.protocol === 'boneio_api');
+  const any = enabled && Array.isArray(devices) && devices.some((d) => d?.protocol === 'boneio_api');
   const { devices: live } = useLiveRemoteDevices(any ? 5000 : null);
   const reported = JSON.stringify(
     live

@@ -190,6 +190,32 @@ describe('PairControllerDialog', () => {
     expect(post).toHaveBeenLastCalledWith(PAIR, { serial: 'blk_abc123' }, expect.anything());
   });
 
+  it.each([
+    ['another pairing is under way', { response: { data: { code: 'busy' } } }],
+    ['nothing answers', new Error('timeout')],
+  ])('still finishes with the serial after %s: the code is spent', async (_, second) => {
+    show({ host: '192.168.1.50' });
+    refuse(500, { code: 'not_applied', detail: '', serial: 'blk_abc123' });
+    await submit();
+    post.mockRejectedValueOnce(second);
+    await userEvent.click(await screen.findByRole('button', { name: 'pair_controller.finish' }));
+    post.mockResolvedValue({ data: PAIRED });
+    await waitFor(() => expect(button('pair_controller.finish').disabled).toBe(false));
+    await userEvent.click(button('pair_controller.finish'));
+    expect(post).toHaveBeenCalledTimes(3);
+    expect(post).toHaveBeenLastCalledWith(PAIR, { serial: 'blk_abc123' }, expect.anything());
+  });
+
+  it('wants a code again once the key is gone', async () => {
+    found({ ...cellar, paired: true });
+    show();
+    refuse(404, { code: 'not_paired', detail: '' });
+    await userEvent.click(await screen.findByRole('button', { name: 'pair_controller.add: Cellar' }));
+    expect(await screen.findByText('pair_controller.errors.not_paired')).toBeTruthy();
+    expect(field('code').disabled).toBe(false);
+    expect(button('pair_controller.pair')).toBeTruthy();
+  });
+
   it('takes in the device that was written before the reload failed', async () => {
     const entry = { id: 'cellar', protocol: 'boneio_api', boneio_api: { host: 'h', serial: 'blk_abc123' } };
     const saved = vi.fn();

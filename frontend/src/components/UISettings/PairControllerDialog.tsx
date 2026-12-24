@@ -121,6 +121,8 @@ function Pairing({ target, onClose, onPaired, busy, setBusy, codeField }: Props 
         setHost(refused.host);
         setPort(refused.port ?? DEFAULT_PORT);
       }
+      // Its key is stored still, whatever stopped it this time: no code brings it further.
+      if ('serial' in request && refused.code !== 'not_paired') refused.serial ??= request.serial;
       if (refused.code === 'not_applied' && refused.serial) void takeWrittenController(refused.serial);
       setFailure(refused);
     } finally {

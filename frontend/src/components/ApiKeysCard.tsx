@@ -99,6 +99,20 @@ export default function ApiKeysCard({ mcpEnabled = null, onEnableMcp }: Props = 
     void load();
   }, [load]);
 
+  // The controller just paired connects a moment after its key is there: looked
+  // for until it has, a minute at most.
+  const [justPaired, setJustPaired] = useState<string | null>(null);
+  const waiting = justPaired !== null && !connections.some((c) => c.key_id === justPaired);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setInterval(() => void load(), 5000);
+    const enough = window.setTimeout(() => setJustPaired(null), 60_000);
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(enough);
+    };
+  }, [waiting, load]);
+
   const handleRevoke = async (key: ApiKey) => {
     const controller = key.scope === 'controller';
     const yes = await ask({
@@ -272,10 +286,11 @@ export default function ApiKeysCard({ mcpEnabled = null, onEnableMcp }: Props = 
               ) : (
                 <PairWithCode
                   scope="controller"
-                  onPaired={(name) => {
+                  onPaired={(name, keyId) => {
                     setError(null);
                     setNotice(t('home_assistant.paired', { name }));
                     setAboutController(true);
+                    setJustPaired(keyId);
                     void load();
                   }}
                 />

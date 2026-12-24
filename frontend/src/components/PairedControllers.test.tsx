@@ -20,7 +20,9 @@ vi.mock('@/api/axios', () => ({
     delete: (...args: unknown[]) => del(...args),
   },
 }));
-vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+// One function for all renders, as the real one: the card loads again when it changes.
+const t = (key: string) => key;
+vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => ({ t }) }));
 
 const key = (id: string, name: string, scope: string, permissions = {}) => ({
   id, name, scope, owner: 'pawel', created_at: '2026-12-20T10:00:00+00:00', expires_at: '2027-12-20T10:00:00+00:00', last_used: '', permissions,
@@ -104,6 +106,34 @@ describe('paired controllers', () => {
       await waitFor(() => expect(screen.queryByText(CODE)).toBeNull());
       expect(await screen.findByText('Garage')).toBeTruthy();
       expect((await card()).textContent).toContain('home_assistant.paired');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows the connection of a controller just paired, which comes only later, and then stops asking', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
+    try {
+      // The key it had before is still connected: that is not the new one.
+      const before = { ...garage, id: 'c0' };
+      const old = { key_id: 'c0', address: '192.168.1.60', since: '2026-12-24T10:00:00+00:00' };
+      serve([before], [old]);
+      post.mockResolvedValue({ data: { code: CODE, expires_at: new Date(Date.now() + 600_000).toISOString() } });
+      render(<ApiKeysCard />);
+      await userEvent.click(await screen.findByRole('button', { name: 'paired_controllers.show_code' }));
+      await screen.findByText(CODE);
+      const made = { ...garage, created_at: new Date(Date.now() + 1000).toISOString() };
+      serve([before, made], [old]);
+      await vi.advanceTimersByTimeAsync(3100);
+      await waitFor(async () => expect(within(await card()).getAllByText('Garage')).toHaveLength(2));
+      expect(screen.getAllByText('home_assistant.connected')).toHaveLength(1);
+
+      serve([before, made], [old, { ...old, key_id: 'c1' }]);
+      await vi.advanceTimersByTimeAsync(5100);
+      await waitFor(() => expect(screen.getAllByText('home_assistant.connected')).toHaveLength(2));
+      const asked = get.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(get.mock.calls.length).toBe(asked);
     } finally {
       vi.useRealTimers();
     }

@@ -32,7 +32,7 @@ const WORDS = {
  */
 export default function PairWithCode({ scope, onPaired }: {
   scope: keyof typeof WORDS;
-  onPaired: (name: string) => void;
+  onPaired: (name: string, keyId: string) => void;
 }) {
   const { t } = useTranslation();
   const [issued, setIssued] = useState<IssuedCode | null>(null);
@@ -62,12 +62,12 @@ export default function PairWithCode({ scope, onPaired }: {
     const timer = window.setInterval(async () => {
       try {
         const { data } = await axios.get('/api/api-keys');
-        const made = ((data?.keys ?? []) as { name: string; scope: string; created_at: string }[]).find(
+        const made = ((data?.keys ?? []) as { id: string; name: string; scope: string; created_at: string }[]).find(
           (key) => key.scope === scope && Date.parse(key.created_at) >= since - 1000,
         );
         if (made) {
           setIssued(null);
-          notify.current(made.name);
+          notify.current(made.name, made.id);
         }
       } catch {
         // Asked again in three seconds.

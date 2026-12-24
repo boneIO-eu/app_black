@@ -78,6 +78,9 @@ function LoadingSpinner({ message }: { message: string }) {
   );
 }
 
+/** Sections whose forms have nothing of a remote device to pick. */
+const NO_DEVICE_PICKERS = ['remote_devices', 'areas', 'adc', 'board_sensors', 'modbus', 'modbus_devices'];
+
 /**
  * Renders ArrayTableWidget with all required props.
  */
@@ -105,7 +108,8 @@ function ArraySectionContent({
   );
 
   const remoteDevices = useMemo(() => formData.remote_devices || [], [formData.remote_devices]);
-  const allRemoteDevices = useWithLiveLists(remoteDevices);
+  // Not where nothing is picked from the lists; the Remote devices page reads them itself.
+  const liveDevices = useWithLiveLists(remoteDevices, !NO_DEVICE_PICKERS.includes(activeSection));
 
   // A presence simulation is a handful of ordinary schedules, so the way in is
   // here rather than as a section of its own: a page for it would have nothing
@@ -166,7 +170,7 @@ function ArraySectionContent({
       /* The saved buses: the device ids are checked against the stored section. */
       modbusBusIds={modbusBusIds}
       allVirtualEnergySensors={formData.virtual_energy_sensor || []}
-      allRemoteDevices={allRemoteDevices}
+      allRemoteDevices={liveDevices}
       allRemoteInputs={formData.remote_inputs || []}
       allVirtualSwitches={formData.virtual_switch || []}
       /* Only the schedules table reads this, to keep "run now" from firing a
