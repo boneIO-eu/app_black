@@ -14,13 +14,6 @@ interface TimePeriodObject {
 }
 
 /**
- * Bezpieczne sprawdzenie czy schemat jest obiektem JsonSchema i ma właściwość properties
- */
-function hasProperties(schema: unknown): schema is JsonSchema {
-  return !!schema && typeof schema === 'object' && 'properties' in schema;
-}
-
-/**
  * Bezpieczna konwersja schematu do JsonSchema
  */
 function asExtendedSchema(schema: unknown): JsonSchema | undefined {
@@ -87,7 +80,20 @@ function asExtendedSchema(schema: unknown): JsonSchema | undefined {
   };
 
   /**
-   * Convert form data back to original types based on original data and schema
+   * The entry of a list as it was loaded: the one with its id (and its type,
+   * where the page shows several sections as one). By its place in the list
+   * only where neither has an id. None for a new entry, or one with a new id.
+   */
+  const originalOf = (item: ConfigRecord, index: number, originals: unknown): unknown => {
+    const list = (Array.isArray(originals) ? originals : []) as (ConfigRecord | null | undefined)[];
+    if (item.id) return list.find(o => o?.id === item.id && o?._type === item._type);
+    return list[index]?.id ? undefined : list[index];
+  };
+
+  /**
+   * Convert form data back to original types based on original data and schema.
+   * Durations follow the schema, so a new entry has them written with their
+   * unit too; a number typed as text is one again where the original was.
    */
   export const convertFormDataToOriginalTypes = <T,>(formData: T, originalData: unknown, schema?: unknown): T =>
     convertFormDataValue(formData, originalData, schema) as T;
@@ -95,46 +101,18 @@ function asExtendedSchema(schema: unknown): JsonSchema | undefined {
   const convertFormDataValue = (formData: unknown, originalData: unknown, schema?: unknown): unknown => {
     // Konwertujemy schema do ExtendedJSONSchema
     const extendedSchema = asExtendedSchema(schema);
-    console.log("convertFormDataToOriginalTypes", formData, originalData, schema)
     
     // Handle arrays at top level - don't convert to object!
     if (Array.isArray(formData)) {
-      const itemsSchema = extendedSchema?.items;
-      return formData.map((item: unknown, index: number) => {
-        if (typeof item === 'object' && item !== null) {
-          const originalItem = Array.isArray(originalData) && index < originalData.length ? originalData[index] : {};
-          
-          // Convert timeperiod fields
-          const convertedItem: ConfigRecord = { ...item };
-          if (hasProperties(itemsSchema) && itemsSchema.properties) {
-            Object.keys(convertedItem).forEach(itemKey => {
-              const itemPropSchema = itemsSchema.properties?.[itemKey];
-              const itemValue = convertedItem[itemKey];
-              
-              if (itemPropSchema && 
-                  typeof itemPropSchema === 'object' && 
-                  itemPropSchema['x-timeperiod'] === true && 
-                  typeof itemValue === 'number') {
-                convertedItem[itemKey] = convertMillisecondsToTimeperiod(itemValue);
-              }
-            });
-          }
-          
-          // Recursively convert nested objects
-          if (originalItem && typeof originalItem === 'object') {
-            return convertFormDataValue(convertedItem, originalItem, itemsSchema);
-          }
-          
-          return convertedItem;
-        }
-        return item;
-      });
+      return formData.map((item: unknown, index: number) =>
+        typeof item === 'object' && item !== null
+          ? convertFormDataValue(item, originalOf(item as ConfigRecord, index, originalData), extendedSchema?.items)
+          : item);
     }
     
-    if (!originalData || typeof originalData !== 'object') return formData;
     if (!formData || typeof formData !== 'object') return formData;
 
-    const original = originalData as ConfigRecord;
+    const original = (originalData && typeof originalData === 'object' ? originalData : {}) as ConfigRecord;
     const converted: ConfigRecord = { ...formData };
     
     // Przetwarzamy wszystkie klucze z formData, nie tylko z originalData
@@ -144,77 +122,12 @@ function asExtendedSchema(schema: unknown): JsonSchema | undefined {
       const originalValue = original[key];
       const propSchema = extendedSchema?.properties?.[key];
       
-      // Jeśli klucz nie istnieje w originalData, zachowujemy wartość z formularza
-      if (originalValue === undefined || originalValue === null) {
-        return;
-      }
-      
       const originalType = typeof originalValue;
       
       // Handle array with items schema
       if (Array.isArray(currentValue)) {
-        // Sprawdzamy czy schema ma definicję items
         if (propSchema && typeof propSchema === 'object' && propSchema.items) {
-          converted[key] = currentValue.map((item: unknown, index: number) => {
-            // Sprawdzamy czy element jest obiektem i czy mamy odpowiedni schemat
-            if (typeof item === 'object' && item !== null && typeof propSchema.items === 'object') {
-              const itemsSchema = propSchema.items;
-              const originalItem = Array.isArray(originalValue) && index < originalValue.length ? originalValue[index] : {};
-              
-              // Konwertujemy pola timeperiod ZAWSZE (dla nowych i istniejących elementów)
-              const convertedItem: ConfigRecord = { ...item };
-              // Process all keys, not just those in schema (to catch TimePeriod objects)
-              Object.keys(convertedItem).forEach(itemKey => {
-                const itemPropSchema = hasProperties(itemsSchema) ? itemsSchema.properties?.[itemKey] : undefined;
-                const val = convertedItem[itemKey];
-                
-                // Check if this is a timeperiod field (by schema or by detecting TimePeriod object)
-                const isTimePeriodSchema = itemPropSchema && 
-                    typeof itemPropSchema === 'object' && 
-                    itemPropSchema['x-timeperiod'] === true;
-                const isTimePeriodObject = typeof val === 'object' && val !== null &&
-                    ('milliseconds' in val || 'seconds' in val || 
-                     'minutes' in val || 'hours' in val || 
-                     '_total_in_seconds' in val);
-                
-                if (isTimePeriodSchema || isTimePeriodObject) {
-                  // If already string with unit (from SimpleTimePeriodInput), keep it
-                  if (typeof val === 'string' && /^\d+(\.\d+)?\s*(ms|s|sec|min|h|hours?)$/i.test(val)) {
-                    // Already has unit, keep as-is
-                  }
-                  // If number (milliseconds), convert to string with unit
-                  else if (typeof val === 'number') {
-                    convertedItem[itemKey] = convertMillisecondsToTimeperiod(val);
-                  }
-                  // If TimePeriod object from backend, convert to string
-                  else if (isTimePeriodObject) {
-                    const period = val as TimePeriodObject;
-                    if (period.hours !== undefined && period.hours > 0) {
-                      convertedItem[itemKey] = `${period.hours}h`;
-                    } else if (period.minutes !== undefined && period.minutes > 0) {
-                      convertedItem[itemKey] = `${period.minutes}min`;
-                    } else if (period.seconds !== undefined && period.seconds > 0) {
-                      convertedItem[itemKey] = `${period.seconds}s`;
-                    } else if (period.milliseconds !== undefined && period.milliseconds > 0) {
-                      convertedItem[itemKey] = `${period.milliseconds}ms`;
-                    } else if (period._total_in_seconds !== undefined) {
-                      convertedItem[itemKey] = convertMillisecondsToTimeperiod(period._total_in_seconds * 1000);
-                    } else {
-                      convertedItem[itemKey] = '0s';
-                    }
-                  }
-                }
-              });
-              
-              // Jeśli mamy oryginalny element, używamy rekurencji dla pozostałych pól
-              if (originalItem && typeof originalItem === 'object') {
-                return convertFormDataValue(convertedItem, originalItem, itemsSchema);
-              }
-              
-              return convertedItem;
-            }
-            return item;
-          });
+          converted[key] = convertFormDataValue(currentValue, originalValue, propSchema);
         }
       }
       // Handle timeperiod fields - keep string values with units as-is
@@ -269,8 +182,7 @@ function asExtendedSchema(schema: unknown): JsonSchema | undefined {
         }
       }
       // Handle nested objects recursively
-      else if (typeof currentValue === 'object' && currentValue !== null && 
-               typeof originalValue === 'object' && originalValue !== null) {
+      else if (typeof currentValue === 'object' && currentValue !== null) {
         converted[key] = convertFormDataValue(currentValue, originalValue, 
           propSchema && typeof propSchema === 'object' ? propSchema : undefined);
       }
