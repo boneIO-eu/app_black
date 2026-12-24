@@ -69,7 +69,7 @@ describe('ApiKeysCard', () => {
     expect(screen.queryByPlaceholderText('api_keys.name_placeholder')).toBeNull();
     await pick('api_keys.new.kind_agent');
     expect(screen.getByText('api_keys.new.scope_write')).toBeTruthy();
-    expect(screen.queryByText('api_keys.new.target_home_assistant')).toBeNull();
+    expect(screen.queryByText('api_keys.new.controller_note')).toBeNull();
     // Not before it is known what the key may do.
     expect(screen.queryByPlaceholderText('api_keys.name_placeholder')).toBeNull();
     expect((screen.getByText('api_keys.create_button') as HTMLButtonElement).disabled).toBe(true);
@@ -78,7 +78,8 @@ describe('ApiKeysCard', () => {
   it('makes a Home Assistant key for a year, named already', async () => {
     await open();
     await pick('api_keys.new.kind_integration');
-    await pick('api_keys.new.target_home_assistant');
+    // Another controller gets its key by pairing, never from here.
+    expect(screen.getByText('api_keys.new.controller_note')).toBeTruthy();
     expect(daysSelect().value).toBe('365');
     expect(nameField().value).toBe('api_keys.new.default_home_assistant');
     await make();
@@ -107,11 +108,11 @@ describe('ApiKeysCard', () => {
 
   it('keeps a name and a lifetime the person picks', async () => {
     await open();
-    await pick('api_keys.new.kind_integration');
-    await pick('api_keys.new.target_boneio');
+    await pick('api_keys.new.kind_agent');
+    await pick('api_keys.new.scope_read');
     await userEvent.clear(nameField());
     await userEvent.type(nameField(), 'Garaż');
-    await pick('api_keys.new.target_home_assistant');
+    await pick('api_keys.new.kind_integration');
     expect(nameField().value).toBe('Garaż');
     await userEvent.selectOptions(daysSelect(), '90');
     await make();

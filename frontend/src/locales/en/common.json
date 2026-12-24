@@ -870,7 +870,7 @@
       "client_permissions": "What another boneIO Black may do to this controller over CAN. Changing it asks for your password.",
       "threshold": "A threshold turns any numeric sensor (a temperature, a power reading, a Modbus or Zigbee value) into a binary input: actions run when the value crosses a bound, and again when it comes back. It also works as a condition in other actions.",
       "home_assistant": "Connecting Home Assistant over the native API or MQTT discovery, and pairing with a code.",
-      "api_access": "Who other than people in the panel connects to the controller: the native API, the MCP server for AI agents, every API key with its permissions, and what other boneIO Black controllers may do over CAN.",
+      "api_access": "Who other than people in the panel connects to the controller: the native API, the MCP server for AI agents, every API key with its permissions, paired boneIO Black controllers, and what other controllers may do over CAN.",
       "cover_group": "Group several covers to drive them together as one cover: open, close, set position and tilt in a single action."
     },
     "logger": "Logger",
@@ -3041,7 +3041,7 @@
     "scope_write": "Write",
     "scope_write_hint": "Reads, checks and saves sections without your approval. It cannot change the network and panel settings, MQTT, the controller, remote devices (other than adding one it found around the controller), templates (alarm, gate) or sections that need a restart. It can switch a light or a switch for a few seconds to show which output it is (a switch it should agree with you first); never a cover, a valve or a pulse output such as a gate or a bell. It can also mute one button's actions for up to a minute, to learn it without opening the gate or ringing the bell.",
     "scope_integration": "Integration",
-    "scope_integration_hint": "For Home Assistant or another boneIO Black: live states and control of every entity over the controller's own API. No access to configuration.",
+    "scope_integration_hint": "For Home Assistant: live states and control of every entity over the controller's own API. No access to configuration.",
     "days": "Valid for",
     "days_option": "{{days}} days",
     "create_button": "Create key",
@@ -3083,21 +3083,28 @@
       "kind_agent": "AI agent",
       "kind_agent_hint": "Claude, Codex, Gemini and others, over the MCP server.",
       "kind_integration": "Integration",
-      "kind_integration_hint": "Home Assistant or another boneIO Black, over the controller's API.",
+      "kind_integration_hint": "Home Assistant, over the controller's API.",
       "what": "What it may do",
       "scope_read": "Only reads",
       "scope_propose": "Proposes changes",
       "scope_write": "Changes by itself",
-      "for_what": "What for",
-      "target_home_assistant": "Home Assistant",
-      "target_home_assistant_hint": "The boneIO integration in Home Assistant: live states and control.",
-      "target_boneio": "Another boneIO Black",
-      "target_boneio_hint": "A second controller that drives this one as a remote device.",
       "default_agent": "AI agent",
       "default_home_assistant": "Home Assistant",
-      "default_boneio": "boneIO Black",
-      "done": "Done"
-    }
+      "done": "Done",
+      "controller_note": "Another boneIO Black controller needs no key from here. Pair it with a code from the “Paired controllers” card."
+    },
+    "scope_controller": "Controller",
+    "scope_controller_hint": "For another boneIO Black controller: states and control of outputs, groups, covers and virtual switches, and reading inputs. Such a key is made only by pairing."
+  },
+  "paired_controllers": {
+    "title": "Paired controllers",
+    "description": "Other boneIO Black controllers that use this controller's outputs, covers and inputs over its API.",
+    "empty": "No controller is paired yet.",
+    "paired_since": "paired {{date}}",
+    "show_code": "Show pairing code",
+    "code_help": "Type this code in the other controller's panel: Settings > Remote Devices > Add a boneIO Black controller. The code works once and only for 10 minutes, and a new code voids the previous one.",
+    "revoke_title": "Revoke the access of “{{name}}”?",
+    "revoke_detail": "That controller loses access at once: its actions on this controller's outputs and covers stop working. To give access back, pair it again with a new code."
   },
   "key_permissions": {
     "button": "Permissions",
@@ -3121,7 +3128,8 @@
       "areas": "Move a device to an area, a new area. For an agent also the areas section.",
       "area_names": "Give an area another name.",
       "names": "Outputs, covers, groups and inputs. The name also reaches MQTT discovery and the Loxone templates.",
-      "alarm": "Arming, disarming and triggering an alarm panel. Without it the key cannot disarm the alarm, even when it may control everything else."
+      "alarm": "Arming, disarming and triggering an alarm panel. Without it the key cannot disarm the alarm, even when it may control everything else.",
+      "control_controller": "Switching outputs, groups and virtual switches, and moving covers. Without it that controller only sees the states."
     },
     "groups": {
       "control": "Control",
@@ -4140,7 +4148,7 @@
     "panel_label": "Web panel",
     "panel_help": "Always on. It needs an account login; an API key does not open it.",
     "native_label": "Native API",
-    "native_help": "Home Assistant and another boneIO Black, over HTTPS and only with an integration key. Takes effect after a restart.",
+    "native_help": "Home Assistant and another boneIO Black controller, over HTTPS and only with a key made by pairing. Takes effect after a restart.",
     "native_saved": "Saved. Restart the application for the change to take effect.",
     "native_back": "Saved. The setting is the one the application runs with, so no restart is needed.",
     "mcp_label": "MCP server for AI agents",

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FaBroadcastTower, FaHome, FaKey, FaLink } from 'react-icons/fa';
 import axios from '@/api/axios';
@@ -7,9 +7,9 @@ import { updateSection, type Section } from '@/api/webSection';
 import { useTranslation } from '@/hooks/useTranslation';
 import { LoadingState } from '@/components/ui/LoadingState';
 import { useConfirm } from '@/components/ui/confirm-dialog';
-import { copyToClipboard } from '@/utils/clipboard';
 import { NoticeCallout, SettingsCard, SettingsPage, ToggleRow } from './UISettings/ui';
 import type { KeyPermissions } from './KeyPermissions';
+import PairWithCode from './PairWithCode';
 import type { StandaloneSectionProps } from './UISettings/constants/standaloneSections';
 
 /** What GET /api/native/pairing told, in the words the page uses. */
@@ -65,20 +65,6 @@ function readPairing(result: PromiseSettledResult<{ data: unknown }>): Pairing {
     default:
       return { state: 'error', message: apiErrorMessage(result.reason) };
   }
-}
-
-/** A pairing code as POST /api/native/pairing-code gave it, and when the controller stops taking it. */
-interface IssuedCode {
-  code: string;
-  expiresAt: number;
-}
-
-/** How long the controller takes a code, as docs/NATIVE_API.md says. */
-const CODE_LIFETIME_MS = 10 * 60 * 1000;
-
-/** Seconds as m:ss. */
-function clock(seconds: number): string {
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
 /** An address on the controller's own network: an IP address or an mDNS name. */
@@ -370,7 +356,7 @@ function PairingDetails({
   }
   return (
     <div className="space-y-4">
-      <PairWithCode onPaired={onPaired} />
+      <PairWithCode scope="integration" onPaired={onPaired} />
       {pairing.trust === 'hostname' ? (
         <p className="text-sm">{t('home_assistant.trust_hostname')}</p>
       ) : (
@@ -399,98 +385,6 @@ function PairingDetails({
         </div>
       )}
       {pairing.trust === 'pinned' && <p className="text-xs text-base-content/60">{t('home_assistant.no_cloud_name')}</p>}
-    </div>
-  );
-}
-
-/** "Pair Home Assistant": asks for a code, shows it large with the time it has left. */
-function PairWithCode({ onPaired }: { onPaired: (name: string) => void }) {
-  const { t } = useTranslation();
-  const [issued, setIssued] = useState<IssuedCode | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-  const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (issued === null) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [issued]);
-
-  // While a code is shown, look for the key it makes: an integration key
-  // made after the code was (by the controller's clock: its expiry minus the
-  // code's lifetime). Seen, the code is gone and the page says who paired.
-  // In a ref: a callback that changes with every render would restart the timer before it ever fires.
-  const notify = useRef(onPaired);
-  useEffect(() => {
-    notify.current = onPaired;
-  });
-  const shown = issued !== null && issued.expiresAt > now ? issued : null;
-  useEffect(() => {
-    if (shown === null) return;
-    const since = shown.expiresAt - CODE_LIFETIME_MS;
-    const timer = window.setInterval(async () => {
-      try {
-        const { data } = await axios.get('/api/api-keys');
-        const made = ((data?.keys ?? []) as { name: string; scope: string; created_at: string }[]).find(
-          (key) => key.scope === 'integration' && Date.parse(key.created_at) >= since - 1000,
-        );
-        if (made) {
-          setIssued(null);
-          notify.current(made.name);
-        }
-      } catch {
-        // Asked again in three seconds.
-      }
-    }, 3000);
-    return () => window.clearInterval(timer);
-  }, [shown]);
-
-  const issue = async () => {
-    setBusy(true);
-    setError(null);
-    setCopied(false);
-    try {
-      const { data } = await axios.post('/api/native/pairing-code');
-      const expiresAt = Date.parse(String(data?.expires_at));
-      if (typeof data?.code !== 'string' || Number.isNaN(expiresAt)) throw new Error(t('home_assistant.pairing_unreadable'));
-      setNow(Date.now());
-      setIssued({ code: data.code, expiresAt });
-    } catch (err) {
-      setError(apiErrorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const left = issued === null ? 0 : Math.max(0, Math.ceil((issued.expiresAt - now) / 1000));
-  const live = issued !== null && left > 0;
-
-  return (
-    <div className="space-y-3">
-      {error && <NoticeCallout variant="error" message={error} />}
-      {live ? (
-        <div className="stg-inset p-4 text-center space-y-2 overflow-x-auto">
-          <div className="text-xs font-medium text-base-content/60">{t('home_assistant.pair_code_label')}</div>
-          {/* Never wrapped: a group cut in two is misread. A narrow screen scrolls it. */}
-          <p className="font-mono text-xl sm:text-3xl font-semibold tracking-wider whitespace-nowrap select-all text-base-content">
-            {issued.code}
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            <button type="button" className="btn btn-sm" onClick={async () => setCopied(await copyToClipboard(issued.code))}>
-              {copied ? t('api_keys.copied') : t('api_keys.copy')}
-            </button>
-            <span className="text-xs text-base-content/60">{t('home_assistant.pair_expires', { time: clock(left) })}</span>
-          </div>
-        </div>
-      ) : (
-        issued !== null && <NoticeCallout variant="warning" message={t('home_assistant.pair_expired')} />
-      )}
-      <p className="text-sm">{t('home_assistant.pair_help')}</p>
-      <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void issue()}>
-        {issued === null ? t('home_assistant.pair_button') : t('home_assistant.pair_new')}
-      </button>
     </div>
   );
 }

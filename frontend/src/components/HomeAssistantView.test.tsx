@@ -304,6 +304,7 @@ describe('HomeAssistantView', () => {
         { id: 'k1', name: 'Home Assistant', scope: 'integration', last_used: '2026-12-10T10:00:00+00:00' },
         { id: 'k2', name: 'Old HA', scope: 'integration', last_used: '' },
         { id: 'k3', name: 'agent', scope: 'read', last_used: '' },
+        { id: 'k4', name: 'Garage', scope: 'controller', last_used: '' },
       ],
       clients: [{ key_id: 'k1', address: '192.168.1.20', since: '2026-12-11T10:00:00+00:00' }],
     });
@@ -312,6 +313,7 @@ describe('HomeAssistantView', () => {
     expect(await screen.findByText('Home Assistant')).toBeTruthy();
     expect(screen.getByText('Old HA')).toBeTruthy();
     expect(screen.queryByText('agent')).toBeNull();
+    expect(screen.queryByText('Garage')).toBeNull();
     expect(screen.getByText('home_assistant.connected')).toBeTruthy();
     expect(screen.getByText(/home_assistant\.not_connected · api_keys\.never_used/)).toBeTruthy();
     // Permissions and revoking live with every other key, under API access.

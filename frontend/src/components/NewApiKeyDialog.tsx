@@ -10,15 +10,12 @@ import { PermissionFields, defaultPermissions, hasPermissions, type KeyPermissio
 
 type Kind = 'agent' | 'integration';
 type AgentScope = 'read' | 'propose' | 'write';
-/** Both are integration keys; which one only names the key. */
-type Target = 'home_assistant' | 'boneio';
 
 // What the server accepts (boneio/core/auth/api_keys.py LIFETIMES_DAYS).
 const LIFETIMES = [7, 30, 90, 365];
 // An integration key lives in another system's settings, so it lasts a year unless the person picks otherwise.
 const DAYS: Record<Kind, number> = { agent: 30, integration: 365 };
 const AGENT_SCOPES: AgentScope[] = ['read', 'propose', 'write'];
-const TARGETS: Target[] = ['home_assistant', 'boneio'];
 
 /** The bordered radio card the onboarding wizard uses. */
 const CARD =
@@ -70,7 +67,6 @@ export default function NewApiKeyDialog({ open, onClose, onCreated, mcpEnabled =
   const { t } = useTranslation();
   const [kind, setKind] = useState<Kind | null>(null);
   const [agentScope, setAgentScope] = useState<AgentScope | null>(null);
-  const [target, setTarget] = useState<Target | null>(null);
   const [permissions, setPermissions] = useState<KeyPermissions>({});
   const [name, setName] = useState('');
   const [nameEdited, setNameEdited] = useState(false);
@@ -83,14 +79,13 @@ export default function NewApiKeyDialog({ open, onClose, onCreated, mcpEnabled =
   const [clientId, setClientId] = useState(MCP_CLIENTS[0].id);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
 
-  const scope = kind === 'integration' ? (target && 'integration') : agentScope;
+  const scope = kind === 'integration' ? 'integration' : agentScope;
   const client = MCP_CLIENTS.find((c) => c.id === clientId) ?? MCP_CLIENTS[0];
   const snippet = secret ? client.snippet(`${window.location.origin}/api/mcp`, secret, mcpName) : '';
 
   const reset = () => {
     setKind(null);
     setAgentScope(null);
-    setTarget(null);
     setPermissions({});
     setName('');
     setNameEdited(false);
@@ -115,21 +110,14 @@ export default function NewApiKeyDialog({ open, onClose, onCreated, mcpEnabled =
   const chooseKind = (next: Kind) => {
     setKind(next);
     setAgentScope(null);
-    setTarget(null);
-    setPermissions({});
+    setPermissions(next === 'integration' ? defaultPermissions('integration') : {});
     setDays(DAYS[next]);
-    suggest(next === 'agent' ? t('api_keys.new.default_agent') : '');
+    suggest(t(next === 'agent' ? 'api_keys.new.default_agent' : 'api_keys.new.default_home_assistant'));
   };
 
   const chooseAgentScope = (next: AgentScope) => {
     setAgentScope(next);
     setPermissions(defaultPermissions(next));
-  };
-
-  const chooseTarget = (next: Target) => {
-    setTarget(next);
-    setPermissions(defaultPermissions('integration'));
-    suggest(t(`api_keys.new.default_${next}`));
   };
 
   const create = async () => {
@@ -247,22 +235,7 @@ export default function NewApiKeyDialog({ open, onClose, onCreated, mcpEnabled =
               </Step>
             )}
 
-            {kind === 'integration' && (
-              <Step title={t('api_keys.new.for_what')}>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {TARGETS.map((x) => (
-                    <Choice
-                      key={x}
-                      name="new-key-target"
-                      checked={target === x}
-                      onSelect={() => chooseTarget(x)}
-                      title={t(`api_keys.new.target_${x}`)}
-                      hint={t(`api_keys.new.target_${x}_hint`)}
-                    />
-                  ))}
-                </div>
-              </Step>
-            )}
+            {kind === 'integration' && <p className="text-xs text-base-content/60">{t('api_keys.new.controller_note')}</p>}
 
             {scope && hasPermissions(scope) && (
               <Step title={t('key_permissions.button')}>

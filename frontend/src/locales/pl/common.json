@@ -810,7 +810,7 @@
       "client_permissions": "Co inny sterownik boneIO Black może robić z tym sterownikiem po CAN. Zmiana wymaga hasła.",
       "threshold": "Próg zamienia dowolny czujnik liczbowy — temperaturę, moc, pomiar z Modbus czy Zigbee — w wejście binarne: akcje ruszają, gdy wartość przekroczy granicę, i drugi raz, gdy wróci. Działa też jako warunek w innych akcjach.",
       "home_assistant": "Połączenie z Home Assistant przez natywne API albo discovery MQTT i parowanie kodem.",
-      "api_access": "Kto poza ludźmi w panelu łączy się ze sterownikiem: natywne API, serwer MCP dla agentów AI, wszystkie klucze API z ich uprawnieniami i uprawnienia innych sterowników boneIO Black po CAN.",
+      "api_access": "Kto poza ludźmi w panelu łączy się ze sterownikiem: natywne API, serwer MCP dla agentów AI, wszystkie klucze API z ich uprawnieniami, sparowane sterowniki boneIO Black i to, co inne sterowniki mogą robić po CAN.",
       "cover_group": "Połącz kilka rolet, aby sterować nimi jak jedną: otwieranie, zamykanie, pozycja i tilt jedną akcją."
     },
     "logger": "Logger",
@@ -3040,7 +3040,7 @@
     "scope_write": "Zapis",
     "scope_write_hint": "Czyta, sprawdza i zapisuje sekcje bez Twojego zatwierdzenia. Nie zmieni ustawień sieci i panelu, MQTT, sterownika, urządzeń zdalnych (poza dodaniem takiego, które znalazł wokół sterownika), szablonów (alarm, brama) ani sekcji wymagających restartu. Może na kilka sekund przełączyć światło albo przełącznik, żeby pokazać, które to wyjście (przełącznik ma najpierw uzgodnić z Tobą); nigdy rolety, zaworu ani wyjścia impulsowego, np. bramy czy dzwonka. Może też na najwyżej minutę wyciszyć akcje jednego przycisku, żeby go poznać bez otwierania bramy czy dzwonienia.",
     "scope_integration": "Integracja",
-    "scope_integration_hint": "Dla Home Assistant albo innego boneIO Black: stany na żywo i sterowanie każdą encją przez własne API sterownika. Bez dostępu do konfiguracji.",
+    "scope_integration_hint": "Dla Home Assistant: stany na żywo i sterowanie każdą encją przez własne API sterownika. Bez dostępu do konfiguracji.",
     "days": "Ważność",
     "days_option": "{{days}} dni",
     "create_button": "Utwórz klucz",
@@ -3082,21 +3082,28 @@
       "kind_agent": "Agent AI",
       "kind_agent_hint": "Claude, Codex, Gemini i inni, przez serwer MCP.",
       "kind_integration": "Integracja",
-      "kind_integration_hint": "Home Assistant albo inny boneIO Black, przez API sterownika.",
+      "kind_integration_hint": "Home Assistant, przez API sterownika.",
       "what": "Co może",
       "scope_read": "Tylko czyta",
       "scope_propose": "Proponuje zmiany",
       "scope_write": "Zmienia sam",
-      "for_what": "Do czego",
-      "target_home_assistant": "Home Assistant",
-      "target_home_assistant_hint": "Integracja boneIO w Home Assistant: stany na żywo i sterowanie.",
-      "target_boneio": "Inny boneIO Black",
-      "target_boneio_hint": "Drugi sterownik, który steruje tym jako urządzeniem zdalnym.",
       "default_agent": "Agent AI",
       "default_home_assistant": "Home Assistant",
-      "default_boneio": "boneIO Black",
-      "done": "Gotowe"
-    }
+      "done": "Gotowe",
+      "controller_note": "Inny sterownik boneIO Black nie potrzebuje klucza stąd. Sparuj go kodem z karty „Sparowane sterowniki”."
+    },
+    "scope_controller": "Sterownik",
+    "scope_controller_hint": "Dla innego sterownika boneIO Black: stany i sterowanie wyjściami, grupami, roletami i przełącznikami wirtualnymi oraz odczyt wejść. Taki klucz powstaje tylko przy parowaniu."
+  },
+  "paired_controllers": {
+    "title": "Sparowane sterowniki",
+    "description": "Inne sterowniki boneIO Black, które używają wyjść, rolet i wejść tego sterownika przez jego API.",
+    "empty": "Żaden sterownik nie jest jeszcze sparowany.",
+    "paired_since": "sparowany {{date}}",
+    "show_code": "Pokaż kod parowania",
+    "code_help": "Wpisz ten kod w panelu drugiego sterownika: Ustawienia > Zdalne Urządzenia > Dodaj sterownik boneIO Black. Kod działa jeden raz i tylko przez 10 minut, a nowy kod unieważnia poprzedni.",
+    "revoke_title": "Odwołać dostęp sterownika „{{name}}”?",
+    "revoke_detail": "Tamten sterownik od razu straci dostęp: jego akcje na wyjściach i roletach tego sterownika przestaną działać. Żeby przywrócić dostęp, sparuj go ponownie nowym kodem."
   },
   "key_permissions": {
     "button": "Uprawnienia",
@@ -3120,7 +3127,8 @@
       "areas": "Przeniesienie urządzenia do obszaru, nowy obszar. Dla agenta także sekcja obszarów.",
       "area_names": "Nadanie obszarowi innej nazwy.",
       "names": "Wyjścia, rolety, grupy i wejścia. Nazwa trafia też do MQTT discovery i do szablonów Loxone.",
-      "alarm": "Uzbrojenie, rozbrojenie i wywołanie alarmu z centrali alarmowej. Bez tego klucz nie rozbroi alarmu, nawet gdy może sterować resztą."
+      "alarm": "Uzbrojenie, rozbrojenie i wywołanie alarmu z centrali alarmowej. Bez tego klucz nie rozbroi alarmu, nawet gdy może sterować resztą.",
+      "control_controller": "Włączanie wyjść, grup i przełączników wirtualnych oraz ruch rolet. Bez tego tamten sterownik tylko widzi stany."
     },
     "groups": {
       "control": "Sterowanie",
@@ -4139,7 +4147,7 @@
     "panel_label": "Panel WWW",
     "panel_help": "Zawsze włączony. Wymaga zalogowania na konto, klucz API go nie otworzy.",
     "native_label": "Natywne API",
-    "native_help": "Home Assistant i inny sterownik boneIO Black, przez HTTPS i tylko z kluczem integracji. Działa po restarcie.",
+    "native_help": "Home Assistant i inny sterownik boneIO Black, przez HTTPS i tylko z kluczem, który powstaje przy parowaniu. Działa po restarcie.",
     "native_saved": "Zapisano. Zrestartuj aplikację, żeby zmiana zadziałała.",
     "native_back": "Zapisano. Ustawienie jest takie, z jakim działa aplikacja, więc restart nie jest potrzebny.",
     "mcp_label": "Serwer MCP dla agentów AI",

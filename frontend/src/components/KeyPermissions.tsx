@@ -10,6 +10,7 @@ export type KeyPermissions = Record<string, boolean>;
 /** Which permissions a key of this scope has, with the default of each; read and propose keys have none (the server agrees). */
 const DEFAULTS: Record<string, KeyPermissions> = {
   integration: { control: true, alarm: true, system: true, areas: true, area_names: true, names: true },
+  controller: { control: true },
   write: { control: true, areas: true, names: true },
 };
 const FIELDS: Record<string, string[]> = Object.fromEntries(
@@ -57,7 +58,10 @@ export function PermissionFields({ scope, value, onChange }: {
                   />
                   <span>
                     <span className="block text-sm font-medium">{t(`key_permissions.fields.${field}`)}</span>
-                    <span className="block text-xs text-base-content/60">{t(`key_permissions.hints.${field}`)}</span>
+                    <span className="block text-xs text-base-content/60">
+                      {/* Another controller reaches less with the same permission. */}
+                      {t(`key_permissions.hints.${scope === 'controller' ? `${field}_controller` : field}`)}
+                    </span>
                   </span>
                 </label>
               </li>
