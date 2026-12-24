@@ -53,6 +53,7 @@ vi.mock('@/api/configCache', () => ({
 vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => auth }));
 
+import { fetchLiveRemoteDevices } from '@/api/zigbee';
 import RemoteDevicesScreen from '../RemoteDevicesScreen';
 
 function renderScreen() {
@@ -117,6 +118,35 @@ describe('RemoteDevicesScreen', () => {
     await openPlug();
     fireEvent.click(screen.getByLabelText('State'));
     await waitFor(() => expect(post).toHaveBeenCalledWith('/api/remote-devices/zigbee/zigbee/set', { ieee: '0xa', payload: { state: 'OFF' } }));
+  });
+
+  it.each([['Roleta', 'cover:pair'], ['Gniazdko salon', 'pair']])('opens the entry of %s, not the other one of its id', async (device, edit) => {
+    const withEntry = bridge.devices.map((d) => ({
+      ...d, entities: d.entities.map((e) => (/^0x[ar]\/state$/.test(e.key) ? { ...e, entry: 'pair' } : e)),
+    }));
+    get.mockResolvedValue({ data: { devices: [{ ...bridge, devices: withEntry }] } } as never);
+    await fetchLiveRemoteDevices(true); // or the list of an earlier test is shown for a while
+    const Where = () => <span data-testid="at">{new URLSearchParams(useLocation().search).get('edit')}</span>;
+    render(
+      <MemoryRouter>
+        <RemoteDevicesScreen
+          devices={[{ id: 'zigbee', name: 'Zigbee', protocol: 'zigbee2mqtt' }]}
+          remoteOutputs={[
+            { id: 'pair', device_id: 'zigbee', output_id: '0xa/state', output_type: 'switch' },
+            { id: 'pair', device_id: 'zigbee', output_id: '0xr/state', output_type: 'cover' },
+          ]}
+          remoteInputs={[]}
+          takenOutputIds={['pair']}
+        />
+        <Where />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByText('Zigbee'));
+    fireEvent.click(await screen.findByText(device));
+    fireEvent.click(screen.getByText('remote_screen.open_entry'));
+    expect(screen.getByTestId('at').textContent).toBe(edit);
+    get.mockResolvedValue({ data: { devices: [bridge] } });
+    await fetchLiveRemoteDevices(true);
   });
 
   it("opens a section's add form on a device, where that form has something on it to pick", async () => {

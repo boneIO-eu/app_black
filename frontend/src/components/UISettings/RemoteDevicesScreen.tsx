@@ -98,8 +98,9 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
   const [busy, setBusy] = useState(false);
   const toggle = (key: string) => setOpen((o) => ({ ...o, [key]: !o[key] }));
 
-  const openEntry = (section: 'remote_outputs' | 'remote_inputs', id: string) =>
-    navigate(`/settings/${section}?edit=${encodeURIComponent(id)}`);
+  // A remote cover and output may share an id; the link says which one is meant.
+  const openEntry = (section: 'remote_outputs' | 'remote_inputs', id: string, cover = false) =>
+    navigate(`/settings/${section}?edit=${encodeURIComponent(cover ? `cover:${id}` : id)}`);
 
   /** Write one entry, then let the settings page pick the change up. */
   const addEntry = async (section: 'remote_outputs' | 'remote_inputs', entry: Record<string, string>) => {
@@ -162,7 +163,7 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
     if (entity.entry) {
       const ownSection = remoteOutputs.some((o) => remoteOutputId(o) === entity.entry) ? 'remote_outputs' : 'remote_inputs';
       return (
-        <button type="button" className="btn btn-xs btn-ghost" onClick={() => openEntry(ownSection, entity.entry!)}>
+        <button type="button" className="btn btn-xs btn-ghost" onClick={() => openEntry(ownSection, entity.entry!, ownSection === 'remote_outputs' && COVER_KINDS.includes(entity.kind))}>
           {t('remote_screen.open_entry')}
         </button>
       );
@@ -225,10 +226,9 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
     );
   };
 
-  // A remote cover and output may share an id; the link says which one is meant.
   const entryItem = (section: 'remote_outputs' | 'remote_inputs', id: string, name: unknown, cover = false) => (
     <li key={`${section}:${cover ? 'cover:' : ''}${id}`}>
-      <button type="button" className="link link-hover text-sm" onClick={() => openEntry(section, cover ? `cover:${id}` : id)}>
+      <button type="button" className="link link-hover text-sm" onClick={() => openEntry(section, id, cover)}>
         {(name as string) || id}
       </button>
       <span className="text-xs opacity-50 ml-2">{t(`sections.${section}`)}</span>
