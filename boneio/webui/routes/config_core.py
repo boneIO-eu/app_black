@@ -1160,6 +1160,9 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
             "[ROUTE] total PUT /config/%s took %.3fs",
             section, time.perf_counter() - t_route_start,
         )
+        if section in RESTART_REQUIRED_SECTIONS:
+            # Whoever saved it reloads nothing, so no reload tells of it.
+            await tell_stored([section])
         if key is not None:
             security_events.emit(
                 "config_saved_by_key",
@@ -1277,6 +1280,16 @@ async def _announce_reload(sections: list[str], done: bool) -> None:
             await _websocket_manager.broadcast(ConfigReloadEvent(sections=sections, done=done).model_dump())
     except Exception as err:  # noqa: BLE001
         _LOGGER.warning("Could not tell the panel that %s changed: %s", ", ".join(sections), err)
+
+
+async def tell_stored(sections: list[str]) -> None:
+    """Tell every open panel that these sections of the files are new, though nothing that runs changed. Never raises.
+
+    For a change that no reload follows. The same message as at the start of
+    a reload: a panel reads the sections again, so that it does not save what
+    it has from before, and leaves what it shows of the devices alone.
+    """
+    await _announce_reload(sections, done=False)
 
 
 async def _push_states(manager: Manager) -> None:

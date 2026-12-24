@@ -28,7 +28,19 @@ vi.mock('./hooks/useOverlayCheck', () => ({
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ isAdmin: true }) }));
 vi.mock('@/hooks/useSecurityPosture', () => ({ useSecurityPosture: () => ({ posture: null }) }));
 vi.mock('@/hooks/usePendingProposals', () => ({ usePendingProposals: () => 0 }));
-vi.mock('@/api/schemaCache', () => ({ fetchSchema: vi.fn(async () => ({ type: 'object', properties: { remote_devices: { type: 'array', items: { type: 'object', properties: {} } } } })), prefetchSchema: vi.fn() }));
+vi.mock('@/api/schemaCache', () => {
+  const list = (properties: object) => ({ type: 'array', items: { type: 'object', properties } });
+  const input = (bounce: string) => list({
+    id: { type: 'string' }, boneio_input: { type: 'string', enum: ['in_01', 'in_02', 'in_03'] },
+    bounce_time: { type: 'string', default: bounce, 'x-timeperiod': true }, show_in_ha: { type: 'boolean', default: true },
+  });
+  const properties = {
+    remote_devices: list({}), event: input('30ms'), binary_sensor: input('120ms'),
+    lm75: list({ id: { type: 'string' }, update_interval: { type: 'string', default: '60s', 'x-timeperiod': true } }),
+    logger: { type: 'object', properties: { default: { type: 'string', default: 'INFO' } } },
+  };
+  return { fetchSchema: vi.fn(async () => ({ type: 'object', properties })), prefetchSchema: vi.fn() };
+});
 
 // The pages that can repair a configuration, which open without it.
 vi.mock('../ConfigEditor', () => ({ default: () => <p>the file editor</p> }));
@@ -46,7 +58,8 @@ window.matchMedia = vi.fn((query: string) => ({
 const config: Record<string, unknown> = {};
 // Arrives after the first render, as the real request does.
 vi.mock('@/api/configCache', () => ({
-  fetchConfig: vi.fn(() => new Promise((resolve) => setTimeout(() => resolve({ config }), 30))),
+  // A copy, as every answer of the controller is one.
+  fetchConfig: vi.fn(() => new Promise((resolve) => setTimeout(() => resolve({ config: JSON.parse(JSON.stringify(config)) }), 30))),
   invalidateConfigCache: vi.fn(),
 }));
 
@@ -282,7 +295,9 @@ describe('UISettings, unsaved changes and a reload', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'settings.save' })[0]);
     await waitFor(() => expect(axios.put).toHaveBeenCalledWith('/api/config/remote_devices', expect.anything(), expect.anything()));
     config.remote_devices = [device('attic', 'Attic')];
-    await waitFor(async () => expect(await mayReloadConfig()).toBe(true));
+    // Asked before that, it would open the question about unsaved changes.
+    await waitFor(() => expect((screen.getAllByRole('button', { name: 'settings.save' })[0] as HTMLButtonElement).disabled).toBe(true));
+    expect(await mayReloadConfig()).toBe(true);
     read.answer();
     await later();
     expect(screen.queryAllByText('Barn')).toHaveLength(0);
@@ -416,6 +431,163 @@ describe('UISettings, unsaved changes and a reload', () => {
   });
 });
 
+/** Sections kept under one name on the page and several in the file, which is what the controller names. */
+describe('UISettings, a section made of several and a change made elsewhere', () => {
+  const tell = (sections: string[], done?: boolean) => {
+    for (const listener of socketListeners) listener({ event_type: 'config_reload', sections, done });
+  };
+  const notice = () => screen.queryByText('settings.changed_elsewhere');
+  const later = () => new Promise((r) => setTimeout(r, 150));
+  const remove = (index: number) => fireEvent.click(screen.getAllByTitle(/delete/i)[index]);
+  const inputs = {
+    file: 'event', page: 'local_inputs',
+    binary_sensor: [{ id: 'door', name: 'Door', boneio_input: 'in_01', bounce_time: '80ms' }],
+    event: [{ id: 'bell', name: 'Bell', boneio_input: 'in_02' }],
+    changed: { event: [{ id: 'bell', name: 'Gong', boneio_input: 'in_02' }] },
+    shown: { kept: 'Door', before: 'Bell', after: 'Gong' },
+  };
+  const sensors = {
+    file: 'lm75', page: 'board_sensors',
+    lm75: [{ id: 'rack', address: 72 }], ina219: [{ id: 'supply', address: 64 }],
+    changed: { lm75: [{ id: 'cabinet', address: 72 }] },
+    shown: { kept: 'supply', before: 'rack', after: 'cabinet' },
+  };
+  const start = async ({ file: _file, page, changed: _changed, shown, ...stored }: typeof inputs | typeof sensors) => {
+    Object.assign(config, { boneio: { name: 't', version: '1.1', device_type: '32x10A' }, ...stored });
+    renderAt(`/settings/${page}`);
+    await settled();
+    await waitFor(() => expect(screen.getAllByText(shown.before).length).toBeGreaterThan(0));
+  };
+  afterEach(() => {
+    cleanup();
+    for (const key of Object.keys(config)) delete config[key];
+  });
+
+  it.each([['Inputs', inputs], ['Board sensors', sensors]])('%s shows it when nothing is unsaved', async (_, page) => {
+    await start(page);
+    Object.assign(config, page.changed);
+    tell([page.file]);
+    expect((await screen.findAllByText(page.shown.after)).length).toBeGreaterThan(0);
+    expect(screen.queryAllByText(page.shown.before)).toHaveLength(0);
+    expect(screen.getAllByText(page.shown.kept).length).toBeGreaterThan(0);
+    expect(notice()).toBeNull();
+  });
+
+  it.each([['Inputs', inputs, 0], ['Board sensors', sensors, 1]])('%s keeps what is unsaved and says so, until asked for the stored one', async (_, page, kept) => {
+    await start(page);
+    remove(kept);
+    expect(screen.queryAllByText(page.shown.kept)).toHaveLength(0);
+    Object.assign(config, page.changed);
+    tell([page.file]);
+    await later();
+    expect(notice()).toBeTruthy();
+    expect(screen.queryAllByText(page.shown.kept)).toHaveLength(0);
+    expect(screen.getAllByText(page.shown.before).length).toBeGreaterThan(0);
+    fireEvent.click(notice()!.parentElement!.querySelector('button')!);
+    expect((await screen.findAllByText(page.shown.after)).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(page.shown.kept).length).toBeGreaterThan(0);
+  });
+
+  it('does not warn of a reload that changed nothing in it', async () => {
+    await start(inputs);
+    remove(0);
+    tell(['event', 'binary_sensor']);
+    await later();
+    expect(notice()).toBeNull();
+    expect(screen.queryAllByText('Door')).toHaveLength(0);
+  });
+
+  // The controller answers with the defaults filled in after its start, and
+  // with the bare file once a file has changed.
+  it.each([
+    ['a sensor', sensors, 1, { lm75: [{ id: 'rack', address: 72, update_interval: '60s' }] }, { lm75: [{ id: 'rack', address: 72 }] }, false],
+    ['a binary sensor', inputs, 1, { binary_sensor: [{ id: 'door', name: 'Door', boneio_input: 'in_01', bounce_time: '120ms' }] },
+      { binary_sensor: [{ id: 'door', name: 'Door', boneio_input: 'in_01' }] }, false],
+    // Another input's default is a value like any other.
+    ['a binary sensor set to the default of an event', inputs, 1, { binary_sensor: [{ id: 'door', name: 'Door', boneio_input: 'in_01' }] },
+      { binary_sensor: [{ id: 'door', name: 'Door', boneio_input: 'in_01', bounce_time: '30ms' }] }, true],
+  ])('knows a change of %s from a default left out', async (_, page, removed, loaded, stored, changed) => {
+    await start({ ...page, ...loaded } as typeof inputs);
+    remove(removed);
+    Object.assign(config, stored);
+    tell(Object.keys(stored));
+    await later();
+    expect(notice() !== null).toBe(changed);
+  });
+
+  it('does not take its own save for somebody else\'s, and keeps what is edited while the inputs reload', async () => {
+    const { default: axios } = await import('@/api/axios');
+    vi.mocked(axios.put).mockResolvedValue({ status: 200, data: {} });
+    let reloaded!: () => void;
+    vi.mocked(axios.post).mockImplementation(() => new Promise((resolve) => { reloaded = () => resolve({ status: 200, data: {} }); }));
+    const seen: boolean[] = [];
+    const watch = new MutationObserver(() => { seen.push(notice() !== null); });
+    await start({ ...inputs, event: [...inputs.event, { id: 'gate', name: 'Gate', boneio_input: 'in_03' }] });
+    watch.observe(document.body, { childList: true, subtree: true });
+    remove(0);
+    fireEvent.click(screen.getAllByRole('button', { name: 'settings.save' })[0]);
+    config.binary_sensor = [];
+    await waitFor(() => expect(reloaded).toBeTruthy());
+    tell(['binary_sensor'], false);
+    await later();
+    // Bell, while the reload goes on.
+    remove(0);
+    tell(['binary_sensor'], true);
+    reloaded();
+    await later();
+    watch.disconnect();
+    expect(screen.queryAllByText('Bell')).toHaveLength(0);
+    expect(screen.getAllByText('Gate').length).toBeGreaterThan(0);
+    expect(seen).not.toContain(true);
+    // Still to be saved.
+    expect((screen.getAllByRole('button', { name: 'settings.save' })[0] as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('does not take the notice of a save that no reload follows for somebody else\'s', async () => {
+    const { default: axios } = await import('@/api/axios');
+    vi.mocked(axios.put).mockImplementation(async () => {
+      config.ina219 = [];
+      // Told before the save is answered.
+      tell(['ina219'], false);
+      await later();
+      return { status: 200, data: {} };
+    });
+    const seen: boolean[] = [];
+    const watch = new MutationObserver(() => { seen.push(notice() !== null); });
+    await start(sensors);
+    watch.observe(document.body, { childList: true, subtree: true });
+    remove(1);
+    fireEvent.click(screen.getAllByRole('button', { name: 'settings.save' })[0]);
+    await later();
+    await later();
+    watch.disconnect();
+    expect(seen).not.toContain(true);
+    expect(screen.queryAllByText('supply')).toHaveLength(0);
+    expect(screen.getAllByText('rack').length).toBeGreaterThan(0);
+  });
+
+  it('keeps what is edited while the save is on its way', async () => {
+    const { default: axios } = await import('@/api/axios');
+    let answered!: () => void;
+    vi.mocked(axios.put).mockImplementation(() => new Promise((resolve) => { answered = () => resolve({ status: 200, data: {} }); }));
+    await start({ ...sensors, lm75: [...sensors.lm75, { id: 'shelf', address: 73 }] });
+    remove(2);
+    fireEvent.click(screen.getAllByRole('button', { name: 'settings.save' })[0]);
+    await waitFor(() => expect(answered).toBeTruthy());
+    config.ina219 = [];
+    tell(['ina219'], false);
+    remove(1);
+    expect(screen.queryAllByText('shelf')).toHaveLength(0);
+    answered();
+    await later();
+    await later();
+    expect(screen.queryAllByText('shelf')).toHaveLength(0);
+    expect(screen.getAllByText('rack').length).toBeGreaterThan(0);
+    expect(notice()).toBeNull();
+    expect((screen.getAllByRole('button', { name: 'settings.save' })[0] as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
 describe('UISettings and a configuration that does not load', () => {
   const reason = 'Error loading configuration: event.yaml, line 3, column 1: expected a bracket';
   const broken = async () => {
@@ -424,7 +596,7 @@ describe('UISettings and a configuration that does not load', () => {
   };
   const repaired = async () => {
     const { fetchConfig } = await import('@/api/configCache');
-    vi.mocked(fetchConfig).mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve({ config }), 30)));
+    vi.mocked(fetchConfig).mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve({ config: JSON.parse(JSON.stringify(config)) }), 30)));
   };
   afterEach(async () => {
     cleanup();

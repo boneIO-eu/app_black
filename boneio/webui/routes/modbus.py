@@ -999,6 +999,7 @@ async def set_entity_labels(
     """
     from boneio.core.config.yaml_util import edit_config_section
     from boneio.webui.routes.config import invalidate_config_cache
+    from boneio.webui.routes.config_core import tell_stored
 
     coordinator = manager.modbus.get_all_coordinators().get(coordinator_id.lower())
     if not coordinator:
@@ -1024,6 +1025,7 @@ async def set_entity_labels(
             edit_config_section, manager._config_file_path, set_labels
         )
         invalidate_config_cache(section=section, section_data=section_data)
+        await tell_stored([section])
 
     except HTTPException:
         raise

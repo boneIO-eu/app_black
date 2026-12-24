@@ -176,12 +176,14 @@ class ConfigReloadEvent(BaseModel):
     """Config reload event - triggered when configuration is reloaded.
     
     Sent twice: at the start, when the stored configuration is new already,
-    and once what runs is as well; then every state follows.
+    and once what runs is as well; then every state follows. A change of the
+    files that no reload follows sends the first one only.
     
     Attributes:
         event_type: Type of event (always "config_reload")
         sections: List of reloaded section names
-        done: False at the start of a reload; True at its end, and for a change that needed none
+        done: False when only what is stored is new: at the start of a reload, and for a change
+            that waits for a restart. True at the end of a reload, and for a change that runs without one
     """
     
     event_type: Literal["config_reload"] = "config_reload"

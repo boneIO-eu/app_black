@@ -476,6 +476,9 @@ const comparable = (data: unknown): string =>
     return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)));
   });
 
+/** Whether both hold the same, whatever the order of keys and what is only for display. */
+export const sameData = (a: unknown, b: unknown): boolean => comparable(a) === comparable(b);
+
 /**
  * The entries at the end of the list `now` that `before` does not have, when
  * everything else in it is as it was; null when anything else changed.

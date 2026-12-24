@@ -49,6 +49,7 @@ from boneio.webui.routes.config_core import (
     _get_app_state,
     invalidate_config_cache,
     router,
+    tell_stored,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -647,6 +648,7 @@ async def _edit_input(entity_id: str, change: Callable[[dict, str], Any]) -> tup
             raise HTTPException(status_code=500, detail=f"Saving the input failed: {err}") from err
         invalidate_config_cache(section=section, section_data=written)
         _hot_update_input(app_state, section, written[index], entity_id)
+    await tell_stored([section])
     return section, result
 
 
@@ -1068,5 +1070,7 @@ async def apply_input_bindings(request: dict = Body(...)):
             invalidate_config_cache(section=section, section_data=section_data)
             written[section] = count
 
+    if written:
+        await tell_stored(list(written))
     _LOGGER.info("Input bindings applied: mode=%s written=%s", mode, written)
     return {"status": "success", "mode": mode, "written": written}

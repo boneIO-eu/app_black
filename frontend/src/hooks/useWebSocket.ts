@@ -179,9 +179,9 @@ export interface ConfigReloadEvent {
   event_type: 'config_reload';
   sections: string[];
   /**
-   * False at the start of a reload: the stored configuration is new already,
-   * what runs is being replaced. True at its end, and for a change that needed
-   * none; every state follows then.
+   * False when only the stored configuration is new: at the start of a reload,
+   * and for a change that waits for a restart. True at the end of a reload, and
+   * for a change that runs without one; every state follows then.
    */
   done?: boolean;
 }
