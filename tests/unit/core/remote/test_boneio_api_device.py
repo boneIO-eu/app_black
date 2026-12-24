@@ -10,9 +10,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import socket
 import subprocess
 import sys
+import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -31,6 +33,7 @@ from boneio.core.messaging.composite import CompositeMessageBus
 from boneio.core.messaging.local import LocalMessageBus
 from boneio.core.native_api import bus as bus_module
 from boneio.core.native_api.bus import Client, NativeApiBus
+from boneio.core.net.mdns import FoundController
 from boneio.core.remote import boneio_api
 from boneio.core.remote.boneio_api import BoneioApiDevice, LinkState
 from boneio.core.remote.controller_store import ControllerStore, ControllerStoreError, PairedController
@@ -834,6 +837,35 @@ async def test_a_key_that_cannot_be_stored_is_not_used(peer, monkeypatch):
         assert await device.control_output("out1", "ON")
 
 
+async def test_a_key_being_stored_when_the_connection_is_lost_is_the_one_used_next(peer, monkeypatch):
+    """The neighbour drops it for another renewal, so the store and the client must not part."""
+    monkeypatch.setattr(aioboneio_client, "BACKOFF_SECONDS", (0.3,))
+    seen = await _attempts(monkeypatch)
+    peer.pair(days=5)
+    storing, go_on, real = threading.Event(), threading.Event(), peer.store.set_key
+
+    def set_key(*args):
+        storing.set()
+        go_on.wait(5)
+        real(*args)
+
+    monkeypatch.setattr(peer.store, "set_key", set_key)
+    async with serving(peer.app) as port:
+        device = peer.device(port)
+        await device.start_connection()
+        await until(storing.is_set)
+        for client in peer.bus.native.clients:
+            client.closing = True
+            client.wake.set()
+        await until(lambda: device.link is LinkState.OFFLINE)
+        await asyncio.sleep(0.05)
+        go_on.set()
+        await until(lambda: device.link is LinkState.CONNECTED)
+        await asyncio.sleep(0.1)
+        old, stored = peer.native.secrets[KeyScope.CONTROLLER], peer.store.get(SERIAL).key["secret"]
+        assert seen == [old, stored] and old != stored
+
+
 def _others() -> set[asyncio.Task]:
     return asyncio.all_tasks() - {asyncio.current_task()}
 
@@ -1432,6 +1464,310 @@ async def test_a_callback_that_raises_does_not_stop_the_others(peer, caplog):
         peer.publish(f"{P}/output/out2", {"state": "OFF"}, retain=True)
         await until(lambda: len(states) == 2)
     assert "boom" in caplog.text
+
+
+# ── following the address ────────────────────────────────────────────────
+
+
+def at(port, serial=SERIAL, **more) -> FoundController:
+    return FoundController(**{"serial": serial, "name": "Cellar", "host": "127.0.0.1", "port": port,
+                              "device_type": "32x10a", "api": True, "https": True} | more)
+
+
+@pytest.fixture
+def around(peer, monkeypatch):
+    """What a search of the network finds, and how many were made; the peer is paired with its authority."""
+    made = SimpleNamespace(found=[], searches=0)
+
+    async def browse():
+        made.searches += 1
+        return list(made.found)
+
+    monkeypatch.setattr(boneio_api, "browse", browse)
+    peer.pair(ca="its authority")
+    return made
+
+
+@pytest.fixture
+def gone():
+    """A port nobody listens on."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        yield sock.getsockname()[1]
+
+
+def _bound(port: int) -> socket.socket:
+    """A socket at a port served before."""
+    sock = socket.socket()
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", port))
+    return sock
+
+
+async def _shut_down(peer, server, device) -> None:
+    """End ``server``, and the connection of ``device`` it leaves open."""
+    await server.__aexit__(None, None, None)
+    for client in peer.bus.native.clients:
+        client.closing = True
+        client.wake.set()
+    await until(lambda: device.link is LinkState.OFFLINE)
+
+
+def _lines(caplog, text) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == boneio_api.__name__ and text in r.getMessage()]
+
+
+async def test_a_controller_that_moved_before_the_start_is_found(peer, around, gone, caplog, monkeypatch):
+    caplog.set_level(logging.INFO, boneio_api.__name__)
+    tried = []
+    start = aioboneio.Client.start
+    monkeypatch.setattr(aioboneio.Client, "start", lambda client: tried.append(around.searches) or start(client))
+    async with serving(peer.app) as port:
+        around.found = [at(1, serial="blk_other"), at(2, api=False), at(3, https=False), at(gone), at(port, "BLKTEST01")]
+        device = peer.device(gone)
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.CONNECTED)
+        await asyncio.sleep(0.05)
+        assert tried == [0, 0, 0, 1]                      # three failures, a search, and only the right one tried
+        assert await device.control_output("out1", "ON")
+        assert device.is_at("127.0.0.1", gone, SERIAL) and not device.is_at("127.0.0.1", port, SERIAL)
+        [line] = _lines(caplog, "is now at")
+        assert f"127.0.0.1:{port}" in line and f"127.0.0.1:{gone}" in line
+
+
+async def test_a_controller_that_moves_is_followed_and_the_loss_is_told_once(peer, around, caplog):
+    caplog.set_level(logging.INFO, boneio_api.__name__)
+    first = serving(peer.app)
+    old = await first.__aenter__()
+    device = peer.device(old)
+    ups, on_up = recorder()
+    device.register_output_callback("out1", lambda *_: None)
+    device.register_availability_callback("out1", on_up)
+    await device.start_connection()
+    await until(lambda: device.link is LinkState.CONNECTED)
+    async with serving(peer.app) as port:
+        around.found = [at(old), at(port)]
+        await _shut_down(peer, first, device)
+        await until(lambda: device.link is LinkState.CONNECTED and device._at[1] == port)
+        await until(lambda: len(ups) == 4)
+        await asyncio.sleep(0.05)
+        assert ups == [(False,), (True,), (False,), (True,)] and around.searches == 1
+        # A connection lost there and made again is no news.
+        for client in peer.bus.native.clients:
+            client.closing = True
+            client.wake.set()
+        await until(lambda: len(ups) == 6)
+        assert ups[4:] == [(False,), (True,)] and around.searches == 1
+        assert len(_lines(caplog, "is now at")) == 1
+
+
+async def test_the_search_is_made_once_in_a_while(peer, around, gone, monkeypatch):
+    monkeypatch.setattr(boneio_api, "SEARCH_SECONDS", 0.6)
+    device = peer.device(gone)
+    await device.start_connection()
+    await until(lambda: around.searches == 1)
+    await asyncio.sleep(0.3)                              # some more failures
+    assert around.searches == 1
+    async with serving(peer.app) as port:
+        around.found = [at(port)]
+        await until(lambda: device.link is LinkState.CONNECTED)
+        assert around.searches == 2
+
+
+async def test_a_followed_address_that_fails_gives_the_configured_one_its_turn_and_gets_its_own(peer, around, monkeypatch):
+    configured = socket.socket()
+    configured.bind(("127.0.0.1", 0))
+    device = peer.device(configured.getsockname()[1])
+    first = serving(peer.app)
+    port = await first.__aenter__()
+    around.found = [at(port)]
+    await device.start_connection()
+    await until(lambda: device.link is LinkState.CONNECTED)
+    await _shut_down(peer, first, device)
+    await until(lambda: device._at[1] != port)
+    assert around.searches == 1
+    # It restarted there: found again without a search.
+    second = serving(peer.app, _bound(port))
+    await second.__aenter__()
+    await until(lambda: device.link is LinkState.CONNECTED)
+    assert device._at[1] == port and around.searches == 1
+    await _shut_down(peer, second, device)
+    # Or it is back where the configuration has it.
+    async with serving(peer.app, configured) as home:
+        await until(lambda: device.link is LinkState.CONNECTED)
+        assert device._at[1] == home and around.searches == 1
+
+
+@contextlib.asynccontextmanager
+async def _impostor(tmp_path, seen):
+    """A server with a certificate of another authority, that keeps the headers it gets."""
+    files = tuple(str(path) for path in tls_material.make_leaf(tls_material.make_ca("new")).write(tmp_path, "false"))
+
+    async def app(scope, receive, send):
+        if scope["type"] != "lifespan":
+            seen.append(scope["headers"])
+
+    async with serving(app, tls=files) as port:
+        yield port
+
+
+@pytest.fixture
+def real_tls(peer, around, monkeypatch, tmp_path):
+    """The peer's certificate files, checked against the authority the peer is paired with."""
+    ca = tls_material.make_ca("its own")
+    monkeypatch.setattr(boneio_api, "_tls_context",
+                        lambda pem: aioboneio.pinned_context(aioboneio.authority(pem)))
+    peer.pair(ca=ca.cert.decode())
+    return tuple(str(path) for path in tls_material.make_leaf(ca).write(tmp_path, "true"))
+
+
+async def test_an_impostor_gets_no_key_and_hides_neither_address(peer, around, real_tls, gone, tmp_path):
+    seen = []
+    async with _impostor(tmp_path, seen) as false_port, serving(peer.app, tls=real_tls) as port:
+        around.found = [at(false_port), at(port)]
+        device = peer.device(gone)
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.CONNECTED)
+        assert device._at[1] == port and around.searches == 1 and seen == []
+
+
+async def test_after_an_impostor_the_configured_address_and_later_searches_go_on(
+        peer, around, real_tls, tmp_path, monkeypatch):
+    monkeypatch.setattr(boneio_api, "SEARCH_SECONDS", 0.3)
+    # A certificate that does not check is waited after the longest: not before another address has its turn.
+    monkeypatch.setattr(aioboneio_client, "BACKOFF_SECONDS", (0.02,) * 200 + (30,))
+    seen, configured = [], socket.socket()
+    configured.bind(("127.0.0.1", 0))
+    async with _impostor(tmp_path, seen) as false_port:
+        around.found = [at(false_port)]
+        device = peer.device(configured.getsockname()[1])
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.CERTIFICATE_CHANGED)
+        await until(lambda: around.searches == 3)
+        assert device.link is LinkState.CERTIFICATE_CHANGED      # silence at the other address tells less
+        assert not device._task.done()
+        around.found = []
+        await until(lambda: device.link is LinkState.OFFLINE)    # and no longer than it is there
+        around.found = [at(false_port)]
+        async with serving(peer.app, configured, tls=real_tls) as port:
+            await until(lambda: device.link is LinkState.CONNECTED)
+            assert device._at[1] == port
+        assert seen == []
+
+
+async def test_another_controller_at_a_found_address_is_passed_over(peer, around, gone, monkeypatch, caplog, tmp_path):
+    """With the same authority and keys, as one set up from a copy of the other's card."""
+    monkeypatch.setattr(boneio_api, "SEARCH_SECONDS", 0.3)
+    peer.pair(ca="its authority", days=5)                 # its key is due for renewal
+    renewed = []
+    real = peer.store.set_key
+    monkeypatch.setattr(peer.store, "set_key", lambda *args: renewed.append(device.link) or real(*args))
+    script, other_helper, composite = load_test_server(), make_helper("blk_other"), CompositeMessageBus()
+    other = NativeApiBus(other_helper)
+    composite.add_bus(other)
+    script.FakeController(other_helper, composite, tmp_path / "other").announce()
+    for topic, payload in script.initial_states(other_helper):
+        composite.send_message(topic, payload, retain=True)
+    other.mark_ready()
+
+    def socket_of(native):
+        async def app(scope, receive, send):
+            if scope["type"] == "websocket":
+                route._bus = native                       # read before the route's first await
+                await route.native_api_socket(WebSocket(scope, receive, send))
+
+        return app
+
+    async with serving(socket_of(other)) as wrong, serving(socket_of(peer.bus.native)) as port:
+        around.found = [at(wrong)]
+        device = peer.device(gone)
+        states, on_state = recorder()
+        device.register_output_callback("out3", on_state)
+        await device.start_connection()
+        await until(lambda: around.searches == 3)
+        assert device.link is LinkState.OFFLINE and states == [] and device.outputs == [] and renewed == []
+        assert _lines(caplog, "is another controller")
+        around.found = [at(wrong), at(port)]
+        await until(lambda: renewed and device.link is LinkState.CONNECTED)
+        assert states == [(True, 128)] and len(device.outputs) > 1
+        assert boneio_api._restarts[boneio_api.serial_key(SERIAL)] == 0
+
+
+async def test_a_key_refused_at_a_found_address_does_not_end_the_attempts(peer, around, monkeypatch):
+    configured = socket.socket()
+    configured.bind(("127.0.0.1", 0))
+
+    async def refuses(scope, receive, send):
+        if scope["type"] == "websocket":
+            await receive()
+            await send({"type": "websocket.http.response.start", "status": 401, "headers": []})
+            await send({"type": "websocket.http.response.body", "body": b""})
+
+    async with serving(refuses) as port:
+        around.found = [at(port)]
+        device = peer.device(configured.getsockname()[1])
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.PAIR_AGAIN)
+        await asyncio.sleep(0.2)
+        assert device.link is LinkState.PAIR_AGAIN and not device._task.done()
+        async with serving(peer.app, configured):
+            await until(lambda: device.link is LinkState.CONNECTED)
+            assert await device.control_output("out1", "ON")
+
+
+async def test_a_key_revoked_on_a_followed_connection_ends_the_attempts(peer, around, gone):
+    async with serving(peer.app) as port:
+        around.found = [at(port)]
+        device = peer.device(gone)
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.CONNECTED)
+        peer.native.keys.revoke(peer.key.id)
+        await until(device._task.done)
+        assert device.link is LinkState.PAIR_AGAIN
+
+
+async def test_a_key_revoked_while_a_followed_controller_was_away_ends_the_attempts(peer, around, gone, monkeypatch):
+    seen = await _attempts(monkeypatch)
+    device, server = peer.device(gone), serving(peer.app)
+    port = await server.__aenter__()
+    around.found = [at(port)]
+    await device.start_connection()
+    await until(lambda: device.link is LinkState.CONNECTED)
+    await _shut_down(peer, server, device)
+    peer.native.keys.revoke(peer.key.id)
+    async with serving(peer.app, _bound(port)):
+        await until(device._task.done)
+        assert device.link is LinkState.PAIR_AGAIN and len(seen) == 2
+
+
+async def test_a_controller_trusted_by_its_host_name_is_not_looked_for(peer, around, gone):
+    peer.pair(ca=None)
+    device = peer.device(gone)
+    await device.start_connection()
+    await until(lambda: device.link is LinkState.OFFLINE)
+    await asyncio.sleep(0.3)
+    assert around.searches == 0
+
+
+async def test_disconnecting_ends_a_search(peer, gone, monkeypatch, tmp_path):
+    """With the real search and a program that hangs."""
+    peer.pair(ca="its authority")
+    program = tmp_path / "bin" / "avahi-browse"
+    program.parent.mkdir()
+    program.write_text(f"#!/bin/sh\necho $$ > {tmp_path}/pid\nexec sleep 30\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", str(program.parent), prepend=":")
+    before = _others()
+    device = peer.device(gone)
+    await device.start_connection()
+    pid = tmp_path / "pid"
+    await until(lambda: pid.exists() and pid.read_text())
+    assert await device.control_output("out1", "ON") is False
+    async with asyncio.timeout(1):
+        await device.disconnect()
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid.read_text()), 0)
+    assert not [task for task in _others() - before if "boneio" in repr(task)]
 
 
 # ── the whole ────────────────────────────────────────────────────────────

@@ -21,6 +21,7 @@ import pytest
 from boneio.core.manager.manager import Manager
 from boneio.core.manager.outputs import OutputManager
 from boneio.core.manager.remote import RemoteDeviceManager
+from boneio.core.net.mdns import FoundController
 from boneio.core.remote import boneio_api
 from boneio.core.remote.boneio_api import LinkState
 from boneio.integration.interlock import SoftwareInterlockManager
@@ -437,6 +438,26 @@ async def test_a_neighbour_that_stays_away_after_such_a_reload_is_a_loss(
         await until(lambda: peer.commands and lamp.available)
         await asyncio.sleep(0.05)
         assert peer.commands == [("output/out1/set", "OFF")]
+
+
+async def test_a_reload_keeps_a_followed_neighbour_unless_its_address_was_changed(
+        peer, started, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(boneio_api, "browse", AsyncMock(side_effect=lambda: [
+        FoundController(SERIAL, "Cellar", "127.0.0.1", port, "32x10a", api=True, https=True)]))
+    peer.pair(ca="its authority")
+    async with serving(peer.app) as port, serving(peer.app) as new:
+        manager, _ = await _one_lamp(peer, started, 1, "ON", on_disconnect="turn_off")
+        device, clients = manager.remote_devices.get_device("cellar"), set(peer.bus.native.clients)
+        assert device._at == ("127.0.0.1", port)
+        await manager._reload_remote_devices()
+        await asyncio.sleep(0.05)
+        assert manager.remote_devices.get_device("cellar") is device and peer.bus.native.clients == clients
+        assert manager.outputs.get_output("lamp").state == "ON" and peer.commands == []
+        # What a person writes wins.
+        manager._config_helper.get_config.return_value["remote_devices"] = [_device(new)]
+        await manager._reload_remote_devices()
+        await until(lambda: _live(manager))
+        assert manager.remote_devices.get_device("cellar")._at == ("127.0.0.1", new)
 
 
 async def test_a_reload_replaces_a_device_still_making_its_first_connection(peer, started, gate):  # noqa: F811

@@ -185,15 +185,17 @@ def _resolved(line: bytes) -> FoundController | None:
 async def browse(timeout: float = 3.0, own_serials: Collection[str] = ()) -> list[FoundController]:
     """The controllers announcing themselves on the local network.
 
-    Asks avahi-daemon through ``avahi-browse``. A controller seen on several
-    interfaces is returned once, at the address it was first seen on.
+    Asks avahi-daemon through ``avahi-browse``. There is one entry for each
+    address and port a serial is announced at, however many interfaces it was
+    seen on: anything may announce any serial, and which one is the controller
+    only its certificate says.
 
     Args:
         timeout: Seconds to wait; what was read by then is returned.
         own_serials: This controller's serials, which are left out.
 
     Returns:
-        The controllers found; empty when there is no way to look.
+        The controllers found, sorted; empty when there is no way to look.
     """
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -218,11 +220,11 @@ async def browse(timeout: float = 3.0, own_serials: Collection[str] = ()) -> lis
             proc.kill()
         # Reads what is left in the pipe, which wait() alone could stall on.
         await proc.communicate()
-    found: dict[str, FoundController] = {}
+    found: dict[tuple[str, str, int], FoundController] = {}
     own = {serial_key(serial) for serial in own_serials}
     # What follows the last newline is a line cut short.
     for line in bytes(output).split(b"\n")[:-1]:
         controller = _resolved(line)
-        if controller is not None and serial_key(controller.serial) not in own:
-            found.setdefault(serial_key(controller.serial), controller)
-    return list(found.values())
+        if controller is not None and (serial := serial_key(controller.serial)) not in own:
+            found.setdefault((serial, controller.host, controller.port), controller)
+    return [found[key] for key in sorted(found)]

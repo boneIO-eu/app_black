@@ -50,11 +50,26 @@ async def test_reads_the_controllers_around(tmp_path, monkeypatch):
     _fake_browse(tmp_path, monkeypatch, SAMPLE)
     found = await mdns.browse()
     assert [(c.serial, c.host, c.port, c.api, c.https) for c in found] == [
-        ("blk3361e9", "192.168.50.31", 8090, False, False),
+        ("blk239bb2", "127.0.0.1", 8443, True, True),
         ("blk239bb2", "192.168.50.149", 8443, True, True),
+        ("blk3361e9", "192.168.50.31", 8090, False, False),
         ("blkfda742", "192.168.50.53", 8443, False, True),
     ]
-    assert (found[2].name, found[2].device_type) == ("boneIO Black Cover Mix", "cover mix")
+    assert (found[3].name, found[3].device_type) == ("boneIO Black Cover Mix", "cover mix")
+
+
+async def test_every_address_that_announces_a_serial_is_told_once(tmp_path, monkeypatch):
+    """Which of them is the controller only its certificate says."""
+    lines = [
+        _line("serial=blk1", host="192.168.1.7"),
+        _line("serial=BLK1", host="192.168.1.5", port="9443"),
+        _line("serial=blk1", host="192.168.1.7", iface="wlan0"),
+        _line("serial=blk1", host="192.168.1.5"),
+    ]
+    expected = [("192.168.1.5", 8443), ("192.168.1.5", 9443), ("192.168.1.7", 8443)]
+    for output in ("".join(lines), "".join(reversed(lines))):
+        _fake_browse(tmp_path, monkeypatch, output)
+        assert [(c.host, c.port) for c in await mdns.browse()] == expected
 
 
 async def test_own_serials_are_left_out(tmp_path, monkeypatch):

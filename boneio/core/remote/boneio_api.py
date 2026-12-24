@@ -8,7 +8,17 @@ ids, ``(kind, config_id)``: an output, a cover and an input may share an id.
 Invariants:
 
 - one task owns the client and its session, from ``start_connection`` to
-  ``disconnect`` or to an error only a new pairing or another version mends;
+  ``disconnect`` or to an error only a new pairing or another version mends. It
+  makes every attempt to connect, but for a reconnect on purpose;
+- after ``ATTEMPTS`` failures in a row the neighbour is looked for on the
+  network by its serial, at most once in ``SEARCH_SECONDS``, and followed to
+  where it is found. The configuration is not changed: ``is_at`` compares with
+  the address there, which gets its turn again whenever the found one fails.
+  What announces a serial is not to be believed: the key goes only to who has
+  the stored certificate authority, and nothing met at a found address ends the
+  attempts before its ``hello`` told the right serial. A neighbour trusted by its
+  host name (no stored authority) is not followed, as its certificate does not
+  name an address found so;
 - an entity is available while the link is up, its snapshot is loaded, and the
   entity is there and available. Its state is passed on only then, before the
   availability;
@@ -40,6 +50,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import ssl
 import time
 from collections import Counter
@@ -93,6 +104,7 @@ from boneio.const import (
     cover_actions,
 )
 from boneio.core.config.models.remote_devices import serial_key
+from boneio.core.net.mdns import browse
 from boneio.core.remote.base import RemoteDevice, RemoteDeviceProtocol, RemoteDeviceType
 from boneio.core.remote.controller_store import ControllerStoreError
 
@@ -108,6 +120,12 @@ COMMAND_TIMEOUT = 1.0
 FAIL_FAST_SECONDS = 5.0
 #: Seconds a reconnect the client makes on purpose may take before it counts as a loss.
 RECONNECT_SECONDS = 5.0
+#: Failed attempts in a row after which the neighbour is looked for on the network.
+ATTEMPTS = 3
+#: Seconds from one such search to the next, at least.
+SEARCH_SECONDS = 300.0
+#: Most addresses tried after one search.
+MAX_FOUND = 8
 #: Seconds the changes of the neighbour's entities are gathered for before the catalogue is stored.
 CATALOGUE_DELAY = 2.0
 #: Seconds after which no action runs any more for a press, or for a change of an input.
@@ -133,6 +151,10 @@ class LinkState(StrEnum):
     FULL = "full"
     VERSION = "version"
 
+
+#: What an attempt may end with, the most telling first: another address's silence does not hide it.
+_TELLING = (LinkState.PAIR_AGAIN, LinkState.VERSION, LinkState.API_OFF, LinkState.FULL,
+            LinkState.CERTIFICATE_CHANGED, LinkState.OFFLINE)
 
 #: Serial -> how often that controller was seen to have restarted. Not kept by the device, which a reload replaces.
 _restarts: Counter[str] = Counter()
@@ -224,8 +246,8 @@ class BoneioApiDevice(RemoteDevice):
     Args:
         id: Id of the remote device in the configuration.
         name: Human-readable name.
-        host: Address of the neighbour.
-        port: Its HTTPS port.
+        host: Address of the neighbour in the configuration.
+        port: Its HTTPS port there.
         serial: Its serial; another controller at that address is not used.
         store: Where its key, authority and catalogue are kept.
     """
@@ -237,6 +259,11 @@ class BoneioApiDevice(RemoteDevice):
         self.link = LinkState.OFFLINE
         self._host = host
         self._port = port
+        #: The address in use: that of the configuration, or one the neighbour was found at.
+        self._at = (host, port)
+        #: What the last attempt at each address ended with, since the last connection.
+        self._said: dict[tuple[str, int], LinkState] = {}
+        self._search_at = 0.0
         self._serial = serial
         self._store = store
         self._task: asyncio.Task[None] | None = None
@@ -245,6 +272,10 @@ class BoneioApiDevice(RemoteDevice):
         #: Expires, and so ends the task, once the link is given up.
         self._attempts = asyncio.timeout(None)
         self._client: Client | None = None
+        #: Done once the attempt or the connection under way is over: what else the client tells of it does not count.
+        self._over: asyncio.Future[BoneIOError]
+        #: Held while a renewed key is stored.
+        self._storing = asyncio.Lock()
         #: Stops listening to the client.
         self._leave: Callable[[], None] | None = None
         #: Ends the time a reconnect on purpose may take.
@@ -290,7 +321,7 @@ class BoneioApiDevice(RemoteDevice):
         self._assumed: dict[str, int] = {}
 
     def is_at(self, host: str, port: int, serial: str) -> bool:
-        """Whether this is the device for that controller at that address."""
+        """Whether this is the device for that controller at that address in the configuration."""
         return (self._host, self._port, self._serial) == (host, port, serial)
 
     @property
@@ -309,7 +340,7 @@ class BoneioApiDevice(RemoteDevice):
         """
         previous = self._task
         if previous is not None and not previous.done():
-            if not previous.cancelling() and self._attempts.when() is None:
+            if not previous.cancelling() and not self._given_up:
                 return
             self._stop_listening()
         self._attempts = asyncio.timeout(None)
@@ -358,7 +389,9 @@ class BoneioApiDevice(RemoteDevice):
         if isinstance(prepared, LinkState):
             self._set_link(prepared)
             return
-        key, tls, self._catalogue = prepared
+        key, tls, pinned, self._catalogue = prepared
+        self._at = (self._host, self._port)
+        self._said.clear()
         async with aiohttp.ClientSession() as session:
             try:
                 client = Client(session, self._host, key, tls=tls, port=self._port, on_new_key=self._keep_key)
@@ -367,49 +400,110 @@ class BoneioApiDevice(RemoteDevice):
                 self._set_link(LinkState.OFFLINE)
                 self._give_up()
                 return
+            self._over = asyncio.get_running_loop().create_future()
             self._leave = client.listen(self._on_message)
             self._client = client
             try:
-                await self._first_connection(client)
-                await self._keep_catalogue(client)
+                async with asyncio.TaskGroup() as tasks:
+                    tasks.create_task(self._keep_catalogue(client))
+                    await self._keep_connected(client, pinned)
             finally:
                 await client.stop()
                 self._lost()
                 self._client = None
 
-    def _prepare(self) -> tuple[Key, ssl.SSLContext | None, dict[str, list[dict[str, Any]]]] | LinkState:
-        """The key, trust and catalogue from the store, or the link when the controller has to be paired. In a thread."""
+    def _prepare(self) -> tuple[Key, ssl.SSLContext | None, bool, dict[str, list[dict[str, Any]]]] | LinkState:
+        """The key, trust, whether that is in a stored authority, and catalogue; or the link when it has to be paired.
+
+        In a thread.
+        """
         controller = self._store.get(self._serial)
         if controller is None:
             return LinkState.NOT_PAIRED
         try:
-            return Key.from_dict(controller.key), _tls_context(controller.ca), controller.catalogue
+            tls, pinned = _tls_context(controller.ca), controller.ca is not None
+            return Key.from_dict(controller.key), tls, pinned, controller.catalogue
         except BoneIOError as err:
             _LOGGER.warning("The stored pairing of '%s' cannot be used: %s", self.name, type(err).__name__)
             return LinkState.PAIR_AGAIN
 
-    async def _first_connection(self, client: Client) -> None:
-        """Try until connected once; from then on the client connects again by itself."""
-        failures = 0
+    async def _keep_connected(self, client: Client, may_follow: bool) -> None:
+        """Connect, and again after each loss, until the link is given up.
+
+        The client is stopped between attempts, so a new address is no reconnect on purpose. Found addresses are
+        tried one right after another, before the wait for the next turn of the known ones.
+        """
+        loop = asyncio.get_running_loop()
+        configured = self._at
+        #: Where it was last connected to, if not there.
+        moved: tuple[str, int] | None = None
+        found: list[tuple[str, int]] = []
+        failures, wait = 0, 0.0
         while True:
+            known = self._at in (configured, moved)
+            self._over = loop.create_future()
             try:
                 await client.start()
-                return
+                if self._over.done():
+                    raise self._over.result()
+                failures, found = 0, []
+                if self._at not in (configured, moved):
+                    _LOGGER.info("'%s' is now at %s:%s; the configuration has %s:%s", self.name, *self._at, *configured)
+                moved = None if self._at == configured else self._at
+                error = await self._over
+                wait = aioboneio_client._delay(error, 0)
             except BoneIOError as err:
-                self._failed(err)
-                waits = aioboneio_client.BACKOFF_SECONDS
-                longest = isinstance(err, Forbidden | CertificateError)
-                # Given up, this wait is where the task ends.
-                await asyncio.sleep(waits[-1 if longest else min(failures, len(waits) - 1)])
-                failures += 1
+                error = err
+                if known:
+                    wait = aioboneio_client._delay(error, failures)
+                    failures += 1
+            async with self._storing:
+                # Stopped before that ends, the client would go on with the old key, and the store with the new one.
+                pass
+            await client.stop()
+            if not self._given_up:
+                self._failed(error, final=known)
+            if self._given_up:
+                return
+            if may_follow and failures >= ATTEMPTS:
+                if not found and loop.time() >= self._search_at:
+                    self._search_at = loop.time() + SEARCH_SECONDS
+                    self._said = {at: link for at, link in self._said.items() if at in (configured, moved)}
+                    found = await self._search()
+                if found:
+                    self._go_to(client, found.pop(0))
+                    continue
+                self._go_to(client, moved if moved and self._at == configured else configured)
+            await asyncio.sleep(wait)
 
-    def _failed(self, error: BoneIOError) -> None:
-        self._set_link(_link_after(error))
-        if self.link in _GIVEN_UP:
+    async def _search(self) -> list[tuple[str, int]]:
+        """Where the neighbour's serial is announced, but for the address in use. Nothing there is proven."""
+        found = [
+            (seen.host, seen.port)
+            for seen in await browse()
+            if seen.api and seen.https and serial_key(seen.serial) == serial_key(self._serial)
+        ]
+        found = [at for at in found if at != self._at]
+        # Any of too many, so that no flood of them hides the neighbour for good.
+        return found if len(found) <= MAX_FOUND else random.sample(found, MAX_FOUND)
+
+    def _go_to(self, client: Client, at: tuple[str, int]) -> None:
+        self._at = at
+        client.set_address(*at)
+
+    def _failed(self, error: BoneIOError, *, final: bool = True) -> None:
+        """Say what the attempt or the connection ended with. Unless ``final``, more are made whatever it was."""
+        link = self._said[self._at] = _link_after(error)
+        self._set_link(min(self._said.values(), key=_TELLING.index))
+        if final and link in _GIVEN_UP:
             self._give_up()
 
+    @property
+    def _given_up(self) -> bool:
+        return self._attempts.when() is not None
+
     def _give_up(self) -> None:
-        if self._attempts.when() is None:
+        if not self._given_up:
             self._attempts.reschedule(asyncio.get_running_loop().time())
 
     def _set_link(self, link: LinkState) -> None:
@@ -420,13 +514,14 @@ class BoneioApiDevice(RemoteDevice):
             _LOGGER.warning("Remote device '%s' (%s): not paired; this version cannot pair yet", self.id, self._host)
             return
         level = logging.INFO if link in (LinkState.CONNECTING, LinkState.CONNECTED) else logging.WARNING
-        _LOGGER.log(level, "Link to boneIO Black '%s' (%s): %s", self.name, self._host, link)
+        _LOGGER.log(level, "Link to boneIO Black '%s' (%s): %s", self.name, self._at[0], link)
 
     async def _keep_key(self, key: Key) -> None:
         """Store the renewed key; the client uses it once this returned."""
-        if self.link in _GIVEN_UP:
+        if self._given_up or self._over.done():
             raise RuntimeError("the key was renewed by another controller")
-        await asyncio.to_thread(self._store.set_key, self._serial, key.to_dict())
+        async with self._storing:
+            await asyncio.to_thread(self._store.set_key, self._serial, key.to_dict())
 
     async def _keep_catalogue(self, client: Client) -> None:
         """Store what the neighbour has after each burst of changes, unless it is still starting."""
@@ -451,33 +546,41 @@ class BoneioApiDevice(RemoteDevice):
                 self._tell_reachable(key)
 
     def _take(self, message: Message) -> None:
+        over = self._given_up or self._over.done()
         if isinstance(message, Disconnected):
-            if message.error is None and message.retrying and self.link not in _GIVEN_UP:
+            if message.error is None and message.retrying and not over:
                 self._reconnect()
                 return
             self._lost()
-            if self.link in _GIVEN_UP:
+            if over:
                 return
             if message.error is not None:
+                # Told only once a hello had the right serial, so it is the neighbour's own word.
                 self._failed(message.error)
+                self._over.set_result(message.error)
             else:
                 self._set_link(LinkState.OFFLINE)
             return
-        if self.link in _GIVEN_UP:
+        if over:
             return
         self._was_heard()
         if isinstance(message, Connected):
+            if serial_key(message.hello.serial) != serial_key(self._serial):
+                _LOGGER.warning("'%s' is another controller: %s, not %s", self._at[0], message.hello.serial, self._serial)
+                if self._at == (self._host, self._port):
+                    self._set_link(LinkState.PAIR_AGAIN)
+                    self._give_up()
+                else:
+                    self._over.set_result(CannotConnect("another controller"))
+                return
             self._clock = _NeighbourClock()
             if self._was_ready and not message.hello.ready:
                 _restarts[serial_key(self._serial)] += 1
             self._was_ready = message.hello.ready
-            if serial_key(message.hello.serial) != serial_key(self._serial):
-                _LOGGER.warning("'%s' is another controller: %s, not %s", self._host, message.hello.serial, self._serial)
-                self._set_link(LinkState.PAIR_AGAIN)
-                self._give_up()
         elif isinstance(message, SnapshotLoaded):
             self._end_reconnect()
             self._loaded = True
+            self._said.clear()
             self._assumed.clear()
             self._turning_on.clear()
             for entity in self._client.entities.values() if self._client is not None else ():
