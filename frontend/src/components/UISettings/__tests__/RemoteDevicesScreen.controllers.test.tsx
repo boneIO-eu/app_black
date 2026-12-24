@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** Controllers used over their API on the Remote devices screen: their link, pairing again, and the link an agent gives. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { LINK_STATES } from '@/api/controllers';
@@ -17,6 +17,7 @@ vi.mock('@/hooks/useAuth', () => ({ useAuth: () => auth }));
 
 import { forgetLiveRemoteDevices } from '@/api/zigbee';
 import RemoteDevicesScreen from '../RemoteDevicesScreen';
+import RemoteDeviceTable from '../tables/RemoteDeviceTable';
 
 const cellar = { id: 'cellar', name: 'Cellar', protocol: 'boneio_api', boneio_api: { host: '192.168.1.50', port: 8443, serial: 'blk_a' } };
 const Where = () => <output data-testid="where">{useLocation().pathname + useLocation().search}</output>;
@@ -131,6 +132,44 @@ describe('the pairing dialog', () => {
     expect(post).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('opens from the button in the table above and gives the focus back to it', async () => {
+    render(
+      <MemoryRouter>
+        <RemoteDeviceTable items={[]} onEdit={vi.fn()} onDelete={vi.fn()} />
+        <RemoteDevicesScreen devices={[]} remoteOutputs={[]} remoteInputs={[]} takenOutputIds={[]} />
+      </MemoryRouter>,
+    );
+    const button = screen.getByRole('button', { name: 'pair_controller.button' });
+    await userEvent.click(button);
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(button));
+  });
+
+  it('may be closed while it still looks for a moved controller, whose address then goes nowhere', async () => {
+    links = [{ id: 'cellar', serial: 'blk_a', link: 'pair_again' }];
+    const wrong = vi.spyOn(console, 'error');
+    let found!: () => void;
+    const served = get.getMockImplementation()!;
+    get.mockImplementation((url: string) => (url.endsWith('/scan-boneio')
+      ? new Promise((resolve) => { found = () => resolve({ data: { devices: [{ serial: 'blk_a', name: 'Cellar', host: '10.0.0.7', port: 8443, api: true, https: true }] } }); })
+      : served(url)));
+    show();
+    const again = await screen.findByRole('button', { name: 'controller_link.pair_again_button' });
+    await userEvent.click(again);
+    await userEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    get.mockImplementation(served);
+    await userEvent.click(again);
+    await act(async () => found());
+    expect((screen.getByLabelText('pair_controller.host') as HTMLInputElement).value).toBe('192.168.1.50');
+    expect(screen.queryByText('pair_controller.moved')).toBeNull();
+    expect(wrong).not.toHaveBeenCalled();
+    wrong.mockRestore();
   });
 
   it('unfolds the device it added', async () => {

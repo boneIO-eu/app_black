@@ -117,6 +117,7 @@ function Pairing({ target, onClose, onPaired, busy, setBusy, codeField }: Props 
     setHost(moved!.host);
     setPort(moved!.port);
     setFailure(null);
+    codeField.current?.focus();
   };
   // Not to be changed under the person's hands: an address typed, or one a request goes to.
   const addressIsTheirs = useRef(false);

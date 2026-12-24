@@ -97,6 +97,17 @@ export async function fetchConfig(): Promise<Record<string, unknown>> {
 }
 
 /**
+ * Drop what is cached without reading it again: for a change the controller
+ * tells the open pages of itself, which read it then.
+ */
+export function forgetConfig(): void {
+  cache.data = null;
+  cache.promise = null;
+  cache.timestamp = 0;
+  cache.generation++;
+}
+
+/**
  * Invalidate the config cache and immediately start a background refetch.
  *
  * On BBB, /api/config takes ~1-1.5s. By refetching right after a save,
@@ -107,10 +118,7 @@ export async function fetchConfig(): Promise<Record<string, unknown>> {
  * generation is discarded when it resolves (prevents stale data).
  */
 export function invalidateConfigCache(): void {
-  cache.data = null;
-  cache.promise = null;
-  cache.timestamp = 0;
-  cache.generation++;
+  forgetConfig();
   // Immediately start background refetch so cache is warm for next access
   doFetch().catch(() => {});
 }

@@ -295,6 +295,7 @@ describe('PairControllerDialog', () => {
       await userEvent.click(use()!);
       expect(field('host').value).toBe('10.0.0.7');
       expect(use()).toBeNull();
+      expect(document.activeElement).toBe(field('code'));
     });
 
     it('only offers it in place of a name, which may be what its certificate is for', async () => {

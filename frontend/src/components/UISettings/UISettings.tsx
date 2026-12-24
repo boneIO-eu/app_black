@@ -514,13 +514,15 @@ export default function UISettings() {
   /**
    * These sections of the stored configuration: as written, and as a load would
    * give them. Read again when one of them was saved here or taken over
-   * meanwhile, as what was read is then older than what the page has.
+   * meanwhile and is not as it was read: that is then older than what the page
+   * has. Null, and no more is read, once the answer is not `needed`.
    */
-  const readStoredSections = useCallback(async (wanted: string[]) => {
+  const readStoredSections = useCallback(async (wanted: string[], needed: () => boolean = () => true) => {
     for (;;) {
       const before = loadedRef.current;
       invalidateConfigCache();
       const written = ((await fetchConfig())?.config || {}) as ConfigRecord;
+      if (!needed()) return null;
       const stored: ConfigRecord = {};
       for (const section of wanted) {
         if (written[section] === undefined) continue;
@@ -535,7 +537,10 @@ export default function UISettings() {
         enrichRemoteDevicesWithWled(stored.remote_devices),
         enrichRemoteDevicesWithCan(stored.remote_devices),
       ]);
-      if (wanted.every(section => loadedRef.current[section] === before[section])) return { written, stored };
+      if (!needed()) return null;
+      const current = (section: string) => loadedRef.current[section] === before[section]
+        || addedEntries(loadedRef.current[section], stored[section])?.length === 0;
+      if (wanted.every(current)) return { written, stored };
     }
   }, [sections]);
 
@@ -552,7 +557,7 @@ export default function UISettings() {
    */
   const takeStoredSection = useCallback(async (section: string) => {
     try {
-      showStored((await readStoredSections([section])).stored);
+      showStored((await readStoredSections([section]))?.stored ?? {});
     } catch {
       // Not read now, the editor reads it at its next load.
     }
@@ -579,6 +584,7 @@ export default function UISettings() {
   const followStoredSections = useCallback(async (names: string[], known: ReadonlySet<string> = new Set()): Promise<string[]> => {
     const turn: Record<string, number> = {};
     for (const s of names) turn[s] = followed.current[s] = (followed.current[s] ?? 0) + 1;
+    const latest = () => names.filter(s => followed.current[s] === turn[s]);
     const edited = (among: string[]) => among.filter(s => unsavedRef.current[s]);
     const tell = (changed: string[], settled: string[] = []) => {
       if (changed.length + settled.length === 0) return;
@@ -587,15 +593,16 @@ export default function UISettings() {
     tell(edited(names.filter(s => !known.has(s))));
     let read;
     try {
-      read = await readStoredSections(names);
+      read = await readStoredSections(names, () => latest().length > 0);
     } catch {
-      tell(edited(names));
+      tell(edited(latest()));
       return [];
     }
+    if (!read) return [];
     const { written, stored } = read;
-    const latest = names.filter(s => followed.current[s] === turn[s]);
-    const kept = edited(latest);
-    showStored(Object.fromEntries(Object.entries(stored).filter(([s]) => latest.includes(s) && !kept.includes(s))));
+    const mine = latest();
+    const kept = edited(mine);
+    showStored(Object.fromEntries(Object.entries(stored).filter(([s]) => mine.includes(s) && !kept.includes(s))));
     const changed = kept.filter(section => {
       const added = addedEntries(loadedRef.current[section], stored[section]);
       const held = formRef.current[section];
@@ -604,8 +611,8 @@ export default function UISettings() {
       if (added.length > 0) mergeWrittenEntries({ section, entries: (written[section] as ConfigRecord[]).slice(-added.length) });
       return false;
     });
-    tell(changed, latest.filter(s => !changed.includes(s)));
-    return latest;
+    tell(changed, mine.filter(s => !changed.includes(s)));
+    return mine;
   }, [readStoredSections, showStored, mergeWrittenEntries]);
 
   /**

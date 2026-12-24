@@ -4157,7 +4157,7 @@
     "found_configured": "Już dodany.",
     "found_over_mqtt": "Jest już dodany przez MQTT jako „{{id}}”. Żeby używać go przez API, usuń tamto urządzenie, zapisz zmiany i wyszukaj ponownie.",
     "found_paired": "Jest już sparowany, kod nie jest potrzebny.",
-    "found_api_off": "Jego natywne API jest wyłączone albo ma starszą wersję aplikacji. Zaktualizuj ją, a potem w jego panelu otwórz Ustawienia > Dostęp API, włącz natywne API i zrestartuj aplikację.",
+    "found_api_off": "Jego natywne API jest wyłączone albo sterownik ma starszą wersję aplikacji. Zaktualizuj ją, a potem w jego panelu otwórz Ustawienia > Dostęp API, włącz natywne API i zrestartuj aplikację.",
     "found_no_https": "Jego panel działa bez HTTPS, a parowanie go wymaga. Włącz na nim HTTPS i wyszukaj ponownie.",
     "pick": "Wybierz",
     "add": "Dodaj",

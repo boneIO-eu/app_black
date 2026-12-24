@@ -10,7 +10,7 @@
 import { useEffect, useState } from 'react';
 import axios from '@/api/axios';
 import { apiErrorMessage } from '@/api/errorMessage';
-import { fetchConfig, invalidateConfigCache } from '@/api/configCache';
+import { fetchConfig, forgetConfig, invalidateConfigCache } from '@/api/configCache';
 import { forgetLiveRemoteDevices } from '@/api/zigbee';
 import { CONFIG_SAVED_ELSEWHERE, type SavedEntries } from '@/components/canNodes';
 
@@ -104,7 +104,8 @@ export async function scanControllers(): Promise<FoundController[]> {
 export async function pairController(request: PairRequest): Promise<PairedController> {
   // Several connections and a reload; given up too early, the code would be spent for nothing.
   const { data } = await axios.post<PairedController>('/api/remote-devices/pair-boneio', request, { timeout: 90_000 });
-  invalidateConfigCache();
+  // The settings page has read it by now: the reload of a pairing tells it when it starts and when it is done.
+  forgetConfig();
   forgetLiveRemoteDevices();
   // One paired again is on the page already, perhaps under an ID changed there and not saved yet.
   if (data.repaired) return data;

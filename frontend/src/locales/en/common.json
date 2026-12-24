@@ -4158,7 +4158,7 @@
     "found_configured": "Already added.",
     "found_over_mqtt": "Already added over MQTT as “{{id}}”. To use it over its API, remove that device, save the changes and search again.",
     "found_paired": "Paired already, no code is needed.",
-    "found_api_off": "Its native API is off, or its application is an older version. Update it, then in its panel open Settings > API access, turn on the native API and restart the app.",
+    "found_api_off": "Its native API is off, or the controller has an older version of the application. Update it, then in its panel open Settings > API access, turn on the native API and restart the app.",
     "found_no_https": "Its panel runs without HTTPS, which pairing needs. Turn HTTPS on there and search again.",
     "pick": "Choose",
     "add": "Add",
