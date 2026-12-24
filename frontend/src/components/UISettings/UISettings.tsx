@@ -10,7 +10,7 @@ import { HaAreasContext, withAreas, type HaArea, type HaAreasContextValue } from
 import { addGlobalMessageListener, isConfigReloadEvent } from '@/hooks/useWebSocket';
 import { enrichRemoteDevicesWithCan, enrichRemoteDevicesWithWled } from '@/hooks/useActionEditorData';
 import { fetchSchema, prefetchSchema } from '@/api/schemaCache';
-import { buildLocalInputsSchema, withFilteredInputs } from './helpers/inputSchema';
+import { buildLocalInputsSchema, pickInputVariantSchema, withFilteredInputs } from './helpers/inputSchema';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   convertFormDataToOriginalTypes,
@@ -1237,8 +1237,11 @@ export default function UISettings() {
     saving.current.set(sectionName, false);
     try {
       const sectionInfo = sections.find(s => s.name === sectionName);
-      const toMinimalConfig = (data: unknown): unknown =>
-        asSaved(data, originalData[sectionName], sectionInfo?.schema, sectionInfo?.uiSchema);
+      const toMinimalConfig = (data: unknown): unknown => (sectionName === 'local_inputs' && Array.isArray(data)
+        // Each type by its own defaults: they differ, e.g. in bounce_time.
+        ? (['binary_sensor', 'event'] as const).flatMap(type =>
+          asSaved(data.filter(item => item._type === type), originalData[sectionName], pickInputVariantSchema(sectionInfo?.schema, type)) as ConfigRecord[])
+        : asSaved(data, originalData[sectionName], sectionInfo?.schema, sectionInfo?.uiSchema));
 
       // Once it is written. What was edited meanwhile is still to be saved,
       // unless the form is loaded anew after this.

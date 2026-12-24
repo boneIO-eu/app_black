@@ -543,6 +543,18 @@ describe('UISettings, a section made of several and a change made elsewhere', ()
     expect((screen.getAllByRole('button', { name: 'settings.save' })[0] as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('saves a binary sensor with the value that is the default of an event', async () => {
+    const { default: axios } = await import('@/api/axios');
+    vi.mocked(axios.put).mockClear().mockResolvedValue({ status: 200, data: {} });
+    vi.mocked(axios.post).mockResolvedValue({ status: 200, data: {} });
+    const gate = { id: 'gate', name: 'Gate', boneio_input: 'in_03', bounce_time: '30ms' };
+    await start({ ...inputs, binary_sensor: [...inputs.binary_sensor, gate] });
+    remove(0);
+    fireEvent.click(screen.getAllByRole('button', { name: 'settings.save' })[0]);
+    await waitFor(() => expect(axios.put).toHaveBeenCalledWith('/api/config/binary_sensor', [gate], expect.anything()));
+    await later();
+  });
+
   it('does not take the notice of a save that no reload follows for somebody else\'s', async () => {
     const { default: axios } = await import('@/api/axios');
     vi.mocked(axios.put).mockImplementation(async () => {
