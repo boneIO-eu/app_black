@@ -175,6 +175,11 @@ def test_the_socket_answers_too_late(native_client, clock):
         clock[0] = labelled["command-before"]["args"]["before"] + 1
         ws.send_json(labelled["command-before"])
         assert ws.receive_json() == labelled["result-too-late"]
+        ws.send_json({"type": "subscribe", "version": 1})
+        assert [ws.receive_json()["type"] for _ in range(2)] == ["snapshot", "state"]
+        ws.send_json(labelled["command-before"])
+        assert ws.receive_json() == labelled["result-too-late"]
+        assert ws.receive_json()["state"] == {"value": clock[0]}   # though it was told just now
     assert nc.bus.manager.receive_message.await_count == 1
 
 

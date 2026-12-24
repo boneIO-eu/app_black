@@ -546,6 +546,30 @@ async def test_a_neighbour_that_tells_no_times_is_taken_as_it_was(peer, clocks, 
         assert got == [{}]
 
 
+async def test_a_first_message_that_came_late_refuses_one_command_and_no_more(peer, clocks, monkeypatch):
+    """The neighbour's clock is taken for an earlier one than it is, until it tells it again behind the refusal."""
+    async with serving(peer.app) as port, relay(port) as link:
+        subscribe = peer.bus.native.subscribe
+
+        def stall(client, entities):
+            link.flowing.clear()                           # before the snapshot goes out
+            subscribe(client, entities)
+
+        monkeypatch.setattr(peer.bus.native, "subscribe", stall)
+        device = peer.device(link.port)
+        await device.start_connection()
+        await clock_told(peer)
+        clocks.go_on(4)
+        link.flowing.set()
+        await until(lambda: device.link is LinkState.CONNECTED)
+        await asyncio.sleep(0.02)
+        assert await device.control_output("out1", "ON") is False
+        assert peer.commands == []
+        await asyncio.sleep(0.02)
+        assert await device.control_output("out1", "ON") is True
+        assert peer.commands == [("output/out1/set", "ON")]
+
+
 # The clock of the neighbour, as read from its messages.
 
 

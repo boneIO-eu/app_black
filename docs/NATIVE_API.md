@@ -208,7 +208,8 @@ subscription to only some entities brings the clock only when it names it.
 
 **`before`** in the `args` of any `command`, an integer, says until when the
 command counts. Past it, the command is not carried out and is answered
-`too_late`. Without it, or with anything but an integer, the command is carried
+`too_late`, and the clock's `state` follows right behind the answer: a client
+whose first messages came late has the difference wrong until then. Without it, or with anything but an integer, the command is carried
 out whenever it arrives. A client sends it with what starts something and
 leaves it out of what stops or turns off: a late stop is better than none.
 

@@ -628,6 +628,9 @@ async def _command(bus: NativeApiBus, client: Client, secret: str, data: dict[st
         result |= {"ok": False, "error": "unknown_entity"}
     except CommandError as err:
         result |= {"ok": False, "error": err.code}
+        if err.code == "too_late":
+            # The client may have the clock wrong, from a first message that was late: it is told right behind the answer.
+            client.clock_at = 0
     except Exception:
         _LOGGER.exception("A native API command for %s failed", entity)
         result |= {"ok": False, "error": "internal"}
