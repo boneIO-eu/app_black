@@ -14,6 +14,7 @@ from typing import Any, Literal, Union
 from pydantic import Field, ValidationInfo, field_validator, model_validator
 
 from boneio.core.config.models.base import Model, Str, section
+from boneio.core.utils.naming import serial_key
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -108,11 +109,6 @@ class BoneioApiBlock(Model):
     host: str = Field(description="Host", min_length=1)
     port: int = Field(8443, description="Port", ge=1, le=65535)
     serial: str = Field(description="Controller Serial Number", min_length=1)
-
-
-def serial_key(serial: str) -> str:
-    """A controller's serial as serials are compared: ignoring case, ``blk_`` / ``blk`` and white space around it."""
-    return serial.strip().lower().replace("blk_", "blk", 1)
 
 
 def boneio_api_serial_errors(devices: list, own_serials: list[str]) -> list[str]:

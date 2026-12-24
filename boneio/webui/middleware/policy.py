@@ -93,6 +93,9 @@ _ADMIN_ONLY_READ_PREFIXES = (
     # Which clients of the native API are connected, by key and address. Its
     # pairing details stay open: exemption is decided before the role.
     "/api/native",
+    # The other controllers, by serial and address.
+    "/api/remote-devices/scan-boneio",
+    "/api/remote-devices/boneio-links",
 )
 
 # Writes a viewer may perform: operating the device, never configuring it.
@@ -178,6 +181,8 @@ _REAUTH_WRITES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("PUT", r"^/api/api-keys/[^/]+/permissions$"),
         # A pairing code is one, made by whoever pastes it.
         ("POST", r"^/api/native/pairing-code$"),
+        # Whom this controller sends commands to, and whose presses it obeys.
+        ("POST", r"^/api/remote-devices/pair-boneio$"),
         # Replacing the whole configuration.
         ("POST", r"^/api/config/restore$"),
         ("POST", r"^/api/config/restore_backup$"),
@@ -312,6 +317,7 @@ _KEY_READ: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("GET", r"^/api/remote-devices/managed-by$"),
         ("GET", r"^/api/remote-devices/scan-esphome$"),
         ("GET", r"^/api/remote-devices/scan-wled$"),
+        ("GET", r"^/api/remote-devices/scan-boneio$"),
         # Which outputs and inputs there are and their state right now.
         ("GET", r"^/api/learn/(outputs|inputs)$"),
         # Every entity and its state, as the native API tells its clients.

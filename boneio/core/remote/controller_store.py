@@ -2,7 +2,8 @@
 
 They are kept in ``controllers.json`` beside the configuration, for its owner
 only: a key and a CA certificate are not configuration, and no editor, backup
-or diagnostic bundle carries them.
+or diagnostic bundle carries them. A controller is found by its serial however
+that is spelled (``serial_key``).
 """
 
 from __future__ import annotations
@@ -11,11 +12,12 @@ import json
 import logging
 import threading
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field, fields, replace
+from dataclasses import MISSING, asdict, dataclass, field, fields, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 from boneio.core.atomic_file import write_atomically
+from boneio.core.utils.naming import serial_key
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,9 +38,14 @@ class PairedController:
     key: dict[str, str] = field(repr=False)
     #: "outputs", "covers" and "inputs" of that controller.
     catalogue: dict[str, list[dict]]
+    #: Where it was paired and what it is called, for adding it to the configuration without another code.
+    host: str | None = None
+    port: int | None = None
+    name: str | None = None
 
 
-_FIELDS = tuple(f.name for f in fields(PairedController))
+_REQUIRED = tuple(f.name for f in fields(PairedController) if f.default is MISSING)
+_OPTIONAL = tuple(f.name for f in fields(PairedController) if f.default is not MISSING)
 
 
 def _parse(entry: object) -> PairedController:
@@ -47,13 +54,18 @@ def _parse(entry: object) -> PairedController:
     Raises:
         TypeError, KeyError: If the entry is not a controller.
     """
-    controller = PairedController(**{name: entry[name] for name in _FIELDS})
+    controller = PairedController(
+        **{name: entry[name] for name in _REQUIRED}, **{name: entry.get(name) for name in _OPTIONAL}
+    )
     if not (
         isinstance(controller.serial, str)
         and isinstance(controller.trust, str)
         and isinstance(controller.ca, str | None)
         and isinstance(controller.key, dict)
         and isinstance(controller.catalogue, dict)
+        and isinstance(controller.host, str | None)
+        and isinstance(controller.port, int | None)
+        and isinstance(controller.name, str | None)
     ):
         raise TypeError
     return controller
@@ -76,6 +88,7 @@ class ControllerStore:
 
     def __init__(self, path: str | Path) -> None:
         self._path = Path(path)
+        #: By ``serial_key``.
         self._controllers: dict[str, PairedController] = {}
         self._stamp: tuple[int, int] | None = None
         self._loaded = False
@@ -90,20 +103,28 @@ class ControllerStore:
         """The controller of this serial, its key expired or not."""
         with self._lock:
             self._ensure_loaded()
-            return deepcopy(self._controllers.get(serial))
+            return deepcopy(self._controllers.get(serial_key(serial)))
 
     def output(self, serial: str, output_id: str) -> dict | None:
-        """What is stored of one output of a controller; None if it is not known.
+        """What is stored of one output of a controller; None if it is not known. As quick as ``key_id``."""
+        controller = self._in_memory(serial)
+        outputs = controller.catalogue.get("outputs", []) if controller is not None else []
+        return deepcopy(next((entry for entry in outputs if entry.get("id") == output_id), None))
+
+    def key_id(self, serial: str) -> str | None:
+        """The id of the key stored for a controller; None if there is none.
 
         Once the file was read this takes neither the lock nor the disk, so it
         can be asked on the event loop: what is in memory is only replaced whole.
         """
+        controller = self._in_memory(serial)
+        return controller.key.get("id") if controller is not None else None
+
+    def _in_memory(self, serial: object) -> PairedController | None:
         if not self._loaded:
             with self._lock:
                 self._ensure_loaded()
-        controller = self._controllers.get(serial)
-        outputs = controller.catalogue.get("outputs", []) if controller is not None else []
-        return deepcopy(next((entry for entry in outputs if entry.get("id") == output_id), None))
+        return self._controllers.get(serial_key(str(serial)))
 
     def put(self, controller: PairedController) -> None:
         """Store a controller in place of any of the same serial.
@@ -115,16 +136,19 @@ class ControllerStore:
             self._load_to_change()
             self._write(deepcopy(controller))
 
-    def set_key(self, serial: str, key: dict[str, str]) -> None:
-        """Replace the key of a stored controller.
+    def set_key(self, serial: str, key: dict[str, str], renewed: str | None = None) -> None:
+        """Replace the key of a stored controller; one that renews the key of the id ``renewed``, only that one.
 
         Raises:
-            KeyError: If there is no such controller.
+            KeyError: If there is no such controller, or it was paired again since: its key is another.
             ControllerStoreError: If the file cannot be read or written; nothing changes.
         """
         with self._lock:
             self._load_to_change()
-            self._write(replace(self._controllers[serial], key=deepcopy(key)))
+            current = self._controllers[serial_key(serial)]
+            if renewed is not None and current.key.get("id") != renewed:
+                raise KeyError(serial)
+            self._write(replace(current, key=deepcopy(key)))
 
     def set_catalogue(self, serial: str, catalogue: dict[str, list[dict]]) -> bool:
         """Replace the catalogue of a stored controller; False, and nothing written, if it is the same.
@@ -135,7 +159,7 @@ class ControllerStore:
         """
         with self._lock:
             self._load_to_change()
-            current = self._controllers[serial]
+            current = self._controllers[serial_key(serial)]
             if current.catalogue == catalogue:
                 return False
             self._write(replace(current, catalogue=deepcopy(catalogue)))
@@ -189,17 +213,16 @@ class ControllerStore:
                     serial if isinstance(serial, str) else "unknown",
                 )
                 continue
-            controllers[controller.serial] = controller
+            controllers[serial_key(controller.serial)] = controller
         self._controllers, self._stamp, self._loaded = controllers, stamp, opened
 
     def _write(self, controller: PairedController) -> None:
         """Write the file with ``controller`` in it and without other expired keys, then take that as what is stored."""
+        own = serial_key(controller.serial)
         controllers = {
-            serial: other
-            for serial, other in self._controllers.items()
-            if serial == controller.serial or not _expired(other)
+            serial: other for serial, other in self._controllers.items() if serial == own or not _expired(other)
         }
-        controllers[controller.serial] = controller
+        controllers[own] = controller
         try:
             payload = {"version": 1, "controllers": [asdict(c) for c in controllers.values()]}
             write_atomically(self._path, json.dumps(payload, indent=2), mode=0o600)

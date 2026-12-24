@@ -39,6 +39,9 @@ Invariants:
   ``COMMAND_GRACE`` after the wait for its answer. One that stops or turns off
   is carried out however late. With a neighbour that tells no times all is
   taken as fresh;
+- a renewed key is stored only in place of the one it renews. Once the neighbour
+  was paired again, the connection made with the key before is not one that
+  ``goes_on``: a reload replaces it, whatever its state;
 - neither the key nor the certificate authority, nor the text of an error that
   may hold one, is logged.
 
@@ -57,6 +60,7 @@ from collections import Counter
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
@@ -103,10 +107,10 @@ from boneio.const import (
     VALVE,
     cover_actions,
 )
-from boneio.core.config.models.remote_devices import serial_key
 from boneio.core.net.mdns import browse
 from boneio.core.remote.base import RemoteDevice, RemoteDeviceProtocol, RemoteDeviceType
 from boneio.core.remote.controller_store import ControllerStoreError
+from boneio.core.utils.naming import serial_key
 
 if TYPE_CHECKING:
     from boneio.core.messaging import MessageBus
@@ -223,12 +227,58 @@ def _tls_context(ca: str | None) -> ssl.SSLContext | None:
     return pinned_context(authority(ca)) if ca is not None else ssl.create_default_context()
 
 
+def _key_of(entity: Entity) -> tuple[str, str] | None:
+    """(kind, config_id), or None for an entity not used here or one an older controller gives no config_id."""
+    kind, config_id = _KINDS.get(entity.platform), entity.extra.get("config_id")
+    return None if kind is None or config_id is None else (kind, str(config_id))
+
+
+def _ids_of(client: Client) -> tuple[dict[tuple[str, str], str], set[tuple[str, str]]]:
+    """(kind, config_id) -> the id of the first entity with it, and those more than one has."""
+    ids: dict[tuple[str, str], str] = {}
+    doubled = set()
+    for entity in client.entities.values():
+        key = _key_of(entity)
+        if key is not None and ids.setdefault(key, entity.id) != entity.id:
+            doubled.add(key)
+    return ids, doubled
+
+
+def _describe(client: Client, ids: dict[tuple[str, str], str]) -> dict[str, list[dict[str, Any]]]:
+    """The catalogue: what can be done with each of the neighbour's entities, as plain JSON."""
+    lists: dict[str, list[dict[str, Any]]] = {"outputs": [], "covers": [], "inputs": []}
+    for (kind, config_id), entity_id in ids.items():
+        entity = client.entities[entity_id]
+        entry: dict[str, Any] = {"id": config_id, "name": entity.name or config_id}
+        if kind == OUTPUT:
+            entry["type"] = entity.platform
+            if entity.platform == LIGHT:
+                entry["supports_brightness"] = entity.brightness
+        elif kind == COVER:
+            entry["kind"] = "venetian" if entity.tilt else "time"
+            entry["supports_tilt"] = entity.tilt
+            entry["supports_position"] = entity.position
+        else:
+            entry["mode"] = "event" if entity.platform == EVENT_ENTITY else "binary_sensor"
+            entry["device_class"] = entity.device_class
+            if entity.platform == EVENT_ENTITY:
+                entry["event_types"] = list(entity.event_types)
+        lists[f"{kind}s"].append(entry)
+    return lists
+
+
+def catalogue_of(client: Client) -> dict[str, list[dict[str, Any]]]:
+    """The catalogue of the controller a client is connected to."""
+    return _describe(client, _ids_of(client)[0])
+
+
 def _refused_as_full(error: BoneIOError) -> bool:
     """Whether the neighbour serves as many clients as it takes; the library tells that only in the error's text."""
     return isinstance(error, CannotConnect) and str(error).endswith("HTTP 503")
 
 
-def _link_after(error: BoneIOError) -> LinkState:
+def link_after(error: BoneIOError) -> LinkState:
+    """The link an attempt to connect that ended with ``error`` leaves."""
     if isinstance(error, InvalidAuth):
         return LinkState.PAIR_AGAIN
     if isinstance(error, UnsupportedVersion):
@@ -257,6 +307,7 @@ class BoneioApiDevice(RemoteDevice):
     def __init__(self, id: str, name: str, host: str, port: int, serial: str, store: ControllerStore) -> None:
         super().__init__(id, name, RemoteDeviceProtocol.BONEIO_API, RemoteDeviceType.BONEIO_BLACK)
         self.link = LinkState.OFFLINE
+        self._link_at = time.monotonic()
         self._host = host
         self._port = port
         #: The address in use: that of the configuration, or one the neighbour was found at.
@@ -266,6 +317,8 @@ class BoneioApiDevice(RemoteDevice):
         self._search_at = 0.0
         self._serial = serial
         self._store = store
+        #: Id of the key in use.
+        self._key_id: str | None = None
         self._task: asyncio.Task[None] | None = None
         #: ``_task``, and those before it that are still ending.
         self._tasks: set[asyncio.Task[None]] = set()
@@ -325,11 +378,25 @@ class BoneioApiDevice(RemoteDevice):
         return (self._host, self._port, self._serial) == (host, port, serial)
 
     @property
+    def serial(self) -> str:
+        """The neighbour's serial, as the configuration has it."""
+        return self._serial
+
+    @property
+    def since(self) -> datetime:
+        """When the link came into its state, by the clock as it is now: that at the start may have been wrong."""
+        return datetime.now(UTC) - timedelta(seconds=time.monotonic() - self._link_at)
+
+    @property
+    def followed(self) -> tuple[str, int] | None:
+        """The address it is connected at, if that is not the one in the configuration."""
+        return self._at if self.link is LinkState.CONNECTED and self._at != (self._host, self._port) else None
+
+    @property
     def goes_on(self) -> bool:
-        """Whether it is connected, or connecting again on purpose, which is no loss yet."""
-        return self.link is LinkState.CONNECTED or (
-            self.link is LinkState.CONNECTING and not self._settled.is_set()
-        )
+        """Whether it is connected with the stored key, or connecting again on purpose, which is no loss yet."""
+        up = self.link is LinkState.CONNECTED or (self.link is LinkState.CONNECTING and not self._settled.is_set())
+        return up and self._key_id == self._store.key_id(self._serial)
 
     # Connection.
 
@@ -390,6 +457,7 @@ class BoneioApiDevice(RemoteDevice):
             self._set_link(prepared)
             return
         key, tls, pinned, self._catalogue = prepared
+        self._key_id = key.id
         self._at = (self._host, self._port)
         self._said.clear()
         async with aiohttp.ClientSession() as session:
@@ -493,7 +561,7 @@ class BoneioApiDevice(RemoteDevice):
 
     def _failed(self, error: BoneIOError, *, final: bool = True) -> None:
         """Say what the attempt or the connection ended with. Unless ``final``, more are made whatever it was."""
-        link = self._said[self._at] = _link_after(error)
+        link = self._said[self._at] = link_after(error)
         self._set_link(min(self._said.values(), key=_TELLING.index))
         if final and link in _GIVEN_UP:
             self._give_up()
@@ -509,9 +577,10 @@ class BoneioApiDevice(RemoteDevice):
     def _set_link(self, link: LinkState) -> None:
         if link is self.link:
             return
-        self.link = link
+        self.link, self._link_at = link, time.monotonic()
         if link is LinkState.NOT_PAIRED:
-            _LOGGER.warning("Remote device '%s' (%s): not paired; this version cannot pair yet", self.id, self._host)
+            _LOGGER.warning("Remote device '%s' (%s): not paired; pair it in Settings > Connections > Remote devices",
+                            self.id, self._host)
             return
         level = logging.INFO if link in (LinkState.CONNECTING, LinkState.CONNECTED) else logging.WARNING
         _LOGGER.log(level, "Link to boneIO Black '%s' (%s): %s", self.name, self._at[0], link)
@@ -521,7 +590,8 @@ class BoneioApiDevice(RemoteDevice):
         if self._given_up or self._over.done():
             raise RuntimeError("the key was renewed by another controller")
         async with self._storing:
-            await asyncio.to_thread(self._store.set_key, self._serial, key.to_dict())
+            await asyncio.to_thread(self._store.set_key, self._serial, key.to_dict(), self._key_id)
+            self._key_id = key.id
 
     async def _keep_catalogue(self, client: Client) -> None:
         """Store what the neighbour has after each burst of changes, unless it is still starting."""
@@ -601,7 +671,7 @@ class BoneioApiDevice(RemoteDevice):
         elif isinstance(message, StateChanged):
             late = self._lateness(message.entity)
             self._assumed.pop(message.entity.id, None)
-            key = self._key_of(message.entity)
+            key = _key_of(message.entity)
             if key is not None and self._ids.get(key) == message.entity.id and (listener := self._listeners.get(key)):
                 self._tell_state(key, listener, late=late)
                 self._tell_availability(key)
@@ -657,22 +727,13 @@ class BoneioApiDevice(RemoteDevice):
             listener.forget()
         self._tell_availability()
 
-    @staticmethod
-    def _key_of(entity: Entity) -> tuple[str, str] | None:
-        """(kind, config_id), or None for an entity not used here or one an older controller gives no config_id."""
-        kind, config_id = _KINDS.get(entity.platform), entity.extra.get("config_id")
-        return None if kind is None or config_id is None else (kind, str(config_id))
-
     def _index(self) -> None:
         """Find each entity by (kind, config_id) again; of two with the same the first stays."""
-        self._ids, self._live = {}, None
-        for entity in self._client.entities.values() if self._client is not None else ():
-            key = self._key_of(entity)
-            if key is None or self._ids.setdefault(key, entity.id) == entity.id:
-                continue
-            if key not in self._doubled:
-                self._doubled.add(key)
-                _LOGGER.warning("'%s' has two entities of the kind %s with the id '%s'; using the first", self.name, *key)
+        self._ids, doubled = _ids_of(self._client) if self._client is not None else ({}, set())
+        self._live = None
+        for key in sorted(doubled - self._doubled):
+            _LOGGER.warning("'%s' has two entities of the kind %s with the id '%s'; using the first", self.name, *key)
+        self._doubled |= doubled
 
     def _entity(self, key: tuple[str, str]) -> Entity | None:
         """The entity as last told on the open connection."""
@@ -750,7 +811,7 @@ class BoneioApiDevice(RemoteDevice):
 
     def _tell_event(self, message: EventFired, late: float) -> None:
         entity = self._client.entities.get(message.entity_id) if self._client is not None else None
-        key = self._key_of(entity) if entity is not None else None
+        key = _key_of(entity) if entity is not None else None
         if key is None or self._ids.get(key) != message.entity_id:
             return
         listener = self._listeners.get(key)
@@ -874,31 +935,9 @@ class BoneioApiDevice(RemoteDevice):
 
     # What the neighbour has.
 
-    def _describe(self, client: Client) -> dict[str, list[dict[str, Any]]]:
-        """The catalogue: what can be done with each of the neighbour's entities, as plain JSON."""
-        lists: dict[str, list[dict[str, Any]]] = {"outputs": [], "covers": [], "inputs": []}
-        for (kind, config_id), entity_id in self._ids.items():
-            entity = client.entities[entity_id]
-            entry: dict[str, Any] = {"id": config_id, "name": entity.name or config_id}
-            if kind == OUTPUT:
-                entry["type"] = entity.platform
-                if entity.platform == LIGHT:
-                    entry["supports_brightness"] = entity.brightness
-            elif kind == COVER:
-                entry["kind"] = "venetian" if entity.tilt else "time"
-                entry["supports_tilt"] = entity.tilt
-                entry["supports_position"] = entity.position
-            else:
-                entry["mode"] = "event" if entity.platform == EVENT_ENTITY else "binary_sensor"
-                entry["device_class"] = entity.device_class
-                if entity.platform == EVENT_ENTITY:
-                    entry["event_types"] = list(entity.event_types)
-            lists[f"{kind}s"].append(entry)
-        return lists
-
     def _live_lists(self, client: Client) -> dict[str, list[dict[str, Any]]]:
         if self._live is None:
-            self._live = self._describe(client)
+            self._live = _describe(client, self._ids)
         return self._live
 
     def _listed(self, what: str) -> list[dict[str, Any]]:

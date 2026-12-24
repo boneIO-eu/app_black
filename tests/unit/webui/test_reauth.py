@@ -110,6 +110,7 @@ def test_every_entry_guards_a_route_that_exists(app_routes):
         ("POST", "/api/proxy/switch"),
         ("POST", "/api/security/certificate"),
         ("DELETE", "/api/security/certificate"),
+        ("POST", "/api/remote-devices/pair-boneio"),
     ],
 )
 def test_the_panels_dangerous_calls_want_the_password(method, path):

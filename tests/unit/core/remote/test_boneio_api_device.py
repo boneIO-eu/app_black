@@ -727,7 +727,8 @@ async def test_a_neighbour_never_paired_is_said_to_be_so_once(peer, caplog):
     await until(nobody._task.done)
     assert nobody.link is LinkState.NOT_PAIRED
     told = [(r.levelname, r.getMessage()) for r in caplog.records if r.name == boneio_api.__name__ and r.levelno > 20]
-    assert told == [("WARNING", "Remote device 'cellar' (127.0.0.1): not paired; this version cannot pair yet")]
+    assert told == [("WARNING", "Remote device 'cellar' (127.0.0.1): not paired; "
+                                "pair it in Settings > Connections > Remote devices")]
     assert await nobody.control_output("out1", "ON") is False
     assert "pair_again" not in caplog.text
     # Paired since, it connects.
@@ -864,6 +865,39 @@ async def test_a_key_being_stored_when_the_connection_is_lost_is_the_one_used_ne
         await asyncio.sleep(0.1)
         old, stored = peer.native.secrets[KeyScope.CONTROLLER], peer.store.get(SERIAL).key["secret"]
         assert seen == [old, stored] and old != stored
+
+
+async def test_a_key_renewed_while_the_controller_is_paired_again_does_not_replace_the_new_one(peer, renewing):
+    newer = {**peer.store.get(SERIAL).key, "id": "newer"}
+    real = peer.store.set_key
+
+    def paired_meanwhile(*args):
+        peer.store.put(PairedController(SERIAL, "pinned", None, newer, {}))
+        real(*args)
+
+    peer.store.set_key = paired_meanwhile
+    async with connected(peer) as device:
+        await until(lambda: peer.store.key_id(SERIAL) == "newer")
+        await asyncio.sleep(0.1)
+        assert peer.store.get(SERIAL).key == newer
+        assert device.link is LinkState.CONNECTED and not device.goes_on   # with the old key, so a reload replaces it
+
+
+async def test_the_link_tells_since_when_and_where_if_not_at_the_configured_address(peer, around, gone):
+    async with serving(peer.app) as port:
+        around.found = [at(port)]
+        device = peer.device(gone)
+        assert device.serial == SERIAL and device.followed is None
+        before = datetime.now(UTC)
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.CONNECTED)
+        since = device.since
+        assert before - timedelta(seconds=1) < since <= datetime.now(UTC)
+        await asyncio.sleep(0.05)
+        assert abs(device.since - since) < timedelta(seconds=0.04)       # not that of the last message
+        assert device.followed == ("127.0.0.1", port)
+        await device.disconnect()
+        assert device.since > since and device.followed is None
 
 
 def _others() -> set[asyncio.Task]:
@@ -1265,8 +1299,8 @@ async def test_the_lists_say_what_can_be_done_with_each(peer):
 
 async def test_the_lists_are_made_once_per_change(peer, monkeypatch):
     made = []
-    real = BoneioApiDevice._describe
-    monkeypatch.setattr(BoneioApiDevice, "_describe", lambda *a: made.append(1) or real(*a))
+    real = boneio_api._describe
+    monkeypatch.setattr(boneio_api, "_describe", lambda *a: made.append(1) or real(*a))
     async with connected(peer) as device:
         await until(lambda: peer.store.get(SERIAL).catalogue)
         for _ in range(5):

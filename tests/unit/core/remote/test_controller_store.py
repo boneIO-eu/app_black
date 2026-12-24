@@ -106,6 +106,40 @@ def test_set_key_replaces_the_key(store, path):
     assert store.get("blk1").key["secret"] == "nowy"
 
 
+def test_a_renewed_key_does_not_replace_that_of_a_new_pairing(store):
+    store.put(controller())
+    newer = {**controller(secret="nowy").key, "id": "k2"}
+    store.put(PairedController("blk1", "ca", CA, newer, {}))
+    with pytest.raises(KeyError):
+        store.set_key("blk1", {**controller().key, "id": "k1b"}, "k1")
+    assert store.get("blk1").key == newer and store.key_id("blk1") == "k2"
+    store.set_key("blk1", {**newer, "id": "k3"}, "k2")
+    assert store.key_id("blk1") == "k3" and store.key_id("nope") is None
+
+
+def test_a_serial_is_the_same_however_it_is_spelled(store, path):
+    store.put(controller("blk_AB12"))
+    assert store.get("blkab12").serial == "blk_AB12"
+    store.set_catalogue("BLK_ab12", {"outputs": [{"id": "o9"}]})
+    assert reread(path).output("blkab12", "o9") == {"id": "o9"}
+    store.put(controller("blkab12"))
+    assert [entry["serial"] for entry in json.loads(path.read_text())["controllers"]] == ["blkab12"]
+
+
+def test_the_address_and_name_from_the_pairing_are_kept_and_may_be_missing(store, path):
+    paired = PairedController("blk1", "ca", CA, controller().key, {}, host="10.0.0.5", port=9443, name="Cellar")
+    store.put(paired)
+    assert reread(path).get("blk1") == paired
+    entry = asdict(controller("blk2"))
+    for name in ("host", "port", "name"):
+        del entry[name]
+    path.write_text(json.dumps({"version": 1, "controllers": [entry]}))
+    old = reread(path).get("blk2")
+    assert (old.host, old.port, old.name) == (None, None, None) and old.key == controller().key
+    path.write_text(json.dumps({"version": 1, "controllers": [entry | {"port": "9443"}]}))
+    assert reread(path).get("blk2") is None
+
+
 @pytest.mark.parametrize("change", [lambda s: s.set_key("nope", {}), lambda s: s.set_catalogue("nope", {})])
 def test_an_unknown_serial_cannot_be_changed(store, path, change):
     with pytest.raises(KeyError, match="nope"):

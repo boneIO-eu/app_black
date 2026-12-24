@@ -19,7 +19,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from boneio.core.config.models.remote_devices import serial_key
+from boneio.core.utils.naming import serial_key
 
 if TYPE_CHECKING:
     from boneio.core.config.config_helper import ConfigHelper

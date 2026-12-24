@@ -32,10 +32,10 @@ relay on another with nothing in between but the broker.
 
 The other controller has to publish its inputs. One with `mqtt.publish_own:
 false` sends nothing of its own over MQTT, so it cannot be read this way.
-Reading it over its native API (`protocol: boneio_api`) needs the two
-controllers paired, which this version cannot do yet. A controller empties its
-input topics when `publish_own` is turned off. An empty message on such a topic
-is no state: the input keeps the last one, and nothing runs.
+Read it over its native API instead (`protocol: boneio_api`): pair the two
+controllers in Settings > Connections > Remote devices. A controller empties
+its input topics when `publish_own` is turned off. An empty message on such a
+topic is no state: the input keeps the last one, and nothing runs.
 
 ## Anything else that publishes a state
 

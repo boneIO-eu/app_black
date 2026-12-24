@@ -76,3 +76,8 @@ def resolve_id(entry: dict) -> str:
     if explicit:
         return explicit
     return slugify_id(str(entry.get("name") or ""))
+
+
+def serial_key(serial: str) -> str:
+    """A controller's serial as serials are compared: ignoring case, ``blk_`` / ``blk`` and white space around it."""
+    return serial.strip().lower().replace("blk_", "blk", 1)

@@ -114,6 +114,9 @@ def test_viewer_may_not_read_credential_carriers(path):
         "/api/modbus/search/stream",
         # Which clients of the native API are connected, by key and address.
         "/api/native/clients",
+        # The other controllers, by serial and address.
+        "/api/remote-devices/scan-boneio",
+        "/api/remote-devices/boneio-links",
     ],
 )
 def test_viewer_may_not_read_diagnostics(path):
@@ -181,6 +184,7 @@ def test_viewer_may_operate_the_device(path):
         "/api/modbus/coord1/entity/set_value",
         "/api/remote-devices/discover-wled",
         "/api/remote-devices/discover-esphome",
+        "/api/remote-devices/pair-boneio",
         "/api/nodered/update/perform",
         "/api/os-update/check",
         "/api/os-update/upgrade",

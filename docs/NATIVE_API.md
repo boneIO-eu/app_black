@@ -126,8 +126,9 @@ on either side: see Between two controllers.
 
 A `controller` key has one permission, `control`: see Permissions. An
 administrator makes one by pairing with a code (below) or as an API key,
-`POST /api/api-keys` with `"scope": "controller"`. This version serves such a
-key, but as a client it cannot pair with another boneIO Black yet.
+`POST /api/api-keys` with `"scope": "controller"`. Another boneIO Black pairs
+in its panel, under Settings > Connections > Remote devices, with the code this
+one shows.
 
 ## Between two controllers
 

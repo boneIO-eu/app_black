@@ -24,6 +24,7 @@ _LOGGER = logging.getLogger(__name__)
 EVENT_TYPES = (
     "password_guessing", "session_signed_out", "api_key_created",
     "config_saved_by_key", "proposal_filed", "api_key_new_source", "api_key_permissions_changed",
+    "remote_controller_paired",
 )
 
 # The username in a guessing event is whatever was typed at the login form,
@@ -44,6 +45,8 @@ _MESSAGES = {
     # One key per tool is the advice; the same key from a second address is
     # either a new machine or a copied key, and only the owner knows which.
     "api_key_new_source": "An API key of '{username}' was used from a new address: {where}.",
+    # From then on this controller can switch what the other one has.
+    "remote_controller_paired": "Another boneIO Black was paired by '{username}': {where}.",
 }
 
 _publisher: Callable[[dict], None] | None = None

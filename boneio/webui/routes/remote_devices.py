@@ -19,7 +19,7 @@ from boneio.core.net.discovery_guard import (
 from pydantic import BaseModel
 
 from boneio.core.manager import Manager
-from boneio.core.remote.base import RemoteDeviceProtocol
+from boneio.core.remote.base import RemoteDevice, RemoteDeviceProtocol
 
 if TYPE_CHECKING:
     pass
@@ -530,6 +530,11 @@ async def get_remote_device(device_id: str, manager: Manager = Depends(get_manag
     return device.to_dict()
 
 
+def _link(device: RemoteDevice) -> dict[str, str]:
+    """``link`` of a controller over its native API: not ``connected``, its lists are those last stored."""
+    return {"link": cast(Any, device).link.value} if device.protocol is RemoteDeviceProtocol.BONEIO_API else {}
+
+
 @router.get("/{device_id}/outputs")
 async def get_remote_device_outputs(device_id: str, manager: Manager = Depends(get_manager)):
     """
@@ -551,7 +556,7 @@ async def get_remote_device_outputs(device_id: str, manager: Manager = Depends(g
     if not device:
         raise HTTPException(status_code=404, detail="Remote device not found")
     
-    return {"outputs": device.outputs}
+    return {"outputs": device.outputs, **_link(device)}
 
 
 @router.get("/{device_id}/covers")
@@ -575,7 +580,7 @@ async def get_remote_device_covers(device_id: str, manager: Manager = Depends(ge
     if not device:
         raise HTTPException(status_code=404, detail="Remote device not found")
     
-    return {"covers": device.covers}
+    return {"covers": device.covers, **_link(device)}
 
 
 def _refuse_blocked_turn_on(

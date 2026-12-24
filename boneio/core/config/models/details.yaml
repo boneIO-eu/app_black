@@ -453,7 +453,7 @@ fields:
   RemoteDevice.boneio_api: |
     Another boneIO Black reached over its native API: its address (host,
     port) and serial number, and nothing else. The key from pairing is not
-    written here. This version cannot pair two controllers yet.
+    written here: pair it in Settings > Connections > Remote devices.
   RemoteDevice.device_type: |
     Type of remote device. Affects how commands are formatted:
     - boneio_black: Another boneIO Black device
@@ -474,9 +474,9 @@ fields:
   RemoteDevice.protocol: |
     Communication protocol to use:
     - mqtt: Standard MQTT (boneIO Black, ESPHome, other MQTT devices)
-    - boneio_api: another boneIO Black over its native API. Not usable yet:
-      the two controllers have to be paired, and this version cannot pair
-      them. Use mqtt, or can, for another boneIO Black.
+    - boneio_api: another boneIO Black over its native API, without a broker.
+      The two controllers have to be paired first: do it in Settings >
+      Connections > Remote devices, which adds the device too.
   RemoteDevice.wled: |
     WLED HTTP JSON API connection settings.
     Segments can be auto-discovered from the device.
@@ -517,7 +517,7 @@ fields:
     Protocol used to receive input state:
     - esphome_api: ESPHome native API binary sensor
     - boneio_api: an input of another boneIO Black, over its native API
-      (not usable yet: this version cannot pair two controllers)
+      (pair the two controllers in Settings > Connections > Remote devices)
     - mqtt: a topic the device publishes its state on. Defaults to the
       topic another boneIO uses for its own inputs, so mirroring a peer
       needs nothing else; set `topic` for anything that is not a boneIO.
@@ -583,7 +583,7 @@ fields:
     Protocol used to control the output:
     - esphome_api: ESPHome native API switch/light
     - boneio_api: an output or cover of another boneIO Black, over its native API
-      (not usable yet: this version cannot pair two controllers)
+      (pair the two controllers in Settings > Connections > Remote devices)
     - can: CAN bus output control
     - mqtt: MQTT switch topic
     - wled: WLED HTTP/WebSocket API (main or segment)

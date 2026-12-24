@@ -22,6 +22,7 @@ GROUPS = {
     "os_update": ("os-update",),
     "proxy": ("proxy",),
     "remote_add": ("remote-devices",),
+    "remote_pair": ("remote-devices",),
     "remote_devices": ("remote-devices",),
     "schedule": ("schedule",),
     "sensors": ("sensors", "dallas", "onewire"),

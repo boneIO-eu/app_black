@@ -23,6 +23,7 @@ import yaml
 
 from boneio.core.atomic_file import write_atomically
 from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
+from boneio.core.config.yaml_compat import FastSafeLoader
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -516,6 +517,71 @@ def append_list_entries(config_file: str | Path, section: str, entries: list[dic
         lines[end - 1] += "\n"
     lines.insert(end, "".join((indent or "") + line for line in block.splitlines(keepends=True)))
     write_atomically(file_path, "".join(lines))
+
+
+def _node_at(node: yaml.Node | None, key: str) -> yaml.Node | None:
+    """The value under ``key`` of a mapping node."""
+    pairs = node.value if isinstance(node, yaml.MappingNode) else ()
+    return next((value for name, value in pairs if name.value == key), None)
+
+
+@_locked
+def set_entry_scalars(
+    config_file: str | Path, section: str, index: int, block: str, values: dict[str, str | int]
+) -> None:
+    """Change scalars in a mapping of one entry of a list section; every other byte stays as it is.
+
+    A scalar that is not there is added after the mapping's last one. A
+    section kept in a file of its own is changed in that file.
+
+    Args:
+        config_file: Path to config.yaml.
+        section: The top-level list section.
+        index: Which of its entries.
+        block: The entry's field that holds the mapping.
+        values: The mapping's fields to set.
+
+    Raises:
+        YamlPatchError: When the file has no such mapping of scalars to change.
+    """
+    file_path = Path(config_file)
+    # Bytes, as reading text would turn \r\n into \n.
+    text = file_path.read_bytes().decode("utf-8")
+    entries = _node_at(yaml.compose(text, Loader=FastSafeLoader), section)
+    if entries is not None and entries.tag == "!include":
+        file_path = file_path.parent / entries.value
+        text = file_path.read_bytes().decode("utf-8")
+        entries = yaml.compose(text, Loader=FastSafeLoader)
+    listed = entries.value if isinstance(entries, yaml.SequenceNode) else []
+    mapping = _node_at(listed[index], block) if index < len(listed) else None
+    # What an alias stands for is somewhere else in the file.
+    if not isinstance(mapping, yaml.MappingNode) or not mapping.value or not all(
+        isinstance(value, yaml.ScalarNode) and value.start_mark.index >= mapping.start_mark.index
+        for _, value in mapping.value
+    ):
+        raise YamlPatchError(f"Cannot change '{block}' of entry {index} of '{section}'; edit the file directly.")
+    edits: list[tuple[int, int, str]] = []
+    first, last = mapping.value[0][0], mapping.value[-1][1].end_mark.index
+    line_end = re.compile(r"\r?\n|\Z").search(text, last)
+    newline, added = line_end.group() or "\n", ""
+    for key, value in values.items():
+        scalar = yaml.safe_dump(value, allow_unicode=True).splitlines()[0]
+        old = _node_at(mapping, key)
+        if old is not None:
+            start, end = old.start_mark.index, old.end_mark.index
+            edits.append((start, end, scalar if start < end else f" {scalar}"))
+        elif mapping.flow_style:
+            added += f", {key}: {scalar}"
+        else:
+            added += f"{newline}{' ' * first.start_mark.column}{key}: {scalar}"
+    where = last if mapping.flow_style else line_end.start()
+    for start, end, new in [(where, where, added), *sorted(edits, reverse=True)]:
+        text = text[:start] + new + text[end:]
+    try:
+        yaml.compose(text, Loader=FastSafeLoader)
+    except yaml.YAMLError as err:  # an alias of a value that had an anchor
+        raise YamlPatchError(f"Cannot change '{block}' of entry {index} of '{section}'; edit the file directly.") from err
+    write_atomically(file_path, text)
 
 
 def _strip_comment(rest: str) -> str:
