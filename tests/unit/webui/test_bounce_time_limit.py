@@ -106,10 +106,10 @@ def device(tmp_path):
     config_core.set_app_state(state)
 
     config_core._config_cache["data"] = {"binary_sensor": stored}
-    config_core._config_cache["mtime"] = float("inf")
+    state.manager.config_helper.get_config.return_value = config_core._config_cache["data"]
     yield state
     config_core._config_cache["data"] = None
-    config_core._config_cache["mtime"] = 0
+    config_core._config_cache["stamp"] = None
 
 
 @pytest.mark.asyncio

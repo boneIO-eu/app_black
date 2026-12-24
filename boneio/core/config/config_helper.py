@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import threading
 from typing import TYPE_CHECKING, Any
 import time as _time
 
@@ -34,6 +35,7 @@ from boneio.const import (
 )
 from boneio.core.config.onewire_address import kernel_addresses
 from boneio.core.config.yaml_util import (
+    config_stamp,
     load_config_from_file,
     _run_config_migrations,
     load_yaml_file,
@@ -160,6 +162,13 @@ class ConfigHelper:
         # Config caching
         self._config_file_path = config_file_path
         self._config_cache: dict[str, Any] | None = None
+        # The configuration last read from the files, with their stamp from
+        # before it was read. ``_config_cache`` is what the application works
+        # on: after a change that waits for a restart or a reload, an older one.
+        # Always two dicts, as a section saved is put in the latter alone.
+        self._stored: tuple[str | None, dict[str, Any]] | None = None
+        # Held while the files are read, so two that ask at once read them once.
+        self._read_lock = threading.Lock()
         
         # Areas mapping: id -> name
         self._areas: dict[str, str] = {}
@@ -558,11 +567,14 @@ class ConfigHelper:
         if ha_type in self._autodiscovery_messages and topic in self._autodiscovery_messages[ha_type]:
             del self._autodiscovery_messages[ha_type][topic]
 
-    def get_config(self, force_reload: bool = False) -> dict[str, Any]:
+    def get_config(self, as_stored: bool = False) -> dict[str, Any]:
         """Get cached config or load from file if not cached.
         
         Args:
-            force_reload: If True, reload config from file even if cached
+            as_stored: The configuration as the files hold it, never older
+                than they are when this is called. Reads them the fast way if
+                they changed and waits for a reload that is reading them, so
+                not on the event loop. What the application works on stays.
             
         Returns:
             dict: Configuration dictionary
@@ -573,12 +585,24 @@ class ConfigHelper:
         if self._config_file_path is None:
             raise ValueError("config_file_path not set in ConfigHelper")
         
-        if self._config_cache is None or force_reload:
+        if as_stored:
+            with self._read_lock:
+                stamp = config_stamp(self._config_file_path)
+                if self._stored is not None and stamp is not None and self._stored[0] == stamp:
+                    return self._stored[1]
+                config = self._read_files()
+                if self._config_cache is None:
+                    self._config_cache = dict(config)
+                return config
+
+        if self._config_cache is None:
             _LOGGER.debug("Loading config from file: %s", self._config_file_path)
+            stamp = config_stamp(self._config_file_path)
             config = load_config_from_file(self._config_file_path)
             if config is None:
                 raise ValueError(f"Failed to load config from file: {self._config_file_path}")
-            self._config_cache = config
+            self._stored = (stamp, config)
+            self._config_cache = dict(config)
         
         return self._config_cache
 
@@ -617,9 +641,16 @@ class ConfigHelper:
         if self._config_file_path is None:
             raise ValueError("config_file_path not set in ConfigHelper")
 
+        with self._read_lock:
+            self._config_cache = dict(self._read_files())
+            return self._config_cache
+
+    def _read_files(self) -> dict[str, Any]:
+        """The configuration read from the files the fast way, kept with their stamp; under ``_read_lock``."""
         _t0 = _time.monotonic()
         _LOGGER.info("Fast-reloading config from: %s", self._config_file_path)
 
+        stamp = config_stamp(self._config_file_path)
         config_yaml = load_yaml_file(self._config_file_path)
         if config_yaml is None:
             raise ValueError(f"Failed to load config from: {self._config_file_path}")
@@ -630,7 +661,7 @@ class ConfigHelper:
         # unquoted 0x... as a number only after a reload.
         if SENSOR in merged:
             merged[SENSOR] = kernel_addresses(merged[SENSOR])
-        self._config_cache = merged
+        self._stored = (stamp, merged)
 
         elapsed = _time.monotonic() - _t0
         _LOGGER.info("Fast config reload completed in %.2fs", elapsed)
@@ -643,6 +674,7 @@ class ConfigHelper:
         Fast path: modifies the cached dict directly without reloading
         YAML from disk.  If the cache is not populated yet, this is a
         no-op — the next ``get_config()`` call will load from file.
+        What was read from the files stays as it was read.
 
         Args:
             section: Top-level config key (e.g. ``"event"``, ``"output"``).
@@ -684,12 +716,11 @@ class ConfigHelper:
             _LOGGER.warning("Section '%s' kept unmerged in the config cache: %s", section, err)
             return cleaned
 
-    def get_section(self, section_name: str, force_reload: bool = False) -> Any:
-        """Get a specific configuration section.
+    def get_section(self, section_name: str) -> Any:
+        """Get a specific configuration section as the files hold it now; not on the event loop.
         
         Args:
             section_name: Name of the configuration section to retrieve
-            force_reload: If True, reload config from file before getting section
             
         Returns:
             Configuration section value (dict, list, or other type)
@@ -697,8 +728,7 @@ class ConfigHelper:
         Raises:
             ValueError: If config_file_path is not set
         """
-        config = self.get_config(force_reload=force_reload)
-        return config.get(section_name)
+        return self.get_config(as_stored=True).get(section_name)
 
 
 

@@ -634,7 +634,6 @@ async def async_run(
             logger=config.get("logger", {}),
             debug_level=debug,
             local_inputs_ready=local_inputs_ready,
-            initial_config=config,  # Pre-populate cache for fast first request
             # 'all' keeps the panel on every interface, which is what it has
             # always done. 'proxy' takes it off the LAN and leaves it reachable
             # over TLS through Caddy, or through an SSH tunnel — the answer to

@@ -28,10 +28,10 @@ def config_state(tmp_path):
     config_core.set_app_state(state)
 
     config_core._config_cache["data"] = stored
-    config_core._config_cache["mtime"] = float("inf")  # always considered fresh
+    state.manager.config_helper.get_config.return_value = config_core._config_cache["data"]
     yield stored
     config_core._config_cache["data"] = None
-    config_core._config_cache["mtime"] = 0
+    config_core._config_cache["stamp"] = None
 
 
 @pytest.mark.asyncio
@@ -63,13 +63,14 @@ def device(tmp_path):
     state = MagicMock()
     state.yaml_config_file = str(tmp_path / "config.yaml")
     state.manager.config_helper.get_config.side_effect = RuntimeError("not loaded")
+    state.manager.config_helper.config_in_memory = False
     state.manager.reload_config = AsyncMock(return_value={"status": "success"})
     config_core.set_app_state(state)
     config_core._config_cache["data"] = None
-    config_core._config_cache["mtime"] = 0
+    config_core._config_cache["stamp"] = None
     yield tmp_path
     config_core._config_cache["data"] = None
-    config_core._config_cache["mtime"] = 0
+    config_core._config_cache["stamp"] = None
 
 
 @pytest.mark.parametrize("stored", ["password: boneio123", "password: !secret mqtt_pass"])

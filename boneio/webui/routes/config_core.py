@@ -6,7 +6,6 @@ import asyncio
 import copy
 import hashlib
 import logging
-import os
 import re
 import sys
 import threading
@@ -38,6 +37,7 @@ from boneio.core.config.sections import ACCESS_SECTIONS, AGENT_SECRET_KEYS, REST
 from boneio.core.config.yaml_util import (
     _strip_empty_strings_deep,
     clear_config_cache,
+    config_stamp,
     edit_config_section,
     load_config_from_file,
     load_yaml_file,
@@ -58,11 +58,8 @@ _LOGGER = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["config"])
 
-# Config cache to avoid re-parsing YAML on every request
-_config_cache: dict = {"data": None, "mtime": 0}
-
-# SHA256 checksum cache - recomputed on every config change
-_checksum_cache: dict = {"sha256": None, "file_count": 0}
+# The configuration as last served, with the stamp the files had before it was read
+_config_cache: dict = {"data": None, "stamp": None}
 
 # App state reference - set by app initialization
 _app_state: State | None = None
@@ -136,16 +133,14 @@ def _get_config_yaml_files(config_dir: Path) -> list[Path]:
     return files
 
 
-def _recompute_config_checksum() -> None:
-    """
-    Recompute SHA256 checksum over all YAML config files.
+def _config_checksum() -> dict:
+    """SHA256 over all YAML config files as they are now, and how many there are; None when they cannot be read.
 
     The hash is deterministic: files are sorted by path, and both
     the relative path and content of each file are fed into the digest.
     """
     try:
-        config_file = _get_app_state().yaml_config_file
-        config_dir = Path(config_file).parent
+        config_dir = Path(_get_app_state().yaml_config_file).parent
         files = _get_config_yaml_files(config_dir)
 
         hasher = hashlib.sha256()
@@ -153,33 +148,29 @@ def _recompute_config_checksum() -> None:
             rel = str(f.relative_to(config_dir))
             hasher.update(rel.encode("utf-8"))
             hasher.update(f.read_bytes())
-
-        _checksum_cache["sha256"] = hasher.hexdigest()
-        _checksum_cache["file_count"] = len(files)
-        _LOGGER.debug("Config checksum recomputed: %s (%d files)", _checksum_cache["sha256"][:12], len(files))
+        return {"sha256": hasher.hexdigest(), "file_count": len(files)}
     except Exception as exc:
         _LOGGER.warning("Failed to compute config checksum: %s", exc)
-        _checksum_cache["sha256"] = None
-        _checksum_cache["file_count"] = 0
+        return {"sha256": None, "file_count": 0}
 
 
 def invalidate_config_cache(
     section: str | None = None,
     section_data: object = None,
 ) -> None:
-    """Invalidate route-level config cache and disk validation cache, recompute checksum.
+    """Invalidate route-level config cache and disk validation cache.
 
-    Clears the route-level mtime cache and the disk .pkl cache, then schedules
+    Clears the route-level cache and the disk .pkl cache, then schedules
     a debounced background rebuild. The rebuild runs 30 seconds after the last
     config change so that rapid edits don't trigger multiple full validations.
 
-    When *section* and *section_data* are provided, the corresponding key
-    inside ``ConfigHelper._config_cache`` is patched **in-place** so that the
-    next ``GET /api/config`` returns up-to-date data without reloading the
-    full YAML from disk (which takes ~20-30 s on BeagleBone Black).
+    When *section* and *section_data* are provided, the section also changes
+    in the configuration the application works on, without a reload. What
+    ``GET /api/config`` serves does not depend on this call: it is read again
+    whenever the files changed (see :func:`current_config`).
     """
     _config_cache["data"] = None
-    _config_cache["mtime"] = 0
+    _config_cache["stamp"] = None
 
     # Patch ConfigHelper in-place when caller provides section data
     if section is not None and section_data is not None:
@@ -208,7 +199,6 @@ def invalidate_config_cache(
         _schedule_debounced_cache_rebuild(config_file)
     except Exception:
         clear_config_cache()
-    _recompute_config_checksum()
 
 
 # Debounced cache rebuild timer — cancels previous timer on each config change
@@ -255,23 +245,6 @@ def _do_cache_rebuild(config_file: str) -> None:
     finally:
         with _cache_rebuild_lock:
             _cache_rebuild_timer = None
-
-
-def _get_config_mtime(config_file: str) -> float:
-    """Get the latest mtime of config file and all included files."""
-    config_dir = Path(config_file).parent
-    max_mtime = os.path.getmtime(config_file)
-
-    for pattern in ["*.yaml", "*.yml"]:
-        for f in config_dir.glob(pattern):
-            try:
-                mtime = os.path.getmtime(f)
-                if mtime > max_mtime:
-                    max_mtime = mtime
-            except OSError:
-                pass
-
-    return max_mtime
 
 
 def _slug(name: str) -> str:
@@ -392,45 +365,48 @@ def _masked(config: dict, request: Request | None) -> dict:
     return plain_time_periods(mask_secrets(config, extra))
 
 
+def _read_config() -> dict:
+    """The configuration as the files hold it now; off the event loop."""
+    try:
+        return _get_app_state().manager.config_helper.get_config(as_stored=True)
+    except Exception:
+        source_config = load_yaml_file(_get_app_state().yaml_config_file)
+        try:
+            return merge_board_config(source_config)
+        except Exception as merge_err:
+            _LOGGER.warning("Failed to merge board config for API response: %s", merge_err)
+            return source_config
+
+
+async def current_config() -> dict:
+    """The configuration as GET /api/config serves it, secrets in clear; never older than the files are now.
+
+    Shared with every other caller: not to be changed.
+
+    Raises:
+        HTTPException: 500 with the reason when the files do not load.
+    """
+    # Before the read: a file written meanwhile is read again for the next request.
+    stamp = await asyncio.to_thread(config_stamp, _get_app_state().yaml_config_file)
+    held = _config_cache["data"]
+    if held is not None and _config_cache["stamp"] == stamp:
+        return held
+    try:
+        config = api_shape(await asyncio.to_thread(_read_config))
+    except Exception as err:
+        _LOGGER.error("Error loading parsed configuration: %s", err)
+        raise HTTPException(status_code=500, detail=f"Error loading configuration: {err}") from err
+    _config_cache["data"] = config
+    _config_cache["stamp"] = stamp
+    return config
+
+
 @router.get("/config")
 async def get_parsed_config(request: Request = None):  # type: ignore[assignment]
-    """Get parsed configuration data with !include resolved (cached with mtime check)."""
-    import time
-
-    try:
-        config_file = _get_app_state().yaml_config_file
-        current_mtime = _get_config_mtime(config_file)
-
-        if _config_cache["data"] is not None and _config_cache["mtime"] >= current_mtime:
-            _LOGGER.debug("Returning cached configuration (mtime unchanged)")
-            # Masked on the way out, always on a copy: the cache is shared with
-            # the rest of the process, which needs the real values.
-            return {"config": await asyncio.to_thread(_masked, _config_cache["data"], request)}
-
-        start = time.time()
-        try:
-            manager: Manager = _get_app_state().manager
-            source_config = manager.config_helper.get_config()
-        except Exception:
-            source_config = load_yaml_file(config_file)
-            try:
-                source_config = merge_board_config(source_config)
-            except Exception as merge_err:
-                _LOGGER.warning("Failed to merge board config for API response: %s", merge_err)
-
-        config_data = api_shape(source_config)
-
-        elapsed = time.time() - start
-
-        _config_cache["data"] = config_data
-        _config_cache["mtime"] = current_mtime
-
-        _LOGGER.info("Loaded and cached configuration in %.2fs (mtime: %.0f)", elapsed, current_mtime)
-        return {"config": await asyncio.to_thread(_masked, config_data, request)}
-
-    except Exception as e:
-        _LOGGER.error(f"Error loading parsed configuration: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error loading configuration: {str(e)}") from e
+    """Get parsed configuration data with !include resolved, as the files hold it now."""
+    # Masked on the way out, always on a copy: the cache is shared with
+    # the rest of the process, which needs the real values.
+    return {"config": await asyncio.to_thread(_masked, await current_config(), request)}
 
 
 def _apply_entity_labels_to_coordinators(manager: Manager, devices_data: list) -> None:
@@ -790,7 +766,7 @@ _SECTION_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
 async def _stored_section(section: str) -> list | None:
-    """The section as the running app holds it, or None when it cannot say."""
+    """The section as the files hold it now, or None when it cannot say."""
     try:
         helper = _get_app_state().manager.config_helper
         loop = asyncio.get_running_loop()
@@ -801,37 +777,13 @@ async def _stored_section(section: str) -> list | None:
     return stored if isinstance(stored, list) else []
 
 
-async def _stored_web_section() -> object:
-    """The ``web`` section as last saved: the cache, else the config itself.
-
-    Every save empties the cache until the next read, so a second save without
-    a GET in between must not take "no previous port" for a port change.
-    """
-    cached = (_config_cache["data"] or {}).get("web")
-    if cached is not None:
-        return cached
-    try:
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(
-            None, _get_app_state().manager.config_helper.get_section, "web"
-        )
-    except Exception as err:  # noqa: BLE001 - without a baseline the guard is stricter, not broken
-        _LOGGER.warning("Could not read stored web section: %s", err)
-        return None
-
-
 async def _stored_boneio() -> dict | None:
     """The stored ``boneio`` section, which names the board; None if unknown."""
-    stored = (_config_cache["data"] or {}).get("boneio")
-    if stored is None:
-        # Every save empties the cache until the next read.
-        try:
-            stored = await asyncio.to_thread(
-                _get_app_state().manager.config_helper.get_section, "boneio"
-            )
-        except Exception as err:  # noqa: BLE001 - without it only the board mapping goes unchecked
-            _LOGGER.warning("Could not read stored boneio section: %s", err)
-            return None
+    try:
+        stored = (await current_config()).get("boneio")
+    except Exception as err:  # noqa: BLE001 - without it only the board mapping goes unchecked
+        _LOGGER.warning("Could not read stored boneio section: %s", err)
+        return None
     return stored if isinstance(stored, dict) else None
 
 
@@ -927,7 +879,7 @@ async def _section_errors(section: str, data: dict | list) -> list[str]:
         # A sun condition on a device with no coordinates fails open at
         # runtime, so the action keeps firing and nothing looks broken. Save
         # time is the only point where it is visible.
-        has_location = bool((_config_cache["data"] or {}).get("location"))
+        has_location = bool((await current_config()).get("location"))
         errors += _validate_section_actions(section, data, has_location=has_location)
         if has_long_bounce_time(data):
             errors += validate_bounce_times(data, stored)
@@ -1021,11 +973,8 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
     # The client was shown a placeholder instead of each configured secret, and
     # posts the whole section back. Anything still carrying the placeholder is
     # resolved from what is stored, so saving an unrelated field cannot
-    # overwrite a password with the mask that stood in for it. What is stored
-    # is the cache, or the file when another save has just emptied the cache.
-    current = _config_cache["data"]
-    if current is None:
-        current = await asyncio.to_thread(load_yaml_file, _get_app_state().yaml_config_file) or {}
+    # overwrite a password with the mask that stood in for it.
+    current = await current_config()
     try:
         data = restore_secrets(data, current.get(section))
     except Exception as err:  # noqa: BLE001 - a save must not fail over this
@@ -1034,8 +983,8 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
     # its string; the dict would stop config.yaml from loading.
     data = plain_time_periods(data)
 
-    # Outputs are compared with the file, not the cache: the cache is in the
-    # served shape, which gives an output with no id one the file never had.
+    # Outputs are compared with the file: the served shape gives an output
+    # with no id one the file never had.
     stored = current.get(section)
     if section == "output":
         raw = await asyncio.to_thread(load_yaml_file, _get_app_state().yaml_config_file) or {}
@@ -1074,7 +1023,7 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
 
     if section == "web":
         # It reads the compose .env: off the event loop.
-        await asyncio.to_thread(_check_web_port_free, await _stored_web_section(), data)
+        await asyncio.to_thread(_check_web_port_free, current.get(section), data)
 
     # Strip empty string values from data, which no coercion can read
     # (e.g. bounce_time: '' instead of being omitted).
@@ -1082,7 +1031,9 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
 
     # Captured before the write: the cloud toggle is acted on rather than
     # merely stored, and afterwards there is nothing left to compare against.
-    previous_section = (_config_cache["data"] or {}).get(section)
+    # What the application works on, which a file edited by hand is not yet.
+    helper = _get_app_state().manager.config_helper
+    previous_section = (helper.get_config() if helper.config_in_memory else current).get(section)
 
     # Before the write, and outside the try below: that one turns every
     # exception into a 500, and this refusal has a reason worth reading.
@@ -1145,7 +1096,6 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
             needs_restart = _mqtt_changed_apart_from_credentials(
                 previous_section, data
             )
-        helper = app_state.manager.config_helper
         if needs_restart and helper.back_as_running(section, data) is True:
             needs_restart = False  # put back as it was: what runs is what is stored
         elif needs_restart:
@@ -1295,8 +1245,9 @@ async def _push_states(manager: Manager) -> None:
 async def tell_panels(sections: list[str]) -> None:
     """Tell every open panel that ``sections`` changed, then send it the states to show again. Never raises.
 
-    What a reload of ``sections`` from the panel does once the reload is
-    done, for a change that needed no reload.
+    Once a reload of them is done, or for a change that needed none: the
+    panels read the configuration and the lists of devices at once, and
+    those are not all there while a reload replaces them.
     """
     try:
         await _announce_reload(sections)
@@ -1313,24 +1264,15 @@ async def reload_configuration(
     """Reload configuration from file."""
     manager: Manager = _get_app_state().manager
     try:
-        await _announce_reload(sections or ["all"])
-
-        result = await manager.reload_config(reload_sections=sections)
+        try:
+            result = await manager.reload_config(reload_sections=sections)
+        finally:
+            # A reload that failed, too: the files changed, and part of what
+            # runs may have.
+            await tell_panels(sections or ["all"])
 
         if result.get("status") == "error":
             raise HTTPException(status_code=500, detail=result.get("message", "Failed to reload configuration"))
-
-        # Send the new state to the panels that just threw the old one away.
-        #
-        # The event above tells every client to clear the sections being
-        # reloaded, and the frontend has always done so on the promise that
-        # "new states will be sent by the backend after reload". Nothing sent
-        # them: republish_all_entity_states is MQTT-only and says so, and the
-        # only other source is the burst a socket gets when it connects. So
-        # saving a section emptied Outputs and Inputs until the page was
-        # reloaded — which is what made F5 look like part of saving.
-        await _push_states(manager)
-
         return result
 
     except HTTPException:
@@ -1342,7 +1284,5 @@ async def reload_configuration(
 
 @router.get("/config/checksum")
 async def get_config_checksum():
-    """Return cached SHA256 checksum of all YAML configuration files."""
-    if not _checksum_cache["sha256"]:
-        _recompute_config_checksum()
-    return _checksum_cache
+    """Return SHA256 checksum of all YAML configuration files."""
+    return await asyncio.to_thread(_config_checksum)

@@ -58,7 +58,7 @@ def config_file(tmp_path):
     config_core.set_app_state(state)
     yield path
     config_core.set_app_state(before)
-    config_core._config_cache.update(data=None, mtime=0)
+    config_core._config_cache.update(data=None, stamp=None)
 
 
 @pytest.fixture(autouse=True)

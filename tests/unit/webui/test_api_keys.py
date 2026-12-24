@@ -591,14 +591,13 @@ async def test_only_an_admin_sees_encryption_keys_and_alarm_codes(tmp_path):
     from boneio.core.config.secret_masking import MASK
     from boneio.webui.routes import config_core
 
-    config_core._config_cache["data"] = {
+    state = MagicMock()
+    state.manager.config_helper.get_config.return_value = {
         "remote_devices": [{"id": "esp", "name": "E", "protocol": "esphome_api",
                             "esphome_api": {"host": "h", "password": "p", "encryption_key": "psk="}}],
         "template": [{"platform": "alarm_control_panel", "codes": [{"name": "Me", "code": "1234"}]}],
     }
-    config_core._config_cache["mtime"] = float("inf")
     (tmp_path / "config.yaml").write_text("{}\n", encoding="utf-8")
-    state = MagicMock()
     state.yaml_config_file = str(tmp_path / "config.yaml")
     config_core.set_app_state(state)
     try:
@@ -608,7 +607,7 @@ async def test_only_an_admin_sees_encryption_keys_and_alarm_codes(tmp_path):
             SimpleNamespace(state=SimpleNamespace(api_key=object()))))["config"]
     finally:
         config_core._config_cache["data"] = None
-        config_core._config_cache["mtime"] = 0
+        config_core._config_cache["stamp"] = None
     assert agent["remote_devices"][0]["esphome_api"] == {"host": "h", "password": MASK, "encryption_key": MASK}
     assert agent["template"][0]["codes"] == [{"name": "Me", "code": MASK}]
     # An administrator edits them, so sees them; a read-only account cannot.

@@ -216,7 +216,11 @@ async def test_a_save_checks_threshold_actions_like_a_binary_sensors(monkeypatch
     async def stored(_section):
         return []
 
+    async def config():
+        return {}
+
     monkeypatch.setattr(config_core, "_stored_section", stored)
+    monkeypatch.setattr(config_core, "current_config", config)
     monkeypatch.setattr(config_core, "_get_app_state", lambda: SimpleNamespace(manager=None))
     monkeypatch.setattr(config_core, "target_check", lambda _manager: lambda _target: False)
 

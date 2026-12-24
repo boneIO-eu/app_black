@@ -730,53 +730,71 @@ def _validation_hash() -> str:
     return h.hexdigest()
 
 
-def _compute_config_dir_hash(config_file: str) -> str:
-    """Compute combined SHA256 hash of the main config and its ``!include`` files.
+#: An ``!include`` or ``!include_*`` tag with the path after it: quoted, or
+#: both as one word and with the rest of its line, as it may hold spaces.
+_INCLUDE_TAG = re.compile(r"""!include(?:_\w+)?\s+(?:"([^"]+)"|'([^']+)'|(([^\s,\]}]+).*))""")
 
-    Scans the main config for ``!include`` / ``!include_*`` YAML tags, resolves
-    their paths relative to the config directory, and hashes every referenced
-    file together with the main config.  Only explicitly included files are
-    hashed — other files in the directory (e.g. ``state.json``) are ignored.
+
+def _config_files(config_file: str) -> dict[Path, bytes]:
+    """The main config and every file it includes, through included files too, with their content.
+
+    Other files in the directory (e.g. ``state.json``) are left out.
+
+    Raises:
+        OSError: The main config cannot be read.
     """
+    main = Path(config_file)
+    found = {main: main.read_bytes()}
+    seen = {main.resolve()}
+    waiting = [main]
+    while waiting:
+        holder = waiting.pop()
+        for match in _INCLUDE_TAG.finditer(found[holder].decode("utf-8", "replace")):
+            for name in {group.split(" #")[0].strip() for group in match.groups() if group}:
+                target = holder.parent / name
+                # !include_dir_* tags name a directory.
+                for path in map(Path, _find_files(target, "*.y*ml")) if target.is_dir() else [target]:
+                    if path.resolve() in seen or not path.is_file():
+                        continue
+                    with contextlib.suppress(OSError):
+                        found[path] = path.read_bytes()
+                        seen.add(path.resolve())
+                        waiting.append(path)
+    return found
+
+
+def _files_hash(config_file: str, files: dict[Path, bytes]) -> str:
+    """SHA256 of these files, by name and content."""
     import hashlib
-    from pathlib import Path
 
-    config_path = Path(config_file)
-    config_dir = config_path.parent
-
-    # Collect files to hash: main config + all !include targets
-    files_to_hash: list[Path] = [config_path]
-
-    try:
-        raw = config_path.read_text(encoding="utf-8")
-        # Match: !include some_file.yaml  or  !include_dir_list subdir  etc.
-        for match in re.finditer(r"!include(?:_\w+)?\s+(\S+)", raw):
-            target = config_dir / match.group(1)
-            if target.is_file():
-                files_to_hash.append(target)
-            elif target.is_dir():
-                # !include_dir_* tags reference directories
-                for f in sorted(target.iterdir()):
-                    if f.is_file() and f.suffix in (".yaml", ".yml"):
-                        files_to_hash.append(f)
-    except OSError:
-        pass
-
-    # Deduplicate and sort for deterministic output
-    seen: set[str] = set()
-    unique_files: list[Path] = []
-    for f in files_to_hash:
-        key = str(f.resolve())
-        if key not in seen:
-            seen.add(key)
-            unique_files.append(f)
-    unique_files.sort(key=lambda p: str(p))
-
+    config_dir = Path(config_file).parent
     h = hashlib.sha256()
-    for fpath in unique_files:
-        h.update(str(fpath.relative_to(config_dir)).encode("utf-8"))
-        h.update(fpath.read_bytes())
+    for path in sorted(files, key=str):
+        h.update(os.path.relpath(path, config_dir).encode("utf-8"))
+        h.update(files[path])
     return h.hexdigest()
+
+
+def _compute_config_dir_hash(config_file: str) -> str:
+    """Combined SHA256 hash of the main config and the files it includes."""
+    return _files_hash(config_file, _config_files(config_file))
+
+
+def config_stamp(config_file: str) -> str | None:
+    """What the configuration's files hold now, ``secrets.yaml`` included; None when the main one cannot be read.
+
+    Two equal stamps are the same configuration. Taken before the files are
+    read, it says what the result is at least as new as; taken after, it
+    could be the stamp of a file written meanwhile.
+    """
+    try:
+        files = _config_files(config_file)
+    except OSError:
+        return None
+    for secrets in {path.parent / SECRET_YAML for path in files}:
+        with contextlib.suppress(OSError):
+            files[secrets] = secrets.read_bytes()
+    return _files_hash(config_file, files)
 
 
 def _secret_digest(value: Any) -> str:
@@ -944,13 +962,16 @@ def _try_load_cached_config(config_file: str) -> dict | None:
         return None
 
 
-def _save_config_cache(config_file: str, validated_config: dict) -> None:
+def _save_config_cache(config_file: str, validated_config: dict, config_hash: str | None = None) -> None:
     """Save validated config to cache file.
 
     Stores the validated config along with the boneIO version and hashes of
     the config files and the section models, so we can detect when the cache is stale or
     was written by a build whose classes have since moved. Uses pickle to
     handle TimePeriod and OrderedDict objects.
+
+    ``config_hash`` is of the files from before they were read: one written
+    during the validation is not in ``validated_config``.
     """
     import pickle
 
@@ -970,7 +991,7 @@ def _save_config_cache(config_file: str, validated_config: dict) -> None:
             baked = {name: _secret_digest(secrets.get(name)) for name in sorted(leftover)}
         header = {
             "version": __version__,
-            "config_hash": _compute_config_dir_hash(config_file),
+            "config_hash": config_hash or _compute_config_dir_hash(config_file),
             "schema_hash": _validation_hash(),
             "secret_refs": sorted(as_refs),
             "baked_secrets": baked,
@@ -1200,6 +1221,7 @@ def _full_config_validation(
     config_file: str,
     config_yaml: dict,
     progress_callback: "Callable[[str], None] | None" = None,
+    config_hash: str | None = None,
 ) -> dict:
     """Validate config.yaml section by section with the section models.
 
@@ -1212,6 +1234,7 @@ def _full_config_validation(
         config_yaml: Parsed YAML dict.
         progress_callback: Optional callable(msg: str) invoked at each
             major step so the caller can update OLED / logs.
+        config_hash: Of the config files, from before ``config_yaml`` was read.
     """
     import time as _time
 
@@ -1277,7 +1300,7 @@ def _full_config_validation(
         _LOGGER.info("Config migrated; the cache is written on the next start")
     else:
         _progress("Saving cache...")
-        _save_config_cache(config_file, merged_doc)
+        _save_config_cache(config_file, merged_doc, config_hash)
 
     return merged_doc
 
@@ -1312,6 +1335,7 @@ def load_config_from_file(
     if progress_callback:
         progress_callback("Parsing YAML...")
     try:
+        config_hash = _compute_config_dir_hash(config_file)
         config_yaml = load_yaml_file(config_file)
     except FileNotFoundError as err:
         raise ConfigurationException(err) from err
@@ -1324,6 +1348,7 @@ def load_config_from_file(
         config_file,
         config_yaml,
         progress_callback=progress_callback,
+        config_hash=config_hash,
     )
     _LOGGER.debug("[STARTUP TIMING] load_config_from_file TOTAL: %.2fs", _time.monotonic() - _t0)
 
@@ -1776,8 +1801,9 @@ def _write_config_section(config_file: str, section: str, data: dict | list) -> 
                     allow_unicode=True,
                     sort_keys=False,
                 )
-                with open(config_file, "a", encoding="utf-8") as f:
-                    f.write("\n" + section_yaml)
+                # The panel reads the file whenever it changed: never half of it.
+                original = Path(config_file).read_text(encoding="utf-8")
+                write_atomically(config_file, original + "\n" + section_yaml)
 
                 _LOGGER.info(f"Successfully added new section '{section}' to config.yaml")
 

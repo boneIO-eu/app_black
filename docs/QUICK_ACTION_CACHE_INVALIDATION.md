@@ -17,7 +17,7 @@ Full YAML reload on BeagleBone Black takes ~20-30 seconds due to Cerberus valida
 3. Updated callers:
    - `config_actions.py` quick-action endpoint: passes `section` and `entries` after YAML save
    - `config_core.py` PUT `/config/{section}` endpoint: passes `section` and `data` after YAML save
-4. Callers that don't know which section changed (backup restore, modbus) continue calling `invalidate_config_cache()` without arguments — the next `GET /api/config` will trigger a fast reload (~0.5-1s via `reload_config()`).
+4. What `GET /api/config` serves does not depend on any of these calls. `current_config()` compares a stamp of the configuration's files (content of `config.yaml`, everything it includes and `secrets.yaml`) with the one taken before they were last read, and reads them again the fast way (`ConfigHelper.get_config(as_stored=True)`) when they differ. So a write that called nothing, or a request in the middle of a reload, never gets or leaves behind the configuration from before it.
 5. Added unit tests in `tests/unit/webui/test_config_cache.py`.
 
 ## Frontend — Proactive Duplicate Detection

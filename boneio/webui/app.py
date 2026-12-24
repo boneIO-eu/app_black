@@ -930,7 +930,6 @@ def init_app(
     auth_config: dict | None = None,
     jwt_secret: str | None = None,
     web_server: WebServer | None = None,
-    initial_config: dict | None = None,
     web_security: dict | None = None,
 ) -> BoneIOApp:
     """
@@ -945,7 +944,6 @@ def init_app(
             frame-ancestors policy.
         jwt_secret: JWT secret for token signing.
         web_server: WebServer instance.
-        initial_config: Pre-parsed config to populate cache.
 
     Returns:
         Configured BoneIOApp instance.
@@ -1068,17 +1066,6 @@ def init_app(
             (bus for bus in getattr(getattr(manager, "message_bus", None), "buses", ()) if isinstance(bus, NativeApiBus)), None
         ))
         native_api_module.set_websocket_manager(app.state.websocket_manager)
-
-    # Pre-populate config cache if initial_config provided
-    if initial_config is not None:
-        # NOTE: no local `import os` here. The module already imports it, and a
-        # function-local import makes `os` local to this whole function, so any
-        # earlier use in init_app raises UnboundLocalError.
-        from boneio.webui.routes.config_core import _config_cache, _get_config_mtime, api_shape
-
-        _config_cache["data"] = api_shape(initial_config)
-        _config_cache["mtime"] = _get_config_mtime(yaml_config_file)
-        _LOGGER.info("Config cache pre-populated from initial_config")
 
     # Initialize WLED metadata cache (effects/palettes/segments)
     from boneio.core.remote.wled_cache import init_cache as init_wled_cache

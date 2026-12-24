@@ -14,13 +14,10 @@ from __future__ import annotations
 
 # Re-export core state and variables
 from boneio.webui.routes.config_core import (
-    _checksum_cache,
     _config_cache,
     _do_cache_rebuild,
     _get_app_state,
-    _get_config_mtime,
     _get_config_yaml_files,
-    _recompute_config_checksum,
     _schedule_debounced_cache_rebuild,
     get_config_checksum,
     get_manager,
@@ -83,10 +80,8 @@ __all__ = [
     "_get_app_state",
     "get_manager",
     "_get_config_yaml_files",
-    "_recompute_config_checksum",
     "invalidate_config_cache",
     "_do_cache_rebuild",
-    "_get_config_mtime",
     "get_parsed_config",
     "update_section_content",
     "reload_configuration",
@@ -111,5 +106,4 @@ __all__ = [
     "inspect_backup_file",
     "inspect_backup_path",
     "_config_cache",
-    "_checksum_cache",
 ]

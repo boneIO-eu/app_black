@@ -211,6 +211,14 @@ def pytest_configure(config):
 
 
 @pytest.fixture(autouse=True)
+def _no_config_left_over():
+    """The configuration one test had served is not the next one's."""
+    yield
+    if (config_core := sys.modules.get("boneio.webui.routes.config_core")) is not None:
+        config_core._config_cache.update(data=None, stamp=None)
+
+
+@pytest.fixture(autouse=True)
 def _fast_can_notifier(monkeypatch):
     """Stop canopen's receive thread in milliseconds, not its 1 s cycle.
 

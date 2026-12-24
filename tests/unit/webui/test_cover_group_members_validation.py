@@ -60,13 +60,13 @@ async def test_validate_route_reports_member(tmp_path):
     config_core.set_app_state(state)
     boneio = {"config_version": 7, "name": "test", "version": 1.1, "device_type": "24x16A"}
     config_core._config_cache["data"] = {"boneio": boneio, "cover_group": []}
-    config_core._config_cache["mtime"] = float("inf")
+    state.manager.config_helper.get_config.return_value = config_core._config_cache["data"]
     try:
         result = await config_core.validate_section_content(
             "cover_group", [{"id": "g", "covers": ["a", "zz"]}]
         )
     finally:
         config_core._config_cache["data"] = None
-        config_core._config_cache["mtime"] = 0
+        config_core._config_cache["stamp"] = None
     assert result["valid"] is False
     assert any("covers[1]" in e for e in result["errors"])

@@ -35,10 +35,10 @@ def device(tmp_path):
     state.manager.reload_config = AsyncMock(return_value={"status": "success"})
     config_core.set_app_state(state)
     config_core._config_cache["data"] = {"boneio": {"name": "test"}}
-    config_core._config_cache["mtime"] = float("inf")
+    state.manager.config_helper.get_config.return_value = config_core._config_cache["data"]
     yield state, config_file
     config_core._config_cache["data"] = None
-    config_core._config_cache["mtime"] = 0
+    config_core._config_cache["stamp"] = None
 
 
 async def test_append_keeps_the_file_and_adds_only_the_entry(device):

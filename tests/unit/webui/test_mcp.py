@@ -70,7 +70,7 @@ def device(tmp_path, monkeypatch):
     monkeypatch.setattr(config_backups, "_last_restore_point", float("-inf"))
     config_core.set_app_state(state)
     config_core._config_cache["data"] = {"boneio": BONEIO, "output": []}
-    config_core._config_cache["mtime"] = float("inf")
+    state.manager.config_helper.get_config.return_value = config_core._config_cache["data"]
     proposal_routes._stores.clear()
 
     app = FastAPI()
@@ -83,7 +83,7 @@ def device(tmp_path, monkeypatch):
     monkeypatch.setattr(security_events, "emit", lambda kind, **kw: client.events.append((kind, kw)))
     yield client
     config_core._config_cache["data"] = None
-    config_core._config_cache["mtime"] = 0
+    config_core._config_cache["stamp"] = None
     proposal_routes._stores.clear()
     set_user_store(None)
     set_key_store(None)
@@ -627,6 +627,7 @@ def cellar(neighbours, monkeypatch):
     from boneio.webui.routes import remote_devices, remote_pair
 
     config = config_core._config_cache["data"]
+    neighbours.state.manager.config_helper.get_config.side_effect = lambda *a, **k: config
     config["remote_devices"].append(copy.deepcopy(CELLAR))
     config["remote_outputs"] = [
         {"id": "lamp", "remote_source": "boneio_api", "device_id": "cellar", "output_id": "out1", "output_type": "light"},
@@ -923,9 +924,7 @@ def test_areas_that_keep_every_used_one_and_outputs_in_them_are_saved(lamp_in_ki
 def test_home_assistant_areas_say_which_the_controller_has(lamp_in_kitchen, native, monkeypatch):
     from boneio.core.native_api.bus import Client
 
-    monkeypatch.setitem(config_core._config_cache, "data", {"boneio": BONEIO, "areas": [KITCHEN]})
-    monkeypatch.setitem(config_core._config_cache, "mtime", float("inf"))
-
+    lamp_in_kitchen.state.manager.config_helper.get_config.return_value = {"boneio": BONEIO, "areas": [KITCHEN]}
     token = _key(lamp_in_kitchen, KeyScope.READ)
     key, _ = lamp_in_kitchen.keys.create("HA dom", "pawel", KeyScope.INTEGRATION, 365)
     client = Client(key_id=key.id)

@@ -37,10 +37,10 @@ def device(tmp_path):
         "oled": {"enabled": True, "screensaver_timeout": TimePeriod(seconds=60)},
         "lm75": [{"id": "t", "address": 72, "update_interval": TimePeriod(milliseconds=1500)}],
     }
-    config_core._config_cache["mtime"] = float("inf")
+    state.manager.config_helper.get_config.return_value = config_core._config_cache["data"]
     yield state
     config_core._config_cache["data"] = None
-    config_core._config_cache["mtime"] = 0
+    config_core._config_cache["stamp"] = None
 
 
 @pytest.mark.asyncio

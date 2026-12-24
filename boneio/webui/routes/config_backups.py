@@ -13,6 +13,7 @@ from pathlib import Path
 from fastapi import Body, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 
+from boneio.core.atomic_file import write_atomically
 from boneio.core.config.broker_password import current_broker_password, keep_after_restore
 from boneio.core.config.hardware_fit import compare_hardware, current_hardware, fit_restored_config
 from boneio.core.config.yaml_util import (
@@ -205,8 +206,8 @@ async def restore_config(
                         _LOGGER.warning(f"Could not extract {member.name}")
                         continue
 
-                    with source, open(target_path, "wb") as target:
-                        target.write(source.read())
+                    with source:
+                        write_atomically(target_path, source.read())
 
                     restored_files.append(member.name)
                     _LOGGER.info(f"Restored: {member.name}")
@@ -370,8 +371,8 @@ async def restore_config_backup(
                     if source is None:
                         continue
 
-                    with source, open(target_path, "wb") as target:
-                        target.write(source.read())
+                    with source:
+                        write_atomically(target_path, source.read())
 
                     restored_files.append(member.name)
                     _LOGGER.info(f"Restored: {member.name}")

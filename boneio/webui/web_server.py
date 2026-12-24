@@ -166,14 +166,12 @@ class WebServer:
         security: dict = None,
         logger: dict = None,
         debug_level: int = 0,
-        initial_config: dict | None = None,
         expose: str = Exposure.ALL,
         local_inputs_ready: bool = False,
     ) -> None:
         """Initialize the web server.
 
         Args:
-            initial_config: Pre-parsed config to populate cache (avoids slow first request)
             expose: Which addresses to answer on — see :class:`Exposure`.
         """
         self._expose = expose
@@ -187,7 +185,6 @@ class WebServer:
         self.config_file = config_file
         self.config_helper = config_helper
         self.manager = manager
-        self.initial_config = initial_config
         self._shutdown_event = asyncio.Event()
         #: Set once the UI has actually been served something. What follows the
         #: web server coming up is several seconds of import that blocks the
@@ -340,7 +337,6 @@ class WebServer:
             jwt_secret=self.jwt_secret,
             config_helper=self.config_helper,
             web_server=self,
-            initial_config=self.initial_config,
             web_security=self._security_config,
         )
 
