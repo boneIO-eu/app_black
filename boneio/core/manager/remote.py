@@ -19,6 +19,7 @@ from boneio.core.remote.base import (
     RemoteDeviceType,
 )
 from boneio.core.remote.mqtt import MQTTRemoteDevice
+from boneio.core.utils.naming import is_serial
 
 if TYPE_CHECKING:
     from boneio.core.events import EventBus
@@ -304,9 +305,15 @@ class RemoteDeviceManager:
 
     @staticmethod
     def _boneio_api_address(config: dict[str, Any]) -> tuple[str, int, str]:
-        """Host, port and serial of a controller used over its native API; the file may leave the port out."""
+        """Host, port and serial of a controller used over its native API; the file may leave the port out.
+
+        Raises:
+            KeyError, TypeError, ValueError: If one is missing or cannot be used.
+        """
         block = config["boneio_api"]
-        return str(block["host"]), int(block.get("port") or 8443), str(block["serial"])
+        if not is_serial(serial := str(block["serial"]).strip()):
+            raise ValueError("not a serial")
+        return str(block["host"]), int(block.get("port") or 8443), serial
 
     def _create_boneio_api_device(self, device_id: str, name: str, config: dict[str, Any]) -> RemoteDevice | None:
         """Another boneIO Black over its native API; its key and trust are read when it connects."""

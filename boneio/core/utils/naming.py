@@ -82,6 +82,11 @@ def resolve_id(entry: dict) -> str:
 SERIAL_PATTERN = r"[A-Za-z0-9_-]{1,64}"
 
 
+def is_serial(text: str) -> bool:
+    """Whether ``text`` can be a controller's serial."""
+    return re.fullmatch(SERIAL_PATTERN, text) is not None
+
+
 def serial_key(serial: str) -> str:
     """A controller's serial as serials are compared: ignoring case, ``blk_`` / ``blk`` and white space around it."""
     return serial.strip().lower().replace("blk_", "blk", 1)

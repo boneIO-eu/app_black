@@ -13,8 +13,10 @@ from pydantic import ValidationError
 from boneio.core.config.models import remote_devices, remote_inputs, remote_outputs
 from boneio.core.config.yaml_util import load_config_from_file, normalize_section, validate_section
 from boneio.core.manager.manager import Manager
+from boneio.core.manager.remote import RemoteDeviceManager
 from boneio.core.manager.remote_input_registrar import RemoteInputRegistrar
-from boneio.webui.routes import config_core
+from boneio.core.remote.controller_store import ControllerStore
+from boneio.webui.routes import config_core, config_yaml_import, proposals
 
 DEVICES = remote_devices.SECTION_ADAPTERS["remote_devices"]
 
@@ -51,9 +53,7 @@ def test_the_port_defaults_to_the_native_api_s():
         {"serial": "blk_1"},
         {"host": "", "serial": "blk_1"},
         {"host": "h", "serial": ""},
-        {"host": "h", "serial": "blk_1\n  x: y"},
-        {"host": "h", "serial": "blk 1"},
-        {"host": "h", "serial": "a" * 65},
+        {"host": "h", "serial": " "},
         {"host": "h", "serial": "blk_1", "port": 0},
         {"host": "h", "serial": "blk_1", "port": 65536},
     ],
@@ -66,6 +66,8 @@ def test_a_neighbour_needs_a_host_a_serial_and_a_real_port(block):
 @pytest.mark.parametrize("serial", ["blk269255", "BLK_269255", "blk_unknown", " blk_269255\t"])
 def test_white_space_around_a_serial_is_dropped(serial):
     assert DEVICES.validate_python([_neighbour(serial)])[0].boneio_api.serial == serial.strip()
+    # A reload hands the manager what the file has.
+    assert RemoteDeviceManager._boneio_api_address(_neighbour(serial))[2] == serial.strip()
 
 
 def _with_pasted_key(**more):
@@ -164,6 +166,46 @@ async def test_without_a_manager_duplicates_are_still_refused(monkeypatch):
         "remote_devices", [_neighbour(device_id="a"), _neighbour(device_id="b")]
     )
     assert len(errors) == 1
+
+
+MALFORMED = ["blk_1\n  x: y", "blk 1", "a" * 65, "żółw"]
+
+
+@pytest.mark.parametrize("serial", MALFORMED)
+async def test_a_serial_that_is_none_is_refused_wherever_the_section_is_saved(monkeypatch, serial):
+    _controller(monkeypatch, serial_number="blk000001", real_serial="blk000001")
+    config_core._get_app_state().yaml_config_file = "/nowhere"
+    monkeypatch.setattr(config_core, "_stored_boneio", AsyncMock(return_value=None))
+    monkeypatch.setattr(config_core, "_stored_section", AsyncMock(return_value=[]))
+    monkeypatch.setitem(config_core._config_cache, "data", {})
+    devices = [_neighbour("blk_111111", "a"), _neighbour(serial, "b")]
+    checked = await config_core.validate_section_content("remote_devices", devices)
+    assert checked["valid"] is False
+    [error] = checked["errors"]
+    assert "'b'" in error and "serial" in error and "\n" not in error
+    with pytest.raises(HTTPException) as refused:
+        await config_core.update_section_content("remote_devices", devices)
+    assert refused.value.status_code == 422
+    with pytest.raises(HTTPException) as refused:
+        await proposals.propose_section(
+            "remote_devices", proposals.NewProposal(data=devices), SimpleNamespace(state=SimpleNamespace()))
+    assert refused.value.status_code in (403, 422)
+    monkeypatch.setattr(config_core, "_controller_topics", lambda: [])
+    assert config_yaml_import._section_errors("remote_devices", devices, {}, {}) == [error]
+
+
+@pytest.mark.parametrize("serial", MALFORMED)
+async def test_a_serial_that_is_none_does_not_stop_the_start(tmp_path, caplog, serial):
+    """Only that device does not work."""
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(
+        {"boneio": {"name": "b", "device_type": "32x10", "version": "1.1"},
+         "remote_devices": [_neighbour(serial, "bad"), _neighbour("blk_111111", "good")]}))
+    devices = load_config_from_file(str(path))["remote_devices"]
+    manager = RemoteDeviceManager(controllers=ControllerStore(tmp_path / "controllers.json"))
+    await manager._configure_devices(devices)
+    assert list(manager.get_all_devices()) == ["good"]
+    assert [r.levelname for r in caplog.records if "'bad'" in r.getMessage() and "serial" in r.getMessage()] == ["ERROR"]
 
 
 async def test_a_malformed_entry_is_left_to_the_schema(monkeypatch):

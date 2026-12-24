@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal, Union
 from pydantic import Field, StringConstraints, ValidationInfo, field_validator, model_validator
 
 from boneio.core.config.models.base import Model, Str, section
-from boneio.core.utils.naming import SERIAL_PATTERN, serial_key
+from boneio.core.utils.naming import SERIAL_PATTERN, is_serial, serial_key
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -108,15 +108,17 @@ class Zigbee2mqttBlock(Model):
 class BoneioApiBlock(Model):
     host: str = Field(description="Host", min_length=1)
     port: int = Field(8443, description="Port", ge=1, le=65535)
-    serial: Annotated[str, StringConstraints(strip_whitespace=True, pattern=f"^{SERIAL_PATTERN}$")] = Field(
-        description="Controller Serial Number"
+    # One that is none is refused by a save (boneio_api_serial_errors), not here: the start reads the section
+    # with this model too, and one device must not stop it.
+    serial: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] = Field(
+        description="Controller Serial Number", json_schema_extra={"pattern": f"^{SERIAL_PATTERN}$"}
     )
 
 
 def boneio_api_serial_errors(devices: list, own_serials: list[str]) -> list[str]:
-    """Why these neighbours' serials would clash; empty when they would not.
+    """Why these neighbours' serials cannot be saved; empty when they can.
 
-    A neighbour is another controller, listed once. Serials are compared by ``serial_key``.
+    A neighbour is another controller, listed once, by what can be a serial. Serials are compared by ``serial_key``.
     """
     own = {serial_key(serial) for serial in own_serials}
     errors: list[str] = []
@@ -129,7 +131,9 @@ def boneio_api_serial_errors(devices: list, own_serials: list[str]) -> list[str]
         if not isinstance(serial, str) or not serial:
             continue
         name = device.get("id")
-        if serial_key(serial) in own:
+        if not is_serial(serial.strip()):
+            errors.append(f"'{name}': {serial!r} is not a controller's serial, such as blk1a2b3c.")
+        elif serial_key(serial) in own:
             errors.append(f"'{name}': serial {serial} is this controller.")
         elif serial_key(serial) in owners:
             errors.append(f"'{name}': serial {serial} is already used by '{owners[serial_key(serial)]}'.")
