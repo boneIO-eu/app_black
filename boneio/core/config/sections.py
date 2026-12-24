@@ -11,6 +11,21 @@ RESTART_REQUIRED_SECTIONS = frozenset({
     "mcp23017", "lm75", "ina219", "ina226", "mcp9808", "can",
 })
 
+#: Files that hold keys and passwords, by name: no editor opens one, the
+#: diagnostic bundle does not collect one and ``!include`` does not read one.
+#: ``!secret`` alone reads secrets.yaml.
+PROTECTED_FILENAMES = frozenset({
+    "secrets.yaml",
+    "secrets.yml",
+    "jwt_secret",
+    "users.json",
+    "api_keys.json",
+    "controllers.json",
+    ".env",
+    "mqtt-client.key",
+    "privkey.pem",
+})
+
 #: Keys whose values only an administrator reads, beyond those the panel
 #: masks for everyone (secret_masking.SECRET_KEYS): an ESPHome device's
 #: encryption key, and alarm codes - digits, or a hash of a short PIN that

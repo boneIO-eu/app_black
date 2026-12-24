@@ -17,6 +17,7 @@ from yaml import MarkedYAMLError, YAMLError, dump, load
 
 from boneio.const import OUTPUT, VIRTUAL_SWITCH
 from boneio.core.atomic_file import write_atomically
+from boneio.core.config.sections import PROTECTED_FILENAMES
 from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
 from boneio.core.config.yaml_compat import FastSafeDumper, FastSafeLoader
 from boneio.core.utils import TimePeriod
@@ -166,6 +167,20 @@ for _dumper in {TimePeriodDumper, FastSafeDumper, yaml.SafeDumper, yaml.Dumper}:
 TimePeriodDumper.add_representer(_SecretRef, lambda dumper, ref: dumper.represent_scalar("!secret", ref.name))
 
 
+def _refuse_protected(path: str, node: yaml.Node) -> None:
+    """Raise if *path* names a file that holds keys or passwords, itself or through a link.
+
+    Raises:
+        MarkedYAMLError: At the tag that named it; the file is not opened.
+    """
+    if {os.path.basename(path), os.path.basename(os.path.realpath(path))} & PROTECTED_FILENAMES:
+        raise MarkedYAMLError(
+            context="while including a file",
+            problem=f"{path} holds keys or passwords and cannot be included",
+            problem_mark=node.start_mark,
+        )
+
+
 class BoneIOLoader(FastSafeLoader):
     """Loader which support for include in yaml files."""
 
@@ -176,6 +191,7 @@ class BoneIOLoader(FastSafeLoader):
 
     def include(self, node):
         filename = os.path.join(self._root, self.construct_scalar(node))
+        _refuse_protected(filename, node)
 
         with open(filename) as f:
             return load(f, BoneIOLoader)
@@ -198,12 +214,18 @@ class BoneIOLoader(FastSafeLoader):
             tag="tag:yaml.org,2002:str", value=str(value)
         )
 
-    def construct_include_dir_list(self, node):
+    def _dir_files(self, node):
         files = filter_yaml_files(_find_files(self._rel_path(node.value), "*.yaml"))
+        for fname in files:
+            _refuse_protected(fname, node)
+        return files
+
+    def construct_include_dir_list(self, node):
+        files = self._dir_files(node)
         return [load_yaml_file(f) for f in files]
 
     def construct_include_dir_merge_list(self, node):
-        files = filter_yaml_files(_find_files(self._rel_path(node.value), "*.yaml"))
+        files = self._dir_files(node)
         merged_list = []
         for fname in files:
             loaded_yaml = load_yaml_file(fname)
@@ -212,7 +234,7 @@ class BoneIOLoader(FastSafeLoader):
         return merged_list
 
     def construct_include_dir_named(self, node):
-        files = filter_yaml_files(_find_files(self._rel_path(node.value), "*.yaml"))
+        files = self._dir_files(node)
         mapping = OrderedDict()
         for fname in files:
             filename = os.path.splitext(os.path.basename(fname))[0]
@@ -220,7 +242,7 @@ class BoneIOLoader(FastSafeLoader):
         return mapping
 
     def construct_include_dir_merge_named(self, node):
-        files = filter_yaml_files(_find_files(self._rel_path(node.value), "*.yaml"))
+        files = self._dir_files(node)
         mapping = OrderedDict()
         for fname in files:
             loaded_yaml = load_yaml_file(fname)
@@ -232,6 +254,7 @@ class BoneIOLoader(FastSafeLoader):
         files = os.path.join(self._root, self.construct_scalar(node)).split()
         merged_list = []
         for fname in files:
+            _refuse_protected(fname.strip(), node)
             loaded_yaml = load_yaml_file(fname.strip())
             if isinstance(loaded_yaml, list):
                 merged_list.extend(loaded_yaml)
@@ -1617,6 +1640,8 @@ def _write_config_section(config_file: str, section: str, data: dict | list) -> 
         def include_constructor(loader, node):
             """Constructor for !include tag that preserves the tag info."""
             filename = loader.construct_scalar(node)
+            # A save writes into the included file.
+            _refuse_protected(os.path.join(config_dir, filename), node)
             # Return a special object that preserves the include info
             include_obj = type("Include", (), {"filename": filename, "tag": "!include"})()
             return include_obj

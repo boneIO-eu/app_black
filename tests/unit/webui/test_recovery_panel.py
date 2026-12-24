@@ -302,3 +302,11 @@ def test_restore_keeps_this_controllers_broker_password(client, config_dir):
     assert r.status_code == 200, r.text
     assert "password: !secret mqtt_password" in (config_dir / "mqtt.yaml").read_text()
     assert "k7Qx-device" in (config_dir / "secrets.yaml").read_text()
+
+
+def test_the_check_names_an_include_of_a_protected_file_without_its_content(client, config_dir):
+    (config_dir / "config.yaml").write_text("boneio:\n  name: x\n  version: 1.1\nsensor: !include secrets.yaml\n")
+    result = client.post("/api/recovery/validate", headers=admin()).json()
+    assert result["valid"] is False
+    assert "secrets.yaml" in str(result["error"])
+    assert "Tajne-Haslo-99" not in str(result)

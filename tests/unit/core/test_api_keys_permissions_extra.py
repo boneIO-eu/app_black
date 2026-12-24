@@ -12,11 +12,11 @@ from fastapi.testclient import TestClient
 from boneio.core.auth.api_keys import ApiKey, ApiKeyStore, KeyScope
 from boneio.webui.recovery.app import PROTECTED_FILENAMES as RECOVERY_PROTECTED
 from boneio.webui.routes import config_core, config_files
-from boneio.webui.routes.config_files import _PROTECTED_FILENAMES
+from boneio.webui.routes.config_files import PROTECTED_FILENAMES
 
 
 def test_no_editor_opens_the_key_file():
-    assert "api_keys.json" in _PROTECTED_FILENAMES
+    assert "api_keys.json" in PROTECTED_FILENAMES
     assert "api_keys.json" in RECOVERY_PROTECTED
 
 

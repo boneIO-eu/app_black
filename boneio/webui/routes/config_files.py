@@ -11,23 +11,12 @@ import yaml
 from fastapi import Body, HTTPException, Request
 
 from boneio.core.atomic_file import write_atomically
-from boneio.core.config.sections import ACCESS_SECTIONS
+from boneio.core.config.sections import ACCESS_SECTIONS, PROTECTED_FILENAMES
 from boneio.core.config.yaml_compat import FastSafeLoader
 from boneio.webui.middleware.auth import require_fresh_password
 from boneio.webui.routes.config_core import _get_app_state, router
 
 _LOGGER = logging.getLogger(__name__)
-
-# Files that must never be exposed via the editor
-_PROTECTED_FILENAMES = frozenset({
-    "secrets.yaml",
-    "jwt_secret",
-    "users.json",
-    "api_keys.json",
-    "controllers.json",
-    ".env",
-})
-
 
 def _resolve_safe_path(config_dir: Path, file_path: str) -> Path:
     """Resolve a user-supplied path and ensure it stays within config_dir.
@@ -55,7 +44,7 @@ def _resolve_safe_path(config_dir: Path, file_path: str) -> Path:
         )
         raise HTTPException(status_code=403, detail="Access denied")
 
-    if resolved_path.name in _PROTECTED_FILENAMES:
+    if resolved_path.name in PROTECTED_FILENAMES:
         _LOGGER.warning("Access to protected file blocked: %s", resolved_path.name)
         raise HTTPException(status_code=403, detail="Protected file")
 
@@ -82,7 +71,7 @@ async def list_files(path: str | None = None):
         for entry in os.scandir(directory):
             if entry.name == ".git" or entry.name.startswith("venv"):
                 continue
-            if entry.name in _PROTECTED_FILENAMES:
+            if entry.name in PROTECTED_FILENAMES:
                 continue
             relative_path = os.path.relpath(entry.path, resolved_config_dir)
             if entry.is_dir():

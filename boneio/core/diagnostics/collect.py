@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timezone
 from pathlib import Path
 
-from boneio.core.config.sections import AGENT_SECRET_KEYS
+from boneio.core.config.sections import AGENT_SECRET_KEYS, PROTECTED_FILENAMES
 from boneio.core.config.secret_masking import MASK, collect_secrets, scrub_text
 from boneio.version import __version__
 
@@ -50,7 +50,7 @@ _LOGGER = logging.getLogger(__name__)
 #: Files in the config directory that must never be collected, whatever their
 #: extension. These are the credential stores themselves; scrubbing them would
 #: leave a file that is entirely mask.
-EXCLUDED_FILES = frozenset({"secrets.yaml", "secrets.yml", "users.json", "controllers.json"})
+EXCLUDED_FILES = PROTECTED_FILENAMES
 
 #: Lines of journal to take when no capture window is open. Enough to cover a
 #: restart loop, small enough to stay mailable.
