@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** The device list is read by one part of a page, however many are on it. */
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { ConfigSection, SettingsFormData } from '../types/section';
@@ -17,6 +17,7 @@ vi.mock('../ArrayTableWidget', () => ({
   },
 }));
 
+const { forgetLiveRemoteDevices } = await import('@/api/zigbee');
 const { default: SectionContent } = await import('../components/SectionContent');
 const formData = { remote_devices: [{ id: 'cellar', name: 'Cellar', protocol: 'boneio_api' }] } as unknown as SettingsFormData;
 const show = (activeSection: string) => render(
@@ -30,6 +31,7 @@ const show = (activeSection: string) => render(
 );
 const asked = () => get.mock.calls.filter(([url]) => url === '/api/remote-devices/all').length;
 
+beforeEach(() => forgetLiveRemoteDevices());
 afterEach(() => cleanup());
 
 it('is read once per turn on the Remote devices page, with a device unfolded', async () => {
@@ -44,6 +46,13 @@ it('is read once per turn on the Remote devices page, with a device unfolded', a
   } finally {
     vi.useRealTimers();
   }
+});
+
+it.each(['output', 'cover', 'sensor', 'areas'])('is not read for %s, which has nothing to pick from it', async (section) => {
+  const before = asked();
+  show(section);
+  await new Promise((r) => setTimeout(r, 20));
+  expect(asked()).toBe(before);
 });
 
 it('reaches the forms that pick from it', async () => {

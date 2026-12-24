@@ -118,6 +118,26 @@ describe('RemoteOutputForm', () => {
     expect(shown).toMatchObject({ output_id: 'blind', output_type: 'cover' });
   });
 
+  it.each([
+    ['can', { _can_outputs: [{ id: 'water', type: 'valve' }, { id: 'pump', type: 'switch' }] }],
+    ['mqtt', { mqtt: { outputs: [{ id: 'water', type: 'valve' }, { id: 'pump', type: 'switch' }] } }],
+  ])('makes a valve of a valve in a new entry only (%s)', (protocol, lists) => {
+    const form = (entry: object, isNew: boolean) => render(
+      <Holder start={{ remote_source: protocol, device_id: 'd', ...entry }}>
+        {(data, onChange) => <RemoteOutputForm data={data} onChange={onChange} isNew={isNew} allRemoteDevices={[{ id: 'd', protocol, ...lists }] as never} />}
+      </Holder>,
+    );
+    form({}, true);
+    pick('water');
+    expect(shown.output_type).toBe('valve');
+    pick('pump');
+    expect(shown.output_type).toBe('switch');
+    cleanup();
+    form({ output_id: 'pump', output_type: 'switch' }, false);
+    pick('water');
+    expect(shown.output_type).toBe('switch');
+  });
+
   it('keeps a name the person typed', () => {
     show(cellar(), { name: 'Mine' });
     pick('pump');

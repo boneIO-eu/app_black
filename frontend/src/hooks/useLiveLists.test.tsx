@@ -70,6 +70,15 @@ describe('useWithLiveLists', () => {
   });
 });
 
+it.each([
+  ['can', { _can_outputs: [{ id: 'water', type: 'valve' }] }],
+  ['mqtt', { mqtt: { outputs: [{ id: 'water', type: 'valve' }] } }],
+])('makes a valve entry for a valve picked in an action (%s)', (protocol, lists) => {
+  const device = { id: 'd', protocol, ...lists } as unknown as RemoteDevice;
+  const [water] = deviceOutputCandidates([device], ['switch'], []);
+  expect(draftDeviceOutput(water, [])).toMatchObject({ remote_source: protocol, output_type: 'valve' });
+});
+
 it('may have outputs and inputs before anything was read from it', () => {
   expect(remoteDeviceHasOutputs(cellar)).toBe(true);
   expect(remoteDeviceHasInputs(cellar)).toBe(true);

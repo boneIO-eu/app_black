@@ -120,6 +120,7 @@ interface RemoteOutputFormProps {
 const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
   data,
   onChange,
+  isNew,
   allAreas = [],
   allRemoteDevices = [],
   existingItems = [],
@@ -268,6 +269,7 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
     ...wledSegments.map(w => ({ ...w, _type: 'light' as const })),
   ];
 
+  const isValve = (output?: object) => !!output && 'type' in output && output.type === 'valve';
   const isCoverType = data.output_type === 'cover';
   const isController = selectedDevice?.protocol === 'boneio_api';
   const listNote = listNoteKey(selectedDevice, allAvailableOutputs);
@@ -402,9 +404,10 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
                           ? 'cover'
                           : found?._type === 'light'
                             ? 'light'
-                            // Another controller says what each of its outputs is.
-                            : isController && found
-                              ? ('type' in found && found.type === 'valve' ? 'valve' : 'switch')
+                            // Another controller over its API says what each of its outputs is; over
+                            // MQTT or CAN a valve it reports makes a new entry one, and no other changes.
+                            : found && (isController || (isNew && (isValve(found) || isValve(selectedOutput))))
+                              ? (isValve(found) ? 'valve' : 'switch')
                             : data.output_type && data.output_type !== 'cover'
                               ? data.output_type
                               : 'switch';

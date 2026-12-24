@@ -293,8 +293,9 @@ export const coverDataForAction = (
 
 /**
  * Removes SET_POSITION when discovery says the cover cannot be positioned.
- * Unknown support keeps it: boneIO covers always take a position, and only
- * ESPHome reports `supports_position`.
+ * Unknown support keeps it: over MQTT and CAN nothing tells, and a boneIO
+ * cover takes a position. ESPHome, Zigbee and another controller over its API
+ * say whether theirs does.
  * @param actionOptions - Cover action option strings
  * @param selectedCover - Currently selected cover object (or null/undefined)
  * @returns Filtered list of action options
