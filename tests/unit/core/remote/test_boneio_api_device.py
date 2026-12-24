@@ -138,14 +138,65 @@ async def peer(native_client, quick, tmp_path):  # noqa: F811
         await made.disconnect()
 
 
+async def clock_told(peer) -> None:
+    """Until each client has the clock sent behind its snapshot: a message like any other, it says the peer is there."""
+    await until(lambda: peer.bus.native.clients and all(client.clock_at for client in peer.bus.native.clients))
+    await asyncio.sleep(0.01)
+
+
 @contextlib.asynccontextmanager
-async def connected(peer):
-    async with serving(peer.app) as port:
-        device = peer.device(port)
+async def connected(peer, port=None):
+    """A connected device, at ``port`` or at the peer served for it."""
+    async with contextlib.nullcontext(port) if port else serving(peer.app) as at:
+        device = peer.device(at)
         await device.start_connection()
         await until(lambda: device.link is LinkState.CONNECTED)
+        await clock_told(peer)
         yield device
         await device.disconnect()
+
+
+@contextlib.asynccontextmanager
+async def relay(port):
+    """A TCP link to ``port`` that keeps what is sent while ``flowing`` is cleared, as a stalled one does."""
+    flowing, tasks = asyncio.Event(), set()
+    flowing.set()
+
+    async def pump(reader, writer):
+        with contextlib.suppress(OSError):
+            while data := await reader.read(65536):
+                await flowing.wait()
+                writer.write(data)
+        writer.close()
+
+    async def carry(reader, writer):
+        tasks.add(asyncio.current_task())
+        there = await asyncio.open_connection("127.0.0.1", port)
+        await asyncio.gather(pump(reader, there[1]), pump(there[0], writer))
+
+    server = await asyncio.start_server(carry, "127.0.0.1", 0)
+    try:
+        yield SimpleNamespace(port=server.sockets[0].getsockname()[1], flowing=flowing)
+    finally:
+        server.close()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.fixture
+def clocks(monkeypatch):
+    """The clocks of the neighbour (``there``) and of this controller, in ms: apart, and still until ``go_on(seconds)``."""
+    times = SimpleNamespace(there=5_000_000, here=900_000)
+
+    def go_on(seconds):
+        times.there += round(seconds * 1000)
+        times.here += round(seconds * 1000)
+
+    times.go_on = go_on
+    monkeypatch.setattr(bus_module, "clock_ms", lambda: times.there)
+    monkeypatch.setattr(boneio_api, "_now_ms", lambda: times.here)
+    return times
 
 
 def recorder():
@@ -373,6 +424,161 @@ async def test_a_peer_that_was_heard_after_the_command_is_not_silent(peer, monke
         release.set()
         assert await stop is True
         assert asked == ["OPEN", "STOP"]
+
+
+# ── a link that stalls and thaws ─────────────────────────────────────────
+
+
+async def _after_the_thaw(peer, device, link, clocks, seconds) -> list:
+    """Thaw the link ``seconds`` later; the commands the neighbour carried out, all sent before included."""
+    clocks.go_on(seconds)
+    states, on_state = recorder()
+    device.register_output_callback("out2", on_state)
+    link.flowing.set()
+    peer.publish(f"{P}/output/out2", {"state": "OFF"}, retain=True)
+    await until(lambda: len(states) == 2)                 # heard, so commands go out again
+    assert await device.control_output("out4", "OFF")     # carried out in turn: those before it are done with
+    return peer.commands[:-1]
+
+
+@pytest.mark.parametrize(("seconds", "carried_out"), [(5, []), (0.5, [("output/out1/set", "ON")])])
+async def test_an_on_given_up_on_is_not_carried_out_long_after(peer, clocks, monkeypatch, seconds, carried_out):
+    monkeypatch.setattr(boneio_api, "COMMAND_TIMEOUT", 0.05)
+    async with serving(peer.app) as port, relay(port) as link, connected(peer, link.port) as device:
+        link.flowing.clear()
+        assert await device.control_output("out1", "ON") is False
+        assert await _after_the_thaw(peer, device, link, clocks, seconds) == carried_out
+
+
+async def test_an_off_and_a_stop_are_carried_out_however_late(peer, clocks, monkeypatch):
+    monkeypatch.setattr(boneio_api, "COMMAND_TIMEOUT", 0.05)
+    monkeypatch.setattr(boneio_api, "FAIL_FAST_SECONDS", 0.0)
+    async with serving(peer.app) as port, relay(port) as link, connected(peer, link.port) as device:
+        link.flowing.clear()
+        assert await device.control_output("out1", "OFF") is False
+        assert await device.control_cover("c1", "STOP") is False
+        assert await device.control_cover("c1", "CLOSE") is False
+        assert await _after_the_thaw(peer, device, link, clocks, 19) == [("output/out1/set", "OFF"),
+                                                                         ("cover/c1/set", "STOP")]
+
+
+#: Of what each platform takes, the commands that may come late: they have no ``before``.
+ENDING = {("output/out1", "OFF"), ("output/out4", "OFF"), ("output/out3", "OFF"), ("output/out3", "SET_BRIGHTNESS 0"),
+          ("cover/c2", "STOP")}
+
+
+async def test_every_command_that_starts_something_says_until_when_it_counts(peer, clocks, monkeypatch):
+    got = []
+    command = peer.bus.native.command
+
+    async def record(key, entity, name, args):
+        got.append(dict(args))
+        await command(key, entity, name, args)
+
+    monkeypatch.setattr(peer.bus.native, "command", record)
+    levels = ("ON", "OFF", "TOGGLE", "SET_BRIGHTNESS", "BRIGHTNESS_UP", "BRIGHTNESS_DOWN")
+    async with connected(peer) as device:
+        for target, action, more in (
+            *(("out1", action, {}) for action in ("ON", "OFF", "TOGGLE")),
+            *(("out4", action, {}) for action in ("ON", "OFF", "TOGGLE")),
+            *(("out3", action, {"brightness": 100} if action == "SET_BRIGHTNESS" else {}) for action in levels),
+            ("out3", "SET_BRIGHTNESS 0", {"brightness": 0}),
+            *(("c2", action, COVER_ARGS.get(action, {})) for action in cover_actions),
+        ):
+            got.clear()
+            cover = target == "c2"
+            if target == "out4" and action == "TOGGLE":    # from what is known: this one opens it
+                await until(lambda: device._client.entities["boneio_blk_test01_outputout4"].state["open"] is False)
+            do = device.control_cover if cover else device.control_output
+            assert await do(target, action.split()[0], **more), (target, action)
+            (args,) = got
+            assert ("before" in args) is (((f"{'cover' if cover else 'output'}/{target}"), action) not in ENDING)
+            if "before" in args:
+                # This controller waits a second for the answer; the neighbour may take one more.
+                assert type(args["before"]) is int and 0 <= clocks.there + 2000 - args["before"] < 200
+
+
+async def test_a_neighbour_that_started_anew_is_asked_by_its_new_clock(peer, clocks):
+    async with connected(peer) as device:
+        clocks.go_on(60)
+        clocks.there = 3000                                # it was switched off and on
+        for client in peer.bus.native.clients:
+            client.closing = True
+            client.wake.set()
+        await until(lambda: device.link is not LinkState.CONNECTED)
+        await until(lambda: device.link is LinkState.CONNECTED)
+        events, on_event = recorder()
+        device.register_input_callback("in1", lambda *_: None, on_event, lambda up: None)
+        peer.publish(f"{P}/input/in1", {"event_type": "single"})
+        await until(lambda: events)
+        assert await device.control_output("out1", "ON") is True
+
+
+async def test_a_neighbour_that_tells_no_times_is_taken_as_it_was(peer, clocks, monkeypatch):
+    """One from before they were told: its presses are fresh and its commands have no end."""
+    native, got = peer.bus.native, []
+    snapshot, command = native.snapshot, native.command
+
+    def without_clock(*args):
+        told = snapshot(*args)
+        return told | {"entities": [entity for entity in told["entities"] if "clock" not in entity]}
+
+    async def record(key, entity, name, args):
+        got.append(dict(args))
+        await command(key, entity, name, args)
+
+    monkeypatch.setattr(native, "snapshot", without_clock)
+    monkeypatch.setattr(native, "due_clock", lambda client: False)
+    monkeypatch.setattr(native, "command", record)
+    push = Client.push
+    monkeypatch.setattr(Client, "push", lambda self, text: push(self, text.replace(f',"at":{clocks.there}', "")))
+    async with serving(peer.app) as port:
+        device = peer.device(port)
+        events, on_event = recorder()
+        device.register_input_callback("in1", lambda *_: None, on_event, lambda up: None)
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.CONNECTED)
+        for event_type in ("long", "single"):
+            peer.publish(f"{P}/input/in1", {"event_type": event_type, "duration": 0.4})
+            clocks.there += 9000
+        await until(lambda: len(events) == 2)
+        assert await device.control_output("out1", "ON") is True
+        assert got == [{}]
+
+
+# The clock of the neighbour, as read from its messages.
+
+
+def _day(ppm: float):
+    """A day of clock states every 30 s from a neighbour whose clock runs ``ppm`` faster; then (clock, there, here)."""
+    clock = boneio_api._NeighbourClock()
+
+    def there(here):
+        return int(7_000_000 + (here - 50_000) * (1 + ppm / 1e6))
+
+    here = 50_000
+    for here in range(50_000, 50_000 + 86_400_000, 30_000):
+        clock.late(there(here), here + 3)
+    return clock, there, here
+
+
+@pytest.mark.parametrize("ppm", [-100, 100])
+def test_after_a_day_of_drift_a_fresh_press_is_fresh_and_a_late_one_late(ppm):
+    clock, there, here = _day(ppm)
+    here += 29_000
+    assert abs(clock.read(here) - there(here)) < 50
+    assert clock.late(there(here), here + 5) < 0.05
+    assert 2.9 < clock.late(there(here), here + 3000) < 3.1
+    assert clock.late(there(here + 4000), here + 4005) < 0.05
+
+
+def test_a_first_message_that_was_late_is_corrected_by_the_next():
+    clock = boneio_api._NeighbourClock()
+    assert clock.read(0) is None
+    assert clock.late(1000, 14_000) == 0                   # 4 s on its way, which cannot be known yet
+    assert clock.late(5000, 14_010) == 0
+    assert clock.read(14_010) == 5000
+    assert 2.9 < clock.late(6000, 18_010) < 3.1
 
 
 async def test_a_cancelled_command_stays_cancelled(peer, silent):

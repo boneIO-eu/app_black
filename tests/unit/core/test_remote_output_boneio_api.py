@@ -32,10 +32,13 @@ from tests.unit.core.remote.test_boneio_api_device import (  # noqa: F401
     _attempts,
     bus,
     ca_pem,
+    clock_told,
+    clocks,
     helper,
     native_client,
     peer,
     quick,
+    relay,
     serving,
     until,
 )
@@ -218,6 +221,7 @@ async def _one_lamp(peer, started, port, state, **entry):  # noqa: F811
     manager = await started({"remote_devices": [_device(port)], "remote_outputs": [_entry("lamp", "out1", **entry)]})
     lamp = manager.outputs.get_output("lamp")
     await until(lambda: lamp.available and lamp.state == state)
+    await clock_told(peer)
     return manager, lamp
 
 
@@ -564,6 +568,35 @@ async def test_an_unanswered_on_keeps_the_automatic_turn_on(peer, started, deaf)
         assert await gate.async_turn_on() is False
         assert gate._momentary_due == armed
         peer.bus.manager.receive_message = obey
+
+
+async def test_an_impulse_a_stalled_link_kept_too_long_is_not_given(
+        peer, started, clocks, monkeypatch):  # noqa: F811
+    """The gate opens for nobody; the OFF that ends the impulse is carried out all the same."""
+    monkeypatch.setattr(boneio_api, "COMMAND_TIMEOUT", 0.05)
+    async with serving(peer.app) as port, relay(port) as link:
+        _, gate = await _one_lamp(peer, started, link.port, "OFF", momentary_turn_on="100ms")
+        link.flowing.clear()
+        assert await gate.async_turn_on() is False
+        assert gate._momentary_action is not None         # it may still be carried out
+        await until(lambda: gate._momentary_action is None)
+        await asyncio.sleep(0.02)
+        assert gate._forced_off
+        clocks.go_on(5)
+        link.flowing.set()
+        peer.publish(f"{P}/output/out2", {"state": "OFF"}, retain=True)
+        await until(lambda: peer.commands and not gate._forced_off)
+        await asyncio.sleep(0.05)
+        assert peer.commands == [("output/out1/set", "OFF")] and gate.state == "OFF"
+
+
+async def test_an_on_refused_as_late_while_it_was_waited_for_was_not_carried_out(peer, started, clocks):  # noqa: F811
+    async with serving(peer.app) as port:
+        manager, gate = await _one_lamp(peer, started, port, "OFF", momentary_turn_on="100ms")
+        clocks.there += 10_000                            # later there than is known here
+        assert await gate.async_turn_on() is False
+        assert peer.commands == [] and gate._momentary_action is None
+        assert not manager.remote_devices.get_device("cellar").may_still_turn_on("out1") and not gate._may_be_on()
 
 
 # ── a stop is no loss ────────────────────────────────────────────────────

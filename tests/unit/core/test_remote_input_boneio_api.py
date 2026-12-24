@@ -30,6 +30,7 @@ from boneio.core.events import EventBus
 from boneio.core.manager.inputs import InputManager
 from boneio.core.manager.remote_input_registrar import RemoteInputRegistrar
 from boneio.core.manager.usage_history import UsageHistory
+from boneio.core.remote import boneio_api
 from boneio.core.remote.boneio_api import LinkState
 from boneio.core.remote.mqtt import MQTTRemoteDevice
 from boneio.integration.homeassistant import ha_binary_sensor_availabilty_message
@@ -40,11 +41,13 @@ from tests.unit.core.remote.test_boneio_api_device import (  # noqa: F401
     P,
     bus,
     ca_pem,
+    clocks,
     held,
     helper,
     native_client,
     peer,
     quick,
+    relay,
     renewing,
     serving,
     until,
@@ -176,6 +179,94 @@ async def test_a_press_told_to_a_binary_sensor_entry_is_warned_of_once(peer, her
         assert b.ran() == []
         warned = [r.getMessage() for r in caplog.records if "mode: event" in r.getMessage()]
         assert len(warned) == 1 and "Door" in warned[0]
+
+
+# ── presses told late ────────────────────────────────────────────────────
+
+
+async def test_a_press_told_long_after_it_was_made_runs_nothing(peer, here, button, clocks, caplog):  # noqa: F811
+    actions = {click: [_run(click)] for click in ("single", "double")}
+    async with serving(peer.app) as port, relay(port) as link:
+        b = await here([_input(actions=actions)], link.port)
+        await _up(b)
+        link.flowing.clear()
+        await button("single")
+        clocks.go_on(5)
+        link.flowing.set()
+        await button("double")
+        await until(lambda: "double" in b.ran())
+        assert b.ran() == ["double"]
+
+
+async def test_a_late_press_is_warned_of_once_with_its_input_and_age(peer, here, button, clocks, caplog):  # noqa: F811
+    async with serving(peer.app) as port, relay(port) as link:
+        b = await here([_input(actions={"long": [_run("gate")], "single": [_run("light")]})], link.port)
+        await _up(b)
+        link.flowing.clear()
+        await _hold(button, 0.4, 0.6, 0.8)
+        clocks.go_on(5)
+        link.flowing.set()
+        await button("single")
+        await until(b.ran)
+        (warned,) = [r.getMessage() for r in caplog.records if "late" in r.getMessage() and r.levelno == logging.WARNING]
+        assert "'long'" in warned and "'in1'" in warned and "Cellar" in warned and "5.0 s" in warned
+
+
+async def test_a_hold_whose_beginning_was_late_runs_nothing_to_its_end(peer, here, button, clocks):  # noqa: F811
+    """Its later reports come in time, through a reload and a new connection too; the next hold runs."""
+    actions = {"long": [_run("gate"), _run("much later", min_duration=6000)]}
+    async with serving(peer.app) as port, relay(port) as link:
+        b = await here([_input(actions=actions)], link.port)
+        await _up(b)
+        link.flowing.clear()
+        await _hold(button, 0.4, 0.6)
+        clocks.go_on(5)
+        link.flowing.set()
+        await _hold(button, 5.4)
+        await b.manager._reload_remote_inputs()
+        await _hold(button, 5.6)
+        await _quiet()
+        _break(peer)
+        await until(lambda: b.device.link is not LinkState.CONNECTED)
+        await _up(b)
+        await _hold(button, 7.0)
+        await _quiet()
+        assert b.ran() == [] and b.told() == []
+        await _hold(button, 0.4)
+        await until(lambda: b.ran() == ["gate"])
+
+
+async def test_a_hold_that_began_in_time_goes_on_after_a_stall(peer, here, button, clocks):  # noqa: F811
+    actions = {"long": [_run("gate"), _run("much later", min_duration=6000)]}
+    async with serving(peer.app) as port, relay(port) as link:
+        b = await here([_input(actions=actions)], link.port)
+        await _up(b)
+        await _hold(button, 0.4)
+        await until(lambda: b.ran() == ["gate"])
+        link.flowing.clear()
+        await _hold(button, 0.6, 0.8)
+        clocks.go_on(5)
+        link.flowing.set()
+        await _hold(button, 5.8, 6.0)
+        await until(lambda: len(b.ran()) == 2)
+        await _quiet()
+        assert b.ran() == ["gate", "much later"]
+
+
+async def test_a_number_dropped_long_ago_is_another_press(peer, here, button, clocks, monkeypatch):  # noqa: F811
+    """The neighbour restarted since, and counts from 1 again."""
+    async with serving(peer.app) as port, relay(port) as link:
+        b = await here([_input(actions={"single": [_run("light")]})], link.port)
+        await _up(b)
+        for late in (True, False):
+            monkeypatch.setattr(cause, "_sequence", itertools.count(1))
+            link.flowing.clear()
+            await button("single")
+            clocks.go_on(5 if late else 0)
+            link.flowing.set()
+            await _quiet()
+            assert b.ran() == ([] if late else ["light"])
+            monkeypatch.setattr(boneio_api, "HOLD_SECONDS", 0.05)
 
 
 # ── a hold ───────────────────────────────────────────────────────────────
@@ -394,6 +485,25 @@ async def test_inversion_turns_the_state_round(peer, here):  # noqa: F811
         await until(lambda: b.ran() == ["off", "on"])
 
 
+@pytest.mark.parametrize("inverted", [False, True])
+async def test_a_change_told_late_is_shown_and_runs_nothing(peer, here, clocks, inverted):  # noqa: F811
+    actions = {"pressed": [_run("on")], "released": [_run("off")]}
+    first, second = ("pressed", "released") if inverted else ("released", "pressed")
+    _switch(peer, first)
+    async with serving(peer.app) as port, relay(port) as link:
+        b = await here([_input("in2", "binary_sensor", actions=actions, inverted=inverted)], link.port)
+        await until(lambda: b.told() == ["released"])
+        link.flowing.clear()
+        _switch(peer, second)
+        await _quiet(0.02)                                # sent: a state that waits is replaced by the next
+        clocks.go_on(5)
+        link.flowing.set()
+        await until(lambda: b.told() == ["released", "pressed"])
+        assert b.door().is_active
+        _switch(peer, first)                              # and this one in time
+        await until(lambda: b.ran() == ["off"])
+
+
 HOLD_OPEN = {"pressed": [_run("gate", delay=0.3, delay_cancel_on=["released"])],
              "released": [_run("light off", delay=0.3, delay_cancel_on=["pressed"])]}
 
@@ -434,6 +544,27 @@ async def test_an_action_a_release_scheduled_still_runs_without_the_link(peer, h
         await until(lambda: b.manager._pending_delayed_actions)
         _break(peer)
         await until(lambda: b.ran() == ["light off"])
+
+
+@pytest.mark.parametrize("inverted", [False, True])
+async def test_a_release_told_late_cancels_what_a_press_that_had_to_last_scheduled(
+        peer, here, clocks, inverted):  # noqa: F811
+    down, up = ("released", "pressed") if inverted else ("pressed", "released")
+    _switch(peer, up)
+    actions = {**HOLD_OPEN, "released": [_run("light off")]}
+    async with serving(peer.app) as port, relay(port) as link:
+        b = await here([_input("in2", "binary_sensor", actions=actions, inverted=inverted)], link.port)
+        await until(lambda: b.told() == ["released"])
+        _switch(peer, down)
+        await until(lambda: b.manager._pending_delayed_actions)
+        link.flowing.clear()
+        _switch(peer, up)
+        await _quiet(0.02)
+        clocks.go_on(5)
+        link.flowing.set()
+        await until(lambda: not b.manager._pending_delayed_actions)
+        await _quiet(0.4)
+        assert b.ran() == [] and b.told() == ["released", "pressed", "released"]
 
 
 # ── presses detected here, from the neighbour's state ────────────────────
@@ -497,6 +628,36 @@ async def test_a_lost_link_ends_a_hold_without_a_press(peer, here, held_for, mon
         assert b.ran() == before
         await _click(peer)
         await until(lambda: b.ran() == [*before, "single"])
+
+
+@pytest.mark.parametrize("inverted", [False, True])
+async def test_a_release_told_late_ends_a_hold_without_a_press(peer, here, clocks, inverted):  # noqa: F811
+    down, up = ("released", "pressed") if inverted else ("pressed", "released")
+    _switch(peer, up)
+    async with serving(peer.app) as port, relay(port) as link:
+        b = await _detecting(peer, here, link.port, inverted=inverted)
+        _switch(peer, down)
+        await until(lambda: len(b.ran()) >= 2)            # it repeats
+        link.flowing.clear()
+        _switch(peer, up)
+        await _quiet(0.02)
+        clocks.go_on(5)
+        link.flowing.set()
+        await until(lambda: b.door()._detector._state.long_hold_periodic_timer is None)
+        await _quiet(0.02)
+        before = b.ran()
+        await asyncio.sleep(0.45)
+        assert b.ran() == before and set(before) == {"long"}
+        # Pressed late and let go in time: neither is a click.
+        link.flowing.clear()
+        _switch(peer, down)
+        await _quiet(0.02)
+        clocks.go_on(5)
+        link.flowing.set()
+        await _quiet(0.3)
+        _switch(peer, up)
+        await _quiet(0.2)
+        assert b.ran() == before
 
 
 async def test_a_state_that_becomes_unknown_ends_a_hold(peer, here):  # noqa: F811

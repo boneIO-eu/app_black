@@ -9,13 +9,14 @@ here from it, with the entry's settings.
 Invariants:
 
 - an action runs for a press or a change told while it happens, never for a
-  state learnt from a snapshot;
+  state learnt: from a snapshot, or told late. A late press the neighbour
+  detected does not come here at all;
 - a hold lasts as long as the neighbour reports it. It has to report it
   periodically (``long_press_mqtt_mode: periodic`` there) for an action that
   repeats, or that waits for a longer hold, to work here;
 - a hold detected here ends without a press once the link is lost, for the
-  release can no longer be heard. So does a delayed action that a release
-  would have cancelled.
+  release can no longer be heard, and as well when the release is learnt. So
+  does a delayed action that a release would have cancelled.
 """
 
 from __future__ import annotations
@@ -70,11 +71,14 @@ class BoneioApiInput(RemoteInputBase):
         self.press_callback(click_type=event_type, duration=duration, press=seq or 0)
 
     def on_state(self, on: bool, learnt: bool) -> None:
-        """The state of a binary sensor; ``learnt`` when it was read, not seen changing."""
+        """The state of a binary sensor; ``learnt`` when it was read or told late, not seen changing."""
         if self._inverted:
             on = not on
         if self._mode != "event":
+            held = self._state
             self._handle_binary_state_change(on, publish_only=learnt)
+            if learnt and held and not on:
+                asyncio.create_task(self._tell_hold_lost())
         elif learnt:
             self.abort()
         else:

@@ -21,6 +21,14 @@ Invariants:
 - an entity a command was not sent to, or did not answer on a connection that
   has ended, is told available again once the neighbour can be reached, even if
   no loss was told;
+- nothing late runs on either side. How late a message is, is told by the
+  neighbour's own clock (``_NeighbourClock``). A press over ``MAX_LATE`` old is
+  not passed on, nor is any later report of it, as of a hold whose beginning
+  was dropped; an input's change that old is passed on as learnt. A command
+  that starts something tells the neighbour until when to carry it out:
+  ``COMMAND_GRACE`` after the wait for its answer. One that stops or turns off
+  is carried out however late. With a neighbour that tells no times all is
+  taken as fresh;
 - neither the key nor the certificate authority, nor the text of an error that
   may hold one, is logged.
 
@@ -33,6 +41,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import ssl
+import time
 from collections import Counter
 from collections.abc import Callable
 from contextlib import suppress
@@ -100,6 +109,15 @@ FAIL_FAST_SECONDS = 5.0
 RECONNECT_SECONDS = 5.0
 #: Seconds the changes of the neighbour's entities are gathered for before the catalogue is stored.
 CATALOGUE_DELAY = 2.0
+#: Seconds after which nothing runs any more for a press, or for a change of an input.
+MAX_LATE = 2.0
+#: Seconds a command that starts something may still be carried out in after the wait for its answer.
+COMMAND_GRACE = 1.0
+#: Seconds after which a press of a number heard before is another one: a hold ends at 30, and a neighbour that
+#: restarted counts from 1 again.
+HOLD_SECONDS = 60.0
+#: How much slower the neighbour's clock may run than this one's: far more than those of two controllers differ.
+CLOCK_DRIFT = 0.001
 
 _KINDS = {SWITCH: OUTPUT, LIGHT: OUTPUT, VALVE: OUTPUT, COVER: COVER, EVENT_ENTITY: INPUT, BINARY_SENSOR: INPUT}
 
@@ -127,6 +145,39 @@ _GIVEN_UP = frozenset({LinkState.NOT_PAIRED, LinkState.PAIR_AGAIN, LinkState.VER
 #: A native API command and its arguments; _NOTHING when the entity is already where the action would put it.
 Plan = tuple[str, dict[str, Any]]
 _NOTHING: Plan = ("", {})
+
+
+def _now_ms() -> float:
+    return time.monotonic() * 1000
+
+
+class _NeighbourClock:
+    """The neighbour's clock on one connection, read from the times in what it sends; all in ms.
+
+    The least time seen between a message made there and received here is what
+    the two clocks are apart; a message that took longer is late by the rest.
+    That least time may rise by CLOCK_DRIFT, as the clocks do not run alike.
+    """
+
+    __slots__ = ("_apart", "_seen")
+
+    def __init__(self) -> None:
+        self._apart: float | None = None
+        self._seen = 0.0
+
+    def _least(self, now: float) -> float | None:
+        return None if self._apart is None else self._apart + (now - self._seen) * CLOCK_DRIFT
+
+    def late(self, made: int, now: float) -> float:
+        """How many seconds late a message ``made`` there is, received ``now``; it is taken into account from here on."""
+        took, least = now - made, self._least(now)
+        self._apart, self._seen = took if least is None else min(least, took), now
+        return (took - self._apart) / 1000
+
+    def read(self, now: float) -> float | None:
+        """What the neighbour's clock says ``now``; None while it told nothing."""
+        least = self._least(now)
+        return None if least is None else now - least
 
 
 @dataclass(slots=True, eq=False)
@@ -231,6 +282,10 @@ class BoneioApiDevice(RemoteDevice):
         self._turning_on: dict[str, int] = {}
         #: The neighbour had finished starting when last heard; it does so once a run.
         self._was_ready = False
+        #: The clock of the neighbour on this connection: after a restart it is another one.
+        self._clock = _NeighbourClock()
+        #: Input -> (number, whether it is passed on, when it was heard) of its last press; a reload of the inputs keeps it.
+        self._presses: dict[str, tuple[int, bool, float]] = {}
         #: When the neighbour last sent anything.
         self._heard = 0.0
         #: Entity id -> the brightness or tilt just asked for, until the entity's next state.
@@ -414,6 +469,7 @@ class BoneioApiDevice(RemoteDevice):
             return
         self._was_heard()
         if isinstance(message, Connected):
+            self._clock = _NeighbourClock()
             if self._was_ready and not message.hello.ready:
                 _restarts[serial_key(self._serial)] += 1
             self._was_ready = message.hello.ready
@@ -426,6 +482,9 @@ class BoneioApiDevice(RemoteDevice):
             self._loaded = True
             self._assumed.clear()
             self._turning_on.clear()
+            for entity in self._client.entities.values() if self._client is not None else ():
+                if entity.extra.get("clock") is True:
+                    self._lateness(entity)
             self._index()
             self._set_link(LinkState.CONNECTED)
             for key, listener in list(self._listeners.items()):
@@ -439,13 +498,14 @@ class BoneioApiDevice(RemoteDevice):
             self._warn_of_absent()
             self._catalogue_changed.set()
         elif isinstance(message, StateChanged):
+            late = self._lateness(message.entity) > MAX_LATE
             self._assumed.pop(message.entity.id, None)
             key = self._key_of(message.entity)
             if key is not None and self._ids.get(key) == message.entity.id and (listener := self._listeners.get(key)):
-                self._tell_state(key, listener)
+                self._tell_state(key, listener, late=late)
                 self._tell_availability(key)
         elif isinstance(message, EventFired):
-            self._tell_event(message)
+            self._tell_event(message, self._seconds_late(message.attributes.get("at")))
         elif isinstance(message, EntityAdded | EntityUpdated | EntityRemoved) and self._loaded:
             before = self._ids
             self._index()
@@ -455,6 +515,14 @@ class BoneioApiDevice(RemoteDevice):
                     self._tell_state(key, listener)
             self._tell_availability()
             self._catalogue_changed.set()
+
+    def _lateness(self, entity: Entity) -> float:
+        """How many seconds late a state just received is; the clock's own is told by its value."""
+        return self._seconds_late((entity.state or {}).get("value" if entity.extra.get("clock") is True else "at"))
+
+    def _seconds_late(self, made: Any) -> float:
+        """How many seconds late what was ``made`` then is; 0 without a time."""
+        return self._clock.late(made, _now_ms()) if type(made) is int else 0.0
 
     def _was_heard(self) -> None:
         self._heard = asyncio.get_running_loop().time()
@@ -519,8 +587,13 @@ class BoneioApiDevice(RemoteDevice):
         except Exception:
             _LOGGER.exception("A callback of remote device '%s' failed", self.name)
 
-    def _tell_state(self, key: tuple[str, str], listener: _Listener, snapshot: bool = False) -> None:
-        """Pass the entity's state on if it is available and its state is known; one from a snapshot, if it is news."""
+    def _tell_state(
+        self, key: tuple[str, str], listener: _Listener, snapshot: bool = False, late: bool = False
+    ) -> None:
+        """Pass the entity's state on if it is available and its state is known; one from a snapshot, if it is news.
+
+        An input's from a snapshot or a ``late`` one was not seen changing.
+        """
         entity = self._entity(key)
         if entity is None or not entity.available:
             listener.forget()
@@ -532,7 +605,7 @@ class BoneioApiDevice(RemoteDevice):
         if key[0] == INPUT:
             if on != listener.on:
                 # A state that becomes known was not seen changing.
-                learnt, listener.on = snapshot or listener.on is None, on
+                learnt, listener.on = snapshot or late or listener.on is None, on
                 if on is not None:
                     self._tell(listener.on_state, on, learnt)
                 elif listener.on_availability is not None:
@@ -571,7 +644,7 @@ class BoneioApiDevice(RemoteDevice):
         entity = self._entity(key)
         return entity is not None and entity.available
 
-    def _tell_event(self, message: EventFired) -> None:
+    def _tell_event(self, message: EventFired, late: float) -> None:
         entity = self._client.entities.get(message.entity_id) if self._client is not None else None
         key = self._key_of(entity) if entity is not None else None
         if key is None or self._ids.get(key) != message.entity_id:
@@ -582,7 +655,25 @@ class BoneioApiDevice(RemoteDevice):
             duration = duration if isinstance(duration, int | float) else None
             # It counts from 1 again after a restart: the same number is then another press.
             seq = None if message.seq is None else (_restarts[serial_key(self._serial)] << 32) + message.seq
+            if self._is_over(key[1], message.event_type, seq, late):
+                return
             self._tell(listener.on_event, message.event_type, duration, seq)
+
+    def _is_over(self, input_id: str, event_type: str, seq: int | None, late: float) -> bool:
+        """Whether a report comes too late to be passed on, or the first one of its press did."""
+        number, passed, heard = self._presses.get(input_id, (None, False, 0.0))
+        known = seq is not None and seq == number and self._heard - heard <= HOLD_SECONDS
+        if not known:
+            passed = late <= MAX_LATE
+        if seq is not None:
+            self._presses[input_id] = (seq, passed, self._heard)
+        if passed and late <= MAX_LATE:
+            return False
+        _LOGGER.log(
+            logging.DEBUG if known else logging.WARNING,
+            "'%s' of input '%s' of '%s' came %.1f s late; nothing runs for it", event_type, input_id, self.name, late,
+        )
+        return True
 
     def _register_state(self, kind: str, entity_id: str, callback: Callable[..., None]) -> None:
         key = (kind, entity_id)
@@ -649,7 +740,8 @@ class BoneioApiDevice(RemoteDevice):
     ) -> None:
         """Follow an input of the neighbour.
 
-        ``on_state(on, learnt)``: ``learnt`` for a state read, not seen changing. ``on_event(event_type, duration, seq)``:
+        ``on_state(on, learnt)``: ``learnt`` for a state read or told late, not seen changing.
+        ``on_event(event_type, duration, seq)``:
         a press as it happens; reports of one hold have the same ``seq``. ``on_link(up)``: whether the input is
         available, now and on every change; a reconnect on purpose is one, as a release may fall into it. A sensor
         whose state becomes unknown is told as not up; its next state then as learnt.
@@ -798,6 +890,8 @@ class BoneioApiDevice(RemoteDevice):
             _LOGGER.debug("'%s' does not answer; %s of %s not sent", self.name, action, entity.id)
             return False
         command, args = plan
+        if not _ends(entity, command) and (there := self._clock.read(_now_ms())) is not None:
+            args = args | {"before": round(there + (deadline - sent + COMMAND_GRACE) * 1000)}
         level = args.get("brightness", args.get("tilt"))
         if level is None:
             self._assumed.pop(entity.id, None)
@@ -849,6 +943,11 @@ def _cover_state(state: Any) -> dict[str, Any] | None:
         "tilt": None if tilt is None else tilt / 100,
         "current_operation": {OPENING: 1, CLOSING: 2}.get(movement, 0),
     }
+
+
+def _ends(entity: Entity, command: str) -> bool:
+    """Whether the command stops or turns off: better late than never. A cover's ``close`` starts it moving."""
+    return command in ("turn_off", "stop") or (command == "close" and entity.platform == VALVE)
 
 
 def _output_plan(
