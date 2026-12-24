@@ -82,19 +82,19 @@ async def test_different_entries_pass(stored):
     assert await config_core._section_errors("remote_devices", [can("a", "00000001"), can("b", "00000002")]) == []
 
 
-async def test_the_first_of_two_devices_with_one_id_is_used(caplog):
+async def test_the_last_of_two_devices_with_one_id_is_used(caplog):
     manager = RemoteDeviceManager()
     with caplog.at_level(logging.ERROR):
         await manager.reload([mqtt("salon", "One"), mqtt("salon", "Two")])
-    assert manager.get_device("salon").name == "One"
-    assert len(caplog.records) == 1
-    assert "'One'" in caplog.text and "'Two'" in caplog.text
-
-
-async def test_a_broken_first_entry_leaves_the_second_to_be_used():
-    manager = RemoteDeviceManager()
-    await manager.reload([{"id": "salon", "protocol": "can"}, mqtt("salon", "Two")])
     assert manager.get_device("salon").name == "Two"
+    assert len(caplog.records) == 1
+    assert "'Two' is used, not 'One'" in caplog.text
+
+
+async def test_a_broken_last_entry_leaves_the_first_to_be_used():
+    manager = RemoteDeviceManager()
+    await manager.reload([mqtt("salon", "One"), {"id": "salon", "protocol": "can"}])
+    assert manager.get_device("salon").name == "One"
 
 
 async def test_entries_without_a_name_are_named_by_their_id(stored):
@@ -102,11 +102,20 @@ async def test_entries_without_a_name_are_named_by_their_id(stored):
     assert errors and "None" not in errors[0] and "('blk_a_out_1')" in errors[0]
 
 
-async def test_one_id_on_an_early_and_a_late_protocol_keeps_the_first_entry():
-    esphome = {"id": "salon", "protocol": "esphome_api", "esphome_api": {"host": "1.2.3.4"}}
-    manager = RemoteDeviceManager(remote_devices_config=[esphome, mqtt("salon", "Two"), mqtt("other", "Other")])
+ESPHOME = {"id": "salon", "name": "Esp", "protocol": "esphome_api", "esphome_api": {"host": "1.2.3.4"}}
+
+
+@pytest.mark.parametrize("pair", [[ESPHOME, mqtt("salon", "Two")], [mqtt("salon", "Two"), ESPHOME]])
+async def test_start_and_reload_choose_the_same_of_an_early_and_a_late_protocol(pair, monkeypatch):
+    monkeypatch.setattr(ESPHomeRemoteDevice, "start_connection", AsyncMock())
+    config = [*pair, mqtt("other", "Other")]
+    manager = RemoteDeviceManager(remote_devices_config=config)
     assert await manager.start_light_devices() == {"other"}
     assert manager.get_device("salon") is None
+    await manager.initialize(0, light_started=True)
+    assert manager.get_device("salon").name == pair[1]["name"]
+    await manager.reload(config)
+    assert manager.get_device("salon").name == pair[1]["name"]
 
 
 def cover(**extra) -> dict:

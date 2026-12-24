@@ -638,6 +638,22 @@ async def test_a_new_name_does_not_reconnect(peer, started, monkeypatch):  # noq
         assert manager.remote_devices.to_dict()["cellar"]["link"] == "connected"
 
 
+@pytest.mark.parametrize("last", [True, False])
+async def test_a_connection_goes_on_only_for_the_last_entry_of_its_id(peer, started, last):  # noqa: F811
+    async with serving(peer.app) as port:
+        config = {"remote_devices": [_device(port)], "remote_outputs": []}
+        manager = await started(config)
+        await until(lambda: _live(manager))
+        device = manager.remote_devices.get_device("cellar")
+        other = _device(port, name="Other")
+        other["boneio_api"] = other["boneio_api"] | {"host": "localhost"}
+        config["remote_devices"] = [other, _device(port)] if last else [_device(port), other]
+        await manager._reload_remote_devices()
+        now = manager.remote_devices.get_device("cellar")
+        assert (now is device) is last and now.name == ("Cellar" if last else "Other")
+        assert last or device._task.done()
+
+
 async def test_every_connection_is_closed_at_once_whatever_one_does(caplog):
     manager = RemoteDeviceManager()
     closing, both = [], asyncio.Event()
