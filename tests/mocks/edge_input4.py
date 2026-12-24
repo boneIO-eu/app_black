@@ -65,6 +65,8 @@ class FakeEdgeInput4:
         # Fastscan answers to leave out (counted from 0), as if lost or late.
         self.drop_fastscan_answers: set[int] = set()
         self._fastscan_answers = 0
+        # Seconds this module takes over a fastscan answer, beyond the others.
+        self.fastscan_delay = 0.0
         self._bus: can.BusABC | None = None
         self._notifier: can.Notifier | None = None
         self._lock = threading.Lock()
@@ -198,7 +200,11 @@ class FakeEdgeInput4:
                 if bit == 0 and nxt < word:
                     self.lss_configuration = True
                 n, self._fastscan_answers = self._fastscan_answers, self._fastscan_answers + 1
-                if n not in self.drop_fastscan_answers:
+                if n in self.drop_fastscan_answers:
+                    return
+                if self.fastscan_delay:
+                    threading.Timer(self.fastscan_delay, self._lss_reply, (0x4F,)).start()
+                else:
                     self._lss_reply(0x4F)
             return
         if cs == 0x11:  # configure node-id

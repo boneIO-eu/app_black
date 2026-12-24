@@ -95,6 +95,22 @@ async def test_two_waiting_modules_get_distinct_ids(scanner, channel):
             f.stop()
 
 
+async def test_a_slower_second_answer_is_not_taken_for_the_next_question(scanner, channel):
+    """Every matching module answers a fastscan frame, not all at once."""
+    fakes = [FakeEdgeInput4(channel, serial=s).start() for s in (0x00000005, 0x00000003)]
+    fakes[1].fastscan_delay = 0.005
+    try:
+        for node_id in (2, 3):
+            assert await run(scanner.scan_known, 0, EDGE_INPUT4_PRODUCT)
+            await run(scanner.assign, node_id)
+        async with asyncio.timeout(1):
+            while {f.serial_hex(): f.node_id for f in fakes} != {"00000005": 3, "00000003": 2}:
+                await asyncio.sleep(0.01)
+    finally:
+        for f in fakes:
+            f.stop()
+
+
 async def test_configured_module_does_not_answer_fastscan(scanner, channel):
     fake = FakeEdgeInput4(channel, serial=0x1234, node_id=5).start()
     try:

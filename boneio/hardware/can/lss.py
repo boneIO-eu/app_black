@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import queue
 import struct
+import time
 from typing import Any
 
 LSS_TX = 0x7E5
@@ -36,6 +37,10 @@ FASTSCAN_CONFIRM = 0x80
 # check leaves the slave selected, where it ignores fastscan - so every scan
 # starts by switching all slaves back to waiting.
 WORD_ATTEMPTS = 3
+# Seconds by which one slave's fastscan answer may trail the first one: an
+# answer is under 1 ms on the wire at 125 kbit/s, the rest is the slaves' own
+# pace.
+ANSWER_SPREAD = 0.02
 
 
 class LssError(Exception):
@@ -86,7 +91,14 @@ class LssScanner:
 
     def _fastscan(self, value: int, bit: int, word: int, next_word: int) -> bool:
         message = struct.pack("<BIBBB", CS_FAST_SCAN, value, bit, word, next_word)
-        return self._request(message, CS_IDENTIFY_SLAVE) is not None
+        if self._request(message, CS_IDENTIFY_SLAVE) is None:
+            return False
+        # Every matching slave answers, not all at once, and nothing tells an
+        # answer's question apart: one still on its way would pass for a "yes"
+        # to the next question. So the others get time to answer before that is
+        # asked; the next request drops what came.
+        time.sleep(ANSWER_SPREAD)
+        return True
 
     def anyone_waiting(self) -> bool:
         """Whether any unconfigured LSS slave is on the bus (ours or not)."""
