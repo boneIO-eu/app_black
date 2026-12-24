@@ -12,6 +12,7 @@ import tarfile
 import pytest
 
 from boneio.core.config.secret_masking import MASK
+from boneio.core.diagnostics import collect
 from boneio.core.diagnostics.collect import EXCLUDED_FILES, build
 from boneio.core.system import cpu_report, cpu_why
 from boneio.core.system.cpu_report import CpuSnapshot, ProcessUsage
@@ -372,3 +373,46 @@ def test_a_cpu_that_cannot_be_measured_is_a_note_not_a_crash(device, monkeypatch
     monkeypatch.setattr(cpu_report.SAMPLER, "measure", broken)
     payload, _ = build(config_of(device), device / "config.yaml")
     assert "[could not measure the CPU: no /proc]" in members(payload)["status/cpu.txt"]
+
+
+# --------------------------------------------- files that cannot be loaded
+
+BROKEN_BROKER = {
+    "refused include": "host: localhost\npassword: Sekret-123\nextra: !include users.json\n",
+    "broken indentation": "host: localhost\n  password: Sekret-123\n port: 1883\n",
+    "no tags help": "host: [localhost\npassword: 'Sekret-123'  # the broker's\n",
+    "flow mapping": "{host: localhost, password: Sekret-123\n",
+    "block value": "password: |\n  Sekret-123\nhost: [\n",
+    "value on the next line": "password:\n    Sekret-123\nhost: [\n",
+    "no space": "host: [\npassword:Sekret-123\n",
+}
+
+
+@pytest.mark.parametrize("broken", BROKEN_BROKER.values(), ids=BROKEN_BROKER)
+def test_a_file_that_does_not_load_shows_no_password(device, monkeypatch, broken):
+    (device / "mqtt.yaml").write_text(broken, encoding="utf-8")
+    (device / "other.yaml").write_text("- topic: Sekret-123\n", encoding="utf-8")
+    monkeypatch.setattr(collect, "_run", lambda command, **kwargs: "journal: Sekret-123 refused")
+
+    payload, _ = build({}, device / "config.yaml")
+    files = members(payload)
+
+    for path, body in files.items():
+        assert "Sekret-123" not in body, f"password leaked into {path}"
+    # The file is there, with the lines the owner needs to see.
+    assert "password" in files["config/mqtt.yaml"]
+    for line in broken.splitlines():
+        if "Sekret" not in line:
+            assert line in files["config/mqtt.yaml"]
+
+
+def test_a_reference_in_a_broken_file_is_not_taken_for_a_password(device):
+    (device / "mqtt.yaml").write_text(
+        "password: !secret mqtt_pass\ntoken: !include users.json\nhost: [\n", encoding="utf-8"
+    )
+    (device / "other.yaml").write_text("- id: users.json\n  x: mqtt_pass\n", encoding="utf-8")
+
+    files = members(build({}, device / "config.yaml")[0])
+
+    assert files["config/mqtt.yaml"].startswith("password: !secret mqtt_pass\ntoken: !include users.json\n")
+    assert files["config/other.yaml"] == "- id: users.json\n  x: mqtt_pass\n"

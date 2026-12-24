@@ -38,8 +38,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timezone
 from pathlib import Path
 
+import yaml
+
 from boneio.core.config.sections import AGENT_SECRET_KEYS, PROTECTED_FILENAMES
-from boneio.core.config.secret_masking import MASK, collect_secrets, scrub_text
+from boneio.core.config.secret_masking import MASK, SECRET_KEYS, collect_secrets, scrub_text
+from boneio.core.config.yaml_compat import FastSafeLoader
 from boneio.version import __version__
 
 from boneio.core import containers
@@ -225,7 +228,81 @@ def _readme(masked: int, capture_started: float | None) -> str:
     )
 
 
-def gather_secrets(config: dict, config_dir: Path) -> set[str]:
+class _Tolerant(FastSafeLoader):
+    """Reads a file only to find its secrets, when the configuration's loader cannot."""
+
+
+def _tagged(loader: _Tolerant, tag: str, node: yaml.Node) -> str | None:
+    # A reference is no secret; any other tag is a password that starts with "!".
+    if tag.startswith(("secret", "include")):
+        return None
+    return f"!{tag} {loader.construct_scalar(node)}".rstrip()
+
+
+_Tolerant.add_multi_constructor("!", _tagged)
+
+#: A key whose value the bundle masks, wherever it stands on a line.
+_MASKED_KEY = re.compile(
+    r"""(?<![\w-])(%s)\\?["']?[ \t]*:"""
+    % "|".join(re.escape(key) for key in sorted(SECRET_KEYS | AGENT_SECRET_KEYS)),
+    re.IGNORECASE,
+)
+#: A line that starts a key of its own, so is no continuation of a value.
+_KEY_LINE = re.compile(r"""^[ \t]*(?:-[ \t]+)?["']?[\w-]+["']?[ \t]*:(?:\s|$)""")
+
+
+def _mask_by_line(text: str) -> tuple[str, set[str]]:
+    """Mask secret values in text that need not be YAML, and name them.
+
+    The rest of a secret key's line goes, and every following line that could
+    belong to its value: what cannot be told apart is withheld. An alarm code
+    is masked here and not named: a few digits replaced everywhere would
+    mangle the bundle.
+
+    Args:
+        text: A file as written.
+
+    Returns:
+        The masked text, and the values to remove from the rest of the bundle.
+    """
+    lines = text.split("\n")
+    values: set[str] = set()
+    #: While inside a value: the column of its key, and whether every deeper
+    #: line is part of it.
+    value_of: tuple[int, bool, bool] | None = None
+    for index, line in enumerate(lines):
+        if value_of is not None:
+            column, everything, named = value_of
+            stripped = line.strip()
+            if not stripped:
+                continue
+            indent = len(line) - len(line.lstrip())
+            if indent > column and (everything or not _KEY_LINE.match(line)):
+                lines[index] = f"{line[:indent]}{MASK}"
+                if named:
+                    values.add(stripped.strip("\"'"))
+                continue
+            value_of = None
+        match = _MASKED_KEY.search(line)
+        if match is None:
+            continue
+        rest = line[match.end() :].strip()
+        if rest.startswith(("!secret ", "!include")) or rest in ('""', "''", "null", "~"):
+            continue
+        named = match.group(1).lower() != "code"
+        column = len(line) - len(line.lstrip(" \t-{"))
+        block = not rest or rest[0] in "|>#"
+        quoted = re.match(r"""(["'])((?:\\.|(?!\1).)*)\1""", rest)
+        value_of = (column, block or (rest[0] in "\"'" and quoted is None), named)
+        if block:
+            continue
+        lines[index] = f"{line[: match.end()]} {MASK}"
+        if named:
+            values.add(quoted.group(2) if quoted else rest.split(" #")[0].strip(" \t,}]\"'"))
+    return "\n".join(lines), values - {""}
+
+
+def gather_secrets(config: dict, config_dir: Path, unreadable: set[str] | None = None) -> set[str]:
     """Every secret value that could appear in anything being collected.
 
     The parsed configuration is not enough. It only holds what config.yaml
@@ -235,9 +312,12 @@ def gather_secrets(config: dict, config_dir: Path) -> set[str]:
     about to be written to the archive is mined, so the scrubbing covers
     exactly what is being sent.
 
+    A file that does not load is read with its tags ignored and by line.
+
     Args:
         config: Parsed configuration.
         config_dir: Directory holding config.yaml.
+        unreadable: Filled with the names of the files that did not load.
 
     Returns:
         The union of secret values found.
@@ -254,19 +334,31 @@ def gather_secrets(config: dict, config_dir: Path) -> set[str]:
             # A file that will not parse is still going into the archive, so
             # say so rather than passing over it in silence.
             _LOGGER.warning(
-                "Diagnostics could not mine %s for secrets: %s", path.name, err
+                "Diagnostics could not load %s, masking it by line: %s", path.name, err
             )
+            if unreadable is not None:
+                unreadable.add(path.name)
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            secrets |= _mask_by_line(text)[1]
+            try:
+                secrets |= collect_secrets(yaml.load(text, Loader=_Tolerant))  # noqa: S506
+            except (yaml.YAMLError, ValueError):
+                pass
             continue
         secrets |= collect_secrets(loaded)
     return secrets
 
 
-def _config_sections(config_dir: Path, secrets: set[str]) -> list[Section]:
+def _config_sections(config_dir: Path, secrets: set[str], unreadable: set[str]) -> list[Section]:
     """Every YAML file beside config.yaml, scrubbed.
 
     Args:
         config_dir: Directory holding config.yaml.
         secrets: Values to remove.
+        unreadable: Files that did not load, masked by line as well.
 
     Returns:
         One section per readable file.
@@ -282,6 +374,8 @@ def _config_sections(config_dir: Path, secrets: set[str]) -> list[Section]:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError as err:
             text = f"[could not read: {err}]"
+        if path.name in unreadable:
+            text = _mask_by_line(text)[0]
         sections.append(Section(f"config/{path.name}", scrub_text(_mask_admin_only_values(text), secrets)))
     return sections
 
@@ -511,7 +605,8 @@ def build(
     """
     started = time.monotonic()
     path = Path(config_file)
-    secrets = gather_secrets(config, path.parent)
+    unreadable: set[str] = set()
+    secrets = gather_secrets(config, path.parent, unreadable)
 
     sections: list[Section] = [
         Section("README.txt", _readme(len(secrets), capture_started)),
@@ -522,7 +617,7 @@ def build(
         Section("status/mqtt.txt", mqtt_status or "[no MQTT state available]"),
         _log_section(capture_started),
     ]
-    sections.extend(_config_sections(path.parent, secrets))
+    sections.extend(_config_sections(path.parent, secrets, unreadable))
     sections.extend(_status_sections(config))
     sections.append(_cpu_section(cpu_tasks))
 
