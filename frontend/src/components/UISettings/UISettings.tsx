@@ -501,32 +501,47 @@ export default function UISettings() {
     setOriginalData(prev => ({ ...prev, [section]: merged(prev[section]) }));
   }, [sections]);
 
-  /** These sections of the stored configuration: as written, and as a load would give them. */
+  const loadedRef = useRef(originalData);
+  loadedRef.current = originalData;
+  /** What is now stored of these sections; known at once, so a read under way sees that it is older. */
+  const setStored = useCallback((stored: ConfigRecord) => {
+    loadedRef.current = { ...loadedRef.current, ...stored };
+    setOriginalData(prev => ({ ...prev, ...stored }));
+  }, []);
+
+  /**
+   * These sections of the stored configuration: as written, and as a load would
+   * give them. Read again when one of them was saved here or taken over
+   * meanwhile, as what was read is then older than what the page has.
+   */
   const readStoredSections = useCallback(async (wanted: string[]) => {
-    invalidateConfigCache();
-    const written = ((await fetchConfig())?.config || {}) as ConfigRecord;
-    const stored: ConfigRecord = {};
-    for (const section of wanted) {
-      if (written[section] === undefined) continue;
-      const schema = sections.find(s => s.name === section)?.schema;
-      const shown = schema
-        ? convertDataToSchemaTypes({ [section]: written[section] } as ConfigRecord, { properties: { [section]: schema } } as JsonSchema)[section]
-        : written[section];
-      stored[section] = JSON.parse(JSON.stringify(shown));
+    for (;;) {
+      const before = loadedRef.current;
+      invalidateConfigCache();
+      const written = ((await fetchConfig())?.config || {}) as ConfigRecord;
+      const stored: ConfigRecord = {};
+      for (const section of wanted) {
+        if (written[section] === undefined) continue;
+        const schema = sections.find(s => s.name === section)?.schema;
+        const shown = schema
+          ? convertDataToSchemaTypes({ [section]: written[section] } as ConfigRecord, { properties: { [section]: schema } } as JsonSchema)[section]
+          : written[section];
+        stored[section] = JSON.parse(JSON.stringify(shown));
+      }
+      // What a load adds to the devices, for the pickers.
+      await Promise.all([
+        enrichRemoteDevicesWithWled(stored.remote_devices),
+        enrichRemoteDevicesWithCan(stored.remote_devices),
+      ]);
+      if (wanted.every(section => loadedRef.current[section] === before[section])) return { written, stored };
     }
-    // What a load adds to the devices, for the pickers.
-    await Promise.all([
-      enrichRemoteDevicesWithWled(stored.remote_devices),
-      enrichRemoteDevicesWithCan(stored.remote_devices),
-    ]);
-    return { written, stored };
   }, [sections]);
 
   const showStored = useCallback((stored: ConfigRecord) => {
     if (Object.keys(stored).length === 0) return;
     setFormData(prev => ({ ...prev, ...JSON.parse(JSON.stringify(stored)) }));
-    setOriginalData(prev => ({ ...prev, ...stored }));
-  }, []);
+    setStored(stored);
+  }, [setStored]);
 
   /**
    * Take a section that something other than the form saved, as a load would
@@ -545,40 +560,48 @@ export default function UISettings() {
   const [changedElsewhere, setChangedElsewhere] = useState<string[]>([]);
   const unsavedRef = useRef(unsavedChanges);
   unsavedRef.current = unsavedChanges;
-  const loadedRef = useRef(originalData);
-  loadedRef.current = originalData;
   const formRef = useRef(formData);
   formRef.current = formData;
+
+  // How often each section was asked for by followStoredSections: only the last answer counts.
+  const followed = useRef<Record<string, number>>({});
 
   /**
    * Bring these sections in step with the stored configuration, never over an
    * unsaved edit: such a section takes in entries that were only added, and
    * anything else is told to the person. Which sections hold edits is looked
-   * at once everything is read, as one may be made meanwhile.
+   * at once everything is read, as one may be made meanwhile; those that hold
+   * some already are told of at once, as a save would overwrite the change.
    */
   const followStoredSections = useCallback(async (names: string[]) => {
-    const edited = () => names.filter(s => unsavedRef.current[s]);
-    const tell = (changed: string[]) => {
-      if (changed.length > 0) setChangedElsewhere(prev => [...new Set([...prev, ...changed])]);
+    const turn: Record<string, number> = {};
+    for (const s of names) turn[s] = followed.current[s] = (followed.current[s] ?? 0) + 1;
+    const edited = (among: string[]) => among.filter(s => unsavedRef.current[s]);
+    const tell = (changed: string[], settled: string[] = []) => {
+      if (changed.length + settled.length === 0) return;
+      setChangedElsewhere(prev => [...new Set([...prev.filter(s => !settled.includes(s)), ...changed])]);
     };
+    tell(edited(names));
     let read;
     try {
       read = await readStoredSections(names);
     } catch {
-      tell(edited());
+      tell(edited(names));
       return;
     }
     const { written, stored } = read;
-    const kept = edited();
-    showStored(Object.fromEntries(Object.entries(stored).filter(([section]) => !kept.includes(section))));
-    tell(kept.filter(section => {
+    const latest = names.filter(s => followed.current[s] === turn[s]);
+    const kept = edited(latest);
+    showStored(Object.fromEntries(Object.entries(stored).filter(([s]) => latest.includes(s) && !kept.includes(s))));
+    const changed = kept.filter(section => {
       const added = addedEntries(loadedRef.current[section], stored[section]);
       const held = formRef.current[section];
       const ids = new Set(Array.isArray(held) ? held.map(e => (e as ConfigRecord).id) : []);
       if (!added || added.some(e => !e.id || ids.has(e.id))) return true;
       if (added.length > 0) mergeWrittenEntries({ section, entries: (written[section] as ConfigRecord[]).slice(-added.length) });
       return false;
-    }));
+    });
+    tell(changed, latest.filter(s => !changed.includes(s)));
   }, [readStoredSections, showStored, mergeWrittenEntries]);
 
   /**
@@ -1107,7 +1130,7 @@ export default function UISettings() {
       const areas = formData.areas.map(a => ({ id: a.id, name: a.name }));
       try {
         await axios.put('/api/config/areas', areas, { timeout: 30000 });
-        setOriginalData(prev => ({ ...prev, areas: JSON.parse(JSON.stringify(formData.areas)) }));
+        setStored({ areas: JSON.parse(JSON.stringify(formData.areas)) });
         setUnsavedChanges(prev => ({ ...prev, areas: false }));
       } catch (error) {
         console.error('Error saving the new area:', error);
@@ -1261,10 +1284,7 @@ export default function UISettings() {
         setSaveStatus(prev => ({ ...prev, [sectionName]: 'success' }));
         setUnsavedChanges(prev => ({ ...prev, [sectionName]: false }));
         setChangedElsewhere(prev => prev.filter(s => s !== sectionName));
-        setOriginalData(prev => ({
-          ...prev,
-          [sectionName]: JSON.parse(JSON.stringify(dataToUse)),
-        }));
+        setStored({ [sectionName]: JSON.parse(JSON.stringify(dataToUse)) });
         if (dataOverride !== undefined) {
           setFormData(prev => ({ ...prev, [sectionName]: JSON.parse(JSON.stringify(dataToUse)) }));
         }
@@ -1289,10 +1309,7 @@ export default function UISettings() {
         setUnsavedChanges(prev => ({ ...prev, [sectionName]: false }));
         setChangedElsewhere(prev => prev.filter(s => s !== sectionName));
         // Update original data to reflect the saved state (deep copy to avoid reference issues)
-        setOriginalData(prev => ({
-          ...prev,
-          [sectionName]: JSON.parse(JSON.stringify(dataToUse)),
-        }));
+        setStored({ [sectionName]: JSON.parse(JSON.stringify(dataToUse)) });
         // Also update formData if we used dataOverride
         if (dataOverride !== undefined) {
           setFormData(prev => ({ ...prev, [sectionName]: JSON.parse(JSON.stringify(dataToUse)) }));

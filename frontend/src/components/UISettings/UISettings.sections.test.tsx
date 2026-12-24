@@ -252,6 +252,80 @@ describe('UISettings, unsaved changes and a reload', () => {
     expect(screen.getAllByText('Barn').length).toBeGreaterThan(0);
   });
 
+  /** The next read of the configuration answers only when told, with what was stored as it was asked for. */
+  const holdRead = async () => {
+    const { fetchConfig } = await import('@/api/configCache');
+    const calls = vi.mocked(fetchConfig).mock.calls.length;
+    let answer!: () => void;
+    const then = JSON.parse(JSON.stringify(config));
+    vi.mocked(fetchConfig).mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve({ config: then }); }));
+    return { asked: () => vi.mocked(fetchConfig).mock.calls.length > calls, answer: () => answer() };
+  };
+
+  it('does not undo on the page a save made while the section is being read', async () => {
+    const { default: axios } = await import('@/api/axios');
+    vi.mocked(axios.put).mockResolvedValue({ status: 200, data: {} });
+    // As for a section that does not reload after a save: nothing else would put the page right.
+    vi.mocked(axios.post).mockRejectedValue(new Error('no reload'));
+    await start();
+    const read = await holdRead();
+    reload();
+    await waitFor(() => expect(read.asked()).toBe(true));
+    removeBarn();
+    fireEvent.click(screen.getAllByRole('button', { name: 'settings.save' })[0]);
+    await waitFor(() => expect(axios.put).toHaveBeenCalledWith('/api/config/remote_devices', expect.anything(), expect.anything()));
+    config.remote_devices = [device('attic', 'Attic')];
+    await waitFor(async () => expect(await mayReloadConfig()).toBe(true));
+    read.answer();
+    await later();
+    expect(screen.queryAllByText('Barn')).toHaveLength(0);
+    expect(screen.getAllByText('Attic').length).toBeGreaterThan(0);
+    expect(notice()).toBeNull();
+  });
+
+  it('shows the later of two changes, also when it is answered first', async () => {
+    await start();
+    config.remote_devices = [device('attic', 'First')];
+    const first = await holdRead();
+    reload();
+    await waitFor(() => expect(first.asked()).toBe(true));
+    config.remote_devices = [device('attic', 'Second')];
+    reload();
+    expect((await screen.findAllByText('Second')).length).toBeGreaterThan(0);
+    first.answer();
+    await later();
+    expect(screen.queryAllByText('First')).toHaveLength(0);
+    expect(screen.getAllByText('Second').length).toBeGreaterThan(0);
+  });
+
+  it('keeps the warning when an older answer, which does not know of the change, comes last', async () => {
+    await start();
+    removeBarn();
+    const first = await holdRead();
+    reload();
+    await waitFor(() => expect(first.asked()).toBe(true));
+    config.remote_devices = [device('attic', 'Loft'), device('barn', 'Barn')];
+    reload();
+    await later();
+    expect(notice()).toBeTruthy();
+    first.answer();
+    await later();
+    expect(notice()).toBeTruthy();
+  });
+
+  it('warns at once when the section is edited already, and stops when only an entry was added', async () => {
+    await start();
+    removeBarn();
+    config.remote_devices = [device('attic', 'Attic'), device('barn', 'Barn'), device('cellar', 'Cellar')];
+    const read = await holdRead();
+    reload();
+    await waitFor(() => expect(read.asked()).toBe(true));
+    expect(notice()).toBeTruthy();
+    read.answer();
+    expect((await screen.findAllByText('Cellar')).length).toBeGreaterThan(0);
+    await waitFor(() => expect(notice()).toBeNull());
+  });
+
   it('takes a device added elsewhere in beside the edits, without a warning that is not true', async () => {
     await start();
     removeBarn();
