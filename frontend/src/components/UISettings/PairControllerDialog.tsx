@@ -110,6 +110,37 @@ function Pairing({ target, onClose, onPaired, busy, setBusy, codeField }: Props 
     if (!target.host) void search();
   }, [target.host, search]);
 
+  // One paired again may have moved since: looked for beside, and nothing waits for it.
+  const [moved, setMoved] = useState<{ host: string; port: number } | null>(null);
+  const isMoved = moved !== null && (host.trim() !== moved.host || (port || DEFAULT_PORT) !== moved.port);
+  const takeMovedAddress = () => {
+    setHost(moved!.host);
+    setPort(moved!.port);
+    setFailure(null);
+  };
+  // Not to be changed under the person's hands: an address typed, or one a request goes to.
+  const addressIsTheirs = useRef(false);
+  addressIsTheirs.current ||= busy || host !== (target.host ?? '') || port !== (target.port ?? DEFAULT_PORT);
+  const lookFor = target.again?.serial;
+  useEffect(() => {
+    if (!lookFor) return;
+    let gone = false;
+    scanControllers().then((all) => {
+      const one = all.find((each) => sameSerial(each.serial, lookFor));
+      if (gone || !one?.https) return;
+      const known = (one.addresses ?? [one]).some((at) => at.host === target.host && at.port === (target.port ?? DEFAULT_PORT));
+      if (known) return;
+      setMoved({ host: one.host, port: one.port });
+      // A name is kept: its certificate may be for that name.
+      if (addressIsTheirs.current || !/^[\d.]*$/.test(target.host ?? '')) return;
+      setHost(one.host);
+      setPort(one.port);
+    }, () => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [lookFor, target.host, target.port]);
+
   const send = async (request: PairRequest) => {
     setBusy(true);
     setFailure(null);
@@ -313,6 +344,19 @@ function Pairing({ target, onClose, onPaired, busy, setBusy, codeField }: Props 
                 }}
               />
             </div>
+          </div>
+
+          <div aria-live="polite" className={moved ? undefined : 'sr-only'}>
+            {moved && (
+              <p className="flex flex-wrap items-center gap-2 text-xs text-base-content/75">
+                <span>{t('pair_controller.moved', { address: `${moved.host}:${moved.port}` })}</span>
+                {isMoved && (
+                  <button type="button" className="btn btn-outline btn-sm" disabled={busy || !!finish} onClick={takeMovedAddress}>
+                    {t('pair_controller.use_address')}
+                  </button>
+                )}
+              </p>
+            )}
           </div>
 
           <div>

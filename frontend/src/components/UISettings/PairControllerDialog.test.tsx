@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** Adding another controller over its API: finding it, its code, and what follows each refusal. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { PAIR_ERRORS } from '@/api/controllers';
@@ -247,12 +247,11 @@ describe('PairControllerDialog', () => {
     expect(field('code').value).toBe(CODE);
   });
 
-  it('pairs again at the address it is given, without searching', async () => {
+  it('pairs again at the address it is given', async () => {
     const saved = vi.fn();
     window.addEventListener(CONFIG_SAVED_ELSEWHERE, saved);
     post.mockResolvedValue({ data: { ...PAIRED, repaired: true } });
     show({ host: '10.0.0.4', port: 444, again: { serial: 'BLKabc123', name: 'Cellar' } });
-    expect(get).not.toHaveBeenCalled();
     await waitFor(() => expect(document.activeElement).toBe(field('code')));
     await submit();
     expect(post).toHaveBeenCalledWith(PAIR, { host: '10.0.0.4', port: 444, code: CODE }, expect.anything());
@@ -263,6 +262,69 @@ describe('PairControllerDialog', () => {
     // The key it had stays valid there: a person revokes it.
     expect(screen.getByText('pair_controller.old_key')).toBeTruthy();
     expect(screen.queryByText(/pair_controller\.replaced/)).toBeNull();
+  });
+
+  describe('pairing again with a controller that has moved', () => {
+    const again = { serial: 'BLKabc123', name: 'Cellar' };
+    /** The search answers when told. */
+    const searching = (...devices: object[]) => {
+      let answer!: () => void;
+      get.mockImplementation(() => new Promise((resolve) => { answer = () => resolve({ data: { devices } }); }));
+      return () => act(async () => answer());
+    };
+    const moved = (address: string) => screen.queryByText(`pair_controller.moved ${address}`);
+    const use = () => screen.queryByRole('button', { name: 'pair_controller.use_address' });
+
+    it('puts in where it is now, found while the dialog can be used already', async () => {
+      const answer = searching({ ...cellar, serial: 'other', host: '10.0.0.9' }, { ...cellar, host: '10.0.0.7', port: 444 });
+      show({ host: '10.0.0.4', port: 8443, again });
+      expect(button('pair_controller.pair').disabled).toBe(false);
+      await answer();
+      expect([field('host').value, field('port').value]).toEqual(['10.0.0.7', '444']);
+      expect(moved('10.0.0.7:444')).toBeTruthy();
+      expect(use()).toBeNull();
+    });
+
+    it('only offers it once the person has typed an address', async () => {
+      const answer = searching({ ...cellar, host: '10.0.0.7' });
+      show({ host: '10.0.0.4', port: 8443, again });
+      await userEvent.type(field('host'), '2');
+      await answer();
+      expect(field('host').value).toBe('10.0.0.42');
+      expect(moved('10.0.0.7:8443')).toBeTruthy();
+      await userEvent.click(use()!);
+      expect(field('host').value).toBe('10.0.0.7');
+      expect(use()).toBeNull();
+    });
+
+    it('only offers it in place of a name, which may be what its certificate is for', async () => {
+      const answer = searching({ ...cellar, host: '10.0.0.7' });
+      show({ host: 'cellar.example.com', port: 443, again });
+      await answer();
+      expect(field('host').value).toBe('cellar.example.com');
+      expect(use()).toBeTruthy();
+    });
+
+    it.each([
+      ['it is where the form says', { addresses: [{ host: '10.0.0.7', port: 8443 }, { host: '10.0.0.4', port: 8443 }] }],
+      ['it announces no HTTPS', { https: false }],
+      ['another one was found', { serial: 'blk_other' }],
+    ])('says nothing when %s', async (_, more) => {
+      const answer = searching({ ...cellar, host: '10.0.0.7', ...more });
+      show({ host: '10.0.0.4', port: 8443, again });
+      await answer();
+      expect(field('host').value).toBe('10.0.0.4');
+      expect(screen.queryByText(/pair_controller\.moved/)).toBeNull();
+    });
+
+    it('leaves the address alone while pairing is under way', async () => {
+      const answer = searching({ ...cellar, host: '10.0.0.7' });
+      show({ host: '10.0.0.4', port: 8443, again });
+      post.mockImplementationOnce(() => new Promise(() => {}));
+      await submit();
+      await answer();
+      expect(field('host').value).toBe('10.0.0.4');
+    });
   });
 
   it.each([

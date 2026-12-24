@@ -6,6 +6,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ReactElement } from 'react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import RemoteDeviceTable from './RemoteDeviceTable';
 import { CONFIG_RELOAD_ASK, CONFIG_SAVED_ELSEWHERE, type ReloadAsk } from '@/components/canNodes';
 
@@ -23,6 +25,12 @@ vi.mock('@/api/axios', () => ({
 vi.mock('../../../hooks/useTranslation', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
+
+const auth = { isAdmin: true };
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => auth }));
+
+const Where = () => <output data-testid="where">{useLocation().pathname + useLocation().search}</output>;
+const show = (table: ReactElement) => render(<MemoryRouter initialEntries={['/settings/remote_devices']}><Where />{table}</MemoryRouter>);
 
 const module = {
   node_id: 2, kind: 'edge_input4', serial: 'a83c6b64', fw_version: '0.1', nmt_state: 'OPERATIONAL',
@@ -47,7 +55,7 @@ describe('RemoteDeviceTable - Edge Input 4', () => {
   it('lists only modules not yet configured, and adds one through the server', async () => {
     const reloaded = vi.fn();
     window.addEventListener(CONFIG_SAVED_ELSEWHERE, reloaded);
-    render(<RemoteDeviceTable items={[]} onEdit={vi.fn()} onDelete={vi.fn()} onAddFromDiscovery={vi.fn()} />);
+    show(<RemoteDeviceTable items={[]} onEdit={vi.fn()} onDelete={vi.fn()} onAddFromDiscovery={vi.fn()} />);
     await userEvent.click(await screen.findByRole('button', { name: /remote_devices\.scan_can/ }));
     const serials = await screen.findAllByText(/a83c6b64/);
     expect(serials.length).toBeGreaterThan(0);
@@ -61,9 +69,27 @@ describe('RemoteDeviceTable - Edge Input 4', () => {
   });
 });
 
+it('has the way to add a controller first in the row of searches, for an administrator', async () => {
+  get.mockResolvedValue({ data: { devices: [] } });
+  const table = <RemoteDeviceTable items={[]} onEdit={vi.fn()} onDelete={vi.fn()} />;
+  show(table);
+  const add = screen.getByRole('button', { name: 'pair_controller.button' });
+  expect(add.parentElement!.querySelector('button')).toBe(add);
+  expect(add.parentElement!.textContent).toContain('remote_devices.scan_esphome');
+  // The screen under the table opens the dialog for this address, as for the link an AI agent gives.
+  await userEvent.click(add);
+  expect(screen.getByTestId('where').textContent).toBe('/settings/remote_devices?add=boneio_api');
+  cleanup();
+  auth.isAdmin = false;
+  show(table);
+  expect(screen.queryByRole('button', { name: 'pair_controller.button' })).toBeNull();
+  auth.isAdmin = true;
+  cleanup();
+});
+
 it('names the protocol of a controller over its API as the panel calls it', async () => {
   get.mockResolvedValue({ data: { devices: [] } });
-  render(<RemoteDeviceTable items={[{ id: 'cellar', name: 'Cellar', protocol: 'boneio_api' }]} onEdit={vi.fn()} onDelete={vi.fn()} />);
+  show(<RemoteDeviceTable items={[{ id: 'cellar', name: 'Cellar', protocol: 'boneio_api' }]} onEdit={vi.fn()} onDelete={vi.fn()} />);
   // The card of a phone and the row of a wide screen.
   expect(await screen.findAllByText('boneIO API')).toHaveLength(2);
   expect(screen.queryByText(/boneio_api/i)).toBeNull();
@@ -87,7 +113,7 @@ describe('RemoteDeviceTable - adding when the settings page holds unsaved change
     const decline = (ev: Event) => ev.preventDefault();
     window.addEventListener(CONFIG_RELOAD_ASK, decline);
     try {
-      render(<RemoteDeviceTable items={[]} onEdit={vi.fn()} onDelete={vi.fn()} onAddFromDiscovery={vi.fn()} />);
+      show(<RemoteDeviceTable items={[]} onEdit={vi.fn()} onDelete={vi.fn()} onAddFromDiscovery={vi.fn()} />);
       await userEvent.click(await screen.findByRole('button', { name: /remote_devices\.scan_can/ }));
       const [addButton] = await screen.findAllByRole('button', { name: /can\.add_module/ });
       await userEvent.click(addButton);
@@ -103,7 +129,7 @@ describe('RemoteDeviceTable - adding when the settings page holds unsaved change
       (ev as CustomEvent<ReloadAsk>).detail.answers.push(new Promise<boolean>((resolve) => (answer = resolve)));
     window.addEventListener(CONFIG_RELOAD_ASK, ask);
     try {
-      render(<RemoteDeviceTable items={[]} onEdit={vi.fn()} onDelete={vi.fn()} onAddFromDiscovery={vi.fn()} />);
+      show(<RemoteDeviceTable items={[]} onEdit={vi.fn()} onDelete={vi.fn()} onAddFromDiscovery={vi.fn()} />);
       await userEvent.click(await screen.findByRole('button', { name: /remote_devices\.scan_can/ }));
       const [addButton] = await screen.findAllByRole('button', { name: /can\.add_module/ });
       await userEvent.click(addButton);
@@ -131,7 +157,7 @@ describe('RemoteDeviceTable - a Zigbee2MQTT bridge found on the broker', () => {
   });
 
   it('is not followed by "nothing found"', async () => {
-    render(<RemoteDeviceTable items={[]} onEdit={vi.fn()} onDelete={vi.fn()} onAddFromDiscovery={vi.fn()} />);
+    show(<RemoteDeviceTable items={[]} onEdit={vi.fn()} onDelete={vi.fn()} onAddFromDiscovery={vi.fn()} />);
     expect(await screen.findByText('zigbee2mqtt')).toBeTruthy();
     await waitFor(() => expect(get).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 20));

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import axios from '@/api/axios';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { useConfirm } from '@/components/ui/confirm-dialog';
@@ -10,6 +11,7 @@ import { Table, Td, Tr, Th, Thead, Tbody } from '@/components/ui/table';
 import { FaPlus, FaWifi, FaLink, FaSync, FaSearch, FaTrash, FaNetworkWired } from 'react-icons/fa';
 import type { ESPHomeApiConfig, RemoteDeviceEntity, RemoteDeviceProtocol, WLEDConfig } from '@/types/config';
 import { CONFIG_SAVED_ELSEWHERE, addKind, ioSummary, mayReloadConfig, modulesToAdd, type CanNode } from '@/components/canNodes';
+import { useAuth } from '@/hooks/useAuth';
 import RopamImport from '../RopamImport';
 import { protocolBadge, protocolLabel } from '../helpers/remoteProtocols';
 
@@ -55,6 +57,8 @@ interface RemoteDeviceTableProps {
 const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, onDelete, onAddFromDiscovery, onUpdateItem }) => {
   const { t } = useTranslation();
   const [ask, confirmDialog] = useConfirm();
+  const { isAdmin } = useAuth();
+  const [, setSearchParams] = useSearchParams();
   const { sortConfig, toggleSort, resetSort, sortItems, isSorted } = useTableSort('remote_devices');
   const typeLabel = (type: string | undefined) =>
     type === 'boneio_black' ? 'boneIO Black'
@@ -362,6 +366,16 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
           )}
           <div className="grow" />
           <div className="flex flex-wrap gap-2">
+            {/* The dialog belongs to the screen under this table, which opens it for this address. */}
+            {isAdmin && (
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                onClick={() => setSearchParams({ add: 'boneio_api' }, { replace: true })}
+              >
+                {t('pair_controller.button')}
+              </button>
+            )}
             <RopamImport />
             <button
               className="btn btn-sm btn-secondary gap-1"

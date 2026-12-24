@@ -112,15 +112,13 @@ describe('a controller over its API', () => {
     expect(await screen.findByText('controller_link.pair_again')).toBeTruthy();
     expect(asked(LINKS)).toBe(0);
     expect(screen.queryByRole('button', { name: 'controller_link.pair_again_button' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'pair_controller.button' })).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
 
 describe('the pairing dialog', () => {
-  it('opens from its button', async () => {
-    show(undefined, []);
-    await userEvent.click(screen.getByRole('button', { name: 'pair_controller.button' }));
+  it('opens empty and searches when no controller is named', async () => {
+    show('/settings/remote_devices?add=boneio_api', []);
     expect(await screen.findByText('pair_controller.none_found')).toBeTruthy();
   });
 

@@ -11,7 +11,6 @@
  * sections.
  */
 import React, { useEffect, useState } from 'react';
-import { FaPlus } from 'react-icons/fa';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import axios from '@/api/axios';
 import { DEFAULT_PORT, sameSerial, useControllerLinks, type ControllerLink } from '@/api/controllers';
@@ -108,8 +107,8 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
   const [pairing, setPairing] = useState<{ open: boolean; target: PairTarget }>({ open: false, target: {} });
   const pair = (target: PairTarget) => setPairing({ open: true, target });
 
-  // The link an AI agent gives: which controller, for the person to type its
-  // code. Taken once, so going back to this page does not open it again.
+  // From the button in the table above, or from the link an AI agent gives,
+  // which names the controller for the person to type its code. Taken once, so going back to this page does not open it again.
   const [searchParams, setSearchParams] = useSearchParams();
   const asked = isAdmin && searchParams.get('add') === 'boneio_api';
   useEffect(() => {
@@ -323,15 +322,7 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
           refreshLinks();
         }}
       />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold">{t('remote_screen.title')}</h3>
-        {isAdmin && (
-          <button type="button" className="btn btn-outline btn-sm gap-2" onClick={() => pair({})}>
-            <FaPlus className="w-3 h-3" />
-            {t('pair_controller.button')}
-          </button>
-        )}
-      </div>
+      <h3 className="font-semibold">{t('remote_screen.title')}</h3>
       {devices.length === 0 && <p className="text-sm opacity-60">{t('remote_screen.no_devices')}</p>}
       {devices.map((device) => {
         const id = device.id;

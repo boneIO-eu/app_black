@@ -461,7 +461,8 @@
     "all_groups": "All groups",
     "badge_restart_title": "Changing this requires an application restart",
     "config_load_failed": "Could not read the configuration from the controller. Settings appear only once it is loaded, so that a save cannot overwrite them with defaults.",
-    "config_load_retry": "Try again"
+    "config_load_retry": "Try again",
+    "open_file_editor": "Open the YAML editor"
   },
   "array_table_widget": {
     "address_and_model_required": "Address and model are required",
@@ -1772,7 +1773,7 @@
     "remove_autodiscovered_confirm": "This will clear MQTT retained messages for this device. Continue?",
     "protocol": "Protocol",
     "select_protocol": "Select protocol...",
-    "protocol_hint": "MQTT: another boneIO Black. ESPHome API and WLED: a device on the network. CAN: a boneIO Edge Input 4 module, or the inputs of a slave boneIO Black, on the CAN bus. Another boneIO Black without an MQTT broker is added under the list of devices, with the button “Add a boneIO Black controller”.",
+    "protocol_hint": "MQTT: another boneIO Black. ESPHome API and WLED: a device on the network. CAN: a boneIO Edge Input 4 module, or the inputs of a slave boneIO Black, on the CAN bus. Another boneIO Black without an MQTT broker is added in the “Discovered devices” card, with the button “Add a boneIO Black controller”.",
     "device_type": "Device Type",
     "select_device_type": "Select device type...",
     "device_type_hint": "Affects MQTT command format",
@@ -1823,7 +1824,7 @@
     "select_none": "Deselect all",
     "binary_sensors_hint": "Only selected sensors will be monitored. Unselected sensors are ignored to save resources.",
     "capabilities": "Capabilities",
-    "no_discovered": "No devices discovered. boneIO devices appear automatically, click \"Scan ESPHome\", \"Scan WLED\" or \"Scan CAN\" to find devices.",
+    "no_discovered": "No devices discovered. boneIO devices on the same MQTT broker appear by themselves. A controller used over its API is added with “Add a boneIO Black controller”, and other devices are found with “Scan ESPHome”, “Scan WLED” and “Scan CAN”.",
     "scan_esphome": "Scan ESPHome",
     "scan_wled": "Scan WLED",
     "scan_can": "Scan CAN",
@@ -4157,7 +4158,7 @@
     "found_configured": "Already added.",
     "found_over_mqtt": "Already added over MQTT as “{{id}}”. To use it over its API, remove that device, save the changes and search again.",
     "found_paired": "Paired already, no code is needed.",
-    "found_api_off": "Turn on its API first. In its panel open Settings > API access, turn on the native API and restart the app. Then search again.",
+    "found_api_off": "Its native API is off, or its application is an older version. Update it, then in its panel open Settings > API access, turn on the native API and restart the app.",
     "found_no_https": "Its panel runs without HTTPS, which pairing needs. Turn HTTPS on there and search again.",
     "pick": "Choose",
     "add": "Add",
@@ -4202,7 +4203,9 @@
       "no_answer": "This controller did not answer in time. Look at the list of devices. If the other controller is not on it, try again with the same code."
     },
     "replaced": "This is another controller than “{{old}}”, so it was added as a new device. In the output and input entries of the old device choose the new one, then remove the old one.",
-    "old_key": "The previous key stays on that controller until you revoke it there."
+    "old_key": "The previous key stays on that controller until you revoke it there.",
+    "moved": "This controller is now at {{address}}.",
+    "use_address": "Use this address"
   },
   "threshold": {
     "condition": "Condition",
