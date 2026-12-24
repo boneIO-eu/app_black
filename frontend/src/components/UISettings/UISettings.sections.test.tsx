@@ -7,7 +7,7 @@
  * good, and a link to them bounced to the first section.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import UISettings from './UISettings';
 import { CONFIG_SAVED_ELSEWHERE, mayReloadConfig } from '@/components/canNodes';
@@ -204,6 +204,85 @@ describe('UISettings and a controller paired with', () => {
     for (const enrich of [enrichRemoteDevicesWithCan, enrichRemoteDevicesWithWled]) {
       expect(enrich).toHaveBeenCalledWith([expect.objectContaining({ id: 'cellar', name: 'Basement' })]);
     }
+  });
+});
+
+describe('UISettings, unsaved changes and a reload', () => {
+  const device = (id: string, name: string) => ({ id, name, protocol: 'mqtt', device_type: 'boneio_black' });
+  const reload = () => {
+    for (const listener of socketListeners) listener({ event_type: 'config_reload', sections: ['remote_devices'] });
+  };
+  const notice = () => screen.queryByText('settings.changed_elsewhere');
+  const start = async () => {
+    Object.assign(config, {
+      boneio: { name: 't', version: '1.1', device_type: '32x10A' },
+      remote_devices: [device('attic', 'Attic'), device('barn', 'Barn')],
+    });
+    renderAt('/settings/remote_devices');
+    await settled();
+    await waitFor(() => expect(screen.getAllByText('Barn').length).toBeGreaterThan(0));
+  };
+  /** An unsaved edit: Barn taken off the list. */
+  const removeBarn = () => {
+    fireEvent.click(screen.getAllByTitle('remote_devices.delete')[1]);
+    expect(screen.queryAllByText('Barn')).toHaveLength(0);
+  };
+  const later = () => new Promise((r) => setTimeout(r, 150));
+  afterEach(() => {
+    cleanup();
+    for (const key of Object.keys(config)) delete config[key];
+  });
+
+  it('keeps an edit made while the section is being read, and says that it changed elsewhere', async () => {
+    const { enrichRemoteDevicesWithCan } = await import('@/hooks/useActionEditorData');
+    await start();
+    let answer!: () => void;
+    vi.mocked(enrichRemoteDevicesWithCan).mockImplementationOnce(() => new Promise<void>((resolve) => { answer = resolve; }));
+    config.remote_devices = [device('attic', 'Loft'), device('barn', 'Barn')];
+    reload();
+    await waitFor(() => expect(answer).toBeTruthy());
+    removeBarn();
+    answer();
+    await waitFor(() => expect(notice()).toBeTruthy());
+    expect(screen.queryAllByText('Barn')).toHaveLength(0);
+    expect(screen.queryAllByText('Loft')).toHaveLength(0);
+    // Asked for, the stored one is taken over the edit.
+    fireEvent.click(notice()!.parentElement!.querySelector('button')!);
+    expect((await screen.findAllByText('Loft')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Barn').length).toBeGreaterThan(0);
+  });
+
+  it('takes a device added elsewhere in beside the edits, without a warning that is not true', async () => {
+    await start();
+    removeBarn();
+    config.remote_devices = [device('attic', 'Attic'), device('barn', 'Barn'), device('cellar', 'Cellar')];
+    reload();
+    expect((await screen.findAllByText('Cellar')).length).toBeGreaterThan(0);
+    await later();
+    expect(notice()).toBeNull();
+    expect(screen.queryAllByText('Barn')).toHaveLength(0);
+  });
+
+  it('is as quiet when pairing had put the device there first', async () => {
+    await start();
+    removeBarn();
+    const cellar = device('cellar', 'Cellar');
+    window.dispatchEvent(new CustomEvent(CONFIG_SAVED_ELSEWHERE, { detail: { section: 'remote_devices', entries: [cellar] } }));
+    config.remote_devices = [...(config.remote_devices as object[]), cellar];
+    reload();
+    await later();
+    expect(notice()).toBeNull();
+    expect(screen.queryAllByText('Barn')).toHaveLength(0);
+    expect(screen.getAllByText('Cellar').length).toBeGreaterThan(0);
+  });
+
+  it('still warns when an entry was changed beside the added one', async () => {
+    await start();
+    removeBarn();
+    config.remote_devices = [device('attic', 'Loft'), device('barn', 'Barn'), device('cellar', 'Cellar')];
+    reload();
+    await waitFor(() => expect(notice()).toBeTruthy());
+    expect(screen.queryAllByText('Cellar')).toHaveLength(0);
   });
 });
 

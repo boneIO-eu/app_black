@@ -467,3 +467,21 @@ export const dropDisplayOnlyKeys = (item: Record<string, unknown>): void => {
     if (key.startsWith('_') && key !== '_type') delete item[key];
   }
 };
+
+/** Equal for the same data, whatever the order of its keys and what is only for display. */
+const comparable = (data: unknown): string =>
+  JSON.stringify(data, (key, value) => {
+    if (key.startsWith('_') && key !== '_type') return undefined;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)));
+  });
+
+/**
+ * The entries at the end of the list `now` that `before` does not have, when
+ * everything else in it is as it was; null when anything else changed.
+ */
+export const addedEntries = (before: unknown, now: unknown): Record<string, unknown>[] | null => {
+  if (!Array.isArray(now)) return null;
+  const held = Array.isArray(before) ? before : [];
+  return comparable(now.slice(0, held.length)) === comparable(held) ? now.slice(held.length) : null;
+};

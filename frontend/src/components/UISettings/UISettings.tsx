@@ -15,6 +15,7 @@ import {
   convertFormDataToOriginalTypes,
   convertTimeperiodToMilliseconds,
   stripHiddenAndDefaults,
+  addedEntries,
   dropDisplayOnlyKeys,
 } from '@/components/UISettings/helpers/configSchemaUtils';
 import {
@@ -500,37 +501,85 @@ export default function UISettings() {
     setOriginalData(prev => ({ ...prev, [section]: merged(prev[section]) }));
   }, [sections]);
 
+  /** These sections of the stored configuration: as written, and as a load would give them. */
+  const readStoredSections = useCallback(async (wanted: string[]) => {
+    invalidateConfigCache();
+    const written = ((await fetchConfig())?.config || {}) as ConfigRecord;
+    const stored: ConfigRecord = {};
+    for (const section of wanted) {
+      if (written[section] === undefined) continue;
+      const schema = sections.find(s => s.name === section)?.schema;
+      const shown = schema
+        ? convertDataToSchemaTypes({ [section]: written[section] } as ConfigRecord, { properties: { [section]: schema } } as JsonSchema)[section]
+        : written[section];
+      stored[section] = JSON.parse(JSON.stringify(shown));
+    }
+    // What a load adds to the devices, for the pickers.
+    await Promise.all([
+      enrichRemoteDevicesWithWled(stored.remote_devices),
+      enrichRemoteDevicesWithCan(stored.remote_devices),
+    ]);
+    return { written, stored };
+  }, [sections]);
+
+  const showStored = useCallback((stored: ConfigRecord) => {
+    if (Object.keys(stored).length === 0) return;
+    setFormData(prev => ({ ...prev, ...JSON.parse(JSON.stringify(stored)) }));
+    setOriginalData(prev => ({ ...prev, ...stored }));
+  }, []);
+
   /**
    * Take a section that something other than the form saved, as a load would
    * give it. The form's unsaved edits in that section are replaced; those in
    * other sections stay.
    */
-  const takeStoredSection = useCallback(async (wanted: string | string[]) => {
-    invalidateConfigCache();
+  const takeStoredSection = useCallback(async (section: string) => {
     try {
-      const config = (await fetchConfig())?.config as ConfigRecord | undefined;
-      const taken: ConfigRecord = {};
-      for (const section of Array.isArray(wanted) ? wanted : [wanted]) {
-        const stored = config?.[section];
-        if (stored === undefined) continue;
-        const schema = sections.find(s => s.name === section)?.schema;
-        const shown = schema
-          ? convertDataToSchemaTypes({ [section]: stored } as ConfigRecord, { properties: { [section]: schema } } as JsonSchema)[section]
-          : stored;
-        taken[section] = JSON.parse(JSON.stringify(shown));
-      }
-      if (Object.keys(taken).length === 0) return;
-      // What a load adds to the devices, for the pickers.
-      await Promise.all([
-        enrichRemoteDevicesWithWled(taken.remote_devices),
-        enrichRemoteDevicesWithCan(taken.remote_devices),
-      ]);
-      setFormData(prev => ({ ...prev, ...JSON.parse(JSON.stringify(taken)) }));
-      setOriginalData(prev => ({ ...prev, ...taken }));
+      showStored((await readStoredSections([section])).stored);
     } catch {
       // Not read now, the editor reads it at its next load.
     }
-  }, [sections]);
+  }, [readStoredSections, showStored]);
+
+  // Sections stored by somebody else while they hold unsaved edits here.
+  const [changedElsewhere, setChangedElsewhere] = useState<string[]>([]);
+  const unsavedRef = useRef(unsavedChanges);
+  unsavedRef.current = unsavedChanges;
+  const loadedRef = useRef(originalData);
+  loadedRef.current = originalData;
+  const formRef = useRef(formData);
+  formRef.current = formData;
+
+  /**
+   * Bring these sections in step with the stored configuration, never over an
+   * unsaved edit: such a section takes in entries that were only added, and
+   * anything else is told to the person. Which sections hold edits is looked
+   * at once everything is read, as one may be made meanwhile.
+   */
+  const followStoredSections = useCallback(async (names: string[]) => {
+    const edited = () => names.filter(s => unsavedRef.current[s]);
+    const tell = (changed: string[]) => {
+      if (changed.length > 0) setChangedElsewhere(prev => [...new Set([...prev, ...changed])]);
+    };
+    let read;
+    try {
+      read = await readStoredSections(names);
+    } catch {
+      tell(edited());
+      return;
+    }
+    const { written, stored } = read;
+    const kept = edited();
+    showStored(Object.fromEntries(Object.entries(stored).filter(([section]) => !kept.includes(section))));
+    tell(kept.filter(section => {
+      const added = addedEntries(loadedRef.current[section], stored[section]);
+      const held = formRef.current[section];
+      const ids = new Set(Array.isArray(held) ? held.map(e => (e as ConfigRecord).id) : []);
+      if (!added || added.some(e => !e.id || ids.has(e.id))) return true;
+      if (added.length > 0) mergeWrittenEntries({ section, entries: (written[section] as ConfigRecord[]).slice(-added.length) });
+      return false;
+    }));
+  }, [readStoredSections, showStored, mergeWrittenEntries]);
 
   /**
    * Load configuration and schemas (lazy loading - config first, schema in background)
@@ -1389,19 +1438,10 @@ export default function UISettings() {
   // A change made elsewhere (Home Assistant, the MCP server, another tab)
   // reaches the editor as config_reload. A section with nothing unsaved takes
   // the stored version; one with unsaved edits keeps them and says so.
-  const [changedElsewhere, setChangedElsewhere] = useState<string[]>([]);
-  const unsavedRef = useRef(unsavedChanges);
-  unsavedRef.current = unsavedChanges;
-  const loadedRef = useRef(originalData);
-  loadedRef.current = originalData;
   useEffect(() => addGlobalMessageListener((message) => {
     if (!isConfigReloadEvent(message)) return;
-    const names = message.sections.includes('all') ? Object.keys(loadedRef.current) : message.sections;
-    const clean = names.filter(s => !unsavedRef.current[s]);
-    const dirty = names.filter(s => unsavedRef.current[s]);
-    if (clean.length > 0) void takeStoredSection(clean);
-    if (dirty.length > 0) setChangedElsewhere(prev => [...new Set([...prev, ...dirty])]);
-  }), [takeStoredSection]);
+    void followStoredSections(message.sections.includes('all') ? Object.keys(loadedRef.current) : message.sections);
+  }), [followStoredSections]);
 
   const takeChangedElsewhere = (section: string) => {
     void takeStoredSection(section);
