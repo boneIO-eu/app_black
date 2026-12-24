@@ -54,6 +54,7 @@ from boneio.core.manager import Manager
 from boneio.core.messaging import MQTTClient
 from boneio.core.recovery import STABLE_AFTER_SECONDS, StartupFailures
 from boneio.core.state import StateManager
+from boneio.core.state.manager import state_file_path
 from boneio.core.system import get_network_info
 from boneio.exceptions import RestartRequestException
 from boneio.hardware.gpio.input import get_gpio_manager
@@ -556,7 +557,7 @@ async def async_run(
         binary_pins=config.get(BINARY_SENSOR, []),
         remote_devices=config.get("remote_devices", []),
         config_file_path=config_file,
-        state_manager=StateManager(state_file=f"{os.path.split(config_file)[0]}state.json"),
+        state_manager=StateManager(state_file=state_file_path(config_file)),
         config_helper=_config_helper,
         sensors={
             LM75: config.get(LM75, []),

@@ -31,6 +31,7 @@ from boneio.core.config.yaml_util import (
     update_yaml_field,
 )
 from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
+from boneio.core.state.manager import StateManager, state_file_path
 from boneio.core.utils import overlay as overlay_util
 from boneio.exceptions import ConfigurationException
 from boneio.models.logs import LogEntry, LogsResponse
@@ -81,6 +82,20 @@ def set_app_state(app_state):
     """Set app state reference for accessing web_server and yaml_config_file."""
     global _app_state
     _app_state = app_state
+
+
+def start_states_over(config_file: str) -> None:
+    """Forget the states that belong to the configuration being replaced.
+
+    Through the running manager, which would otherwise save them again at the
+    restart; without one, in the file itself. Call on the event loop.
+
+    Args:
+        config_file: Path to the config.yaml being replaced.
+    """
+    manager = getattr(_app_state, "manager", None)
+    states = manager.state_manager if manager is not None else StateManager(state_file_path(config_file))
+    states.start_over()
 
 
 def set_config_helper_getter(getter):

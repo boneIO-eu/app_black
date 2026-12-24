@@ -304,7 +304,7 @@ def _install_board_config(template: Path, config_dir: Path) -> None:
         for path in config_dir.iterdir():
             if not path.is_file() or path.name == "secrets.yaml":
                 continue
-            if path.suffix == ".yaml" or path.name.endswith(".cache.pkl") or path.name == "state.json":
+            if path.suffix == ".yaml" or path.name.endswith(".cache.pkl"):
                 path.unlink()
         for path in template.iterdir():
             if path.name == "secrets.yaml" and (config_dir / "secrets.yaml").exists():
@@ -358,6 +358,10 @@ async def set_board_type(
         )
 
     await asyncio.to_thread(_install_board_config, template, _config_dir)
+    # Imported here: system imports this module.
+    from boneio.webui.routes.system import start_states_over
+
+    start_states_over(str(_config_dir / "config.yaml"))
     _LOGGER.info("First-run wizard configured the controller as %s (board %s)", payload.type, revision)
 
     restarting = is_running_as_service()

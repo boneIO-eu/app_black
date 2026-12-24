@@ -17,6 +17,19 @@ _LOGGER = logging.getLogger(__name__)
 #: How long a flush waits for others to share its write.
 FLUSH_GATHER_SECONDS = 1.0
 
+#: What the state file holds about the controller itself and not about its
+#: configuration: how each relay board switches, detected on a cold boot only.
+HARDWARE_SECTION = "hardware"
+
+
+def state_file_path(config_file: str) -> str:
+    """The state file of the configuration ``config_file``.
+
+    Beside the config directory, not in it: its name is the directory's name
+    with ``state.json`` appended, which is where controllers have it.
+    """
+    return f"{os.path.split(config_file)[0]}state.json"
+
 
 class StateManager:
     """StateManager to load and save states to file."""
@@ -33,6 +46,8 @@ class StateManager:
         # Set by the final save; nothing is written after it.
         self._shutting_down = False
         self._final_saved = False
+        # Set by start_over(); only the hardware's states are written from then on.
+        self._hardware_only = False
         # A save asked for while one is being written, done once that one is.
         self._save_again = False
         # Snapshots are numbered on the event loop, in the order the state
@@ -142,6 +157,16 @@ class StateManager:
         if time.monotonic() - self._snapshot_at >= within:
             self.save_attribute(attr_type, attribute, value)
 
+    def start_over(self) -> None:
+        """Drop from the file every state but the hardware's, at once and for good.
+
+        For when the configuration is replaced by another board's. The running
+        application still holds the old states and goes on changing them until
+        the restart; no save writes them again. Call on the event loop.
+        """
+        self._hardware_only = True
+        self._save_state()
+
     def get(self, attr_type: str, attr: str, default_value: Any = None) -> Any:
         """Retrieve attribute from json."""
         attrs = self._state.get(attr_type)
@@ -162,7 +187,10 @@ class StateManager:
         """
         self._snapshot_seq += 1
         self._snapshot_at = time.monotonic()
-        return self._snapshot_seq, json.dumps(self._state, indent=2)
+        state = self._state
+        if self._hardware_only:
+            state = {key: value for key, value in state.items() if key == HARDWARE_SECTION}
+        return self._snapshot_seq, json.dumps(state, indent=2)
 
     def _save_state(self) -> bool:
         """Save the state as it is now, synchronously."""
@@ -261,9 +289,10 @@ class StateManager:
         """Return once the file holds the state as it is now; whether it does.
 
         Those who ask before the write starts share it. After the final save
-        nothing more reaches the file.
+        nothing more reaches the file. After start_over() the file does not hold
+        the state.
         """
-        if self._shutting_down:
+        if self._shutting_down or self._hardware_only:
             return False
         if self._next_flush is None:
             self._next_flush = self._loop.create_task(self._flush())

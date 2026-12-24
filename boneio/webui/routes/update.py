@@ -30,7 +30,7 @@ from boneio.core.config.yaml_util import (
 )
 from boneio.factory_config import HARDWARE_SENSORS, OLDEST_REVISION, template_dir, type_folder
 from boneio.version import __version__
-from boneio.webui.routes.system import get_config_helper
+from boneio.webui.routes.system import get_config_helper, start_states_over
 from boneio.webui.services.logs import is_running_as_service
 
 if TYPE_CHECKING:
@@ -1117,7 +1117,7 @@ async def factory_reset(request: FactoryResetRequest):
                 shutil.copy2(yaml_file, backup_path)
             _LOGGER.info(f"Configuration backup created at {backup_path}")
         
-        # Step 2: Remove old configuration files and state. Not secrets.yaml:
+        # Step 2: Remove old configuration files. Not secrets.yaml:
         # it is where the owner keeps credentials, not board configuration,
         # and it is in the backup either way.
         for yaml_file in yaml_files:
@@ -1125,12 +1125,6 @@ async def factory_reset(request: FactoryResetRequest):
                 continue
             os.remove(yaml_file)
             _LOGGER.info(f"Removed old config file: {os.path.basename(yaml_file)}")
-        
-        # Remove state.json to prevent old device states from interfering
-        state_file = os.path.join(config_dir, "state.json")
-        if os.path.exists(state_file):
-            os.remove(state_file)
-            _LOGGER.info("Removed old state.json file")
         
         # Step 3: Copy example config files
         example_files = glob.glob(os.path.join(example_config_dir, "*.yaml"))
@@ -1169,6 +1163,9 @@ async def factory_reset(request: FactoryResetRequest):
         
         if mqtt_password and os.path.exists(os.path.join(config_dir, "mqtt.yaml")):
             _keep_mqtt_password(config_dir, mqtt_password)
+
+        # Only now: a reset that failed above keeps the states.
+        start_states_over(os.path.join(config_dir, "config.yaml"))
 
         _LOGGER.info(f"Factory reset completed for device type: {device_type}, version: {version}")
         
