@@ -229,7 +229,7 @@ def _plan(text: str, chosen: list[str] | None, config_file: str) -> tuple[dict[s
     except Exception as err:
         raise HTTPException(
             status_code=409,
-            detail={"code": "stored", "message": f"The configuration on the controller does not load. {err}"},
+            detail={"code": "stored", "message": f"The configuration on the controller does not load. {getattr(err, 'reason', err)}"},
         ) from err
     boneio = stored.get("boneio") if isinstance(stored.get("boneio"), dict) else {}
 

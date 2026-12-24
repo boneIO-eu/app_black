@@ -35,7 +35,7 @@ def _refused(config_dir, text: str, name: str, load=load_yaml_file) -> None:
     config.write_text(text)
     with pytest.raises(ConfigurationException) as err:
         load(str(config))
-    message = str(err.value)
+    message = err.value.reason
     assert name in message
     assert "config.yaml" in message and "line" in message
     assert CONTENT not in message and CONTENT not in str(err.value.__cause__)
@@ -67,9 +67,9 @@ def test_a_nested_include_is_refused(config_dir):
     (config_dir / "sensor.yaml").write_text("- id: a\n  x: !include jwt_secret\n")
     config = config_dir / "config.yaml"
     config.write_text("sensor: !include sensor.yaml\n")
-    with pytest.raises(ConfigurationException, match="jwt_secret") as err:
+    with pytest.raises(ConfigurationException) as err:
         load_yaml_file(str(config))
-    assert "sensor.yaml" in str(err.value)
+    assert "sensor.yaml" in err.value.reason and "jwt_secret" in err.value.reason
 
 
 def test_include_files_refuses_one_of_its_files(config_dir):
@@ -114,5 +114,5 @@ def test_a_save_does_not_write_into_the_file(config_dir):
     config.write_text("output: !include users.json\n")
     result = update_config_section(str(config), "output", [{"id": "out1"}])
     assert result["status"] == "error"
-    assert "users.json" in result["message"] and CONTENT not in result["message"]
+    assert "users.json" in result["reason"] and CONTENT not in result["reason"]
     assert (config_dir / "users.json").read_text() == f"key: {CONTENT}\n"

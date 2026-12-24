@@ -163,7 +163,8 @@ class ConfigHelper:
         self._config_file_path = config_file_path
         self._config_cache: dict[str, Any] | None = None
         # The configuration last read from the files, with their stamp from
-        # before it was read. ``_config_cache`` is what the application works
+        # before it was read; no stamp once a section was saved into it since.
+        # ``_config_cache`` is what the application works
         # on: after a change that waits for a restart or a reload, an older one.
         # Always two dicts, as a section saved is put in the latter alone.
         self._stored: tuple[str | None, dict[str, Any]] | None = None
@@ -622,8 +623,11 @@ class ConfigHelper:
 
     @property
     def last_known(self) -> dict[str, Any] | None:
-        """The configuration in memory, else the one last read from the files; None when none was. Never loads one."""
-        return self._config_cache or (self._stored[1] if self._stored else None)
+        """The configuration last read from the files, with what was saved since; None when none was. Never loads one.
+
+        What runs may be older: a change by hand waits for a reload.
+        """
+        return self._stored[1] if self._stored else self._config_cache
 
     def cached_section(self, section: str) -> Any:
         """A section of the configuration already in memory; None when it is not there. Never loads the file."""
@@ -688,19 +692,25 @@ class ConfigHelper:
         Fast path: modifies the cached dict directly without reloading
         YAML from disk.  If the cache is not populated yet, this is a
         no-op — the next ``get_config()`` call will load from file.
-        What was read from the files stays as it was read.
+
+        What was last read from the files gets the section as well, and no
+        stamp: it is read again when it can be, and is not older than the
+        save when it cannot.
 
         Args:
             section: Top-level config key (e.g. ``"event"``, ``"output"``).
             data: New value for that section (typically a ``list[dict]``).
         """
+        value = self._section_as_reloaded(section, data)
+        if self._stored is not None:
+            self._stored = (None, {**self._stored[1], section: value})
         if self._config_cache is None:
             _LOGGER.debug(
                 "Config cache not populated, skipping in-place update for '%s'",
                 section,
             )
             return
-        self._config_cache[section] = self._section_as_reloaded(section, data)
+        self._config_cache[section] = value
         _LOGGER.debug("Updated config section '%s' in-place", section)
 
     def _section_as_reloaded(self, section: str, data: object) -> object:
@@ -721,7 +731,7 @@ class ConfigHelper:
         cleaned = strip_default_values(copy.deepcopy(data), {}, section)
         if section == SENSOR:
             cleaned = kernel_addresses(cleaned)
-        boneio = self._config_cache.get(BONEIO) if self._config_cache else None
+        boneio = (self._config_cache or self.last_known or {}).get(BONEIO)
         if section not in _BOARD_SECTIONS or not isinstance(boneio, dict):
             return cleaned
         try:

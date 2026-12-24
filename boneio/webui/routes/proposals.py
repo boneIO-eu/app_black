@@ -181,7 +181,7 @@ async def approve_proposal(proposal_id: str, request: Request, body: Approval | 
             why = f"'{proposal.section}' changed since this was proposed; approving it would undo those changes."
         except HTTPException as err:
             changed = True
-            why = f"What '{proposal.section}' holds now is not known; approving this replaces it. {err.detail}"
+            why = f"What '{proposal.section}' holds now is not known; approving this replaces it. {getattr(err, 'full', err.detail)}"
         if changed:
             raise HTTPException(status_code=409, detail={"message": why, "stale": True})
     from boneio.webui.routes.config_backups import restore_point

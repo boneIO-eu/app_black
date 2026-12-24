@@ -123,7 +123,7 @@ def describe_config_error(err: BaseException, config_file: str) -> RecoveryReaso
     Returns:
         The reason, with the file and position when the parser reported one.
     """
-    reason = RecoveryReason(kind="config", message=str(err) or type(err).__name__)
+    reason = RecoveryReason(kind="config", message=getattr(err, "reason", "") or str(err) or type(err).__name__)
     mark = _find_mark(err)
     if mark is not None:
         name = getattr(mark, "name", None)

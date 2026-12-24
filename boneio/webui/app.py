@@ -90,6 +90,7 @@ from boneio.webui.routes import (
     system_router,
 )
 from boneio.webui.routes import config as config_module
+from boneio.webui.routes import config_core as config_core_module
 from boneio.webui.routes import onboarding as onboarding_module
 from boneio.webui.routes import diagnostics as diagnostics_module
 from boneio.webui.routes import mqtt_tls as mqtt_tls_module
@@ -174,6 +175,9 @@ app = BoneIOApp(
 @app.exception_handler(ReauthRequired)
 async def _reauth_required(request, exc):
     return JSONResponse(status_code=403, content=REAUTH_BODY)
+
+
+app.add_exception_handler(config_core_module.ReasonError, config_core_module.tell_reason)
 
 
 # Dependency to get manager instance

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 if TYPE_CHECKING:
     from starlette.datastructures import State
@@ -47,6 +48,7 @@ from boneio.core.config.yaml_util import (
 )
 from boneio.core.manager import Manager
 from boneio.core.utils.timeperiod import plain_time_periods
+from boneio.exceptions import ConfigurationException
 from boneio.webui import security_events
 from boneio.webui.action_validation import target_check, unknown_cover_group_members, unknown_targets
 from boneio.webui.action_validation import validate_section_actions as _validate_section_actions
@@ -351,6 +353,29 @@ def api_shape(source_config: dict) -> dict:
     return config_data
 
 
+def reads_only(request: Request | None) -> bool:
+    """Whether whoever asks may not change the configuration as they like: a read-only account or an API key."""
+    state = getattr(request, "state", None)
+    return getattr(state, "api_key", None) is not None or getattr(state, "role", None) is Role.VIEWER
+
+
+class ReasonError(HTTPException):
+    """A 500 about the configuration files, whose reason may quote what stands in them.
+
+    ``detail`` names the place only; ``full`` is for an administrator, who
+    gets it from :func:`tell_reason`.
+    """
+
+    def __init__(self, what: str, err: Exception) -> None:
+        super().__init__(status_code=500, detail=f"{what}: {err}")
+        self.full = f"{what}: {getattr(err, 'reason', err)}"
+
+
+async def tell_reason(request: Request, err: ReasonError) -> JSONResponse:
+    """The answer to a request that ended in a :class:`ReasonError`."""
+    return JSONResponse({"detail": err.detail if reads_only(request) else err.full}, status_code=err.status_code)
+
+
 def _masked(config: dict, request: Request | None) -> dict:
     """The config as the caller may see it: secrets masked, durations as text.
 
@@ -359,9 +384,7 @@ def _masked(config: dict, request: Request | None) -> dict:
     up with its model's vendor. An administrator sees them: they edit them,
     and the save puts back only the secrets masked for everyone.
     """
-    state = getattr(request, "state", None)
-    reads_only = getattr(state, "api_key", None) is not None or getattr(state, "role", None) is Role.VIEWER
-    extra = AGENT_SECRET_KEYS if reads_only else frozenset()
+    extra = AGENT_SECRET_KEYS if reads_only(request) else frozenset()
     return plain_time_periods(mask_secrets(config, extra))
 
 
@@ -384,7 +407,7 @@ async def current_config() -> dict:
     Shared with every other caller: not to be changed.
 
     Raises:
-        HTTPException: 500 with the reason when the files do not load.
+        ReasonError: The files do not load.
     """
     # Before the read: a file written meanwhile is read again for the next request.
     stamp = await asyncio.to_thread(config_stamp, _get_app_state().yaml_config_file)
@@ -395,7 +418,7 @@ async def current_config() -> dict:
         config = api_shape(await asyncio.to_thread(_read_config))
     except Exception as err:
         _LOGGER.error("Error loading parsed configuration: %s", err)
-        raise HTTPException(status_code=500, detail=f"Error loading configuration: {err}") from err
+        raise ReasonError("Error loading configuration", err) from err
     _config_cache["data"] = config
     _config_cache["stamp"] = stamp
     return config
@@ -1081,7 +1104,7 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
         )
 
         if result["status"] == "error":
-            raise HTTPException(status_code=500, detail=result["message"])
+            raise ConfigurationException(result["message"], reason=result.get("reason"))
 
         invalidate_config_cache(section=section, section_data=data)
 
@@ -1148,7 +1171,7 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
 
     except Exception as e:
         _LOGGER.error(f"Error saving section '{section}': {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error saving section: {str(e)}") from e
+        raise ReasonError("Error saving section", e) from e
 
 
 #: Sections the panel adds entries to one at a time, from the remote devices.
@@ -1234,7 +1257,7 @@ async def append_section_entries(section: str, entries: list[dict] = Body(...)):
         ) from None
     except Exception as err:  # noqa: BLE001 - nothing was written; say why
         _LOGGER.error("Could not append to %s: %s", section, err)
-        raise HTTPException(status_code=500, detail=f"Error saving section: {err}") from err
+        raise ReasonError("Error saving section", err) from err
     if written is None:
         return {"written": False, "reloaded": True}
     invalidate_config_cache()
@@ -1297,7 +1320,8 @@ async def reload_configuration(
             await asyncio.shield(tell_panels(sections or ["all"]))
 
         if result.get("status") == "error":
-            raise HTTPException(status_code=500, detail=result.get("message", "Failed to reload configuration"))
+            message = result.get("message", "Failed to reload configuration")
+            raise ReasonError("Reload", ConfigurationException(message, reason=result.get("reason")))
         return result
 
     except HTTPException:

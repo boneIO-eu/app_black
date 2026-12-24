@@ -2174,7 +2174,7 @@ class Manager:
             # Safety net: if fast-reload fails, force-clear cache so the next
             # get_config() re-reads from disk (via full validation as fallback).
             self._config_helper._config_cache = None
-            return {"status": "error", "message": str(e), "reloaded_sections": [], "failed_sections": []}
+            return {"status": "error", "message": str(e), "reason": getattr(e, "reason", str(e)), "reloaded_sections": [], "failed_sections": []}
 
         reloaded_sections = []
         failed_sections = []

@@ -7,6 +7,7 @@ import os
 import re
 import threading
 import time
+import traceback
 from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
@@ -331,19 +332,31 @@ def _find_files(directory, pattern):
                 yield filename
 
 
+def _unreadable(err: Exception, filename: str) -> ConfigurationException:
+    """What to raise for YAML that does not load: its text names file and line, its ``reason`` what is wrong there."""
+    mark = getattr(err, "problem_mark", None) or getattr(err, "context_mark", None)
+    if mark is None:
+        # A value its tag cannot take, as in ``!!int abc``, fails without a
+        # mark, in a constructor that was given the node.
+        for frame, _ in traceback.walk_tb(err.__traceback__):
+            if isinstance(node := frame.f_locals.get("node"), yaml.Node):
+                mark = node.start_mark
+    place = f"{mark.name}, line {mark.line + 1}, column {mark.column + 1}" if mark else filename
+    said = (getattr(err, "problem", None), getattr(err, "context", None))
+    why = " ".join(part for part in said if part) or str(err)
+    return ConfigurationException(f"Error loading yaml: {place}", reason=f"Error loading yaml: {place}: {why}")
+
+
 def load_yaml_file(filename: str) -> Any:
     with open(filename) as stream:
         try:
             return load(stream, Loader=BoneIOLoader) or OrderedDict()
-        except YAMLError as exception:
-            mark = getattr(exception, "problem_mark", None) or getattr(exception, "context_mark", None)
-            if mark is None:
-                raise ConfigurationException(f"Error loading yaml: {exception}") from exception
-            said = (getattr(exception, "problem", None), getattr(exception, "context", None))
-            raise ConfigurationException(
-                f"Error loading yaml: {mark.name}, line {mark.line + 1}, column {mark.column + 1}: "
-                + " ".join(part for part in said if part)
-            ) from exception
+        except ConfigurationException:  # a file it includes
+            raise
+        except Exception as err:
+            unreadable = _unreadable(err, filename)
+            _LOGGER.warning("%s", unreadable.reason)
+            raise unreadable from err
 
 
 def get_board_config_path(board_name: str, version: str) -> str:
@@ -1697,7 +1710,10 @@ def _write_config_section(config_file: str, section: str, data: dict | list) -> 
             # Read current config.yaml with custom loader
             t_load = time.perf_counter()
             with open(config_file, encoding="utf-8") as f:
-                config_content = load(f, Loader=IncludeLoader)
+                try:
+                    config_content = load(f, Loader=IncludeLoader)
+                except Exception as err:
+                    raise _unreadable(err, config_file) from err
             _LOGGER.info(
                 "[SAVE] yaml.load(config.yaml) took %.3fs",
                 time.perf_counter() - t_load,
@@ -1838,8 +1854,9 @@ def _write_config_section(config_file: str, section: str, data: dict | list) -> 
             return {"status": "success", "message": f"Section '{section}' saved successfully"}
 
         except Exception as e:
-            _LOGGER.error(f"Error saving section '{section}': {str(e)}")
-            return {"status": "error", "message": f"Error saving section: {str(e)}"}
+            reason = getattr(e, "reason", str(e))
+            _LOGGER.error("Error saving section '%s': %s", section, reason)
+            return {"status": "error", "message": str(e), "reason": reason}
 
 
 def edit_config_section(
@@ -1874,7 +1891,7 @@ def edit_config_section(
             return None, None, result
         status = update_config_section(config_file, section, config[section])
         if status["status"] == "error":
-            raise ConfigurationException(status["message"])
+            raise ConfigurationException(status["message"], reason=status.get("reason"))
         return section, strip_default_values(config[section], {}, section), result
 
 

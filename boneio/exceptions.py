@@ -22,7 +22,15 @@ class OneWireError(BoneIOException):
 
 
 class ConfigurationException(BoneIOException):
-    """Configuration yaml exception."""
+    """Configuration yaml exception.
+
+    ``reason`` is the whole of it, for an administrator and the log. Where it
+    quotes the configuration, the text of the exception only names the place.
+    """
+
+    def __init__(self, *args: object, reason: str | None = None) -> None:
+        super().__init__(*args)
+        self.reason = reason or str(self)
 
 class CoverConfigurationException(BoneIOException):
     """Cover configuration exception."""

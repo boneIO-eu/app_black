@@ -404,7 +404,7 @@ async def _save_or_propose(
     except _Taken as err:
         raise HTTPException(status_code=409, detail=str(err)) from None
     except Exception as err:  # noqa: BLE001 - say why, as a section save does
-        raise HTTPException(status_code=500, detail=f"Error saving section: {err}") from err
+        raise config_core.ReasonError("Error saving section", err) from err
     finally:
         config_core.invalidate_config_cache()
     if key is not None:

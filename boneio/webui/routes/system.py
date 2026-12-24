@@ -36,6 +36,7 @@ from boneio.core.utils import overlay as overlay_util
 from boneio.exceptions import ConfigurationException
 from boneio.models.logs import LogEntry, LogsResponse
 from boneio.version import __version__
+from boneio.webui.routes.config_core import reads_only
 from boneio.webui.routes.onboarding import get_configured_before, pending_board_revision
 from boneio.webui.middleware.auth import (
     get_user_store,
@@ -635,7 +636,7 @@ async def disable_cloud():
 
 
 @router.get("/check_configuration")
-async def check_configuration():
+async def check_configuration(request: Request):
     """
     Check if the configuration file is valid.
     
@@ -647,7 +648,8 @@ async def check_configuration():
             load_config_from_file(config_file=_app_state.yaml_config_file)
         return {"status": "success"}
     except ConfigurationException as e:
-        return {"status": "error", "message": str(e)}
+        # What stands in the file is for an administrator only.
+        return {"status": "error", "message": str(e) if reads_only(request) else e.reason}
     except Exception as e:
         return {"status": "error", "message": str(e)}
 

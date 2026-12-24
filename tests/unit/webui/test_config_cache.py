@@ -27,6 +27,7 @@ class TestConfigHelperUpdateConfigSection:
 
         helper = ConfigHelper.__new__(ConfigHelper)
         helper._config_cache = cache
+        helper._stored = None
         return helper
 
     def test_updates_existing_section(self) -> None:

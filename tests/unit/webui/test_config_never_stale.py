@@ -48,7 +48,7 @@ class _Manager:
             await asyncio.to_thread(self.config_helper.reload_config)
         except Exception as err:  # noqa: BLE001 - as Manager.reload_config
             self.config_helper._config_cache = None
-            return {"status": "error", "message": str(err)}
+            return {"status": "error", "message": str(err), "reason": getattr(err, "reason", str(err))}
         if self.failure:
             return {"status": "error", "message": self.failure}
         return {"status": "success"}
