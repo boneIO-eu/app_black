@@ -450,8 +450,9 @@ def test_without_a_restore_point_a_key_saves_nothing(device, monkeypatch):
 
 
 def test_a_read_key_sees_the_devices_around_the_controller(device, monkeypatch):
-    from boneio.webui.routes import remote_devices
+    from boneio.webui.routes import remote_devices, remote_pair
 
+    monkeypatch.setattr(remote_pair, "browse", AsyncMock(return_value=[]))
     remote = device.state.manager.remote_devices
     remote.autodiscovered_to_dict.return_value = {
         "blk_abc123": {"id": "blk_abc123", "name": "Garaż", "protocol": "mqtt", "device_type": "boneio_black",
@@ -610,6 +611,109 @@ def test_an_esphome_device_given_by_address_is_named_as_it_names_itself(neighbou
     assert "id: kitchen_relays" in stored and "id: esphome_192_168_1_71" in stored
     assert "icon" not in stored  # only what the schema holds is written
     assert "id: garage" in stored and "s3cret" in stored  # the neighbour already there stays
+
+
+# ------------------------------------------ controllers over the native API
+
+CELLAR = {"id": "cellar", "name": "Cellar", "protocol": "boneio_api", "device_type": "boneio_black",
+          "boneio_api": {"host": "10.0.0.5", "port": 8443, "serial": "blk_cellar"}}
+
+
+@pytest.fixture
+def cellar(neighbours, monkeypatch):
+    """A neighbour configured over its native API, and another one found on the network."""
+    from boneio.core.net.mdns import FoundController
+    from boneio.core.remote.base import RemoteDeviceProtocol
+    from boneio.webui.routes import remote_devices, remote_pair
+
+    config = config_core._config_cache["data"]
+    config["remote_devices"].append(copy.deepcopy(CELLAR))
+    config["remote_outputs"] = [
+        {"id": "lamp", "remote_source": "boneio_api", "device_id": "cellar", "output_id": "out1", "output_type": "light"},
+        {"remote_source": "boneio_api", "device_id": "cellar", "output_id": "c-1", "output_type": "cover"},
+        {"id": "other", "remote_source": "mqtt", "device_id": "cellar", "output_id": "out2"}]
+    config["remote_inputs"] = [
+        {"id": "hall", "remote_source": "boneio_api", "device_id": "cellar", "input_id": "in1", "mode": "event"}]
+    lists = {"outputs": [{"id": "out1", "name": "Lamp", "type": "light"}, {"id": "out2", "name": "Fan", "type": "switch"},
+                         {"id": "c-1", "name": "Same id", "type": "switch"}],
+             "covers": [{"id": "c-1", "name": "Blind", "kind": "venetian"}],
+             "inputs": [{"id": "in1", "name": "Hall", "mode": "event"}, {"id": "in2", "name": "Door", "mode": "binary_sensor"}]}
+    device = SimpleNamespace(id="cellar", protocol=RemoteDeviceProtocol.BONEIO_API, serial="blk_cellar",
+                             to_dict=lambda: {**{k: CELLAR[k] for k in ("id", "name", "protocol", "device_type")},
+                                              "link": "offline", **copy.deepcopy(lists)})
+    remote = neighbours.state.manager.remote_devices
+    remote.get_all_devices.return_value = {"cellar": device}
+    remote.controllers.get.return_value = None
+    monkeypatch.setattr(remote_pair, "browse", AsyncMock(return_value=[
+        FoundController("blk_cellar", "Cellar", "10.0.0.5", 8443, "32x10a", True, True),
+        FoundController("blk_attic", "Attic & roof", "10.0.0.6", 9443, "24x16a", True, True)]))
+    for scan in ("scan_esphome_network", "scan_wled_network"):
+        monkeypatch.setattr(remote_devices, scan, AsyncMock(return_value={"devices": []}))
+    neighbours.state.manager.config_helper.configuration_url = "https://here.local:8443"
+    return neighbours
+
+
+def test_an_agent_sees_what_the_controllers_over_the_native_api_have(cellar):
+    token = _key(cellar, KeyScope.READ)
+    [found] = json.loads(_text(_call(cellar, token, "boneio_discover_devices")))["boneio_over_api"]
+    assert {k: found[k] for k in ("id", "name", "serial", "link", "configured", "paired")} == {
+        "id": "cellar", "name": "Cellar", "serial": "blk_cellar", "link": "offline", "configured": True, "paired": True}
+    assert [(o["id"], o["entry"]) for o in found["outputs"]] == [("out1", "lamp"), ("out2", None), ("c-1", None)]
+    assert found["covers"] == [{"id": "c-1", "name": "Blind", "kind": "venetian", "entry": "cellar_c_1"}]
+    assert [(i["id"], i["mode"], i["entry"]) for i in found["inputs"]] == [
+        ("in1", "event", "hall"), ("in2", "binary_sensor", None)]
+    scanned = json.loads(_text(_call(cellar, token, "boneio_discover_devices", scan_network=True)))["boneio_over_api"]
+    assert [d["serial"] for d in scanned] == ["blk_cellar", "blk_attic"]
+    assert (scanned[1]["configured"], scanned[1]["paired"], scanned[1]["host"]) == (False, False, "10.0.0.6")
+
+
+@pytest.mark.parametrize("args", [{"serial": "BLKATTIC"}, {"host": "10.0.0.6", "port": 9443, "name": "Attic & roof"}])
+@pytest.mark.parametrize("scope", [KeyScope.PROPOSE, KeyScope.WRITE])
+def test_pairing_is_left_to_a_person_with_a_link(cellar, args, scope):
+    before = cellar.config_file.read_text(encoding="utf-8")
+    reply = _call(cellar, _key(cellar, scope), "boneio_add_discovered_device", kind="boneio_api", **args)
+    assert reply["result"]["isError"] is True
+    assert "https://here.local:8443/settings/remote_devices?add=boneio_api&host=10.0.0.6&port=9443&name=Attic+%26+roof" \
+        in _text(reply)
+    assert "code" in _text(reply)
+    assert cellar.config_file.read_text(encoding="utf-8") == before and proposal_routes._store().list() == []
+
+
+@pytest.mark.parametrize(("args", "says"), [
+    ({"serial": "blkcellar"}, "already configured"), ({"host": "10.0.0.5"}, "already configured"),
+    ({"serial": "blk_nowhere"}, "announces itself"), ({}, "serial or host"),
+    ({"host": "https://10.0.0.6/"}, "IPv4 address or host name")])
+def test_a_controller_that_cannot_be_paired_so_says_why(cellar, args, says):
+    reply = _call(cellar, _key(cellar, KeyScope.WRITE), "boneio_add_discovered_device", kind="boneio_api", **args)
+    assert reply["result"]["isError"] is True and says in _text(reply), _text(reply)
+
+
+@pytest.mark.parametrize(("section", "entry"), [
+    ("remote_outputs", {"id": "fan", "name": "Fan", "remote_source": "boneio_api", "device_id": "cellar",
+                        "output_id": "out2", "output_type": "switch"}),
+    ("remote_inputs", {"id": "door", "name": "Door", "remote_source": "boneio_api", "device_id": "cellar",
+                       "input_id": "in2", "mode": "binary_sensor"})])
+def test_entries_on_such_a_controller_go_through_every_way_of_saving(cellar, section, entry):
+    token = _key(cellar, KeyScope.WRITE)
+    valid = json.loads(_text(_call(cellar, token, "boneio_validate", section=section, data=[entry])))
+    assert valid == {"valid": True, "errors": []}
+    wrong = json.loads(_text(_call(cellar, token, "boneio_validate", section=section,
+                                   data=[entry | {"remote_source": "boneio"}])))
+    assert wrong["valid"] is False
+    reply = _call(cellar, token, "boneio_propose", section=section, data=[entry], rationale="r")
+    assert reply["result"]["isError"] is False, _text(reply)
+    assert proposal_routes._store().list()[0].data[0]["remote_source"] == "boneio_api"
+    reply = _call(cellar, token, "boneio_save", section=section, data=[entry])
+    assert reply["result"]["isError"] is False, _text(reply)
+    [saved] = yaml.safe_load(cellar.config_file.read_text(encoding="utf-8"))[section]
+    assert (saved["id"], saved["remote_source"], saved["device_id"]) == (entry["id"], "boneio_api", "cellar")
+
+
+def test_the_tools_name_the_way_over_the_native_api():
+    assert "boneio_over_api" in mcp_routes.INSTRUCTIONS
+    assert "native API" in mcp_routes._BY_NAME["boneio_discover_devices"].description
+    add = mcp_routes._BY_NAME["boneio_add_discovered_device"]
+    assert "boneio_api" in add.properties["kind"]["enum"] and "pair" in add.description
 
 
 def test_modbus_schema_names_the_device_models():

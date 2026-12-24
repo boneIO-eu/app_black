@@ -42,6 +42,7 @@ from boneio.core.config.sections import (
     secret_sections,
 )
 from boneio.core.config import models as config_models
+from boneio.core.config.models.remote_devices import entry_id, entry_scope
 from boneio.core.remote.base import RemoteDeviceProtocol
 from boneio.core.config.yaml_util import _get_modbus_device_models
 from boneio.version import __version__
@@ -65,7 +66,9 @@ INSTRUCTIONS = (
     "person the whole changed section as YAML, starting with the section name (output: and the list "
     "under it), to paste in the panel under Settings > Access > AI proposals, where it is checked "
     "and waits for their approval. boneio_discover_devices lists the devices around it, "
-    "and boneio_add_discovered_device adds one to remote_devices. To change some entries, send 'changes' "
+    "and boneio_add_discovered_device adds one to remote_devices. Another boneIO Black is best used over its "
+    "native API (boneio_over_api): a person pairs with it in the panel, by a link that tool gives, and then its "
+    "outputs, covers and inputs are entries with remote_source boneio_api. To change some entries, send 'changes' "
     "(each entry by its id: 'set' the fields to change, 'unset' the ones to remove) rather than the "
     "whole section in 'data': the controller applies them to the section as it is, and the rest "
     "stays. 'data' is the whole section and replaces it. Durations are strings such as \"60s\" or \"500ms\". Secrets show as a "
@@ -396,8 +399,13 @@ async def _discover(request: Request, args: dict) -> Any:
     config = await _config(request)
     configured = {d.get("id") for d in config.get("remote_devices") or [] if isinstance(d, dict)}
     remote = getattr(config_core._get_app_state().manager, "remote_devices", None)
-    found: dict[str, Any] = {"boneio_over_mqtt": [], "managing_this_controller": []}
+    found: dict[str, Any] = {"boneio_over_api": [], "boneio_over_mqtt": [], "managing_this_controller": []}
     if remote:
+        found["boneio_over_api"] = [
+            _neighbour_for_agent(device, config)
+            for device in remote.get_all_devices().values()
+            if device.protocol == RemoteDeviceProtocol.BONEIO_API
+        ]
         for device in remote.autodiscovered_to_dict().values():
             found["boneio_over_mqtt"].append({**device, "configured": device.get("id") in configured})
         found["managing_this_controller"] = list(remote.get_managed_by_devices().values())
@@ -419,7 +427,11 @@ async def _discover(request: Request, args: dict) -> Any:
     if not (config.get("mqtt") or {}).get("receive_boneio_autodiscovery", True):
         found["note"] = "mqtt.receive_boneio_autodiscovery is off, so other boneIO controllers are not listened for."
     if args.get("scan_network"):
-        from boneio.webui.routes import remote_devices
+        from boneio.webui.routes import remote_devices, remote_pair
+
+        async def controllers() -> None:
+            rows = (await remote_pair.scan_boneio())["devices"]
+            found["boneio_over_api"] += [row for row in rows if not row["configured"]]
 
         async def scan(kind: str, run) -> None:
             try:
@@ -428,11 +440,29 @@ async def _discover(request: Request, args: dict) -> Any:
                 found[kind] = {"error": _detail(err)}
 
         await asyncio.gather(
+            controllers(),
             scan("esphome_on_network", remote_devices.scan_esphome_network),
             scan("wled_on_network", remote_devices.scan_wled_network),
         )
     # What another device announces is not ours to vouch for: masked like the config.
     return mask_secrets(found, AGENT_SECRET_KEYS)
+
+
+def _neighbour_for_agent(device: Any, config: dict) -> dict:
+    """A configured controller over its native API: its link, and what it has with the id of our entry on each."""
+    entries: dict[tuple[str, str], str] = {}
+    for section, address in (("remote_outputs", "output_id"), ("remote_inputs", "input_id")):
+        for entry in config.get(section) or []:
+            if isinstance(entry, dict) and entry.get("remote_source") == "boneio_api" and entry.get("device_id") == device.id:
+                kind = "inputs" if section == "remote_inputs" else f"{entry_scope(section, entry)}s"
+                entries.setdefault((kind, str(entry.get(address))), entry_id(section, entry))
+    element = device.to_dict()
+    return {
+        "id": element["id"], "name": element["name"], "serial": device.serial, "link": element["link"],
+        "configured": True, "paired": element["link"] != "not_paired",
+        **{kind: [{**item, "entry": entries.get((kind, item["id"]))} for item in element[kind]]
+           for kind in ("outputs", "covers", "inputs")},
+    }
 
 
 def _zigbee_for_agent(element: dict, config: dict) -> dict:
@@ -615,14 +645,16 @@ TOOLS = (
          {"section": _SECTION}, ("section",), "GET", "/api/config", _describe_schema,
          title="Describe a section's schema", read_only=True),
     Tool("boneio_discover_devices",
-         "Other devices this controller can see: boneIO controllers announced over MQTT (with their "
+         "Other devices this controller can see: boneIO controllers used over their native API "
+         "(boneio_over_api: the link, and their outputs, covers and inputs by the id an entry names them "
+         "with; not 'connected', those are as last known), boneIO controllers announced over MQTT (with their "
          "outputs and covers, and whether they are configured here yet), controllers that manage this "
          "one, Edge Input 4 modules and slave boneIO Black controllers on CAN (on a CAN master), "
          "Zigbee2MQTT bridges on the broker not configured yet, the devices and entities of the "
          "configured bridges (by IEEE address, with the remote_outputs/remote_inputs entry on each), "
-         "and with scan_network also ESPHome and WLED devices found on the local network.",
+         "and with scan_network also boneIO controllers not added yet, ESPHome and WLED devices found on the local network.",
          {"scan_network": {"type": "boolean",
-                           "description": "Also look for ESPHome and WLED devices by mDNS; takes about 3 seconds."}},
+                           "description": "Also look for boneIO controllers, ESPHome and WLED devices by mDNS; takes about 3 seconds."}},
          (), "GET", "/api/remote-devices/autodiscovered", _discover,
          title="Discover devices around the controller", read_only=True),
     Tool("boneio_add_discovered_device",
@@ -630,12 +662,14 @@ TOOLS = (
          "a WLED or ESPHome device by its host, a device on CAN by its serial (with its inputs in "
          "remote_inputs), or a Zigbee2MQTT bridge by its base_topic. The controller builds the entry itself; for an ESPHome "
          "device that needs an encryption key or password the error carries a panel link: give it "
-         "to the person, who pastes the key there. Filed for "
+         "to the person, who pastes the key there. A boneIO controller over its native API (kind boneio_api, by "
+         "its serial or host) is never added here: the error carries the link where a person pairs with it. Filed for "
          "approval with a propose key, saved at once with a write key.",
-         {"kind": {"type": "string", "enum": ["boneio", "esphome", "wled", "edge_input4", "can_black", "zigbee2mqtt"]},
+         {"kind": {"type": "string", "enum": ["boneio", "esphome", "wled", "edge_input4", "can_black", "zigbee2mqtt",
+                                             "boneio_api"]},
           "device_id": {"type": "string", "description": "For a boneIO controller: its id from discovery."},
-          "serial": {"type": "string", "description": "For a device on CAN: its serial from discovery."},
-          "host": {"type": "string", "description": "For ESPHome or WLED: the host or IP from discovery."},
+          "serial": {"type": "string", "description": "For a device on CAN or kind boneio_api: its serial from discovery."},
+          "host": {"type": "string", "description": "For ESPHome, WLED or kind boneio_api: the host or IP from discovery."},
           "port": {"type": "integer", "minimum": 1, "maximum": 65535},
           "base_topic": {"type": "string", "description": "For a Zigbee2MQTT bridge: its base topic from discovery."},
           "name": {"type": "string", "description": "Display name; discovery's name if left out."},

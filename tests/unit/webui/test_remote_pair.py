@@ -34,7 +34,7 @@ from boneio.core.remote.boneio_api import LinkState
 from boneio.core.remote.controller_store import ControllerStore, ControllerStoreError
 from boneio.webui.middleware import policy
 from boneio.webui.rate_limit import pairing_rate_limiter
-from boneio.webui.routes import config_core, remote_devices, remote_pair
+from boneio.webui.routes import config_core, mcp, remote_devices, remote_pair
 from boneio.webui.routes import native_api as route
 from tests import tls_material
 from tests.unit.core.remote.test_boneio_api_device import (  # noqa: F401
@@ -623,6 +623,24 @@ async def test_the_lists_for_a_picker_come_from_the_store_while_it_is_away(here,
     await device.disconnect()
     assert await lists() == live | {"link": "offline"}
     assert "serial" not in live                                          # a viewer reads this too
+
+
+async def test_no_answer_to_an_agent_holds_a_key_an_authority_or_a_code(here, there, monkeypatch):
+    monkeypatch.setattr(remote_pair, "browse", AsyncMock(return_value=[]))
+    for scan in ("scan_esphome_network", "scan_wled_network"):
+        monkeypatch.setattr(remote_devices, scan, AsyncMock(return_value={"devices": []}))
+    here.manager.canopen = None
+    code = there.code()
+    assert (await here.pair(code=code)).status_code == 200
+    await until(lambda: here.device().link is LinkState.CONNECTED)
+    request = SimpleNamespace(state=SimpleNamespace(api_key=SimpleNamespace(scope=KeyScope.WRITE)))
+    found = await mcp._discover(request, {"scan_network": True})
+    [neighbour] = found["boneio_over_api"]
+    assert (neighbour["serial"], neighbour["link"]) == (SERIAL, "connected") and neighbour["outputs"]
+    told = json.dumps([found, await mcp._get_config(request, {"section": "remote_devices"})], default=str)
+    paired = here.store.get(SERIAL)
+    for secret in (paired.key["secret"], paired.key["id"], code[3:], "BEGIN CERTIFICATE", paired.ca.splitlines()[1]):
+        assert secret not in told
 
 
 # ── who may ──────────────────────────────────────────────────────────────

@@ -6,7 +6,9 @@ takes no secret: a boneIO controller announced over MQTT, a WLED device, an
 ESPHome device that answers without credentials (one that wants its key gets a
 panel link instead, where a person pastes it), or an Edge Input 4 module
 or a slave Black the CAN master found (with their inputs in remote_inputs), or a
-Zigbee2MQTT bridge that announced itself on the broker. A Ropam alarm panel,
+Zigbee2MQTT bridge that announced itself on the broker. A boneIO controller over
+its native API is never added here: a person pairs with it in the panel, by a
+code, and the answer is a link there. A Ropam alarm panel,
 which announces nothing, is added from the Home Assistant file its own program
 writes, with the lines chosen from it in remote_inputs. Only the new entries
 are written, at the end of their sections in the file: entries already there
@@ -29,7 +31,13 @@ from pydantic import BaseModel, Field
 
 from boneio.core.auth.api_keys import KeyScope
 from boneio.core.config import yaml_patch
-from boneio.core.config.models.remote_devices import EspCover, EspLight, EspSwitch, zigbee2mqtt_topic_errors
+from boneio.core.config.models.remote_devices import (
+    EspCover,
+    EspLight,
+    EspSwitch,
+    serial_key,
+    zigbee2mqtt_topic_errors,
+)
 from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
 from boneio.core.config.yaml_util import load_yaml_file, validate_section
 from boneio.core.remote import ropam_import
@@ -44,8 +52,9 @@ INPUTS_SECTION = "remote_inputs"
 
 
 class NewDevice(BaseModel):
-    kind: Literal["boneio", "esphome", "wled", "edge_input4", "can_black", "zigbee2mqtt"]
-    #: An Edge Input 4 or a slave Black on CAN: its serial, as the CAN panel lists it.
+    kind: Literal["boneio", "esphome", "wled", "edge_input4", "can_black", "zigbee2mqtt", "boneio_api"]
+    #: An Edge Input 4 or a slave Black on CAN: its serial, as the CAN panel lists it. Another controller over its
+    #: native API: its serial, as discovery lists it, or its host.
     serial: str | None = None
     #: A boneIO controller: its id, as discovery lists it.
     device_id: str | None = None
@@ -86,11 +95,42 @@ async def _esphome_name(host: str) -> str:
     return host.split(".")[0] if not host.replace(".", "").isdigit() else "esphome_" + host.replace(".", "_")
 
 
-def _key_link(host: str, port: int, name: str) -> str:
-    """The panel page that opens this ESPHome device, ready for its key."""
-    query = urlencode({"add": "esphome", "host": host, "port": port, "name": name})
+def _key_link(host: str, port: int, name: str, kind: str = "esphome") -> str:
+    """The panel page that opens this device, ready for its key or pairing code."""
+    query = urlencode({"add": kind, "host": host, "port": port, "name": name})
     base = config_core._get_app_state().manager.config_helper.configuration_url
     return f"{base or ''}/settings/remote_devices?{query}"
+
+
+async def _pair_in_the_panel(body: NewDevice, current: list) -> HTTPException:
+    """Why another controller over its native API is not added here, with the page where a person pairs with it."""
+    from boneio.webui.routes import remote_pair
+
+    host, port, name = body.host, body.port or 8443, body.name or ""
+    if any(host and host == (d.get("boneio_api") or {}).get("host") for d in current) or (
+        body.serial and remote_pair.neighbour_entry(current, body.serial)
+    ):
+        return HTTPException(status_code=409, detail="That controller is already configured over its native API.")
+    if host:
+        try:
+            host = remote_pair.checked_host(host)
+        except remote_pair.Refused as err:
+            return HTTPException(status_code=422, detail=err.body["detail"])
+    elif body.serial:
+        found = next((row for row in (await remote_pair.scan_boneio())["devices"]
+                      if serial_key(row["serial"]) == serial_key(body.serial)), None)
+        if found is None:
+            return HTTPException(
+                status_code=404, detail="No boneIO Black with that serial announces itself on the network; give its host.")
+        host, port, name = found["host"], found["port"], name or found["name"]
+    else:
+        return HTTPException(status_code=422, detail="Give the controller's serial or host, as discovery listed it.")
+    return HTTPException(
+        status_code=422,
+        detail="Only a person pairs with another boneIO Black. Give them this link: it opens the pairing, filled in, in the "
+        "panel, where they type the code that the other controller's panel shows under Settings > Access > API access - the code "
+        f"never passes through here. {_key_link(host, port, name, 'boneio_api')}",
+    )
 
 
 def _edge_input4_entry(body: NewDevice) -> dict:
@@ -272,6 +312,8 @@ async def add_discovered_device(body: NewDevice, request: Request):
     """Add one discovered device to remote_devices; propose it, for a propose key."""
     # The section as the panel is shown it, for the checks and a proposal; never written.
     current = copy.deepcopy(await proposal_routes._current(SECTION) or [])
+    if body.kind == "boneio_api":
+        raise await _pair_in_the_panel(body, current)
     entry = await _entry(body)
     if any(d.get("id") == entry["id"] for d in current):
         raise HTTPException(status_code=409, detail=f"A remote device with id '{entry['id']}' is already configured.")

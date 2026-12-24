@@ -37,7 +37,7 @@ from boneio.core.remote.mqtt import MQTTRemoteDevice
 from boneio.integration.homeassistant import ha_binary_sensor_availabilty_message
 from boneio.models import events as panel_events
 from boneio.models.control import InputEvent, InputState
-from boneio.webui.routes import learn
+from boneio.webui.routes import learn, mcp
 from boneio.webui.routes import native_api as route
 from tests.unit.core.remote.test_boneio_api_device import (  # noqa: F401
     P,
@@ -361,6 +361,23 @@ async def test_a_press_told_late_is_heard_by_the_alarm_alone(
         await button("single")
         await until(lambda: b.ran() == ["light"])
         assert house.alarm.state == "triggered" and history._data and len(learn._presses(0)) == 1
+
+
+async def test_an_agent_waiting_for_a_press_learns_of_the_neighbours_button(peer, here, button, monkeypatch):  # noqa: F811
+    async with serving(peer.app) as port:
+        b = await here([_input()], port)
+        await _up(b)
+        monkeypatch.setattr(learn, "_manager", lambda: b.manager)
+        monkeypatch.setattr(learn, "SETTLE_SECONDS", 0.05)
+        learn._recent.clear()
+        request = SimpleNamespace(state=SimpleNamespace(api_key=SimpleNamespace(id="k")))
+        wait = asyncio.create_task(mcp._wait_for_press(request, {"timeout": 5}))
+        await until(lambda: learn._waiters)
+        await button("double")
+        told = await wait
+        assert told["pressed"] is True
+        [door] = told["inputs"]
+        assert (door["id"], door["name"], door["section"], door["clicks"]) == ("door", "Door", "remote_inputs", ["double"])
 
 
 @pytest.mark.parametrize("told_late", ["press", "release"])
