@@ -29,6 +29,11 @@ function loadLiveRemoteDevices(fresh: boolean): Promise<LiveRemoteDevice[] | nul
   return promise;
 }
 
+/** What was read before no longer holds: a device was just added. */
+export function forgetLiveRemoteDevices(): void {
+  cached = null;
+}
+
 /** The live remote devices; a failed request reads as none. */
 export function fetchLiveRemoteDevices(fresh = false): Promise<LiveRemoteDevice[]> {
   return loadLiveRemoteDevices(fresh).then((devices) => devices ?? []);
@@ -36,14 +41,15 @@ export function fetchLiveRemoteDevices(fresh = false): Promise<LiveRemoteDevice[
 
 /**
  * The live remote devices, refreshed every `pollMs` while mounted and the
- * page is shown (0: once). A failed read keeps what was shown, and an answer
+ * page is shown (0: once, null: not at all). A failed read keeps what was shown, and an answer
  * older than the one shown is dropped. Returns them and a function to
  * refresh at once.
  */
-export function useLiveRemoteDevices(pollMs = 0): { devices: LiveRemoteDevice[]; refresh: () => void } {
+export function useLiveRemoteDevices(pollMs: number | null = 0): { devices: LiveRemoteDevice[]; refresh: () => void } {
   const [devices, setDevices] = useState<LiveRemoteDevice[]>([]);
   const [tick, setTick] = useState(0);
   useEffect(() => {
+    if (pollMs === null) return;
     let cancelled = false;
     let asked = 0;
     let shown = 0;

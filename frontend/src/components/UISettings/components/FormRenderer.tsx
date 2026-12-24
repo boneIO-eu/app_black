@@ -25,6 +25,7 @@ import VirtualSwitchForm from '../VirtualSwitchForm';
 import ScheduleForm from '../ScheduleForm';
 import ThresholdForm from '../ThresholdForm';
 import InputTypeSwitcher from './InputTypeSwitcher';
+import { isRemoteButton } from '../ActionFields/helpers';
 import { pickInputVariantSchema } from '../helpers/inputSchema';
 import type {
   AreaEntity,
@@ -154,16 +155,18 @@ const FormRenderer: React.FC<FormRendererProps> = (props) => {
     const mode = editingItem.mode === 'event' ? 'event' : 'binary_sensor';
     return (
       <div className="space-y-4">
-        {/* Mode selector (binary_sensor or event) */}
-        <InputTypeSwitcher
-          currentType={mode}
-          data={{ ...editingItem, _type: mode }}
-          onSwitch={(transformed) => {
-            // Map _type back to mode for remote inputs
-            const { _type, ...rest } = transformed;
-            props.onChange({ ...rest, mode: _type === 'event' ? 'event' : undefined });
-          }}
-        />
+        {/* Mode selector (binary_sensor or event); another controller's button is only ever the latter */}
+        {!(mode === 'event' && isRemoteButton(props.allRemoteDevices || [], editingItem)) && (
+          <InputTypeSwitcher
+            currentType={mode}
+            data={{ ...editingItem, _type: mode }}
+            onSwitch={(transformed) => {
+              // Map _type back to mode for remote inputs
+              const { _type, ...rest } = transformed;
+              props.onChange({ ...rest, mode: _type === 'event' ? 'event' : undefined });
+            }}
+          />
+        )}
         <RemoteInputForm
           data={editingItem}
           onChange={props.onChange as PropsOf<typeof RemoteInputForm>['onChange']}

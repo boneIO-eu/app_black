@@ -24,10 +24,11 @@ describe('RemoteDeviceSelect', () => {
           { id: 'ein4_hall', name: 'Hall', protocol: 'can', device_type: 'edge_input4' },
           { id: 'black_22fda742', name: 'Floor', protocol: 'can', device_type: 'boneio_black' },
           { id: 'salon', name: 'Salon', protocol: 'mqtt' },
+          { id: 'cellar', name: 'Cellar', protocol: 'boneio_api' },
         ]}
       />,
     );
     const options = screen.getAllByRole('option').map((o) => o.textContent);
-    expect(options).toEqual(['FloorCAN', 'SalonMQTT']);
+    expect(options).toEqual(['FloorCAN', 'SalonMQTT', 'CellarboneIO API']);
   });
 });

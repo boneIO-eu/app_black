@@ -25,9 +25,10 @@ vi.mock('./hooks/useOverlayCheck', () => ({
     checkOverlayAfterVersionChange: vi.fn(), applyOverlayChange: vi.fn(), dismissDialog: vi.fn(),
   }),
 }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ isAdmin: true }) }));
 vi.mock('@/hooks/useSecurityPosture', () => ({ useSecurityPosture: () => ({ posture: null }) }));
 vi.mock('@/hooks/usePendingProposals', () => ({ usePendingProposals: () => 0 }));
-vi.mock('@/api/schemaCache', () => ({ fetchSchema: vi.fn(async () => ({ type: 'object', properties: {} })), prefetchSchema: vi.fn() }));
+vi.mock('@/api/schemaCache', () => ({ fetchSchema: vi.fn(async () => ({ type: 'object', properties: { remote_devices: { type: 'array', items: { type: 'object', properties: {} } } } })), prefetchSchema: vi.fn() }));
 
 // jsdom has no matchMedia; a desktop-sized window.
 window.matchMedia = vi.fn((query: string) => ({
@@ -170,6 +171,39 @@ describe('UISettings and a change made outside the panel', () => {
 
     await waitFor(() => expect(screen.getAllByText('Gabinet').length).toBeGreaterThan(0));
     expect(screen.queryByText('settings.changed_elsewhere')).toBeNull();
+  });
+});
+
+describe('UISettings and a controller paired with', () => {
+  afterEach(() => {
+    cleanup();
+    for (const key of Object.keys(config)) delete config[key];
+  });
+  const cellar = { id: 'cellar', name: 'Cellar', protocol: 'boneio_api', device_type: 'boneio_black', boneio_api: { host: 'h', port: 8443, serial: 'blk_a' } };
+
+  it('lists it at once, with nothing left to save', async () => {
+    Object.assign(config, { boneio: { name: 't', version: '1.1', device_type: '32x10A' } });
+    renderAt('/settings/remote_devices');
+    await settled();
+    window.dispatchEvent(new CustomEvent(CONFIG_SAVED_ELSEWHERE, { detail: { section: 'remote_devices', entries: [cellar] } }));
+    expect((await screen.findAllByText('Cellar')).length).toBeGreaterThan(0);
+    // With something unsaved it would ask first.
+    expect(await Promise.race([mayReloadConfig(), new Promise((r) => setTimeout(() => r('asked'), 300))])).toBe(true);
+  });
+
+  it('keeps what the devices have for the pickers when the controller reloads', async () => {
+    const { enrichRemoteDevicesWithCan, enrichRemoteDevicesWithWled } = await import('@/hooks/useActionEditorData');
+    Object.assign(config, { boneio: { name: 't', version: '1.1', device_type: '32x10A' }, remote_devices: [cellar] });
+    renderAt('/settings/remote_devices');
+    await settled();
+    vi.mocked(enrichRemoteDevicesWithCan).mockClear();
+    vi.mocked(enrichRemoteDevicesWithWled).mockClear();
+    config.remote_devices = [{ ...cellar, name: 'Basement' }];
+    for (const listener of socketListeners) listener({ event_type: 'config_reload', sections: ['remote_devices'] });
+    expect((await screen.findAllByText('Basement')).length).toBeGreaterThan(0);
+    for (const enrich of [enrichRemoteDevicesWithCan, enrichRemoteDevicesWithWled]) {
+      expect(enrich).toHaveBeenCalledWith([expect.objectContaining({ id: 'cellar', name: 'Basement' })]);
+    }
   });
 });
 

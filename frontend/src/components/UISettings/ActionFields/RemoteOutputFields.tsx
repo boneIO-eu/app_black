@@ -15,8 +15,8 @@ import type { ActionDef, ActionUpdate, RemoteDevice, RemoteOutputFieldsProps, Re
 const STEP_BRIGHTNESS_ACTIONS = ['BRIGHTNESS_UP', 'BRIGHTNESS_DOWN', 'BRIGHTNESS_UP_CYCLE', 'BRIGHTNESS_DOWN_CYCLE'];
 // ON/OFF-only actions (no brightness/color/cycle support)
 const ON_OFF_ACTIONS = ['TOGGLE', 'ON', 'OFF'];
-// A slave boneIO Black's LED output: brightness over CAN, no colour or cycles
-const CAN_LED_ACTIONS = [...ON_OFF_ACTIONS, 'SET_BRIGHTNESS', ...STEP_BRIGHTNESS_ACTIONS];
+// A light of another boneIO Black, over CAN or its API: brightness, no colour or presets
+const BLACK_LIGHT_ACTIONS = [...ON_OFF_ACTIONS, 'SET_BRIGHTNESS', ...STEP_BRIGHTNESS_ACTIONS];
 
 /** Entity kinds that take more than ON/OFF. Plain MQTT outputs have no `_type`. */
 const FULL_CONTROL_TYPES: ReadonlyArray<RemoteOutputEntity['_type']> = ['light', 'wled_main', 'wled_segment'];
@@ -25,7 +25,7 @@ const FULL_CONTROL_TYPES: ReadonlyArray<RemoteOutputEntity['_type']> = ['light',
  * The command and light fields of an output action whose target is a remote
  * output: what that output takes, as its device reports it. A switch or a
  * plain MQTT output takes ON/OFF/TOGGLE only; an ESPHome light, a WLED segment
- * or a slave boneIO Black's LED output take more.
+ * or a light of another boneIO Black that dims take more.
  */
 const RemoteOutputFields: React.FC<RemoteOutputFieldsProps> = ({
   action,
@@ -50,12 +50,15 @@ const RemoteOutputFields: React.FC<RemoteOutputFieldsProps> = ({
   // A Zigbee light that dims takes a brightness with ON; steps, SET_BRIGHTNESS
   // and colour temperature do not reach the bulb from an action, so they are not offered.
   const isZigbeeDimmer = zigbeeEntity?.kind === 'light' && !!zigbeeEntity.features?.includes('brightness');
-  const isCanLed = selectedDevice?.protocol === 'can' && !selectedEntity?._type && selectedEntity?.type === 'led';
+  const reported = selectedEntity && !selectedEntity._type ? selectedEntity : undefined;
+  const overApi = selectedDevice?.protocol === 'boneio_api';
+  const isBlackLight = (selectedDevice?.protocol === 'can' && reported?.type === 'led')
+    || (overApi && reported?.type === 'light' && !!reported.supports_brightness);
 
   // What the entity takes, as its device reported it; a device that has not
   // reported yet is offered the full list rather than nothing.
   const filteredActionOptions = ((): string[] => {
-    if (isCanLed) return actionOutputOptions.filter((o: string) => CAN_LED_ACTIONS.includes(o));
+    if (isBlackLight || (overApi && !reported)) return actionOutputOptions.filter((o: string) => BLACK_LIGHT_ACTIONS.includes(o));
     // Every other Zigbee target (switch, plain light, thermostat head) is on or off.
     if (selectedDevice?.protocol === 'zigbee2mqtt') return actionOutputOptions.filter((o: string) => ON_OFF_ACTIONS.includes(o));
     if (!selectedEntity) return actionOutputOptions;
@@ -109,11 +112,11 @@ const RemoteOutputFields: React.FC<RemoteOutputFieldsProps> = ({
         <BrightnessControl action={action} onUpdate={onUpdate} t={t} />
       )}
 
-      {/* Slave Black LED: brightness for on / set, a step for up / down */}
-      {isCanLed && ['ON', 'TOGGLE', 'SET_BRIGHTNESS'].includes(effectiveAction) && (
+      {/* A light of another boneIO Black: brightness for on / set, a step for up / down */}
+      {isBlackLight && ['ON', 'TOGGLE', 'SET_BRIGHTNESS'].includes(effectiveAction) && (
         <BrightnessControl action={action} onUpdate={onUpdate} t={t} />
       )}
-      {isCanLed && STEP_BRIGHTNESS_ACTIONS.includes(effectiveAction) && (
+      {isBlackLight && STEP_BRIGHTNESS_ACTIONS.includes(effectiveAction) && (
         <BrightnessStepControl action={action} onUpdate={onUpdate} t={t} />
       )}
 

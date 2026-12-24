@@ -31,6 +31,7 @@ interface ItemToValidate {
   update_interval?: string | number;
   protocol?: unknown;
   esphome_api?: { host?: unknown } | null;
+  boneio_api?: { host?: unknown } | null;
   platform?: unknown;
   sensor_id?: unknown;
   output_id?: unknown;
@@ -167,6 +168,10 @@ export function validateItem(
         if (!isValid) {
           errorMessage = t('remote_devices.esphome_host_required') || 'ESPHome host is required';
         }
+      }
+      if (isValid && dataToSave.protocol === 'boneio_api') {
+        isValid = !!dataToSave.boneio_api?.host;
+        if (!isValid) errorMessage = t('remote_devices.boneio_api_host_required');
       }
       return { isValid, errorMessage };
     }

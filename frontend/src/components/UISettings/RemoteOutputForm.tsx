@@ -20,7 +20,10 @@ import SimpleTimePeriodInput from './widgets/SimpleTimePeriodInput';
 import { sanitizeId } from './helpers/idValidation';
 import { TabsBox } from '@/components/ui/tabs-box';
 import { useZigbeeBridges } from '@/api/zigbee';
-import { coverSupportsTilt, getDeviceCovers, getDeviceEntities, remoteDeviceHasOutputs } from './ActionFields/helpers';
+import {
+  coverSupportsTilt, getDeviceCovers, getDeviceEntities, listNoteKey, missingThere, nameAfterPick, remoteDeviceHasOutputs,
+} from './ActionFields/helpers';
+import { protocolLabel } from './helpers/remoteProtocols';
 import { coverTypeBadge } from './helpers/outputPicker';
 import { COVER_KINDS, OUTPUT_KINDS, entityLabel, outputCandidates } from './helpers/zigbeeEntries';
 import {
@@ -230,7 +233,7 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
   const isLiveLight = (o: { type?: string }) => o.type === 'light' || o.type === 'led';
 
   // ESPHome / MQTT / Zigbee / live switches & lights
-  const availableSwitches: Array<{ id: string; name?: string }> =
+  const availableSwitches: Array<{ id: string; name?: string; type?: string }> =
     isWledDevice ? [] : isLive ? liveOutputs.filter((o) => !isLiveLight(o))
       : (esphomeApi?.switches || selectedDevice?.mqtt?.outputs || zigbeeOf(['switch', 'climate']));
   const availableLights: Array<{ id: string; name?: string; supports_brightness?: boolean }> =
@@ -266,6 +269,9 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
   ];
 
   const isCoverType = data.output_type === 'cover';
+  const isController = selectedDevice?.protocol === 'boneio_api';
+  const listNote = listNoteKey(selectedDevice, allAvailableOutputs);
+  const isMissing = missingThere(selectedDevice, allAvailableOutputs, data.output_id);
 
   /* ---------- selected output capabilities ---------- */
   // A cover and an output of one device may share an id, so covers are their own options.
@@ -366,20 +372,9 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
                       <SelectContent>
                         <SelectItem value="_none_">{t('remote_devices.select_device')}</SelectItem>
                         {devicesWithOutputs.map((device) => {
-                          const protocolLabels: Record<string, string> = {
-                            esphome_api: 'ESPHome API',
-                            wled: 'WLED',
-                            mqtt: 'MQTT',
-                            zigbee2mqtt: 'Zigbee2MQTT',
-                            can: 'CAN',
-                            boneio_api: 'boneIO API',
-                          };
-                          const protocolLabel = device.protocol
-                            ? (protocolLabels[device.protocol] || device.protocol)
-                            : '';
                           return (
                             <SelectItem key={device.id} value={device.id}>
-                              {device.name || device.id}{protocolLabel ? ` (${protocolLabel})` : ''}
+                              {device.name || device.id}{device.protocol ? ` (${protocolLabel(device.protocol)})` : ''}
                             </SelectItem>
                           );
                         })}
@@ -407,10 +402,18 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
                           ? 'cover'
                           : found?._type === 'light'
                             ? 'light'
+                            // Another controller says what each of its outputs is.
+                            : isController && found
+                              ? ('type' in found && found.type === 'valve' ? 'valve' : 'switch')
                             : data.output_type && data.output_type !== 'cover'
                               ? data.output_type
                               : 'switch';
-                        onChange({ ...data, output_id: outputId, output_type: autoType });
+                        onChange({
+                          ...data,
+                          output_id: outputId,
+                          output_type: autoType,
+                          ...(isController && { name: nameAfterPick(data.name, selectedOutput, found) }),
+                        });
                       }}
                       disabled={!data.device_id}
                     >
@@ -423,6 +426,12 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="_none_">{t('remote_outputs.select_output')}</SelectItem>
+                        {/* The saved one stays, whatever the other controller says now. */}
+                        {isController && data.output_id && !selectedOutput && (
+                          <SelectItem value={data.output_id}>
+                            {isMissing ? t('remote_devices.item_missing', { id: data.output_id }) : data.output_id}
+                          </SelectItem>
+                        )}
                         {availableSwitches.length > 0 && (
                           <>
                             <SelectItem value="_header_switches" disabled>
@@ -473,6 +482,18 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
                         )}
                       </SelectContent>
                     </Select>
+                    {(listNote || isMissing) && (
+                      <NoticeCallout
+                        variant={isMissing ? 'warning' : 'info'}
+                        className="mt-2"
+                        message={
+                          <>
+                            {isMissing && <p>{t('remote_devices.item_missing_note', { id: data.output_id! })}</p>}
+                            {listNote && <p>{t(listNote)}</p>}
+                          </>
+                        }
+                      />
+                    )}
                     {attemptedSubmit && !data.output_id && (
                       <label className="label">
                         <span className="label-text-alt text-error">{t('validation.required')}</span>
@@ -586,6 +607,10 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
                     minimum={0}
                   />
                 </div>
+
+                {isController && (data.momentary_turn_on || data.momentary_turn_off) && (
+                  <NoticeCallout variant="warning" message={t('remote_outputs.momentary_api_hint')} />
+                )}
 
                 <NoticeCallout
                   variant="info"

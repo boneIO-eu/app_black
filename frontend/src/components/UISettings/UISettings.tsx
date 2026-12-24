@@ -520,6 +520,11 @@ export default function UISettings() {
         taken[section] = JSON.parse(JSON.stringify(shown));
       }
       if (Object.keys(taken).length === 0) return;
+      // What a load adds to the devices, for the pickers.
+      await Promise.all([
+        enrichRemoteDevicesWithWled(taken.remote_devices),
+        enrichRemoteDevicesWithCan(taken.remote_devices),
+      ]);
       setFormData(prev => ({ ...prev, ...JSON.parse(JSON.stringify(taken)) }));
       setOriginalData(prev => ({ ...prev, ...taken }));
     } catch {

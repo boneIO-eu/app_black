@@ -26,6 +26,7 @@ import type { AutodiscoveredDevice } from '../tables/RemoteDeviceTable';
 import ClientPermissionsForm from '../ClientPermissionsForm';
 import UsageHistoryForm from '../UsageHistoryForm';
 import RemoteDevicesScreen from '../RemoteDevicesScreen';
+import { useWithLiveLists } from '@/hooks/useLiveLists';
 import HaAreasImport from '../HaAreasImport';
 
 interface SectionContentProps {
@@ -103,6 +104,9 @@ function ArraySectionContent({
     [formData.output, formData.remote_outputs],
   );
 
+  const remoteDevices = useMemo(() => formData.remote_devices || [], [formData.remote_devices]);
+  const allRemoteDevices = useWithLiveLists(remoteDevices);
+
   // A presence simulation is a handful of ordinary schedules, so the way in is
   // here rather than as a section of its own: a page for it would have nothing
   // to show once it had run.
@@ -162,7 +166,7 @@ function ArraySectionContent({
       /* The saved buses: the device ids are checked against the stored section. */
       modbusBusIds={modbusBusIds}
       allVirtualEnergySensors={formData.virtual_energy_sensor || []}
-      allRemoteDevices={formData.remote_devices || []}
+      allRemoteDevices={allRemoteDevices}
       allRemoteInputs={formData.remote_inputs || []}
       allVirtualSwitches={formData.virtual_switch || []}
       /* Only the schedules table reads this, to keep "run now" from firing a

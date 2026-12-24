@@ -4,13 +4,17 @@
  * Under the device list of the Remote devices section. For a Zigbee2MQTT
  * bridge: its devices and their entities with the current value, a switch for
  * what can be operated, and from each entity the entry that uses it — made
- * here ("Use as output", "Add actions") or opened when it exists. For every
- * device: its remote_outputs and remote_inputs entries, each opened in its own
- * form; the menu no longer lists those two sections.
+ * here ("Use as output", "Add actions") or opened when it exists. For another
+ * boneIO Black over its API: how it is reached, and the pairing that adds one
+ * or mends its link. For every device: its remote_outputs and remote_inputs
+ * entries, each opened in its own form; the menu no longer lists those two
+ * sections.
  */
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { FaPlus } from 'react-icons/fa';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import axios from '@/api/axios';
+import { DEFAULT_PORT, useControllerLinks, type ControllerLink } from '@/api/controllers';
 import { appendSectionEntries, useLiveRemoteDevices } from '@/api/zigbee';
 import { useAuth } from '@/hooks/useAuth';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -18,6 +22,9 @@ import { CONFIG_SAVED_ELSEWHERE, type SavedEntries } from '@/components/canNodes
 import { ChoiceControl, CoverControl, StepperControl, isCoverCommand } from './ZigbeeControls';
 import { shownLabel, valueText } from './helpers/zigbeeLook';
 import { NoticeCallout } from './ui';
+import ControllerLinkStatus from './ControllerLinkStatus';
+import PairControllerDialog, { type PairTarget } from './PairControllerDialog';
+import { protocolLabel } from './helpers/remoteProtocols';
 import { remoteDeviceHasInputs, remoteDeviceHasOutputs, remoteOutputId } from './ActionFields/helpers';
 import type { RemoteDevice } from './ActionFields/types';
 import { describeSaveError } from './helpers/pendingRemoteOutputs';
@@ -37,7 +44,7 @@ import type { ConfigRecord } from '@/types/jsonSchema';
 
 interface RemoteDevicesScreenProps {
   /** remote_devices as configured. */
-  devices: Array<{ id: string; name?: string; protocol?: string }>;
+  devices: Array<{ id: string; name?: string; protocol?: string; boneio_api?: { host: string; port?: number } }>;
   remoteOutputs: Array<{ id?: string; name?: string; device_id?: string; output_id?: string; output_type?: string }>;
   remoteInputs: ConfigRecord[];
   /** Every id an output, group or cover is reached by, so a new entry's id is free. */
@@ -95,6 +102,30 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
   // left open inside a folded one are not on screen.
   const { devices: live, refresh } = useLiveRemoteDevices(devices.some((d) => open[d.id]) ? 5000 : 0);
   const bridges = zigbeeBridgesOf(live);
+  // The links are for administrators; anyone else sees the state the device list has, without since when.
+  const { links, refresh: refreshLinks } = useControllerLinks(isAdmin && devices.some((d) => d.protocol === 'boneio_api'));
+  // Kept while the dialog closes, which gives the focus back.
+  const [pairing, setPairing] = useState<{ open: boolean; target: PairTarget }>({ open: false, target: {} });
+  const pair = (target: PairTarget) => setPairing({ open: true, target });
+
+  // The link an AI agent gives: which controller, for the person to type its
+  // code. Taken once, so going back to this page does not open it again.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const asked = isAdmin && searchParams.get('add') === 'boneio_api';
+  useEffect(() => {
+    if (!asked) return;
+    const port = Number(searchParams.get('port'));
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPairing({
+      open: true,
+      target: {
+        host: searchParams.get('host') || undefined,
+        port: Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined,
+        name: searchParams.get('name') || undefined,
+      },
+    });
+    setSearchParams({}, { replace: true });
+  }, [asked, searchParams, setSearchParams]);
   const [busy, setBusy] = useState(false);
   const toggle = (key: string) => setOpen((o) => ({ ...o, [key]: !o[key] }));
 
@@ -240,6 +271,12 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
   const orphanOutputs = remoteOutputs.filter((o) => o.device_id && !deviceIds.has(o.device_id));
   const orphanInputs = remoteInputs.filter((i) => i.device_id && !deviceIds.has(i.device_id as string));
 
+  /** The state of the link as the device list tells it. */
+  const readLink = (id: string): ControllerLink | undefined => {
+    const link = live.find((d) => d.id === id)?.link;
+    return typeof link === 'string' ? { id, link } : undefined;
+  };
+
   /** The device's entries, and a new one on it in the section's own form. */
   const entryList = (device: RemoteDevice) => {
     const deviceId = device.id;
@@ -275,22 +312,50 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
 
   return (
     <div className="space-y-3">
-      <h3 className="font-semibold">{t('remote_screen.title')}</h3>
+      <PairControllerDialog
+        open={pairing.open}
+        target={pairing.target}
+        onClose={() => setPairing((p) => ({ ...p, open: false }))}
+        onPaired={({ id }) => {
+          setOpen((o) => ({ ...o, [id]: true }));
+          refresh();
+          refreshLinks();
+        }}
+      />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold">{t('remote_screen.title')}</h3>
+        {isAdmin && (
+          <button type="button" className="btn btn-outline btn-sm gap-2" onClick={() => pair({})}>
+            <FaPlus className="w-3 h-3" />
+            {t('pair_controller.button')}
+          </button>
+        )}
+      </div>
       {devices.length === 0 && <p className="text-sm opacity-60">{t('remote_screen.no_devices')}</p>}
       {devices.map((device) => {
         const id = device.id;
         const bridge = bridges.find((b) => b.id === id);
+        const link = device.protocol === 'boneio_api' ? links[id] ?? readLink(id) : undefined;
         return (
           <div key={id} className="bg-base-200 rounded-lg p-3 space-y-2">
             <button type="button" className="w-full text-left flex flex-wrap items-center gap-2" onClick={() => toggle(id)} aria-expanded={!!open[id]}>
               <span className="font-semibold">{device.name || id}</span>
-              <span className="badge badge-sm badge-ghost">{device.protocol || 'mqtt'}</span>
+              <span className="badge badge-sm badge-ghost">{protocolLabel(device.protocol)}</span>
               {bridge && (
                 <span className={`badge badge-sm ${bridge.bridge_online ? 'badge-success' : 'badge-warning'}`}>
                   {bridge.bridge_online ? t('remote_screen.online') : t('remote_screen.offline')}
                 </span>
               )}
             </button>
+            {link && (
+              <ControllerLinkStatus
+                link={link}
+                onPairAgain={isAdmin ? () => pair({
+                  ...(link.address ?? { host: device.boneio_api?.host, port: device.boneio_api?.port ?? DEFAULT_PORT }),
+                  again: device.name || id,
+                }) : undefined}
+              />
+            )}
             {open[id] && (
               <div className="space-y-2">
                 {bridge && (bridge.overlapping_mqtt_inputs?.length ?? 0) > 0 && (

@@ -11,6 +11,7 @@ import { FaPlus, FaWifi, FaLink, FaSync, FaSearch, FaTrash, FaNetworkWired } fro
 import type { ESPHomeApiConfig, RemoteDeviceEntity, RemoteDeviceProtocol, WLEDConfig } from '@/types/config';
 import { CONFIG_SAVED_ELSEWHERE, addKind, ioSummary, mayReloadConfig, modulesToAdd, type CanNode } from '@/components/canNodes';
 import RopamImport from '../RopamImport';
+import { protocolBadge, protocolLabel } from '../helpers/remoteProtocols';
 
 /** A device offered for adding: from MQTT autodiscovery, or built here from
  *  an mDNS scan (ESPHome, WLED) or a CAN node. */
@@ -777,7 +778,7 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
                 </button>
               ) : undefined}
               fields={[
-                { label: t('remote_devices.protocol'), value: <span className={`badge badge-xs ${item.protocol === 'can' ? 'badge-warning' : item.protocol === 'esphome_api' ? 'badge-secondary' : item.protocol === 'wled' ? 'badge-accent' : 'badge-primary'}`}>{item.protocol?.toUpperCase() || 'MQTT'}</span> },
+                { label: t('remote_devices.protocol'), value: <span className={`badge badge-xs ${protocolBadge(item.protocol)}`}>{protocolLabel(item.protocol)}</span> },
                 { label: t('remote_devices.device_type'), value: <span className="badge badge-outline badge-xs">{deviceTypeLabel}</span> },
               ]}
             />
@@ -803,9 +804,7 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
                 <Td className="font-mono">{item.id || '-'}</Td>
                 <Td>{item.name || '-'}</Td>
                 <Td>
-                  <span className={`badge badge-sm ${item.protocol === 'can' ? 'badge-warning' : item.protocol === 'esphome_api' ? 'badge-secondary' : item.protocol === 'wled' ? 'badge-accent' : 'badge-primary'}`}>
-                    {item.protocol?.toUpperCase() || 'MQTT'}
-                  </span>
+                  <span className={`badge badge-sm whitespace-nowrap ${protocolBadge(item.protocol)}`}>{protocolLabel(item.protocol)}</span>
                 </Td>
                 <Td>
                   <span className="badge badge-outline badge-sm">

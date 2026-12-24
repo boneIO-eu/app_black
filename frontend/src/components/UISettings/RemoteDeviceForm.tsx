@@ -6,6 +6,7 @@ import { FaPlus, FaTrash, FaSync, FaDatabase } from 'react-icons/fa';
 import { sanitizeId } from './helpers/idValidation';
 import { useTranslation } from '@/hooks/useTranslation';
 import HelpLabel from './components/HelpLabel';
+import { protocolLabel } from './helpers/remoteProtocols';
 import {
   Select,
   SelectContent,
@@ -24,7 +25,8 @@ import type {
   WLEDSegmentEntity,
 } from '@/types/config';
 
-// Supported protocols
+// Protocols to choose from. A controller over its API is not one of them: its
+// entry is made by pairing (PairControllerDialog), and stays what it is.
 const PROTOCOLS = ['mqtt', 'esphome_api', 'wled', 'can', 'zigbee2mqtt'] as const;
 
 const DEVICE_TYPES = ['boneio_black', 'esphome', 'wled', 'generic'] as const;
@@ -52,6 +54,7 @@ interface RemoteDeviceFormData {
   wled?: Partial<WLEDConfig>;
   can?: { serial?: string };
   zigbee2mqtt?: { base_topic?: string };
+  boneio_api?: { host?: string; port?: number; serial?: string };
 }
 
 interface RemoteDeviceFormProps {
@@ -232,6 +235,21 @@ const RemoteDeviceForm: React.FC<RemoteDeviceFormProps> = ({ data, onChange }) =
       </div>
 
       {/* Protocol */}
+      {data?.protocol === 'boneio_api' ? (
+        <div className="form-control">
+          <label className="label" htmlFor="remote-device-protocol">
+            <span className="label-text font-medium">{t('remote_devices.protocol')}</span>
+          </label>
+          <input
+            id="remote-device-protocol"
+            type="text"
+            className="input input-bordered w-full"
+            value={protocolLabel(data.protocol)}
+            readOnly
+          />
+          <HelpLabel>{t('remote_devices.boneio_api_protocol_hint')}</HelpLabel>
+        </div>
+      ) : (
       <div className="form-control">
         <label className="label">
           <span className="label-text font-medium">{t('remote_devices.protocol')} <span className="text-error">*</span></span>
@@ -246,13 +264,65 @@ const RemoteDeviceForm: React.FC<RemoteDeviceFormProps> = ({ data, onChange }) =
           <SelectContent>
             {PROTOCOLS.map(protocol => (
               <SelectItem key={protocol} value={protocol}>
-                {protocol.toUpperCase()}
+                {protocolLabel(protocol)}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
         <HelpLabel>{t('remote_devices.protocol_hint')}</HelpLabel>
       </div>
+      )}
+
+      {/* A controller over its API: where it is; which one it is stays */}
+      {data?.protocol === 'boneio_api' && (
+        <>
+          <div className="grid grid-cols-[minmax(0,1fr)_7rem] gap-4">
+            <div className="form-control">
+              <label className="label" htmlFor="remote-device-boneio-host">
+                <span className="label-text font-medium">{t('remote_devices.boneio_api_host')} <span className="text-error">*</span></span>
+              </label>
+              <input
+                id="remote-device-boneio-host"
+                type="text"
+                className="input input-bordered w-full"
+                value={data.boneio_api?.host || ''}
+                onChange={(e) => handleChange('boneio_api', { ...data.boneio_api, host: e.target.value.trim() })}
+                placeholder="192.168.1.50"
+                autoCapitalize="none"
+                spellCheck={false}
+                required
+              />
+            </div>
+            <div className="form-control">
+              <label className="label" htmlFor="remote-device-boneio-port">
+                <span className="label-text font-medium">{t('remote_devices.boneio_api_port')}</span>
+              </label>
+              <NumericInput
+                id="remote-device-boneio-port"
+                min={1}
+                max={65535}
+                value={data.boneio_api?.port ?? 8443}
+                onChange={(v) => handleChange('boneio_api', { ...data.boneio_api, port: v === '' ? 8443 : v })}
+                placeholder="8443"
+              />
+            </div>
+          </div>
+          <HelpLabel>{t('remote_devices.boneio_api_host_hint')}</HelpLabel>
+          <div className="form-control">
+            <label className="label" htmlFor="remote-device-boneio-serial">
+              <span className="label-text font-medium">{t('remote_devices.serial')}</span>
+            </label>
+            <input
+              id="remote-device-boneio-serial"
+              type="text"
+              className="input input-bordered w-full font-mono"
+              value={data.boneio_api?.serial || ''}
+              readOnly
+            />
+            <HelpLabel>{t('remote_devices.boneio_api_serial_hint')}</HelpLabel>
+          </div>
+        </>
+      )}
 
       {/* On CAN: an Edge Input 4, or a slave Black (its inputs) */}
       {data?.protocol === 'can' && (
@@ -317,8 +387,8 @@ const RemoteDeviceForm: React.FC<RemoteDeviceFormProps> = ({ data, onChange }) =
         </div>
       )}
 
-      {/* Device Type - hidden for ESPHome API, WLED, CAN and Zigbee2MQTT */}
-      {data?.protocol !== 'esphome_api' && data?.protocol !== 'wled' && data?.protocol !== 'can' && data?.protocol !== 'zigbee2mqtt' && (
+      {/* Device Type - hidden where the protocol says it: ESPHome API, WLED, CAN, Zigbee2MQTT and boneIO API */}
+      {!['esphome_api', 'wled', 'can', 'zigbee2mqtt', 'boneio_api'].includes(data?.protocol ?? '') && (
         <div className="form-control">
           <label className="label">
             <span className="label-text font-medium">{t('remote_devices.device_type')}</span>

@@ -18,6 +18,7 @@ import { SettingsPage, SettingsCard } from './ui';
 import type { Action, AreaEntity, RemoteDeviceEntity } from '@/types/config';
 import type { ConfigRecord, JsonSchema } from '@/types/jsonSchema';
 import type { OutputGroupRecord } from './ActionFields/types';
+import { useWithLiveLists } from '@/hooks/useLiveLists';
 import { remoteOutputId } from './ActionFields/helpers';
 import { normalizeCover, normalizeCovers } from './helpers/coverUtils';
 
@@ -1277,7 +1278,8 @@ const BindingMatrix: React.FC<BindingMatrixProps> = ({ formData, sections, onSav
   // Under the ids actions use, so an id-less cover counts as saved
   const savedCovers = useMemo(() => normalizeCovers(allCovers), [allCovers]);
   const allOutputGroups = useMemo(() => formData.output_group || [], [formData.output_group]);
-  const allRemoteDevices = useMemo(() => formData.remote_devices || [], [formData.remote_devices]);
+  const remoteDevices = useMemo(() => formData.remote_devices || [], [formData.remote_devices]);
+  const allRemoteDevices = useWithLiveLists(remoteDevices);
   const allRemoteInputs = useMemo(() => formData.remote_inputs || [], [formData.remote_inputs]);
   const allBinarySensors = useMemo(() => {
     return (formData.local_inputs || []).filter((i) => i._type === 'binary_sensor');

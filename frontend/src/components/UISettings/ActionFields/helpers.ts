@@ -397,19 +397,28 @@ export const getDeviceCovers = (device: RemoteDevice | undefined): RemoteCoverEn
   if (!device) return [];
   if (device.protocol === 'can' || device.protocol === 'boneio_api') {
     // A CAN slave says `tilt`, a controller over its API `supports_tilt`.
-    return (device._can_covers || []).map((c) => ({ id: c.id, name: c.name, supports_tilt: c.supports_tilt ?? c.tilt }));
+    return (device._can_covers || []).map((c) => ({
+      id: c.id,
+      name: c.name,
+      supports_tilt: c.supports_tilt ?? c.tilt,
+      ...(c.supports_position === undefined ? {} : { supports_position: c.supports_position }),
+    }));
   }
   return device.protocol === 'esphome_api'
     ? (device.esphome_api?.covers || [])
     : (device.mqtt?.covers || []);
 };
 
-/** A device the remote output form offers: one with outputs to pick from (a Zigbee bridge lists its own live). */
+/**
+ * A device the remote output form offers: one with outputs to pick from. A
+ * Zigbee bridge and another controller over its API list their own live, the
+ * latter perhaps nothing until it connects, which the form says.
+ */
 export const remoteDeviceHasOutputs = (device: RemoteDevice): boolean => {
   // WLED devices always have at least "main" output
-  if (device.protocol === 'wled' || device.protocol === 'zigbee2mqtt') return true;
-  // A CAN slave and another controller over its API: what was read from it.
-  if (device.protocol === 'can' || device.protocol === 'boneio_api') {
+  if (device.protocol === 'wled' || device.protocol === 'zigbee2mqtt' || device.protocol === 'boneio_api') return true;
+  // A CAN slave: what was read from it.
+  if (device.protocol === 'can') {
     return getDeviceEntities(device).length > 0 || getDeviceCovers(device).length > 0;
   }
   const sw = device.esphome_api?.switches || device.mqtt?.outputs || [];
@@ -420,13 +429,37 @@ export const remoteDeviceHasOutputs = (device: RemoteDevice): boolean => {
 
 /**
  * A device the remote input form offers: one with inputs to pick from (a Zigbee
- * bridge lists its own live), or on MQTT, where the input's id is typed in.
+ * bridge and a controller over its API list their own live), or on MQTT, where
+ * the input's id is typed in.
  */
 export const remoteDeviceHasInputs = (device: RemoteDevice): boolean => {
-  if (device.protocol === 'can' || device.protocol === 'zigbee2mqtt' || device.protocol === 'mqtt') return true;
+  if (['can', 'zigbee2mqtt', 'mqtt', 'boneio_api'].includes(device.protocol || '')) return true;
   const bs = device.esphome_api?.binary_sensors || device.esphome_api?._discovered_binary_sensors;
   return !!bs && bs.length > 0;
 };
+
+/**
+ * What to say of a list read from another controller while it is not
+ * connected: that it is an older one, or that there is none yet. Null while
+ * it is connected, or when nothing is known of the link.
+ */
+export const listNoteKey = (device: RemoteDevice | undefined, known: unknown[]): string | null => {
+  if (device?.protocol !== 'boneio_api' || !device._link || device._link === 'connected') return null;
+  return known.length > 0 ? 'remote_devices.list_stored' : 'remote_devices.list_empty';
+};
+
+/** Whether that controller does not have it: only a list that was read can tell. */
+export const missingThere = (device: RemoteDevice | undefined, known: { id: string }[], id: string | undefined): boolean =>
+  device?.protocol === 'boneio_api' && !!id && (known.length > 0 || device._link === 'connected') && !known.some((k) => k.id === id);
+
+/** Whether a remote input is a button of another controller, which detects its clicks and sends them. */
+export const isRemoteButton = (devices: RemoteDevice[], entry: { device_id?: unknown; input_id?: unknown }): boolean =>
+  devices.find((d) => d.id === entry.device_id && d.protocol === 'boneio_api')
+    ?._inputs?.find((i) => i.id === entry.input_id)?.mode === 'event';
+
+/** The name for an entry after picking another item: that item's, unless the person typed one. */
+export const nameAfterPick = (name: string | undefined, before: { name?: string } | undefined, picked: { name?: string } | undefined) =>
+  !name || name === before?.name ? picked?.name : name;
 
 /**
  * `covers` with each group's platform resolved over its members on other

@@ -6,6 +6,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { protocolLabel } from '../helpers/remoteProtocols';
 
 interface RemoteDevice {
   id: string;
@@ -32,7 +33,7 @@ interface RemoteDeviceSelectProps {
 /**
  * RemoteDeviceSelect - Reusable widget for selecting a remote device.
  * 
- * Shows device name, ID, and protocol badge (ESPHome / WLED / CAN / MQTT).
+ * Shows device name, ID, and protocol.
  * An input module on CAN is left out: it has no outputs or covers.
  * Used in RemoteOutputAction and RemoteCoverAction forms.
  */
@@ -52,15 +53,6 @@ const RemoteDeviceSelect: React.FC<RemoteDeviceSelectProps> = ({
     return true;
   });
 
-  const getProtocolLabel = (protocol?: string): string => {
-    switch (protocol) {
-      case 'esphome_api': return 'ESPHome';
-      case 'wled': return 'WLED';
-      case 'can': return 'CAN';
-      default: return 'MQTT';
-    }
-  };
-
   return (
     <div className="form-control mb-3">
       {label && (
@@ -78,7 +70,7 @@ const RemoteDeviceSelect: React.FC<RemoteDeviceSelectProps> = ({
               <div className="flex flex-col">
                 <span>{device.name || device.id}</span>
                 <span className="text-xs opacity-60 protocol text-left">
-                  {getProtocolLabel(device.protocol)}
+                  {protocolLabel(device.protocol)}
                 </span>
               </div>
             </SelectItem>

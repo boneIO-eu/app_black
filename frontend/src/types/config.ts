@@ -518,9 +518,14 @@ export interface RemoteDeviceEntity {
   can?: { serial: string };
   /** Zigbee2MQTT bridge (for protocol: zigbee2mqtt): the topic it publishes under */
   zigbee2mqtt?: { base_topic?: string };
+  /** Another boneIO Black over its native API (for protocol: boneio_api); its key is not kept here */
+  boneio_api?: { host: string; port?: number; serial: string };
   /** Outputs and covers of a CAN slave or a controller over its API, as last read (not saved) */
-  _can_outputs?: { id: string; name?: string; type?: string }[];
-  _can_covers?: { id: string; name?: string; tilt?: boolean; supports_tilt?: boolean }[];
+  _can_outputs?: { id: string; name?: string; type?: string; supports_brightness?: boolean }[];
+  _can_covers?: { id: string; name?: string; tilt?: boolean; supports_tilt?: boolean; supports_position?: boolean }[];
+  /** Inputs of a controller over its API, and where its link stands (not saved) */
+  _inputs?: { id: string; name?: string; mode?: 'event' | 'binary_sensor'; device_class?: string | null }[];
+  _link?: string;
 }
 
 // ============================================

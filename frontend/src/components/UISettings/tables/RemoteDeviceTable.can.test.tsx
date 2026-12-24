@@ -61,6 +61,15 @@ describe('RemoteDeviceTable - Edge Input 4', () => {
   });
 });
 
+it('names the protocol of a controller over its API as the panel calls it', async () => {
+  get.mockResolvedValue({ data: { devices: [] } });
+  render(<RemoteDeviceTable items={[{ id: 'cellar', name: 'Cellar', protocol: 'boneio_api' }]} onEdit={vi.fn()} onDelete={vi.fn()} />);
+  // The card of a phone and the row of a wide screen.
+  expect(await screen.findAllByText('boneIO API')).toHaveLength(2);
+  expect(screen.queryByText(/boneio_api/i)).toBeNull();
+  cleanup();
+});
+
 describe('RemoteDeviceTable - adding when the settings page holds unsaved changes', () => {
   beforeEach(() => {
     get.mockImplementation((url: string) => {

@@ -33,6 +33,28 @@ function renderAction(boneio_output: string, action_output: string) {
   );
 }
 
+const neighbour = (outputs: object[]) => ({ id: 'cellar', protocol: 'boneio_api', _can_outputs: outputs }) as unknown as RemoteDevice;
+
+describe('OutputAction - an output of a controller over its API', () => {
+  afterEach(() => cleanup());
+  const show = (outputs: object[], action_output: string) => render(
+    <OutputAction
+      action={{ action: 'output', boneio_output: 'cellar_lamp', action_output }}
+      onUpdate={vi.fn()} t={(key: string) => key} allOutputGroups={[]} allRemoteDevices={[neighbour(outputs)]}
+      allOutputs={[{ device_id: 'cellar', output_id: 'lamp', output_type: 'light' }] as unknown as OutputEntity[]}
+      actionOutputOptions={['TOGGLE', 'ON', 'OFF', 'SET_BRIGHTNESS', 'BRIGHTNESS_UP', 'CYCLE_COLOR']}
+    />,
+  );
+
+  it('dims a light that dims, and no other', () => {
+    show([{ id: 'lamp', type: 'light', supports_brightness: true }], 'BRIGHTNESS_UP');
+    expect(screen.getByText('event_form.brightness_step')).toBeTruthy();
+    cleanup();
+    show([{ id: 'lamp', type: 'light', supports_brightness: false }], 'ON');
+    expect(screen.queryByText('event_form.brightness')).toBeNull();
+  });
+});
+
 describe('OutputAction - remote output on a slave Black', () => {
   afterEach(() => cleanup());
 

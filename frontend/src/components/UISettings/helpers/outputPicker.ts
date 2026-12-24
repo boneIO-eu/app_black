@@ -82,7 +82,7 @@ export function useRemoteOutputPicker(
       group: `${t('zigbee.from_remote_devices')} · ${c.device.name || c.device.id}`,
       ...(c.kind === 'cover'
         ? coverTypeBadge(t, coverSupportsTilt(getDeviceCovers(c.device).find((r) => r.id === c.id)))
-        : { badge: outputTypeBadge(t, c.kind), badgeClass: outputBadgeClass(c.kind) }),
+        : { badge: outputTypeBadge(t, c.valve ? 'valve' : c.kind), badgeClass: outputBadgeClass(c.valve ? 'valve' : c.kind) }),
     })),
   ];
 

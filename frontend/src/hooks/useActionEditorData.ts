@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import axios from '@/api/axios';
 import { fetchConfig } from '@/api/configCache';
 import type { BinarySensorEntity, CoverEntity, OutputEntity } from '@/types/config';
+import { takeLists, type ReportedLists } from '@/hooks/useLiveLists';
 import type { Area, RemoteDevice } from '@/components/UISettings/ActionFields/types';
 
 /** Action types an input can run — mirrors boneio/core/config/models/inputs.py. */
@@ -77,28 +78,25 @@ export async function enrichRemoteDevicesWithWled(devices: unknown): Promise<voi
 }
 
 /**
- * Add the outputs and covers of a CAN slave, or of a controller used over its
- * API, to its remote device.
+ * Add the outputs and covers of a CAN slave, or what a controller used over
+ * its API has, to its remote device.
  *
  * The configuration only says how to reach it; what it has comes from the
  * controller itself, so it is asked of the running one here. Stored under
- * `_can_*`, which a save strips. Mutates the devices in place; without
+ * keys a save strips (`takeLists`). Mutates the devices in place; without
  * an answer the pickers offer nothing for that device.
  */
 export async function enrichRemoteDevicesWithCan(devices: unknown): Promise<void> {
   const isLive = (d: { protocol?: string } | null | undefined) => d?.protocol === 'can' || d?.protocol === 'boneio_api';
   if (!Array.isArray(devices) || !devices.some(isLive)) return;
   try {
-    const { data } = await axios.get<{ devices?: Array<{ id: string; outputs?: unknown[]; covers?: unknown[] }> }>(
+    const { data } = await axios.get<{ devices?: ReportedLists[] }>(
       '/api/remote-devices/all',
     );
     const live = new Map((data?.devices || []).map((d) => [d.id, d]));
     for (const device of devices) {
       const found = isLive(device) ? live.get(device.id) : undefined;
-      if (found) {
-        device._can_outputs = Array.isArray(found.outputs) ? found.outputs : [];
-        device._can_covers = Array.isArray(found.covers) ? found.covers : [];
-      }
+      if (found) takeLists(device, found);
     }
   } catch {
     console.debug('Remote devices not available, CAN outputs will not be offered');

@@ -1,6 +1,6 @@
 /**
- * Outputs and covers a remote device reports (a boneIO Black over MQTT or
- * CAN, an ESPHome device) that have no `remote_outputs` entry yet, offered in
+ * Outputs and covers a remote device reports (a boneIO Black over MQTT, CAN or
+ * its API, an ESPHome device) that have no `remote_outputs` entry yet, offered in
  * an action picker the way Zigbee entities are: picking one makes the entry.
  * Zigbee bridges list theirs in zigbeeEntries; WLED segments are not offered.
  */
@@ -16,6 +16,8 @@ export interface DeviceTarget {
   id: string;
   name: string;
   kind: DeviceOutputKind;
+  /** A valve is switched like any relay, but its entry says it is one. */
+  valve?: boolean;
 }
 
 type Reported = { id?: string; name?: string; type?: string } | null | undefined;
@@ -23,7 +25,9 @@ type Reported = { id?: string; name?: string; type?: string } | null | undefined
 /** What the device reports, by kind. */
 function reportedTargets(device: RemoteDevice): DeviceTarget[] {
   const list = (items: Reported[] | undefined, kind: (i: Reported) => DeviceOutputKind): DeviceTarget[] =>
-    (items || []).filter((i) => i?.id).map((i) => ({ device, id: i!.id!, name: i!.name || i!.id!, kind: kind(i) }));
+    (items || []).filter((i) => i?.id).map((i) => ({
+      device, id: i!.id!, name: i!.name || i!.id!, kind: kind(i), ...(i!.type === 'valve' ? { valve: true } : {}),
+    }));
   const as = (kind: DeviceOutputKind) => () => kind;
   switch (device.protocol) {
     case 'esphome_api':
@@ -78,6 +82,6 @@ export function draftDeviceOutput(target: DeviceTarget, takenIds: Iterable<strin
     remote_source: device.protocol || 'mqtt',
     device_id: device.id,
     output_id: target.id,
-    output_type: target.kind,
+    output_type: target.valve ? 'valve' : target.kind,
   };
 }

@@ -15,7 +15,9 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { canInputOptions } from '@/components/canNodes';
 import { useZigbeeBridges } from '@/api/zigbee';
 import { zigbeeInputOptions } from './helpers/zigbeeEntries';
-import { remoteDeviceHasInputs } from './ActionFields/helpers';
+import { isRemoteButton, listNoteKey, missingThere, nameAfterPick, remoteDeviceHasInputs } from './ActionFields/helpers';
+import { protocolLabel } from './helpers/remoteProtocols';
+import { NoticeCallout } from './ui';
 import ActionFields, { validateAction, cleanActionFields } from './ActionFields';
 import AiConfigAssistant from './AiConfigAssistant';
 import AreaSelect from './widgets/AreaSelect';
@@ -39,7 +41,7 @@ import type {
   Action,
 } from '@/types/config';
 import type { JsonSchema } from '@/types/jsonSchema';
-import type { ActionInput, OutputGroupRecord } from './ActionFields/types';
+import type { ActionDef, ActionInput, OutputGroupRecord } from './ActionFields/types';
 
 /* ------------------------------------------------------------------ */
 /*  Device class options — same as BinarySensorForm                    */
@@ -132,6 +134,19 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
   // No device_type is the schema default, boneio_black.
   const remoteDevice = allRemoteDevices.find((d) => d.id === data.device_id);
   const canBlack = isCan && !!remoteDevice && remoteDevice.device_type !== 'edge_input4';
+  // Another controller over its API lists its inputs. A button there detects its
+  // clicks itself; from a sensor there, in event mode, they are detected here.
+  const isController = data.remote_source === 'boneio_api';
+  const controllerInputs = (isController && remoteDevice?._inputs) || [];
+  const isButton = isRemoteButton(allRemoteDevices, data);
+  const listNote = listNoteKey(remoteDevice, controllerInputs);
+  const isMissing = isController && missingThere(remoteDevice, controllerInputs, data.input_id);
+  // An action that goes on while the button is held needs that controller to keep telling of the hold.
+  const holdsOn = isButton && ['long', 'double_then_long', 'single_then_long'].some((type) =>
+    (data.actions?.[type] as ActionInput[] | undefined)?.some((action) => {
+      const a = action as ActionDef;
+      return !!a.repeat || !!a.min_duration || /^BRIGHTNESS_(UP|DOWN)/.test(a.action_output ?? '');
+    }));
   // Where the controller listens when no topic is given: a boneIO Black
   // publishes under boneio/<id>, any other device under its bare id.
   const mqttPrefix = (remoteDevice?.device_type ?? 'boneio_black') === 'boneio_black' ? `boneio/${data.device_id}` : data.device_id;
@@ -359,16 +374,9 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
               {allRemoteDevices
                 .filter(remoteDeviceHasInputs)
                 .map((device) => {
-                  const protocolLabel =
-                    device.protocol === 'esphome_api' ? 'ESPHome API' :
-                    device.protocol === 'wled' ? 'WLED' :
-                    device.protocol === 'mqtt' ? 'MQTT' :
-                    device.protocol === 'can' ? 'CAN' :
-                    device.protocol === 'zigbee2mqtt' ? 'Zigbee2MQTT' :
-                    device.protocol || '';
                   return (
                     <SelectItem key={device.id} value={device.id}>
-                      {device.name || device.id}{protocolLabel ? ` (${protocolLabel})` : ''}
+                      {device.name || device.id}{device.protocol ? ` (${protocolLabel(device.protocol)})` : ''}
                     </SelectItem>
                   );
                 })}
@@ -393,6 +401,8 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
                 ? canInputOptions(selectedDevice?.device_type)
                 : selectedDevice?.protocol === 'zigbee2mqtt'
                 ? zigbeeInputOptions(zigbeeBridges.filter((b) => b.id === selectedDevice.id))
+                : isController
+                ? controllerInputs
                 : selectedDevice?.esphome_api?.binary_sensors ||
                   selectedDevice?.esphome_api?._discovered_binary_sensors ||
                   [];
@@ -422,6 +432,14 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
                   // A Zigbee button press is an event; a Zigbee sensor a binary sensor.
                   if (data.remote_source === 'zigbee2mqtt') {
                     onChange({ ...data, input_id: inputId, mode: inputId.includes('/action/') ? 'event' : undefined });
+                  } else if (isController) {
+                    const picked = controllerInputs.find((i) => i.id === inputId);
+                    onChange({
+                      ...data,
+                      input_id: inputId,
+                      mode: picked?.mode === 'event' ? 'event' : undefined,
+                      name: nameAfterPick(data.name, controllerInputs.find((i) => i.id === data.input_id), picked),
+                    });
                   } else {
                     updateField('input_id', inputId);
                   }
@@ -437,6 +455,12 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="_none_">{t('inputs.select_input')}</SelectItem>
+                  {/* The saved one stays, whatever the other controller says now. */}
+                  {isController && data.input_id && !controllerInputs.some((i) => i.id === data.input_id) && (
+                    <SelectItem value={data.input_id}>
+                      {isMissing ? t('remote_devices.item_missing', { id: data.input_id }) : data.input_id}
+                    </SelectItem>
+                  )}
                   {availableInputs.map((input) => (
                     <SelectItem key={input.id} value={input.id}>
                       {input.name ? `${input.name} (${input.id})` : input.id}
@@ -446,6 +470,21 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
               </Select>
             );
           })()}
+          {(listNote || isMissing) && (
+            <NoticeCallout
+              variant={isMissing ? 'warning' : 'info'}
+              className="mt-2"
+              message={
+                <>
+                  {isMissing && <p>{t('remote_devices.item_missing_note', { id: data.input_id! })}</p>}
+                  {listNote && <p>{t(listNote)}</p>}
+                </>
+              }
+            />
+          )}
+          {isButton && mode !== 'event' && (
+            <NoticeCallout variant="warning" className="mt-2" message={t('inputs.remote_button_note')} />
+          )}
           {attemptedSubmit && !data.input_id && (
             <label className="label">
               <span className="label-text-alt text-error">{t('validation.required')}</span>
@@ -566,13 +605,14 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
             checked: data.show_in_ha === true,
             onChange: (checked) => updateField('show_in_ha', checked),
           },
-          {
+          // A button of another controller sends clicks, not a state to invert.
+          ...(isButton ? [] : [{
             key: 'inverted',
             label: t('inputs.inverted'),
             description: t('inputs.inverted_hint'),
             checked: data.inverted === true,
-            onChange: (checked) => updateField('inverted', checked),
-          },
+            onChange: (checked: boolean) => updateField('inverted', checked),
+          }]),
         ]}
       />
     </div>
@@ -709,6 +749,9 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
         {evTab === 'single' && actionTabContent('single', 'event_form.single_click', 'inputs.no_pressed_actions')}
         {evTab === 'double' && actionTabContent('double', 'event_form.double_click', 'inputs.no_pressed_actions')}
         {evTab === 'triple' && actionTabContent('triple', 'event_form.triple_click', 'inputs.no_pressed_actions')}
+        {holdsOn && (evTab === 'long' || evTab === 'sequences') && (
+          <NoticeCallout variant="info" className="mb-4" message={t('inputs.remote_hold_hint')} />
+        )}
         {evTab === 'long' && actionTabContent('long', 'event_form.long_click', 'inputs.no_pressed_actions')}
 
         {/* Sequences tab */}
@@ -742,7 +785,10 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
         )}
 
         {/* Advanced tab */}
-        {evTab === 'advanced' && (
+        {evTab === 'advanced' && isButton && (
+          <p className="text-sm text-base-content/70">{t('inputs.remote_button_timings')}</p>
+        )}
+        {evTab === 'advanced' && !isButton && (
           <div className="space-y-4">
             <h3 className="text-lg font-semibold">{t('settings.advanced_settings')}</h3>
 
