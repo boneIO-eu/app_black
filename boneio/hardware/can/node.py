@@ -191,8 +191,8 @@ class BoneIOCANNode:
     lost_events: int = 0
     # A slave Black's buttons being held, by input number: (number of the
     # press, monotonic time its last report came, whether that was marked as
-    # going on).
-    holds: dict[int, tuple[int, float, bool]] = field(default_factory=dict)
+    # going on, lost_events then).
+    holds: dict[int, tuple[int, float, bool, int]] = field(default_factory=dict)
     # Edge Input 4 availability last published (None: not yet).
     reported_online: bool | None = None
     # No heartbeat for longer than the manager's NODE_TIMEOUT; cleared by the next one.

@@ -1838,7 +1838,7 @@ class CANopenManager:
             if node.input_states is not None:
                 node.input_states[number - 1] = code
         # Before the device: a hold goes on also while a reload replaces that.
-        press = self._black_press(node, number, code, lost, goes_on=bool(flags & BLACK_INPUT_GOES_ON))
+        press = self._black_press(node, number, code, goes_on=bool(flags & BLACK_INPUT_GOES_ON))
         device = self._module_device(node)
         if device is None:
             return
@@ -1850,13 +1850,15 @@ class CANopenManager:
         else:
             device.feed_event(number, code, press)
 
-    def _black_press(self, node: BoneIOCANNode, number: int, code: int, lost: int, goes_on: bool) -> int | None:
+    def _black_press(self, node: BoneIOCANNode, number: int, code: int, goes_on: bool) -> int | None:
         """The number of the press a ``long`` of a slave Black reports, the same in each report of one hold."""
         if code != BLACK_INPUT_CODES["long"]:
             return None
         held = node.holds.get(number)
         at = self._client.frame_at if self._client is not None else self._now()
         marked = held is not None and held[2]
+        # Since this input's last report, whichever input's frame showed them missing.
+        lost = node.lost_events - held[3] if held is not None else 0
         if goes_on:
             limit = LOST_FIRST if lost else LONGEST_HOLD
         elif marked:
@@ -1867,7 +1869,7 @@ class CANopenManager:
             press = held[0]
         else:
             press = next(_presses)
-        node.holds[number] = (press, at, goes_on)
+        node.holds[number] = (press, at, goes_on, node.lost_events)
         return press
 
     def _module_frame(self, node: BoneIOCANNode, cob_id: int, data: bytes) -> None:

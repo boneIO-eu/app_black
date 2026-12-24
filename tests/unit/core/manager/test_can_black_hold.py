@@ -183,6 +183,28 @@ async def test_a_report_marked_as_going_on_does_whatever_its_delay(master, after
     assert (await m.ran()).count("gate") == gates
 
 
+async def test_a_lost_first_report_is_missed_though_another_input_was_heard_since(master):
+    """The gap shows in the other input's frame, before the report it matters for."""
+    m = await master()
+    m.hold(2)
+    m.number = 6
+    m.frame(SINGLE, 9.8, lost=1)
+    m.number = 5
+    m.frame(LONG, 0.2, flags=GOES_ON)
+    m.frame(LONG, 0.2, flags=GOES_ON)
+    assert (await m.ran()).count("gate") == 2
+
+
+async def test_a_report_lost_before_another_input_s_frame_still_gives_its_time(master):
+    m = await master()
+    m.hold(2)
+    m.number = 6
+    m.frame(SINGLE, 0.3, lost=1)
+    m.number = 5
+    m.frame(LONG, 0.4)
+    assert (await m.ran()).count("gate") == 1
+
+
 async def test_a_report_without_the_mark_after_one_with_it_is_another_press(master):
     """However soon: a slave that was held up sends the end of one hold just before the next."""
     m = await master()
