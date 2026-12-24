@@ -7,6 +7,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { useContext, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { forgetConfig } from './api/configCache';
 import App from './App';
 import { WebSocketContext } from './contexts/WebSocketContext';
 
@@ -23,6 +24,7 @@ vi.mock('./hooks/useWebSocket', async (importOriginal) => {
     useWebSocket: () => ({ error: null, addMessageListener, addConnectionStateListener }),
   };
 });
+vi.mock('./api/configCache', () => ({ forgetConfig: vi.fn() }));
 vi.mock('./hooks/useAuth', () => ({
   AuthProvider: passThrough,
   useAuth: () => ({ isAuthenticated: true, isAuthRequired: true, isLoading: false, role: 'admin', isAdmin: true }),
@@ -70,4 +72,13 @@ it('keeps every card when all states are asked for in the middle of a reload', a
   expect(shown()).toBe('hall attic');
   await send(reload(true), output('hall'), output('attic'), sent);
   expect(shown()).toBe('hall attic');
+});
+
+it('leaves nothing of the old configuration for a settings page opened later', async () => {
+  // Kept for five minutes after a visit; a form filled from it would save the old section back.
+  vi.mocked(forgetConfig).mockClear();
+  await send(output('hall'));
+  expect(forgetConfig).not.toHaveBeenCalled();
+  await send(reload(false));
+  expect(forgetConfig).toHaveBeenCalledTimes(1);
 });

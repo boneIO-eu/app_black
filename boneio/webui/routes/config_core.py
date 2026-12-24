@@ -98,6 +98,11 @@ def set_websocket_manager(ws_manager) -> None:
     _websocket_manager = ws_manager
 
 
+def runs(manager: Manager) -> bool:
+    """Whether the panel is served for this manager."""
+    return getattr(_app_state, "manager", None) is manager
+
+
 def _get_app_state() -> State:
     """Get app state, raising an error if not initialized."""
     if _app_state is None:

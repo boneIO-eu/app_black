@@ -358,5 +358,7 @@ async def import_yaml(body: YamlImport) -> dict:
     for name, data in sections.items():
         config_core.invalidate_config_cache(name, data)
         helper.set_restart_required(name)
+    if sections:
+        await config_core.tell_stored(list(sections))
     _LOGGER.info("Loaded from YAML: %s", ", ".join(sections) or "nothing new")
     return {"saved": list(sections), "backup": backup.get("filename"), "restart_required": bool(sections)}

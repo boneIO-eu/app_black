@@ -588,6 +588,87 @@ describe('UISettings, a section made of several and a change made elsewhere', ()
   });
 });
 
+/** A restored backup, a file saved in the editor, a configuration pushed over CAN: any section may be new. */
+describe('UISettings and files replaced as a whole', () => {
+  const replaced = () => {
+    for (const listener of socketListeners) listener({ event_type: 'config_reload', sections: ['all'], done: false });
+  };
+  const notice = () => screen.queryByText('settings.changed_elsewhere');
+  const later = () => new Promise((r) => setTimeout(r, 150));
+  const board = { name: 't', version: '1.1', device_type: '32x10A' };
+  const attic = { id: 'attic', name: 'Attic', protocol: 'mqtt', device_type: 'boneio_black' };
+  const barn = { ...attic, id: 'barn', name: 'Barn' };
+  const start = async (page: string, stored: Record<string, unknown>) => {
+    Object.assign(config, { boneio: board, ...stored });
+    renderAt(`/settings/${page}`);
+    await settled();
+  };
+  afterEach(() => {
+    cleanup();
+    for (const key of Object.keys(config)) delete config[key];
+  });
+
+  it('shows a section the page did not know', async () => {
+    await start('remote_devices', {});
+    config.remote_devices = [attic];
+    replaced();
+    expect((await screen.findAllByText('Attic')).length).toBeGreaterThan(0);
+    expect(notice()).toBeNull();
+  });
+
+  it.each([
+    ['remote_devices', { remote_devices: [attic] }, 'Attic'],
+    ['local_inputs', { event: [{ id: 'bell', name: 'Bell', boneio_input: 'in_02' }] }, 'Bell'],
+  ])('shows none of %s once the files have it no more', async (page, stored, name) => {
+    await start(page, stored);
+    await waitFor(() => expect(screen.getAllByText(name).length).toBeGreaterThan(0));
+    for (const key of Object.keys(stored)) delete config[key];
+    replaced();
+    await waitFor(() => expect(screen.queryAllByText(name)).toHaveLength(0));
+    expect(notice()).toBeNull();
+  });
+
+  it('keeps what is unsaved and says so when the files have the section no more', async () => {
+    await start('remote_devices', { remote_devices: [attic, barn] });
+    await waitFor(() => expect(screen.getAllByText('Barn').length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByTitle('remote_devices.delete')[1]);
+    delete config.remote_devices;
+    replaced();
+    await later();
+    expect(notice()).toBeTruthy();
+    expect(screen.getAllByText('Attic').length).toBeGreaterThan(0);
+    fireEvent.click(notice()!.parentElement!.querySelector('button')!);
+    await waitFor(() => expect(screen.queryAllByText('Attic')).toHaveLength(0));
+  });
+
+  it('does not warn on a page whose section is as it was', async () => {
+    await start('remote_devices', { remote_devices: [attic, barn] });
+    await waitFor(() => expect(screen.getAllByText('Barn').length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByTitle('remote_devices.delete')[1]);
+    config.logger = { default: 'DEBUG' };
+    replaced();
+    await later();
+    expect(notice()).toBeNull();
+    expect(screen.queryAllByText('Barn')).toHaveLength(0);
+  });
+
+  it('does not warn of settings, not a list, that are as they were', async () => {
+    await start('lox_udp', { lox_udp: { enabled: true, host: '10.0.0.1' } });
+    const host = () => screen.getByPlaceholderText('192.168.1.100') as HTMLInputElement;
+    await waitFor(() => expect(host().value).toBe('10.0.0.1'));
+    fireEvent.change(host(), { target: { value: '10.0.0.3' } });
+    config.areas = [{ id: 'hall', name: 'Hall' }];
+    replaced();
+    await later();
+    expect(notice()).toBeNull();
+    config.lox_udp = { enabled: true, host: '10.0.0.2' };
+    replaced();
+    await later();
+    expect(notice()).toBeTruthy();
+    expect(host().value).toBe('10.0.0.3');
+  });
+});
+
 describe('UISettings and a configuration that does not load', () => {
   const reason = 'Error loading configuration: event.yaml, line 3, column 1: expected a bracket';
   const broken = async () => {

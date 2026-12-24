@@ -969,8 +969,14 @@ class CANopenManager:
             return
         if not stored:
             return
+        # Looked up, not imported: a slave without its own network runs no web
+        # server. With one, the open panels are told, as of any reload.
+        web = sys.modules.get("boneio.webui.routes.config_core")
         try:
-            await self._manager.reload_config()
+            if web is not None and web.runs(self._manager):
+                await web.reload_configuration(None)
+            else:
+                await self._manager.reload_config()
         except Exception as err:
             _LOGGER.error("Reload after SDO config update failed: %s", err, exc_info=True)
 

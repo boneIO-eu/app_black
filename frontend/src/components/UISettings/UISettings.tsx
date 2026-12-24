@@ -223,6 +223,9 @@ const normalizeSchema = (schema: JsonSchema): JsonSchema => {
 const sectionSchemaCache = new Map<number, Map<string, { schema: JsonSchema; normalizedSchema: JsonSchema }>>();
 
 
+/** A copy that shares nothing with `data`; of nothing, nothing. */
+const copyOf = (data: unknown): unknown => (data === undefined ? undefined : JSON.parse(JSON.stringify(data)));
+
 /** The sections of the page that `names` of the file are shown in: themselves, and those made of several. */
 const pageSections = (names: string[]): string[] => [...new Set(names.flatMap(name => [
   name, ...Object.keys(COMPOSITE_SECTIONS).filter(composite => COMPOSITE_SECTIONS[composite].includes(name)),
@@ -675,8 +678,8 @@ export default function UISettings() {
       if (!needed()) return null;
       const stored: ConfigRecord = {};
       for (const section of wanted) {
-        if (written[section] === undefined) continue;
-        stored[section] = JSON.parse(JSON.stringify(asLoaded(section, written[section])));
+        // One the files do not have is taken as well, or a save would bring it back.
+        stored[section] = copyOf(asLoaded(section, written[section]));
       }
       // What a load adds to the devices, for the pickers.
       await Promise.all([
@@ -692,7 +695,7 @@ export default function UISettings() {
 
   const showStored = useCallback((stored: ConfigRecord) => {
     if (Object.keys(stored).length === 0) return;
-    setFormData(prev => ({ ...prev, ...JSON.parse(JSON.stringify(stored)) }));
+    setFormData(prev => ({ ...prev, ...Object.fromEntries(Object.entries(stored).map(([s, data]) => [s, copyOf(data)])) }));
     setStored(stored);
   }, [setStored]);
 
@@ -1512,7 +1515,10 @@ export default function UISettings() {
       void loadConfiguration();
       return;
     }
-    const names = message.sections.includes('all') ? Object.keys(loadedRef.current) : pageSections(message.sections);
+    // With those this page has not known so far.
+    const names = message.sections.includes('all')
+      ? [...new Set([...ALL_SECTIONS.map(s => s.name), ...Object.keys(loadedRef.current)])]
+      : pageSections(message.sections);
     const known = readSinceStart.current;
     const next = new Set<string>();
     readSinceStart.current = next;

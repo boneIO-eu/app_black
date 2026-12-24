@@ -14,7 +14,7 @@ from boneio.core.atomic_file import write_atomically
 from boneio.core.config.sections import ACCESS_SECTIONS, PROTECTED_FILENAMES
 from boneio.core.config.yaml_compat import FastSafeLoader
 from boneio.webui.middleware.auth import require_fresh_password
-from boneio.webui.routes.config_core import _get_app_state, router
+from boneio.webui.routes.config_core import _get_app_state, router, tell_stored
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -212,6 +212,9 @@ async def update_file_content(file_path: str, content: dict = Body(...), request
 
     try:
         await asyncio.to_thread(write_atomically, full_path, new_text)
+        if new_text != old_text and full_path.suffix != ".json":
+            # Which sections a file feeds depends on the includes: all of them.
+            await tell_stored(["all"])
         return {"status": "success"}
     except HTTPException:
         raise

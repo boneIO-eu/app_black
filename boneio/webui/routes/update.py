@@ -30,6 +30,7 @@ from boneio.core.config.yaml_util import (
 )
 from boneio.factory_config import HARDWARE_SENSORS, OLDEST_REVISION, template_dir, type_folder
 from boneio.version import __version__
+from boneio.webui.routes.config_core import tell_stored
 from boneio.webui.routes.system import get_config_helper, states_of
 from boneio.webui.services.logs import is_running_as_service
 
@@ -956,6 +957,7 @@ async def partial_factory_reset(request: PartialResetRequest):
             copied_files.append(filename)
             _LOGGER.info(f"Copied {filename} to {config_dir}")
         
+        await tell_stored(["all"])
         _LOGGER.info(f"Partial reset completed for device type: {device_type}, categories: {files_to_replace}")
         
         return {
@@ -1171,6 +1173,7 @@ async def factory_reset(request: FactoryResetRequest):
         if mqtt_password and os.path.exists(os.path.join(config_dir, "mqtt.yaml")):
             _keep_mqtt_password(config_dir, mqtt_password)
 
+        await tell_stored(["all"])
         _LOGGER.info(f"Factory reset completed for device type: {device_type}, version: {version}")
         
         return {
@@ -1268,6 +1271,7 @@ async def restore_config_backup(request: RestoreConfigBackupRequest):
             shutil.copy2(yaml_file, dest_path)
             restored_files.append(filename)
             _LOGGER.info(f"Restored {filename} from backup")
+        await tell_stored(["all"])
         
         states_backup = os.path.join(backup_path, STATE_BACKUP)
         states_restored = True

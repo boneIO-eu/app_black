@@ -68,6 +68,7 @@ import NotAvailable from './components/NotAvailable';
 import UpdateFailedNotice from './components/UpdateFailedNotice';
 import ReauthDialog from './components/ReauthDialog';
 import { ConfigProvider } from './contexts/ConfigContext';
+import { forgetConfig } from './api/configCache';
 import { WebSocketContext } from './contexts/WebSocketContext';
 import { TranslationProvider } from './contexts/TranslationContext';
 import { appendModbusHistoryPointToStorage, clearModbusHistoryStorage } from './hooks/useModbusHistory';
@@ -337,6 +338,9 @@ function AppContent() {
       } else if (isGroupEvent(message)) {
         setGroups(prev => upsert(prev, message));
       } else if (isConfigReloadEvent(message)) {
+        // What was read of the configuration is old from here on: a settings
+        // page opened later would save it back.
+        forgetConfig();
         // Config was reloaded. What is shown stays until the device has sent
         // every state again: each one replaces its card in place, and only
         // what did not come back is dropped then (states_sent below). Clearing

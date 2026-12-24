@@ -27,6 +27,7 @@ from boneio.webui.routes.config_core import (
     _get_app_state,
     invalidate_config_cache,
     router,
+    tell_stored,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -153,6 +154,7 @@ async def restore_config(
     config_dir = Path(config_file).parent
     hardware = current_hardware(config_file)
     broker_password = current_broker_password(str(config_dir))
+    restored_files: list[str] = []
 
     try:
         if not file.filename or not file.filename.endswith((".tar.gz", ".tgz")):
@@ -185,7 +187,6 @@ async def restore_config(
         _LOGGER.info(f"Created backup before restore: {backup_path}")
 
         # Extract and restore
-        restored_files = []
         with tarfile.open(fileobj=buffer, mode="r:gz") as tar:
             members = tar.getmembers()
             for member in members:
@@ -250,6 +251,11 @@ async def restore_config(
     except Exception as e:
         _LOGGER.error(f"Failed to restore config: {e}")
         return {"status": "error", "message": f"Failed to restore configuration: {str(e)}"}
+    finally:
+        # Also after a restore that failed halfway. Not before the validation:
+        # it holds the event loop, and the panels would wait for their answer.
+        if restored_files:
+            await tell_stored(["all"])
 
 
 @router.get("/config/backups")
@@ -335,6 +341,7 @@ async def restore_config_backup(
     if not backup_file.exists():
         return {"status": "error", "message": "Backup file not found"}
 
+    restored_files: list[str] = []
     try:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         new_backup_path = backup_dir / f"config_backup_v{__version__}_{timestamp}.tar.gz"
@@ -356,7 +363,6 @@ async def restore_config_backup(
 
         _LOGGER.info(f"Created backup before restore: {new_backup_path}")
 
-        restored_files = []
         with tarfile.open(backup_file, mode="r:gz") as tar:
             members = tar.getmembers()
             for member in members:
@@ -415,6 +421,10 @@ async def restore_config_backup(
     except Exception as e:
         _LOGGER.error(f"Failed to restore backup: {e}")
         return {"status": "error", "message": f"Failed to restore backup: {str(e)}"}
+    finally:
+        # As in restore_config.
+        if restored_files:
+            await tell_stored(["all"])
 
 
 @router.post("/config/create_backup")
