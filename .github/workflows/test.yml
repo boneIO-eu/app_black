@@ -25,7 +25,7 @@ jobs:
 
       - name: Install test dependencies
         run: |
-          pip install pytest pytest-asyncio pytest-cov httpx
+          pip install pytest pytest-asyncio pytest-cov "httpx2>=2.13.0"
           pip install -e .
 
       # The signed plans are the only thing the privileged migration helper will
