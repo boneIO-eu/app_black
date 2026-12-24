@@ -733,7 +733,7 @@ def _validation_hash() -> str:
 
 #: An ``!include`` or ``!include_*`` tag with the path after it: quoted, or
 #: both as one word and with the rest of its line, as it may hold spaces.
-_INCLUDE_TAG = re.compile(r"""!include(?:_\w+)?\s+(?:"([^"]+)"|'([^']+)'|(([^\s,\]}]+).*))""")
+_INCLUDE_TAG = re.compile(r"""!include(_\w+)?\s+(?:"([^"]+)"|'([^']+)'|(([^\s,\]}]+).*))""")
 
 
 def _config_files(config_file: str) -> dict[Path, bytes]:
@@ -751,8 +751,15 @@ def _config_files(config_file: str) -> dict[Path, bytes]:
     while waiting:
         holder = waiting.pop()
         for match in _INCLUDE_TAG.finditer(found[holder].decode("utf-8", "replace")):
-            for name in {group.split(" #")[0].strip() for group in match.groups() if group}:
-                target = holder.parent / name
+            tag, *paths = match.groups()
+            names = {path.split(" #")[0].strip() for path in paths if path}
+            targets = {holder.parent / name for name in names}
+            if tag == "_files":
+                # Several names; the loader looks for all but the first from
+                # the working directory.
+                each = {word for name in names for word in name.split()}
+                targets |= {holder.parent / word for word in each} | {Path(word) for word in each}
+            for target in targets:
                 # !include_dir_* tags name a directory.
                 for path in map(Path, _find_files(target, "*.y*ml")) if target.is_dir() else [target]:
                     if path.resolve() in seen or not path.is_file():
@@ -963,7 +970,9 @@ def _try_load_cached_config(config_file: str) -> dict | None:
         return None
 
 
-def _save_config_cache(config_file: str, validated_config: dict, config_hash: str | None = None) -> None:
+def _save_config_cache(
+    config_file: str, validated_config: dict, config_hash: str | None = None, secrets: dict | None = None
+) -> None:
     """Save validated config to cache file.
 
     Stores the validated config along with the boneIO version and hashes of
@@ -971,8 +980,8 @@ def _save_config_cache(config_file: str, validated_config: dict, config_hash: st
     was written by a build whose classes have since moved. Uses pickle to
     handle TimePeriod and OrderedDict objects.
 
-    ``config_hash`` is of the files from before they were read: one written
-    during the validation is not in ``validated_config``.
+    ``config_hash`` and ``secrets`` are of the files from before they were
+    read: what was written during the validation is not in ``validated_config``.
     """
     import pickle
 
@@ -988,7 +997,7 @@ def _save_config_cache(config_file: str, validated_config: dict, config_hash: st
         baked: dict[str, str] = {}
         leftover = _SECRET_NAMES_LOADED - as_refs
         if leftover:
-            secrets = _load_secrets_for(config_file)
+            secrets = _load_secrets_for(config_file) if secrets is None else secrets
             baked = {name: _secret_digest(secrets.get(name)) for name in sorted(leftover)}
         header = {
             "version": __version__,
@@ -1223,6 +1232,7 @@ def _full_config_validation(
     config_yaml: dict,
     progress_callback: "Callable[[str], None] | None" = None,
     config_hash: str | None = None,
+    secrets: dict | None = None,
 ) -> dict:
     """Validate config.yaml section by section with the section models.
 
@@ -1236,6 +1246,7 @@ def _full_config_validation(
         progress_callback: Optional callable(msg: str) invoked at each
             major step so the caller can update OLED / logs.
         config_hash: Of the config files, from before ``config_yaml`` was read.
+        secrets: What secrets.yaml held then.
     """
     import time as _time
 
@@ -1301,7 +1312,7 @@ def _full_config_validation(
         _LOGGER.info("Config migrated; the cache is written on the next start")
     else:
         _progress("Saving cache...")
-        _save_config_cache(config_file, merged_doc, config_hash)
+        _save_config_cache(config_file, merged_doc, config_hash, secrets)
 
     return merged_doc
 
@@ -1335,6 +1346,9 @@ def load_config_from_file(
     _SECRET_NAMES_LOADED.clear()
     if progress_callback:
         progress_callback("Parsing YAML...")
+    secrets: dict = {}
+    with contextlib.suppress(ConfigurationException):  # it only matters to a config that reads it
+        secrets = _load_secrets_for(config_file)
     try:
         config_hash = _compute_config_dir_hash(config_file)
         config_yaml = load_yaml_file(config_file)
@@ -1350,6 +1364,7 @@ def load_config_from_file(
         config_yaml,
         progress_callback=progress_callback,
         config_hash=config_hash,
+        secrets=secrets,
     )
     _LOGGER.debug("[STARTUP TIMING] load_config_from_file TOTAL: %.2fs", _time.monotonic() - _t0)
 

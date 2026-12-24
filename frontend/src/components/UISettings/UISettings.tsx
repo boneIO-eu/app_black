@@ -573,9 +573,10 @@ export default function UISettings() {
    * unsaved edit: such a section takes in entries that were only added, and
    * anything else is told to the person. Which sections hold edits is looked
    * at once everything is read, as one may be made meanwhile; those that hold
-   * some already are told of at once, as a save would overwrite the change.
+   * some already are told of at once, as a save would overwrite the change,
+   * except the ``known`` ones. Answers with the sections it brought in step.
    */
-  const followStoredSections = useCallback(async (names: string[]) => {
+  const followStoredSections = useCallback(async (names: string[], known: ReadonlySet<string> = new Set()): Promise<string[]> => {
     const turn: Record<string, number> = {};
     for (const s of names) turn[s] = followed.current[s] = (followed.current[s] ?? 0) + 1;
     const edited = (among: string[]) => among.filter(s => unsavedRef.current[s]);
@@ -583,13 +584,13 @@ export default function UISettings() {
       if (changed.length + settled.length === 0) return;
       setChangedElsewhere(prev => [...new Set([...prev.filter(s => !settled.includes(s)), ...changed])]);
     };
-    tell(edited(names));
+    tell(edited(names.filter(s => !known.has(s))));
     let read;
     try {
       read = await readStoredSections(names);
     } catch {
       tell(edited(names));
-      return;
+      return [];
     }
     const { written, stored } = read;
     const latest = names.filter(s => followed.current[s] === turn[s]);
@@ -604,6 +605,7 @@ export default function UISettings() {
       return false;
     });
     tell(changed, latest.filter(s => !changed.includes(s)));
+    return latest;
   }, [readStoredSections, showStored, mergeWrittenEntries]);
 
   /**
@@ -1465,14 +1467,22 @@ export default function UISettings() {
 
   // A change made elsewhere (Home Assistant, the MCP server, another tab)
   // reaches the editor as config_reload. A section with nothing unsaved takes
-  // the stored version; one with unsaved edits keeps them and says so.
+  // the stored version; one with unsaved edits keeps them and says so. A
+  // reload tells its start and its end: what was read since the start is as
+  // it is stored, and read again only for what the devices have by then.
+  const readSinceStart = useRef<Set<string>>(new Set());
   useEffect(() => addGlobalMessageListener((message) => {
     if (!isConfigReloadEvent(message)) return;
     if (configLoadErrorRef.current !== null) {
       void loadConfiguration();
       return;
     }
-    void followStoredSections(message.sections.includes('all') ? Object.keys(loadedRef.current) : message.sections);
+    const names = message.sections.includes('all') ? Object.keys(loadedRef.current) : message.sections;
+    const known = readSinceStart.current;
+    const next = new Set<string>();
+    readSinceStart.current = next;
+    if (message.done === false) void followStoredSections(names).then(read => read.forEach(s => next.add(s)));
+    else void followStoredSections(names, known);
   }), [followStoredSections, loadConfiguration]);
 
   const takeChangedElsewhere = (section: string) => {

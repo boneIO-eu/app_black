@@ -1245,12 +1245,15 @@ async def append_section_entries(section: str, entries: list[dict] = Body(...)):
     return {"written": True, "reloaded": True}
 
 
-async def _announce_reload(sections: list[str]) -> None:
-    """Tell every open panel to clear what it shows of ``sections``."""
+async def _announce_reload(sections: list[str], done: bool) -> None:
+    """Tell every open panel that a reload of ``sections`` starts, or is done. Never raises."""
     from boneio.models.events import ConfigReloadEvent
 
-    if _websocket_manager:
-        await _websocket_manager.broadcast(ConfigReloadEvent(sections=sections).model_dump())
+    try:
+        if _websocket_manager:
+            await _websocket_manager.broadcast(ConfigReloadEvent(sections=sections, done=done).model_dump())
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("Could not tell the panel that %s changed: %s", ", ".join(sections), err)
 
 
 async def _push_states(manager: Manager) -> None:
@@ -1268,13 +1271,10 @@ async def tell_panels(sections: list[str]) -> None:
     """Tell every open panel that ``sections`` changed, then send it the states to show again. Never raises.
 
     Once a reload of them is done, or for a change that needed none: the
-    panels read the configuration and the lists of devices at once, and
-    those are not all there while a reload replaces them.
+    panels read the lists of devices at once, and those are not all there
+    while a reload replaces them.
     """
-    try:
-        await _announce_reload(sections)
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.warning("Could not tell the panel that %s changed: %s", ", ".join(sections), err)
+    await _announce_reload(sections, done=True)
     if _app_state is not None:
         await _push_states(_app_state.manager)
 
@@ -1287,11 +1287,14 @@ async def reload_configuration(
     manager: Manager = _get_app_state().manager
     try:
         try:
+            # The configuration they read is new from here on: a save from
+            # one that shows the old one would undo the change.
+            await _announce_reload(sections or ["all"], done=False)
             result = await manager.reload_config(reload_sections=sections)
         finally:
             # A reload that failed, too: the files changed, and part of what
-            # runs may have.
-            await tell_panels(sections or ["all"])
+            # runs may have. Shielded: so may it when nobody waits any more.
+            await asyncio.shield(tell_panels(sections or ["all"]))
 
         if result.get("status") == "error":
             raise HTTPException(status_code=500, detail=result.get("message", "Failed to reload configuration"))

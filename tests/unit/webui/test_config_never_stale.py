@@ -208,7 +208,7 @@ async def test_after_a_reload_that_failed_the_new_configuration_is_served_and_to
     device.manager.go.set()
     assert await config_core.append_section_entries("remote_outputs", [LAMP]) == {"written": True, "reloaded": False}
     assert await _ids("remote_outputs") == ["lamp"]
-    assert [m["event_type"] for m in device.told] == ["config_reload", "states"]
+    assert [m["event_type"] for m in device.told] == ["config_reload", "config_reload", "states"]
 
 
 async def test_a_file_that_does_not_load_is_an_error_until_it_does(device):
@@ -226,14 +226,37 @@ async def test_a_file_that_does_not_load_is_an_error_until_it_does(device):
     assert await _ids("remote_devices") == ["garage", "cellar"]
 
 
-async def test_the_panels_are_told_once_the_reload_is_done(device):
-    """They read at once, and the lists of devices are empty while these are replaced."""
+async def test_the_panels_are_told_when_a_reload_starts_and_when_it_is_done(device):
+    """At the start the configuration is new already; the lists of devices are whole only at the end."""
     reload = asyncio.create_task(config_core.reload_configuration(["remote_devices"]))
     await device.manager.started.wait()
-    assert device.told == []
+    start = {"event_type": "config_reload", "sections": ["remote_devices"], "done": False}
+    assert device.told == [start]
     device.manager.go.set()
     await reload
-    assert device.told == [{"event_type": "config_reload", "sections": ["remote_devices"]}, {"event_type": "states"}]
+    assert device.told == [start, {**start, "done": True}, {"event_type": "states"}]
+
+
+async def test_a_reload_whose_request_is_cancelled_still_tells_its_end(device):
+    reload = asyncio.create_task(config_core.reload_configuration(["remote_devices"]))
+    await device.manager.started.wait()
+    reload.cancel()
+    await asyncio.sleep(0)
+    reload.cancel()  # as a cancel scope does, at every wait
+    with pytest.raises(asyncio.CancelledError):
+        await reload
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert [m.get("done") for m in device.told] == [False, True, None]
+
+
+async def test_a_panel_that_cannot_be_told_does_not_stop_the_reload(device, monkeypatch):
+    async def broadcast(_message):
+        raise OSError("gone")
+
+    monkeypatch.setattr(config_core, "_websocket_manager", SimpleNamespace(broadcast=broadcast))
+    device.manager.go.set()
+    assert await config_core.reload_configuration(["remote_devices"]) == {"status": "success"}
 
 
 async def test_the_checks_of_a_save_and_a_proposal_see_the_file(device):
@@ -271,6 +294,32 @@ async def test_a_second_save_in_a_row_knows_what_the_first_stored(device):
     with pytest.raises(HTTPException) as err:
         await config_core.update_section_content("web", {"port": 1880})
     assert err.value.status_code == 422
+
+
+async def test_a_file_put_back_after_a_failed_reload_is_taken_up_again(device):
+    """Without it the next plain read, on the event loop, would run the full validation."""
+    included = device.files / "devices" / "all.yaml"
+    device.manager.go.set()
+    for read in (lambda: _ids("remote_devices"), lambda: asyncio.sleep(0)):
+        included.write_text("- id: [garage\n", encoding="utf-8")
+        with pytest.raises(HTTPException):
+            await config_core.reload_configuration(["remote_devices"])
+        assert device.helper.config_in_memory is False
+        included.write_text(GARAGE, encoding="utf-8")
+        await read()
+        assert [e["id"] for e in device.helper.get_config()["remote_devices"]] == ["garage"]
+        assert device.helper.config_in_memory is True
+
+
+async def test_every_file_of_a_list_of_includes_counts(device, monkeypatch):
+    monkeypatch.chdir(device.files)  # where the loader looks for the second
+    for name, entry in (("one.yaml", GARAGE), ("two.yaml", "[]\n")):
+        (device.files / name).write_text(entry, encoding="utf-8")
+    config = device.files / "config.yaml"
+    config.write_text(HEAD + "remote_devices: !include_files one.yaml two.yaml\n", encoding="utf-8")
+    assert await _ids("remote_devices") == ["garage"]
+    (device.files / "two.yaml").write_text(CELLAR, encoding="utf-8")
+    assert await _ids("remote_devices") == ["garage", "cellar"]
 
 
 async def test_a_section_put_as_a_hand_edit_left_it_still_waits_for_a_restart(device):
@@ -329,3 +378,25 @@ def test_a_write_during_the_validation_is_not_taken_for_validated(files, monkeyp
     assert [d["id"] for d in yaml_util.load_config_from_file(path)["remote_devices"]] == ["garage"]
     monkeypatch.undo()
     assert [d["id"] for d in yaml_util.load_config_from_file(path)["remote_devices"]] == ["garage", "cellar"]
+
+
+def test_a_secret_changed_during_the_validation_is_not_taken_for_validated(files, monkeypatch):
+    """A number from secrets.yaml is in the disk cache by value."""
+    path, secrets = str(files / "config.yaml"), files / "secrets.yaml"
+    secrets.write_text("panel_port: 8090\n", encoding="utf-8")
+    (files / "config.yaml").write_text(HEAD + "web:\n  port: !secret panel_port\n", encoding="utf-8")
+    read = yaml_util._read_sections
+
+    def meanwhile(doc, **kwargs):
+        secrets.write_text("panel_port: 8099\n", encoding="utf-8")
+        return read(doc, **kwargs)
+
+    monkeypatch.setattr(yaml_util, "_read_sections", meanwhile)
+    assert yaml_util.load_config_from_file(path)["web"]["port"] == 8090
+    monkeypatch.undo()
+    assert yaml_util.load_config_from_file(path)["web"]["port"] == 8099
+
+
+def test_a_broken_secrets_file_nobody_reads_does_not_stop_the_start(files):
+    (files / "secrets.yaml").write_text("a: [\n", encoding="utf-8")
+    assert yaml_util.load_config_from_file(str(files / "config.yaml"))["boneio"]["name"] == "test"

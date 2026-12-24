@@ -861,6 +861,7 @@ async def _rename(state: Any, key: ApiKey, old: str, new: str) -> str | None:
         return None
     config_core.invalidate_config_cache(written, written_areas)
     try:
+        await config_core._announce_reload(["areas"], done=False)
         # Not under the reload lock: the reload takes it.
         result = await manager.reload_config(["areas"])
     except Exception:
@@ -955,6 +956,7 @@ async def _name(state: Any, key: ApiKey, device: str, target: tuple[str, str, st
         return None
     config_core.invalidate_config_cache(written, entries)
     try:
+        await config_core._announce_reload([section], done=False)
         # Not under the reload lock: the reload takes it.
         result = await manager.reload_config([section])
     except Exception:

@@ -56,6 +56,7 @@ def test_an_output_is_renamed_and_its_section_reloaded(api):
     assert _without(text, "output") == _without(CONFIG, "output")
     api.backups.assert_awaited_once()
     assert api.reloads == [["output"]]
+    assert api.started == [(["output"], False, 0)]  # before the reload
     api.told.assert_awaited_once_with(["output"])
 
 

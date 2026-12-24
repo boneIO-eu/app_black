@@ -133,6 +133,12 @@ def make_api(native_client, monkeypatch):
     monkeypatch.setattr(config_backups, "restore_point", backups)
     told = AsyncMock()
     monkeypatch.setattr(config_core, "tell_panels", told)
+    started: list[tuple] = []
+
+    async def announce(sections, done):
+        started.append((sections, done, len(reloads)))
+
+    monkeypatch.setattr(config_core, "_announce_reload", announce)
     reloads: list[list[str]] = []
 
     async def reload_config(sections):
@@ -144,7 +150,7 @@ def make_api(native_client, monkeypatch):
     monkeypatch.setattr(ctl.mgr, "reload_config", reload_config)
     return SimpleNamespace(
         nc=nc, ctl=ctl, mgr=ctl.mgr, native=native, profile=profile, config=config,
-        inputs=config.parent / "inputs.yaml", backups=backups, told=told, reloads=reloads,
+        inputs=config.parent / "inputs.yaml", backups=backups, told=told, reloads=reloads, started=started,
     )
 
 
@@ -428,6 +434,7 @@ def test_an_area_is_renamed_without_holding_the_reload_lock(api):
     assert _without(text, "areas") == _without(CONFIG, "areas")
     assert api.reloads == [["areas"]]
     api.backups.assert_awaited_once()
+    assert api.started == [(["areas"], False, 0)]  # before the reload
     api.told.assert_awaited_once_with(["areas"])
 
 
@@ -488,7 +495,7 @@ async def test_panels_are_told_and_a_panel_that_fails_is_only_logged(monkeypatch
 
     await config_core.tell_panels(["output"])
 
-    assert broadcasts == [{"event_type": "config_reload", "sections": ["output"]}]
+    assert broadcasts == [{"event_type": "config_reload", "sections": ["output"], "done": True}]
     assert pushed == [manager]
 
     monkeypatch.setattr(config_core, "_websocket_manager", SimpleNamespace(broadcast=AsyncMock(side_effect=OSError)))

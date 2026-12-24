@@ -342,8 +342,11 @@ function AppContent() {
         // what did not come back is dropped then (states_sent below). Clearing
         // the lists here made a rename redraw the whole page, card by card.
         //
-        // The device sends the states once the reload is done. Should that
-        // never come (a reload that failed part way), ask for them.
+        // Only at the end of a reload: states sent before it, asked for by
+        // this panel or another, leave out what is being replaced just then.
+        if (message.done === false) return;
+        // The device sends the states right after. Should they never come,
+        // ask for them.
         const sections = message.sections;
         console.log('🔄 Config reload event received for sections:', sections);
         const pending = reloadRef.current ?? { seen: new Map<string, Set<string>>(), timer: 0 };

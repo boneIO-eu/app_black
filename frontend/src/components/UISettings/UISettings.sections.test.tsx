@@ -215,8 +215,9 @@ describe('UISettings and a controller paired with', () => {
 
 describe('UISettings, unsaved changes and a reload', () => {
   const device = (id: string, name: string) => ({ id, name, protocol: 'mqtt', device_type: 'boneio_black' });
-  const reload = () => {
-    for (const listener of socketListeners) listener({ event_type: 'config_reload', sections: ['remote_devices'] });
+  /** ``done`` false at the start of a reload, true at its end; left out for a change without one. */
+  const reload = (done?: boolean) => {
+    for (const listener of socketListeners) listener({ event_type: 'config_reload', sections: ['remote_devices'], done });
   };
   const notice = () => screen.queryByText('settings.changed_elsewhere');
   const start = async () => {
@@ -354,6 +355,55 @@ describe('UISettings, unsaved changes and a reload', () => {
     expect(notice()).toBeNull();
     expect(screen.queryAllByText('Barn')).toHaveLength(0);
     expect(screen.getAllByText('Cellar').length).toBeGreaterThan(0);
+  });
+
+  it('keeps an edit made between the start of a reload and its end, without a warning that is not true', async () => {
+    await start();
+    config.remote_devices = [device('attic', 'Loft'), device('barn', 'Barn')];
+    reload(false);
+    expect((await screen.findAllByText('Loft')).length).toBeGreaterThan(0);
+    removeBarn();
+    const read = await holdRead();
+    reload(true);
+    await waitFor(() => expect(read.asked()).toBe(true));
+    expect(notice()).toBeNull();
+    read.answer();
+    await later();
+    expect(notice()).toBeNull();
+    expect(screen.queryAllByText('Barn')).toHaveLength(0);
+    expect(screen.getAllByText('Loft').length).toBeGreaterThan(0);
+  });
+
+  it('does not warn again at the end of a reload of what was taken since its start', async () => {
+    await start();
+    removeBarn();
+    config.remote_devices = [device('attic', 'Loft'), device('barn', 'Barn')];
+    reload(false);
+    await later();
+    fireEvent.click(notice()!.parentElement!.querySelector('button')!);
+    expect((await screen.findAllByText('Loft')).length).toBeGreaterThan(0);
+    reload(true);
+    await later();
+    expect(notice()).toBeNull();
+    expect(screen.getAllByText('Barn').length).toBeGreaterThan(0);
+  });
+
+  it('warns at once at the end of a reload when the start was not read yet', async () => {
+    await start();
+    config.remote_devices = [device('attic', 'Loft'), device('barn', 'Barn')];
+    const first = await holdRead();
+    reload(false);
+    await waitFor(() => expect(first.asked()).toBe(true));
+    removeBarn();
+    const second = await holdRead();
+    reload(true);
+    await waitFor(() => expect(second.asked()).toBe(true));
+    expect(notice()).toBeTruthy();
+    first.answer();
+    second.answer();
+    await later();
+    expect(notice()).toBeTruthy();
+    expect(screen.queryAllByText('Barn')).toHaveLength(0);
   });
 
   it('still warns when an entry was changed beside the added one', async () => {

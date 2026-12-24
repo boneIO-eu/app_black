@@ -178,6 +178,12 @@ export interface ScheduleEvent {
 export interface ConfigReloadEvent {
   event_type: 'config_reload';
   sections: string[];
+  /**
+   * False at the start of a reload: the stored configuration is new already,
+   * what runs is being replaced. True at its end, and for a change that needed
+   * none; every state follows then.
+   */
+  done?: boolean;
 }
 
 export interface StartupStatusEvent {

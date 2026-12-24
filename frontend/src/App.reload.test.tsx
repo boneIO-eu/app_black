@@ -1,0 +1,73 @@
+// @vitest-environment jsdom
+/**
+ * What the live lists show while the controller reloads its configuration. It
+ * tells the start and the end of a reload; the states it sends then are what
+ * decides which cards stay.
+ */
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { useContext, type ReactNode } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import App from './App';
+import { WebSocketContext } from './contexts/WebSocketContext';
+
+const { socket, passThrough } = vi.hoisted(() => ({
+  socket: { send: (_message: unknown) => {} },
+  passThrough: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock('./hooks/useWebSocket', async (importOriginal) => {
+  const addMessageListener = (listener: (message: unknown) => void) => { socket.send = listener; return () => {}; };
+  const addConnectionStateListener = () => () => {};
+  return {
+    ...(await importOriginal<typeof import('./hooks/useWebSocket')>()),
+    requestStateResync: vi.fn(),
+    useWebSocket: () => ({ error: null, addMessageListener, addConnectionStateListener }),
+  };
+});
+vi.mock('./hooks/useAuth', () => ({
+  AuthProvider: passThrough,
+  useAuth: () => ({ isAuthenticated: true, isAuthRequired: true, isLoading: false, role: 'admin', isAdmin: true }),
+}));
+vi.mock('./contexts/AppInitContext', () => ({
+  AppInitProvider: passThrough,
+  useAppInit: () => ({ isApiAvailable: true, panelState: 'ok', isLoading: false, needsOnboarding: false }),
+}));
+vi.mock('./contexts/ConfigContext', () => ({ ConfigProvider: passThrough }));
+vi.mock('./contexts/TranslationContext', () => ({ TranslationProvider: passThrough }));
+vi.mock('./components/Layout', () => ({ default: passThrough }));
+vi.mock('./components/SecurityUpdatePrompt', () => ({ default: () => null }));
+vi.mock('./components/UpdateFailedNotice', () => ({ default: () => null }));
+vi.mock('./components/ReauthDialog', () => ({ default: () => null }));
+vi.mock('./components/OutputsView', () => ({
+  default: () => <p data-testid="shown">{useContext(WebSocketContext)?.outputs.map((o) => o.entity_id).join(' ')}</p>,
+}));
+// The other pages are only fetched ahead of time.
+window.requestIdleCallback = (() => 0) as unknown as typeof window.requestIdleCallback;
+window.cancelIdleCallback = () => {};
+
+const send = (...messages: object[]) => act(() => { for (const message of messages) socket.send(message); });
+const output = (id: string) => ({ event_type: 'output', entity_id: id, state: { id, state: 'ON' } });
+const reload = (done: boolean) => ({ event_type: 'config_reload', sections: ['output'], done });
+const sent = { event_type: 'states_sent' };
+const shown = () => screen.getByTestId('shown').textContent;
+
+beforeEach(async () => {
+  render(<App />);
+  await screen.findByTestId('shown');
+  await send(output('hall'), output('attic'));
+  expect(shown()).toBe('hall attic');
+});
+afterEach(cleanup);
+
+it('drops what did not come back once the reload is done', async () => {
+  await send(reload(false), output('attic'), reload(true));
+  expect(shown()).toBe('hall attic');
+  await send(output('hall'), sent);
+  expect(shown()).toBe('hall');
+});
+
+it('keeps every card when all states are asked for in the middle of a reload', async () => {
+  await send(reload(false), output('hall'), sent);
+  expect(shown()).toBe('hall attic');
+  await send(reload(true), output('hall'), output('attic'), sent);
+  expect(shown()).toBe('hall attic');
+});

@@ -587,17 +587,21 @@ class ConfigHelper:
         
         if as_stored:
             with self._read_lock:
-                stamp = config_stamp(self._config_file_path)
-                if self._stored is not None and stamp is not None and self._stored[0] == stamp:
-                    return self._stored[1]
-                config = self._read_files()
+                config = self._stored_if_same(config_stamp(self._config_file_path))
+                if config is None:
+                    config = self._read_files()
                 if self._config_cache is None:
                     self._config_cache = dict(config)
                 return config
 
         if self._config_cache is None:
-            _LOGGER.debug("Loading config from file: %s", self._config_file_path)
             stamp = config_stamp(self._config_file_path)
+            # A reload that failed emptied the cache, and the files are as
+            # they were read before it.
+            if (stored := self._stored_if_same(stamp)) is not None:
+                self._config_cache = dict(stored)
+                return self._config_cache
+            _LOGGER.debug("Loading config from file: %s", self._config_file_path)
             config = load_config_from_file(self._config_file_path)
             if config is None:
                 raise ValueError(f"Failed to load config from file: {self._config_file_path}")
@@ -605,6 +609,11 @@ class ConfigHelper:
             self._config_cache = dict(config)
         
         return self._config_cache
+
+    def _stored_if_same(self, stamp: str | None) -> dict[str, Any] | None:
+        """What was last read from the files, if ``stamp`` says that they still hold it."""
+        stored = self._stored
+        return stored[1] if stored is not None and stamp is not None and stored[0] == stamp else None
 
     @property
     def config_in_memory(self) -> bool:

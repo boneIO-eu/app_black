@@ -175,15 +175,18 @@ class ScheduleEvent(BaseModel):
 class ConfigReloadEvent(BaseModel):
     """Config reload event - triggered when configuration is reloaded.
     
-    Frontend should clear old states and wait for fresh data.
+    Sent twice: at the start, when the stored configuration is new already,
+    and once what runs is as well; then every state follows.
     
     Attributes:
         event_type: Type of event (always "config_reload")
         sections: List of reloaded section names
+        done: False at the start of a reload; True at its end, and for a change that needed none
     """
     
     event_type: Literal["config_reload"] = "config_reload"
     sections: list[str]
+    done: bool = True
 
 
 class InputsReloadedEvent(BaseModel):
