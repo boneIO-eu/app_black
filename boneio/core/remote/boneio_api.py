@@ -15,9 +15,12 @@ Invariants:
   where it is found. The configuration is not changed: ``is_at`` compares with
   the address there. An address is followed from the first ``hello`` with the
   right serial there, and from then on takes turns with the configured one while
-  neither answers, each after its own waits. So does a found one that answered
-  over HTTP, which only who has the certificate can, but is not ready or is full.
-  A neighbour that is full or says to wait is asked nowhere until that wait ends;
+  neither answers, each after its own waits. So does, until the next search that
+  finds any, a found one that does not answer or is not ready or full: a
+  controller is announced well before it listens. One whose certificate does not
+  check, or that refuses the key, does not. The configured one goes first once
+  its wait is over, so another delays it by one time-out at most. A neighbour
+  that is full or says to wait is asked nowhere until that wait ends;
 - what announces a serial is not to be believed: the key goes only to who has
   the stored certificate authority, and nothing met at a found address ends the
   attempts before its ``hello`` told the right serial. A neighbour trusted by its
@@ -134,8 +137,8 @@ RECONNECT_SECONDS = 5.0
 ATTEMPTS = 3
 #: Seconds from one such search to the next, at least.
 SEARCH_SECONDS = 300.0
-#: Most addresses tried after one search.
-MAX_FOUND = 8
+#: Most found addresses in use at a time. Each may take the 10 s time-out of an attempt, in which no other is tried.
+MAX_FOUND = 3
 #: Seconds the changes of the neighbour's entities are gathered for before the catalogue is stored.
 CATALOGUE_DELAY = 2.0
 #: Seconds after which no action runs any more for a press, or for a change of an input.
@@ -171,6 +174,9 @@ _restarts: Counter[str] = Counter()
 
 #: No further attempt is made after these at a known address: that of the configuration, or one followed to.
 _GIVEN_UP = frozenset({LinkState.NOT_PAIRED, LinkState.PAIR_AGAIN, LinkState.VERSION})
+
+#: What a found address may answer while the neighbour there is still starting, or is full.
+_MAY_START = frozenset({LinkState.OFFLINE, LinkState.API_OFF, LinkState.FULL})
 
 #: A native API command and its arguments; _NOTHING when the entity is already where the action would put it.
 Plan = tuple[str, dict[str, Any]]
@@ -286,11 +292,8 @@ def _refused_as_full(error: BoneIOError) -> bool:
     return isinstance(error, CannotConnect) and str(error).endswith("HTTP 503")
 
 
-def _answered(error: BoneIOError) -> bool:
-    """Whether the connection was refused over HTTP, so by who has the certificate that was checked."""
-    return isinstance(error, RateLimited | Forbidden) or (
-        isinstance(error, CannotConnect) and "with HTTP " in str(error)
-    )
+class _AnotherController(CannotConnect):
+    """Who has the certificate and takes the key told another serial."""
 
 
 def link_after(error: BoneIOError) -> LinkState:
@@ -525,8 +528,8 @@ class BoneioApiDevice(RemoteDevice):
         configured = self._at
         #: Found, and not tried yet.
         found: list[tuple[str, int]] = []
-        #: Found, and answered without a hello: they take turns too.
-        answered: set[tuple[str, int]] = set()
+        #: Found, and may be the neighbour that is still starting: they take turns too.
+        waiting: set[tuple[str, int]] = set()
         failures = 0
         #: Address -> how often it failed since the last connection, and when it may be tried again.
         failed: Counter[tuple[str, int]] = Counter()
@@ -538,7 +541,7 @@ class BoneioApiDevice(RemoteDevice):
                 if self._over.done():
                     raise self._over.result()
                 failures = 0
-                for kept in (found, answered, failed, due):
+                for kept in (found, waiting, failed, due):
                     kept.clear()
                 error = await self._over
             except BoneIOError as err:
@@ -555,34 +558,41 @@ class BoneioApiDevice(RemoteDevice):
             if self._given_up:
                 return
             pause = due[self._at] = clock() + aioboneio_client._delay(error, max(failed[self._at] - 1, 0))
-            if not proven and _answered(error):
-                answered.add(self._at)
+            waiting.discard(self._at)
+            if not proven and link_after(error) in _MAY_START and not isinstance(error, _AnotherController):
+                waiting.add(self._at)
             busy = isinstance(error, RateLimited) or _refused_as_full(error)
             if busy or self._at == self._moved:
                 # The neighbour was found: the rest are its other addresses, or not it.
                 found.clear()
             if may_follow and failures >= ATTEMPTS:
-                turns = [configured, *([self._moved] if self._moved else []), *(answered - {self._moved})]
                 if not busy and not found and clock() - self._searched >= SEARCH_SECONDS:
                     self._searched = clock()
-                    self._said = {at: link for at, link in self._said.items() if at in turns}
-                    found = await self._search(turns)
+                    if announced := await self._search():
+                        found = [at for at in announced if at not in waiting]
+                        waiting.intersection_update(announced)
+                    self._said = {at: link for at, link in self._said.items()
+                                  if at in (configured, self._moved) or at in waiting}
                 if found:
                     self._go_to(client, found.pop(0))
                     continue
-                self._go_to(client, min(turns, key=lambda at: due.get(at, 0.0)))
+                others = waiting if self._moved is None else waiting | {self._moved}
+                if due.get(configured, 0.0) <= clock():
+                    self._go_to(client, configured)
+                else:
+                    self._go_to(client, min((configured, *others), key=lambda at: due.get(at, 0.0)))
             if not busy:
                 pause = due.get(self._at, 0.0)
             await asyncio.sleep(max(pause - clock(), 0.0))
 
-    async def _search(self, known: list[tuple[str, int]]) -> list[tuple[str, int]]:
-        """Where the neighbour's serial is announced, but for the ``known`` addresses. Nothing there is proven."""
+    async def _search(self) -> list[tuple[str, int]]:
+        """Where the neighbour's serial is announced, but for the known addresses. Nothing there is proven."""
         found = [
             (seen.host, seen.port)
             for seen in await browse()
             if seen.api and seen.https and serial_key(seen.serial) == serial_key(self._serial)
         ]
-        found = [at for at in found if at not in known]
+        found = [at for at in found if at not in ((self._host, self._port), self._moved)]
         # Any of too many, so that no flood of them hides the neighbour for good.
         return found if len(found) <= MAX_FOUND else random.sample(found, MAX_FOUND)
 
@@ -675,7 +685,7 @@ class BoneioApiDevice(RemoteDevice):
                     self._set_link(LinkState.PAIR_AGAIN)
                     self._give_up()
                 else:
-                    self._over.set_result(CannotConnect("another controller"))
+                    self._over.set_result(_AnotherController())
                 return
             if self._at not in (configured, self._moved):
                 _LOGGER.info("'%s' is now at %s:%s; the configuration has %s:%s", self.name, *self._at, *configured)

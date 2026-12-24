@@ -73,6 +73,8 @@ async def serving(app, sock: socket.socket | None = None, tls: tuple[str, str] |
     if sock is None:
         sock = socket.socket()
         sock.bind(("127.0.0.1", 0))
+    # Else a connection made before the server runs is refused.
+    sock.listen()
     port = sock.getsockname()[1]
     config = hypercorn.config.Config()
     config.bind = [f"fd://{sock.detach()}"]
@@ -1659,6 +1661,72 @@ async def test_a_controller_found_while_it_starts_is_not_forgotten(peer, around,
         assert around.searches == 1
 
 
+@pytest.fixture
+def tried(monkeypatch):
+    """The port of every attempt."""
+    ports: list[int] = []
+    start = aioboneio.Client.start
+    monkeypatch.setattr(aioboneio.Client, "start", lambda client: ports.append(client._port) or start(client))
+    return ports
+
+
+async def test_a_controller_announced_before_it_listens_is_not_missed(peer, around, gone, tried):
+    """Its application starts, and announces it, well before the server in front of it."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    around.found = [at(port)]
+    device = peer.device(gone)
+    await device.start_connection()
+    # They take turns.
+    await until(lambda: tried.count(port) > 2 and gone in tried[tried.index(port):])
+    async with serving(peer.app, _bound(port)):
+        await until(lambda: device.link is LinkState.CONNECTED)
+        assert device.followed == ("127.0.0.1", port) and around.searches == 1
+
+
+async def test_silent_addresses_hold_the_configured_one_back_by_one_time_out_at_most(
+        peer, around, tried, monkeypatch):
+    opened = aioboneio_client.Connection.open
+    monkeypatch.setattr(aioboneio_client.Connection, "open", lambda *args: opened(*args, timeout=0.1))
+    configured = socket.socket()
+    configured.bind(("127.0.0.1", 0))
+    home, held = configured.getsockname()[1], []          # a connection let go of is closed
+    async with contextlib.AsyncExitStack() as stack:
+        for _ in range(boneio_api.MAX_FOUND + 3):
+            silent = await asyncio.start_server(lambda *streams: held.append(streams), "127.0.0.1", 0)
+            stack.callback(silent.close)
+            around.found.append(at(silent.sockets[0].getsockname()[1]))
+        device = peer.device(home)
+        await device.start_connection()
+        await until(lambda: len(tried) == 24, 10)
+        others = set(tried) - {home}
+        assert len(others) == boneio_api.MAX_FOUND and all(tried.count(port) > 1 for port in others)
+        rotation = tried[tried.index(home, 3):]           # after the first pass over what was found
+        assert all(home in pair for pair in zip(rotation, rotation[1:], strict=False))
+        async with serving(peer.app, configured):
+            await until(lambda: device.link is LinkState.CONNECTED)
+            assert device.followed is None and around.searches == 1
+        for _, writer in held:
+            writer.close()
+
+
+async def test_a_search_replaces_the_addresses_that_did_not_answer(peer, around, gone, tried, monkeypatch):
+    with socket.socket() as one, socket.socket() as other:
+        for sock in (one, other):
+            sock.bind(("127.0.0.1", 0))
+        first, second = one.getsockname()[1], other.getsockname()[1]
+        around.found = [at(first)]
+        await peer.device(gone).start_connection()
+        await until(lambda: tried.count(first) == 2)
+        around.found = [at(second)]
+        monkeypatch.setattr(boneio_api, "SEARCH_SECONDS", 0.0)
+        await until(lambda: second in tried)
+        before = tried.count(first)
+        await until(lambda: tried.count(second) == 4)
+        assert tried.count(first) == before
+
+
 @pytest.mark.parametrize("status", [503, 429])
 async def test_a_full_or_busy_neighbour_is_not_asked_at_another_address(peer, around, status):
     asked, elsewhere = [], []
@@ -1735,6 +1803,16 @@ async def test_an_impostor_gets_no_key_and_hides_neither_address(peer, around, r
         await device.start_connection()
         await until(lambda: device.link is LinkState.CONNECTED)
         assert device._at[1] == port and around.searches == 1 and seen == []
+
+
+async def test_an_impostor_is_tried_once_a_search(peer, around, real_tls, gone, tried, tmp_path, monkeypatch):
+    # All waits are alike: that after a certificate that does not check is no reason.
+    monkeypatch.setattr(aioboneio_client, "BACKOFF_SECONDS", (0.02,))
+    async with _impostor(tmp_path, []) as false_port:
+        around.found = [at(false_port)]
+        await peer.device(gone).start_connection()
+        await until(lambda: len(tried) == 10)
+        assert tried.count(false_port) == 1 and around.searches == 1
 
 
 async def test_another_device_at_the_old_address_does_not_hold_the_followed_one_back(
