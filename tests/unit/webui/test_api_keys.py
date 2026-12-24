@@ -54,6 +54,13 @@ def keys(users):
     return ApiKeyStore.beside(users)
 
 
+def _finish_key_writes():
+    """Wait for the writes a use of a key left to its threads."""
+    for thread in threading.enumerate():
+        if thread.name.startswith("api-key-"):
+            thread.join()
+
+
 # ------------------------------------------------------------------- store
 
 
@@ -123,10 +130,21 @@ class TestStore:
         assert again.authenticate(secret).effective_permissions() == {}
         assert json.loads(keys._path.read_text(encoding="utf-8"))["keys"][0]["scope"] == "propose"
         assert "now only proposes" in caplog.text
+        _finish_key_writes()
         # One that was allowed to save keeps its scope.
         raw["keys"][0].update(scope="write", permissions={"control": True, "config": True, "areas": True, "names": True})
         keys._path.write_text(json.dumps(raw), encoding="utf-8")
         assert ApiKeyStore.beside(users).authenticate(secret).scope is KeyScope.WRITE
+
+    def test_recording_a_use_keeps_a_change_made_to_the_file_since(self, keys):
+        key, secret = keys.create("Claude", "pawel", KeyScope.READ, 30)
+        assert keys.authenticate(secret) is not None
+        _finish_key_writes()
+        changed = json.dumps({"version": 1, "keys": []})
+        keys._path.write_text(changed, encoding="utf-8")
+        keys._save_use(key.id)
+        assert keys._path.read_text(encoding="utf-8") == changed
+        assert keys.authenticate(secret) is None
 
     def test_a_key_file_without_the_field_reads_as_the_defaults(self, keys):
         key, secret = keys.create("Old", "pawel", KeyScope.INTEGRATION, 30)

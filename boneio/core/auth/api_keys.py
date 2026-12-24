@@ -433,7 +433,13 @@ class ApiKeyStore:
         self._save_quietly(f"record when API key {key_id} was used")
 
     def _save_quietly(self, what: str) -> None:
+        """Save what no request waits for, unless the file changed since it was read.
+
+        Such a change stands and is read at the next use.
+        """
         with self._lock:
+            if self._file_stamp() != self._stamp:
+                return
             try:
                 self._save()
             except ApiKeyError as err:
