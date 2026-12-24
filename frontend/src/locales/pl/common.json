@@ -698,6 +698,7 @@
     "resetting": "Przywracanie...",
     "copied_files": "Skopiowane pliki",
     "restart_required": "Wymagany restart aby zastosować zmiany",
+    "states_not_restored": "Konfiguracja została przywrócona, ale zapisanych stanów nie udało się przywrócić.",
     "config_backups": "Kopie Zapasowe Konfiguracji",
     "no_config_backups": "Brak dostępnych kopii zapasowych konfiguracji.",
     "show_config_backups": "Pokaż kopie zapasowe ({{count}})",

@@ -758,6 +758,7 @@
     "resetting": "Resetting...",
     "copied_files": "Copied files",
     "restart_required": "Restart required to apply changes",
+    "states_not_restored": "The configuration was restored, but the saved states could not be.",
     "config_backups": "Configuration Backups",
     "no_config_backups": "No configuration backups available.",
     "show_config_backups": "Show Backups ({{count}})",

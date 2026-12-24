@@ -24,6 +24,7 @@ interface FactoryResetResult {
   backup_path?: string;
   copied_files?: string[];
   restart_required?: boolean;
+  states_restored?: boolean;
 }
 
 /** One entry of the config backups listing. */
@@ -128,6 +129,9 @@ export default function FactoryResetSection({ onRestartRequired }: FactoryResetS
     try {
       const { data } = await axios.post('/api/factory_reset/restore_backup', { backup_path: backupPath });
       setFactoryResetResult(data);
+      if (data.status === 'success' && data.restart_required) {
+        onRestartRequired();
+      }
     } catch (err) {
       setFactoryResetResult({ status: 'error', message: 'Failed to restore backup' });
     }
@@ -226,10 +230,19 @@ export default function FactoryResetSection({ onRestartRequired }: FactoryResetS
 
           {factoryResetResult && (
             <NoticeCallout
-              variant={factoryResetResult.status === 'success' ? 'success' : 'error'}
+              variant={
+                factoryResetResult.status !== 'success'
+                  ? 'error'
+                  : factoryResetResult.states_restored === false ? 'warning' : 'success'
+              }
               message={
                 <>
                   <span className="block wrap-break-word">{factoryResetResult.message}</span>
+                  {factoryResetResult.states_restored === false && (
+                    <span className="block text-xs font-semibold mt-1">
+                      {t('device_management.states_not_restored')}
+                    </span>
+                  )}
                   {factoryResetResult.backup_path && (
                     <span className="block text-xs opacity-70 mt-1 break-all">
                       {t('device_management.backup_created')}: {factoryResetResult.backup_path}

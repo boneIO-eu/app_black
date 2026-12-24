@@ -1270,12 +1270,17 @@ async def restore_config_backup(request: RestoreConfigBackupRequest):
             _LOGGER.info(f"Restored {filename} from backup")
         
         states_backup = os.path.join(backup_path, STATE_BACKUP)
+        states_restored = True
         if os.path.isfile(states_backup):
-            states_of(os.path.join(config_dir, "config.yaml")).restore(states_backup)
+            states_restored = states_of(os.path.join(config_dir, "config.yaml")).restore(states_backup)
+        message = "Configuration restored from backup"
+        if not states_restored:
+            message += ", but the saved states could not be restored"
         
         return {
             "status": "success",
-            "message": "Configuration restored from backup",
+            "message": message,
+            "states_restored": states_restored,
             "restored_files": restored_files,
             "restart_required": True
         }

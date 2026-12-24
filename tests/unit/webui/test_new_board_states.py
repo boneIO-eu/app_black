@@ -150,6 +150,17 @@ async def test_a_backup_without_states_leaves_them_alone(home, monkeypatch):
     assert json.loads(running.path.read_text(encoding="utf-8"))["output"] == {"out_01": True, "out_02": True}
 
 
+async def test_states_that_cannot_be_restored_are_told_in_the_answer(home, monkeypatch):
+    _running(home, monkeypatch)
+    backup = home / "backup"
+    backup.mkdir()
+    (backup / "config.yaml").write_text("boneio:\n  name: old\n")
+    (backup / update.STATE_BACKUP).write_text("{broken")
+    answer = await update.restore_config_backup(update.RestoreConfigBackupRequest(backup_path=str(backup)))
+    assert (answer["status"], answer["restart_required"], answer["states_restored"]) == ("success", True, False)
+    assert "states" in answer["message"]
+
+
 async def test_a_reset_that_fails_while_copying_can_be_restored(home, monkeypatch):
     _old_config(home)
     running = _running(home, monkeypatch)
