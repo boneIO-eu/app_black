@@ -1,4 +1,4 @@
-"""Announce the panel on the local network over mDNS, as ``_boneio._tcp``.
+"""mDNS, as ``_boneio._tcp``: announce the panel, find the other controllers.
 
 Lets anything on the LAN - Home Assistant first of all - find a controller
 without being told its address. Done through avahi-daemon, which the system
@@ -10,9 +10,16 @@ the announcement for as long as it runs, as the boneio user, no root needed.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import ipaddress
 import logging
+import re
 import shutil
+from collections.abc import Collection
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
+
+from boneio.core.config.models.remote_devices import serial_key
 
 if TYPE_CHECKING:
     from boneio.core.config.config_helper import ConfigHelper
@@ -107,3 +114,115 @@ async def advertise(config_helper: ConfigHelper) -> None:
     finally:
         if proc is not None:
             await _stop(proc)
+
+
+#: Longest name or device type taken from another controller's announcement.
+_TEXT_CAP = 64
+#: Most output of one search that is read.
+_OUTPUT_CAP = 1 << 20
+_SERIAL = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_TXT_RECORD = re.compile(rb'"((?:\\.|[^"\\])*)"')
+_ESCAPE = re.compile(rb"\\(\d{3}|.)")
+
+
+@dataclass(frozen=True, slots=True)
+class FoundController:
+    """A controller as it announces itself. Nothing here is proven."""
+
+    serial: str
+    name: str
+    host: str
+    port: int
+    device_type: str
+    api: bool
+    https: bool
+
+
+def _unescape(raw: bytes) -> str:
+    """Undo avahi's escaping: a backslash before a character or a decimal byte."""
+
+    def byte(match: re.Match[bytes]) -> bytes:
+        code = match[1]
+        if len(code) == 1:
+            return code
+        return bytes([int(code)]) if int(code) < 256 else b""
+
+    return _ESCAPE.sub(byte, raw).decode("utf-8", "replace")
+
+
+def _text(value: str) -> str:
+    return "".join(char for char in value if char.isprintable())[:_TEXT_CAP]
+
+
+def _resolved(line: bytes) -> FoundController | None:
+    """The controller on one line of ``avahi-browse --parsable``, if it can be used."""
+    # =;interface;protocol;name;type;domain;host name;address;port;TXT. Only the
+    # TXT records, the last field, may hold a bare semicolon.
+    fields = line.split(b";", 9)
+    if len(fields) != 10 or fields[0] != b"=" or fields[2] != b"IPv4":
+        return None
+    records = (_unescape(record).partition("=") for record in _TXT_RECORD.findall(fields[9]))
+    txt = {key: value for key, _, value in records}
+    serial = txt.get("effective_serial") or txt.get("serial", "")
+    try:
+        host = str(ipaddress.IPv4Address(fields[7].decode("ascii")))
+        port = int(fields[8])
+    except ValueError:
+        return None
+    if not _SERIAL.fullmatch(serial) or not 1 <= port <= 65535:
+        return None
+    return FoundController(
+        serial=serial,
+        name=_text(txt.get("name", "")) or serial,
+        host=host,
+        port=port,
+        device_type=_text(txt.get("device_type", "")),
+        api=txt.get("api") == "1",
+        https=txt.get("proto") == "https",
+    )
+
+
+async def browse(timeout: float = 3.0, own_serials: Collection[str] = ()) -> list[FoundController]:
+    """The controllers announcing themselves on the local network.
+
+    Asks avahi-daemon through ``avahi-browse``. A controller seen on several
+    interfaces is returned once, at the address it was first seen on.
+
+    Args:
+        timeout: Seconds to wait; what was read by then is returned.
+        own_serials: This controller's serials, which are left out.
+
+    Returns:
+        The controllers found; empty when there is no way to look.
+    """
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "avahi-browse",
+            "--resolve",
+            "--parsable",
+            "--terminate",
+            SERVICE_TYPE,
+            stdout=asyncio.subprocess.PIPE,
+        )
+    except OSError as err:
+        _LOGGER.info("Cannot run avahi-browse, not looking for controllers: %s", err)
+        return []
+    output = bytearray()
+    try:
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(timeout):
+                while len(output) < _OUTPUT_CAP and (chunk := await proc.stdout.read(65536)):
+                    output += chunk
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        # Reads what is left in the pipe, which wait() alone could stall on.
+        await proc.communicate()
+    found: dict[str, FoundController] = {}
+    own = {serial_key(serial) for serial in own_serials}
+    # What follows the last newline is a line cut short.
+    for line in bytes(output).split(b"\n")[:-1]:
+        controller = _resolved(line)
+        if controller is not None and serial_key(controller.serial) not in own:
+            found.setdefault(serial_key(controller.serial), controller)
+    return list(found.values())
