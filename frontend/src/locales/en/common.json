@@ -4134,7 +4134,7 @@
     "offline": "Does not answer. Check that it is on and connected to the network. The connection comes back by itself.",
     "not_paired": "There is no key for this controller here, for example after a backup was restored. Pair it again.",
     "pair_again": "No longer accepts the stored key: it expired or was revoked there. Pair it again.",
-    "certificate_changed": "Something with another certificate answers at its address. That controller was reinstalled or replaced, or another device has this address. A new code settles it: pair it again.",
+    "certificate_changed": "A device with another certificate answers at its address. If the controller was reinstalled, pair it again. If it was replaced with another one, it appears on the list as a new device once paired.",
     "api_off": "Its native API is off. In its panel turn it on in Settings > API access and restart the app. The connection comes back by itself.",
     "full": "It already serves as many API clients as it can. Revoke a key there that you no longer use (Settings > API access). The connection comes back by itself.",
     "version": "The application versions of the two controllers do not fit each other. Update the older one. If that was the other controller, restart the app here afterwards.",
@@ -4147,7 +4147,7 @@
     "title": "Add a boneIO Black controller",
     "intro": "This controller will use the other one's outputs, covers and inputs over its API, without an MQTT broker or CAN.",
     "again_title": "Pair again: {{name}}",
-    "again_intro": "A new code replaces the stored key. Outputs, inputs and actions stay as they are.",
+    "again_intro": "A new code will replace the stored key. If it is the same controller, the outputs, inputs and actions stay as they are.",
     "found_title": "Controllers on the network",
     "search": "Search the network",
     "search_again": "Search again",
@@ -4200,7 +4200,9 @@
       "not_saved": "The pairing succeeded, but the configuration could not be saved. Press “Finish adding”, the code is no longer needed.",
       "not_applied": "The device is saved, but the controller did not load the new configuration. Press “Finish adding”, the code is no longer needed. If that does not help, restart the app.",
       "no_answer": "This controller did not answer in time. Look at the list of devices. If the other controller is not on it, try again with the same code."
-    }
+    },
+    "replaced": "This is another controller than “{{old}}”, so it was added as a new device. In the output and input entries of the old device choose the new one, then remove the old one.",
+    "old_key": "The previous key stays on that controller until you revoke it there."
   },
   "threshold": {
     "condition": "Condition",

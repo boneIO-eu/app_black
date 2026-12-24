@@ -10,7 +10,7 @@ import { CONFIG_SAVED_ELSEWHERE } from '@/components/canNodes';
 const get = vi.fn();
 const post = vi.fn();
 vi.mock('@/api/axios', () => ({ default: { get: (...a: unknown[]) => get(...a), post: (...a: unknown[]) => post(...a) } }));
-const t = (key: string, options?: Record<string, unknown>) => (options?.id || options?.address ? `${key} ${options.id || options.address}` : key);
+const t = (key: string, options?: Record<string, unknown>) => (options?.id || options?.address || options?.old ? `${key} ${options.id || options.address || options.old}` : key);
 vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => ({ t }) }));
 
 import PairControllerDialog, { type PairTarget } from './PairControllerDialog';
@@ -142,12 +142,12 @@ describe('PairControllerDialog', () => {
     expect(await screen.findByText('pair_controller.added')).toBeTruthy();
   });
 
-  it.each([...PAIR_ERRORS])('shows its own text for %s, not the English of the controller', async (code) => {
+  it.each([...PAIR_ERRORS])('shows its own text for %s, and the English of the controller only where that adds the reason', async (code) => {
     show({ host: '192.168.1.50' });
     refuse(409, { code, detail: 'English' });
     await submit();
     expect(await screen.findByText(`pair_controller.errors.${code}`)).toBeTruthy();
-    expect(screen.queryByText('English')).toBeNull();
+    expect(!!screen.queryByText('English')).toBe(['not_saved', 'not_applied'].includes(code));
   });
 
   it('shows the words of the controller for a refusal it does not know', async () => {
@@ -191,16 +191,18 @@ describe('PairControllerDialog', () => {
   });
 
   it.each([
-    ['another pairing is under way', { response: { data: { code: 'busy' } } }],
+    ['another pairing is under way', { response: { data: { code: 'busy', detail: 'Busy there.' } } }],
     ['nothing answers', new Error('timeout')],
   ])('still finishes with the serial after %s: the code is spent', async (_, second) => {
     show({ host: '192.168.1.50' });
     refuse(500, { code: 'not_applied', detail: '', serial: 'blk_abc123' });
     await submit();
     post.mockRejectedValueOnce(second);
+    // Its own words are said already: not again in English.
     await userEvent.click(await screen.findByRole('button', { name: 'pair_controller.finish' }));
     post.mockResolvedValue({ data: PAIRED });
     await waitFor(() => expect(button('pair_controller.finish').disabled).toBe(false));
+    expect(screen.queryByText('Busy there.')).toBeNull();
     await userEvent.click(button('pair_controller.finish'));
     expect(post).toHaveBeenCalledTimes(3);
     expect(post).toHaveBeenLastCalledWith(PAIR, { serial: 'blk_abc123' }, expect.anything());
@@ -247,12 +249,43 @@ describe('PairControllerDialog', () => {
 
   it('pairs again at the address it is given, without searching', async () => {
     post.mockResolvedValue({ data: { ...PAIRED, repaired: true } });
-    show({ host: '10.0.0.4', port: 444, again: 'Cellar' });
+    show({ host: '10.0.0.4', port: 444, again: { id: 'blk_abc123', name: 'Cellar' } });
     expect(get).not.toHaveBeenCalled();
     await waitFor(() => expect(document.activeElement).toBe(field('code')));
     await submit();
     expect(post).toHaveBeenCalledWith(PAIR, { host: '10.0.0.4', port: 444, code: CODE }, expect.anything());
     expect(await screen.findByText('pair_controller.repaired')).toBeTruthy();
+    // The key it had stays valid there: a person revokes it.
+    expect(screen.getByText('pair_controller.old_key')).toBeTruthy();
+    expect(screen.queryByText(/pair_controller\.replaced/)).toBeNull();
+  });
+
+  it.each([
+    ['at once', false],
+    // Written the first time, so finishing finds the entry that is there: still not the old device.
+    ['after finishing', true],
+  ])('says what to do when another controller answers in place of the one paired again, %s', async (_, finished) => {
+    show({ host: '10.0.0.4', again: { id: 'old', name: 'Old cellar' } });
+    if (finished) refuse(500, { code: 'not_applied', detail: '', serial: 'blk_abc123' });
+    else post.mockResolvedValueOnce({ data: PAIRED });
+    await submit();
+    if (finished) {
+      post.mockResolvedValueOnce({ data: { ...PAIRED, repaired: true } });
+      await userEvent.click(await screen.findByRole('button', { name: 'pair_controller.finish' }));
+    }
+    expect(await screen.findByText('pair_controller.replaced Old cellar')).toBeTruthy();
+    expect(screen.queryByText('pair_controller.repaired')).toBeNull();
+    expect(screen.queryByText('pair_controller.old_key')).toBeNull();
+  });
+
+  it('calls a device added, not paired again, when the first try had written it', async () => {
+    show({ host: '192.168.1.50' });
+    refuse(500, { code: 'not_applied', detail: '', serial: 'blk_abc123' });
+    await submit();
+    post.mockResolvedValueOnce({ data: { ...PAIRED, repaired: true } });
+    await userEvent.click(await screen.findByRole('button', { name: 'pair_controller.finish' }));
+    expect(await screen.findByText('pair_controller.added')).toBeTruthy();
+    expect(screen.queryByText('pair_controller.old_key')).toBeNull();
   });
 
   it('stays open while pairing, and leaves the code nowhere', async () => {

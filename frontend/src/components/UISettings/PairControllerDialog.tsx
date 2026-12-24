@@ -31,9 +31,12 @@ export interface PairTarget {
   host?: string;
   port?: number;
   name?: string;
-  /** The name of the configured device being paired again. */
-  again?: string;
+  /** The configured device being paired again. */
+  again?: { id: string; name: string };
 }
+
+/** What a pairing came to: a device added, the same one with a new key, or another in the place of the one paired again. */
+type Outcome = PairedController & { how: 'added' | 'repaired' | 'replaced' };
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
@@ -92,7 +95,7 @@ function Pairing({ target, onClose, onPaired, busy, setBusy, codeField }: Props 
   const [code, setCode] = useState('');
   const [name, setName] = useState(target.name ?? '');
   const [failure, setFailure] = useState<PairFailure | null>(null);
-  const [done, setDone] = useState<PairedController | null>(null);
+  const [done, setDone] = useState<Outcome | null>(null);
   // Without an address the search is what the dialog starts with.
   const [scanning, setScanning] = useState(!target.host);
   const [found, setFound] = useState<FoundController[] | 'failed' | null>(null);
@@ -112,7 +115,9 @@ function Pairing({ target, onClose, onPaired, busy, setBusy, codeField }: Props 
     try {
       const paired = await pairController(request);
       setCode('');
-      setDone(paired);
+      // By the id: an entry written by a try that failed after it is found there by the next one, and is new all the same.
+      const again = target.again ? paired.id === target.again.id : paired.repaired && 'code' in request;
+      setDone({ ...paired, how: again ? 'repaired' : target.again ? 'replaced' : 'added' });
       onPaired(paired);
     } catch (err) {
       const refused = readPairFailure(err);
@@ -178,7 +183,7 @@ function Pairing({ target, onClose, onPaired, busy, setBusy, codeField }: Props 
     <>
       <DialogHeader>
         <DialogTitle className="pr-8">
-          {target.again ? t('pair_controller.again_title', { name: target.again }) : t('pair_controller.title')}
+          {target.again ? t('pair_controller.again_title', { name: target.again.name }) : t('pair_controller.title')}
         </DialogTitle>
         <DialogDescription>{t(target.again ? 'pair_controller.again_intro' : 'pair_controller.intro')}</DialogDescription>
       </DialogHeader>
@@ -187,11 +192,13 @@ function Pairing({ target, onClose, onPaired, busy, setBusy, codeField }: Props 
         <>
           <div role="status">
             <NoticeCallout
-              variant="success"
+              variant={done.how === 'replaced' ? 'warning' : 'success'}
               message={
                 <>
-                  <p>{t(done.repaired ? 'pair_controller.repaired' : 'pair_controller.added', { name: done.name || done.id })}</p>
-                  <p>{t('pair_controller.next')}</p>
+                  <p>{t(done.how === 'repaired' ? 'pair_controller.repaired' : 'pair_controller.added', { name: done.name || done.id })}</p>
+                  {done.how === 'added' && <p>{t('pair_controller.next')}</p>}
+                  {done.how === 'repaired' && <p>{t('pair_controller.old_key')}</p>}
+                  {done.how === 'replaced' && <p>{t('pair_controller.replaced', { old: target.again!.name })}</p>}
                 </>
               }
             />
@@ -335,8 +342,10 @@ function Pairing({ target, onClose, onPaired, busy, setBusy, codeField }: Props 
                 message={
                   <>
                     <p>{failureText(failure, t)}</p>
-                    {/* What went wrong here, for whoever has to look into it. */}
-                    {finish && failure.detail && <p className="mt-1 text-xs break-words">{failure.detail}</p>}
+                    {/* What went wrong on this controller, for whoever has to look into it; the other texts say it all. */}
+                    {['not_saved', 'not_applied'].includes(failure.code) && failure.detail && (
+                      <p className="mt-1 text-xs break-words">{failure.detail}</p>
+                    )}
                     {failure.keyKept && <p className="mt-1">{t('pair_controller.key_kept')}</p>}
                   </>
                 }

@@ -352,7 +352,7 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
                 link={link}
                 onPairAgain={isAdmin ? () => pair({
                   ...(link.address ?? { host: device.boneio_api?.host, port: device.boneio_api?.port ?? DEFAULT_PORT }),
-                  again: device.name || id,
+                  again: { id, name: device.name || id },
                 }) : undefined}
               />
             )}

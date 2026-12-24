@@ -4133,7 +4133,7 @@
     "offline": "Nie odpowiada. Sprawdź, czy jest włączony i podłączony do sieci. Połączenie wróci samo.",
     "not_paired": "Nie ma tu klucza do tego sterownika, na przykład po przywróceniu kopii zapasowej. Sparuj go ponownie.",
     "pair_again": "Nie przyjmuje już zapisanego klucza: klucz wygasł albo został tam odwołany. Sparuj go ponownie.",
-    "certificate_changed": "Pod jego adresem odpowiada coś z innym certyfikatem. Tamten sterownik został zainstalowany od nowa albo wymieniony, albo pod tym adresem jest inne urządzenie. Rozstrzygnie to nowy kod: sparuj go ponownie.",
+    "certificate_changed": "Pod jego adresem odpowiada urządzenie z innym certyfikatem. Jeśli sterownik był instalowany od nowa, sparuj go ponownie. Jeśli został wymieniony na inny, po sparowaniu pojawi się na liście jako nowe urządzenie.",
     "api_off": "Jego natywne API jest wyłączone. W jego panelu włącz je w Ustawienia > Dostęp API i zrestartuj aplikację. Połączenie wróci samo.",
     "full": "Obsługuje już tylu klientów API, ilu może. Odwołaj na nim klucz, którego już nie używasz (Ustawienia > Dostęp API). Połączenie wróci samo.",
     "version": "Wersje aplikacji na obu sterownikach nie pasują do siebie. Zaktualizuj starszą. Jeśli to była aplikacja tamtego sterownika, zrestartuj potem aplikację tutaj.",
@@ -4146,7 +4146,7 @@
     "title": "Dodaj sterownik boneIO Black",
     "intro": "Ten sterownik będzie używać wyjść, rolet i wejść drugiego przez jego API, bez brokera MQTT i bez CAN.",
     "again_title": "Sparuj ponownie: {{name}}",
-    "again_intro": "Nowy kod zastępuje zapisany klucz. Wyjścia, wejścia i akcje zostają bez zmian.",
+    "again_intro": "Nowy kod zastąpi zapisany klucz. Jeśli to ten sam sterownik, wyjścia, wejścia i akcje zostaną bez zmian.",
     "found_title": "Sterowniki w sieci",
     "search": "Szukaj w sieci",
     "search_again": "Szukaj ponownie",
@@ -4199,7 +4199,9 @@
       "not_saved": "Parowanie się udało, ale nie udało się zapisać konfiguracji. Naciśnij „Dokończ dodawanie”, kod nie jest już potrzebny.",
       "not_applied": "Urządzenie jest zapisane, ale sterownik nie wczytał nowej konfiguracji. Naciśnij „Dokończ dodawanie”, kod nie jest już potrzebny. Jeśli to nie pomoże, zrestartuj aplikację.",
       "no_answer": "Ten sterownik nie odpowiedział na czas. Zajrzyj na listę urządzeń. Jeśli drugiego sterownika na niej nie ma, spróbuj ponownie z tym samym kodem."
-    }
+    },
+    "replaced": "To inny sterownik niż „{{old}}”, dlatego został dodany jako nowe urządzenie. We wpisach wyjść i wejść starego urządzenia wybierz nowe, a potem usuń stare.",
+    "old_key": "Poprzedni klucz zostaje na tamtym sterowniku, dopóki go tam nie odwołasz."
   },
   "threshold": {
     "condition": "Warunek",
