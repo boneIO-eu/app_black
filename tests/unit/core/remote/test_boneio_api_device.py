@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import socket
@@ -1596,16 +1597,87 @@ async def test_a_controller_that_moves_is_followed_and_the_loss_is_told_once(pee
 
 
 async def test_the_search_is_made_once_in_a_while(peer, around, gone, monkeypatch):
-    monkeypatch.setattr(boneio_api, "SEARCH_SECONDS", 0.6)
+    starts = []
+    start = aioboneio.Client.start
+    monkeypatch.setattr(aioboneio.Client, "start", lambda client: starts.append(1) or start(client))
     device = peer.device(gone)
     await device.start_connection()
-    await until(lambda: around.searches == 1)
-    await asyncio.sleep(0.3)                              # some more failures
+    await until(lambda: len(starts) == 8)
     assert around.searches == 1
     async with serving(peer.app) as port:
         around.found = [at(port)]
+        monkeypatch.setattr(boneio_api, "SEARCH_SECONDS", 0.0)        # that while is over
         await until(lambda: device.link is LinkState.CONNECTED)
-        assert around.searches == 2
+        assert around.searches >= 2
+
+
+def _refusing(status: int, asked: list, headers: tuple = ()):
+    """An application that answers every connection with an HTTP error."""
+    async def app(scope, receive, send):
+        if scope["type"] == "websocket":
+            asked.append(status)
+            await receive()
+            await send({"type": "websocket.http.response.start", "status": status, "headers": list(headers)})
+            await send({"type": "websocket.http.response.body", "body": b""})
+
+    return app
+
+
+def _closing_after(app, last: str):
+    """``app``, that goes away right after it sent the message ``last``, as one that restarts."""
+    async def closing(scope, receive, send):
+        async def cut(message):
+            await send(message)
+            if json.loads(message.get("text") or "{}").get("type") == last:
+                await send({"type": "websocket.close", "code": 1001})
+                raise OSError("gone")
+
+        with contextlib.suppress(OSError):
+            await app(scope, receive, cut)
+
+    return closing
+
+
+@pytest.mark.parametrize("trouble", ["hello", "snapshot", 502, 503, 429, 403])
+async def test_a_controller_found_while_it_starts_is_not_forgotten(peer, around, gone, trouble):
+    """After a power cut it moved, and restarts, is not ready or is full just when it is found."""
+    first = _closing_after(peer.app, trouble) if isinstance(trouble, str) else _refusing(trouble, [])
+    came = []
+
+    async def app(scope, receive, send):
+        if scope["type"] == "websocket":
+            came.append(scope)
+        await (first if len(came) == 1 else peer.app)(scope, receive, send)
+
+    async with serving(app) as port:
+        around.found = [at(port)]
+        device = peer.device(gone)
+        await device.start_connection()
+        await until(lambda: len(came) == 2 and device.link is LinkState.CONNECTED)
+        await asyncio.sleep(0.05)
+        assert device.link is LinkState.CONNECTED and device.followed == ("127.0.0.1", port)
+        assert around.searches == 1
+
+
+@pytest.mark.parametrize("status", [503, 429])
+async def test_a_full_or_busy_neighbour_is_not_asked_at_another_address(peer, around, status):
+    asked, elsewhere = [], []
+    async with serving(_refusing(status, asked)) as port, serving(_refusing(status, elsewhere)) as other:
+        around.found = [at(other)]
+        await peer.device(port).start_connection()
+        await until(lambda: len(asked) == 6)
+        assert around.searches == 0 and elsewhere == []
+
+
+async def test_a_found_neighbour_that_says_to_wait_is_not_asked_at_the_next_address(peer, around, gone):
+    asked, elsewhere = [], []
+    async with (serving(_refusing(429, asked, ((b"retry-after", b"30"),))) as busy,
+                serving(_refusing(429, elsewhere)) as other):
+        around.found = [at(busy), at(other)]
+        await peer.device(gone).start_connection()
+        await until(lambda: asked)
+        await asyncio.sleep(0.2)
+        assert len(asked) == 1 and elsewhere == [] and around.searches == 1
 
 
 async def test_a_followed_address_that_fails_gives_the_configured_one_its_turn_and_gets_its_own(peer, around, monkeypatch):
@@ -1663,6 +1735,24 @@ async def test_an_impostor_gets_no_key_and_hides_neither_address(peer, around, r
         await device.start_connection()
         await until(lambda: device.link is LinkState.CONNECTED)
         assert device._at[1] == port and around.searches == 1 and seen == []
+
+
+async def test_another_device_at_the_old_address_does_not_hold_the_followed_one_back(
+        peer, around, real_tls, tmp_path, monkeypatch):
+    async with _impostor(tmp_path, []) as old:
+        server = serving(peer.app, tls=real_tls)
+        port = await server.__aenter__()
+        around.found = [at(port)]
+        device = peer.device(old)
+        await device.start_connection()
+        await until(lambda: device.link is LinkState.CONNECTED)
+        # The longest wait, that after a certificate that does not check, outlasts the test.
+        monkeypatch.setattr(aioboneio_client, "BACKOFF_SECONDS", (0.02,) * 200 + (30,))
+        await _shut_down(peer, server, device)
+        await until(lambda: device.link is LinkState.CERTIFICATE_CHANGED)
+        async with serving(peer.app, _bound(port), tls=real_tls):
+            await until(lambda: device.link is LinkState.CONNECTED)
+            assert device.followed == ("127.0.0.1", port)
 
 
 async def test_after_an_impostor_the_configured_address_and_later_searches_go_on(
@@ -1730,14 +1820,7 @@ async def test_another_controller_at_a_found_address_is_passed_over(peer, around
 async def test_a_key_refused_at_a_found_address_does_not_end_the_attempts(peer, around, monkeypatch):
     configured = socket.socket()
     configured.bind(("127.0.0.1", 0))
-
-    async def refuses(scope, receive, send):
-        if scope["type"] == "websocket":
-            await receive()
-            await send({"type": "websocket.http.response.start", "status": 401, "headers": []})
-            await send({"type": "websocket.http.response.body", "body": b""})
-
-    async with serving(refuses) as port:
+    async with serving(_refusing(401, [])) as port:
         around.found = [at(port)]
         device = peer.device(configured.getsockname()[1])
         await device.start_connection()

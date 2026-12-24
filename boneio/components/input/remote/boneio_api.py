@@ -59,7 +59,10 @@ class BoneioApiInput(RemoteInputBase):
             self._detector.set_debounce(0.0)
 
     def on_event(self, event_type: str, duration: float | None, seq: int | None = None, late: bool = False) -> None:
-        """A press the neighbour detected; ``seq`` is the same in every report of one hold. ``late``: too late to act on."""
+        """A press the neighbour detected; ``seq`` is the same in every report of one hold.
+
+        ``late``: too late to act on.
+        """
         if self._mode != "event":
             if not self._mode_warned:
                 self._mode_warned = True
@@ -77,7 +80,10 @@ class BoneioApiInput(RemoteInputBase):
         self.press_callback(click_type=event_type, duration=duration, press=seq or 0)
 
     def on_state(self, on: bool, learnt: bool, late: bool = False) -> None:
-        """The state of a binary sensor; ``learnt`` when it was read, not seen changing, ``late`` when too late to act on."""
+        """The state of a binary sensor.
+
+        ``learnt`` when it was read, not seen changing, ``late`` when too late to act on.
+        """
         if self._inverted:
             on = not on
         if self._mode != "event":

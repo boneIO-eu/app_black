@@ -13,8 +13,12 @@ Invariants:
 - after ``ATTEMPTS`` failures in a row the neighbour is looked for on the
   network by its serial, at most once in ``SEARCH_SECONDS``, and followed to
   where it is found. The configuration is not changed: ``is_at`` compares with
-  the address there, which gets its turn again whenever the found one fails.
-  What announces a serial is not to be believed: the key goes only to who has
+  the address there. An address is followed from the first ``hello`` with the
+  right serial there, and from then on takes turns with the configured one while
+  neither answers, each after its own waits. So does a found one that answered
+  over HTTP, which only who has the certificate can, but is not ready or is full.
+  A neighbour that is full or says to wait is asked nowhere until that wait ends;
+- what announces a serial is not to be believed: the key goes only to who has
   the stored certificate authority, and nothing met at a found address ends the
   attempts before its ``hello`` told the right serial. A neighbour trusted by its
   host name (no stored authority) is not followed, as its certificate does not
@@ -53,6 +57,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import random
 import ssl
 import time
@@ -83,6 +88,7 @@ from aioboneio import (
     InvalidAuth,
     Key,
     Message,
+    RateLimited,
     SnapshotLoaded,
     StateChanged,
     UnsupportedVersion,
@@ -163,7 +169,7 @@ _TELLING = (LinkState.PAIR_AGAIN, LinkState.VERSION, LinkState.API_OFF, LinkStat
 #: Serial -> how often that controller was seen to have restarted. Not kept by the device, which a reload replaces.
 _restarts: Counter[str] = Counter()
 
-#: No further attempt is made in these.
+#: No further attempt is made after these at a known address: that of the configuration, or one followed to.
 _GIVEN_UP = frozenset({LinkState.NOT_PAIRED, LinkState.PAIR_AGAIN, LinkState.VERSION})
 
 #: A native API command and its arguments; _NOTHING when the entity is already where the action would put it.
@@ -193,7 +199,10 @@ class _NeighbourClock:
         return None if self._apart is None else self._apart + (now - self._seen) * CLOCK_DRIFT
 
     def late(self, made: int, now: float) -> float:
-        """How many seconds late a message ``made`` there is, received ``now``; it is taken into account from here on."""
+        """How many seconds late a message ``made`` there is, received ``now``.
+
+        It is taken into account from here on.
+        """
         took, least = now - made, self._least(now)
         self._apart, self._seen = took if least is None else min(least, took), now
         return (took - self._apart) / 1000
@@ -277,6 +286,13 @@ def _refused_as_full(error: BoneIOError) -> bool:
     return isinstance(error, CannotConnect) and str(error).endswith("HTTP 503")
 
 
+def _answered(error: BoneIOError) -> bool:
+    """Whether the connection was refused over HTTP, so by who has the certificate that was checked."""
+    return isinstance(error, RateLimited | Forbidden) or (
+        isinstance(error, CannotConnect) and "with HTTP " in str(error)
+    )
+
+
 def link_after(error: BoneIOError) -> LinkState:
     """The link an attempt to connect that ended with ``error`` leaves."""
     if isinstance(error, InvalidAuth):
@@ -312,9 +328,12 @@ class BoneioApiDevice(RemoteDevice):
         self._port = port
         #: The address in use: that of the configuration, or one the neighbour was found at.
         self._at = (host, port)
+        #: Where a hello told the right serial last, if that is not the address of the configuration.
+        self._moved: tuple[str, int] | None = None
         #: What the last attempt at each address ended with, since the last connection.
         self._said: dict[tuple[str, int], LinkState] = {}
-        self._search_at = 0.0
+        #: When it was last looked for on the network.
+        self._searched = -math.inf
         self._serial = serial
         self._store = store
         #: Id of the key in use.
@@ -366,7 +385,8 @@ class BoneioApiDevice(RemoteDevice):
         self._was_ready = False
         #: The clock of the neighbour on this connection: after a restart it is another one.
         self._clock = _NeighbourClock()
-        #: Input -> (number, whether its first report was in time, when it was heard) of its last press; a reload of the inputs keeps it.
+        #: Input -> (number, whether its first report was in time, when it was heard) of its last press; a reload of
+        #: the inputs keeps it.
         self._presses: dict[str, tuple[int, bool, float]] = {}
         #: When the neighbour last sent anything.
         self._heard = 0.0
@@ -458,7 +478,7 @@ class BoneioApiDevice(RemoteDevice):
             return
         key, tls, pinned, self._catalogue = prepared
         self._key_id = key.id
-        self._at = (self._host, self._port)
+        self._at, self._moved = (self._host, self._port), None
         self._said.clear()
         async with aiohttp.ClientSession() as session:
             try:
@@ -499,59 +519,70 @@ class BoneioApiDevice(RemoteDevice):
         """Connect, and again after each loss, until the link is given up.
 
         The client is stopped between attempts, so a new address is no reconnect on purpose. Found addresses are
-        tried one right after another, before the wait for the next turn of the known ones.
+        tried one right after another, before the next turn of the known ones.
         """
-        loop = asyncio.get_running_loop()
+        clock = asyncio.get_running_loop().time
         configured = self._at
-        #: Where it was last connected to, if not there.
-        moved: tuple[str, int] | None = None
+        #: Found, and not tried yet.
         found: list[tuple[str, int]] = []
-        failures, wait = 0, 0.0
+        #: Found, and answered without a hello: they take turns too.
+        answered: set[tuple[str, int]] = set()
+        failures = 0
+        #: Address -> how often it failed since the last connection, and when it may be tried again.
+        failed: Counter[tuple[str, int]] = Counter()
+        due: dict[tuple[str, int], float] = {}
         while True:
-            known = self._at in (configured, moved)
-            self._over = loop.create_future()
+            self._over = asyncio.get_running_loop().create_future()
             try:
                 await client.start()
                 if self._over.done():
                     raise self._over.result()
-                failures, found = 0, []
-                if self._at not in (configured, moved):
-                    _LOGGER.info("'%s' is now at %s:%s; the configuration has %s:%s", self.name, *self._at, *configured)
-                moved = None if self._at == configured else self._at
+                failures = 0
+                for kept in (found, answered, failed, due):
+                    kept.clear()
                 error = await self._over
-                wait = aioboneio_client._delay(error, 0)
             except BoneIOError as err:
                 error = err
-                if known:
-                    wait = aioboneio_client._delay(error, failures)
-                    failures += 1
+                failures += 1
+                failed[self._at] += 1
             async with self._storing:
                 # Stopped before that ends, the client would go on with the old key, and the store with the new one.
                 pass
             await client.stop()
+            proven = self._at in (configured, self._moved)
             if not self._given_up:
-                self._failed(error, final=known)
+                self._failed(error, final=proven)
             if self._given_up:
                 return
+            pause = due[self._at] = clock() + aioboneio_client._delay(error, max(failed[self._at] - 1, 0))
+            if not proven and _answered(error):
+                answered.add(self._at)
+            busy = isinstance(error, RateLimited) or _refused_as_full(error)
+            if busy or self._at == self._moved:
+                # The neighbour was found: the rest are its other addresses, or not it.
+                found.clear()
             if may_follow and failures >= ATTEMPTS:
-                if not found and loop.time() >= self._search_at:
-                    self._search_at = loop.time() + SEARCH_SECONDS
-                    self._said = {at: link for at, link in self._said.items() if at in (configured, moved)}
-                    found = await self._search()
+                turns = [configured, *([self._moved] if self._moved else []), *(answered - {self._moved})]
+                if not busy and not found and clock() - self._searched >= SEARCH_SECONDS:
+                    self._searched = clock()
+                    self._said = {at: link for at, link in self._said.items() if at in turns}
+                    found = await self._search(turns)
                 if found:
                     self._go_to(client, found.pop(0))
                     continue
-                self._go_to(client, moved if moved and self._at == configured else configured)
-            await asyncio.sleep(wait)
+                self._go_to(client, min(turns, key=lambda at: due.get(at, 0.0)))
+            if not busy:
+                pause = due.get(self._at, 0.0)
+            await asyncio.sleep(max(pause - clock(), 0.0))
 
-    async def _search(self) -> list[tuple[str, int]]:
-        """Where the neighbour's serial is announced, but for the address in use. Nothing there is proven."""
+    async def _search(self, known: list[tuple[str, int]]) -> list[tuple[str, int]]:
+        """Where the neighbour's serial is announced, but for the ``known`` addresses. Nothing there is proven."""
         found = [
             (seen.host, seen.port)
             for seen in await browse()
             if seen.api and seen.https and serial_key(seen.serial) == serial_key(self._serial)
         ]
-        found = [at for at in found if at != self._at]
+        found = [at for at in found if at not in known]
         # Any of too many, so that no flood of them hides the neighbour for good.
         return found if len(found) <= MAX_FOUND else random.sample(found, MAX_FOUND)
 
@@ -605,7 +636,8 @@ class BoneioApiDevice(RemoteDevice):
             try:
                 await asyncio.to_thread(self._store.set_catalogue, self._serial, self._catalogue)
             except (ControllerStoreError, KeyError) as err:
-                _LOGGER.warning("Could not store the outputs, covers and inputs of '%s': %s", self.name, type(err).__name__)
+                _LOGGER.warning(
+                    "Could not store the outputs, covers and inputs of '%s': %s", self.name, type(err).__name__)
 
     # What the neighbour says.
 
@@ -635,14 +667,19 @@ class BoneioApiDevice(RemoteDevice):
             return
         self._was_heard()
         if isinstance(message, Connected):
+            configured = (self._host, self._port)
             if serial_key(message.hello.serial) != serial_key(self._serial):
-                _LOGGER.warning("'%s' is another controller: %s, not %s", self._at[0], message.hello.serial, self._serial)
-                if self._at == (self._host, self._port):
+                _LOGGER.warning(
+                    "'%s' is another controller: %s, not %s", self._at[0], message.hello.serial, self._serial)
+                if self._at == configured:
                     self._set_link(LinkState.PAIR_AGAIN)
                     self._give_up()
                 else:
                     self._over.set_result(CannotConnect("another controller"))
                 return
+            if self._at not in (configured, self._moved):
+                _LOGGER.info("'%s' is now at %s:%s; the configuration has %s:%s", self.name, *self._at, *configured)
+            self._moved = None if self._at == configured else self._at
             self._clock = _NeighbourClock()
             if self._was_ready and not message.hello.ready:
                 _restarts[serial_key(self._serial)] += 1
@@ -842,7 +879,8 @@ class BoneioApiDevice(RemoteDevice):
 
     def _log_late(self, level: int, what: str, input_id: str, late: float) -> None:
         _LOGGER.log(
-            level, "'%s' of input '%s' of '%s' came %.1f s late; no action runs for it", what, input_id, self.name, late)
+            level, "'%s' of input '%s' of '%s' came %.1f s late; no action runs for it",
+            what, input_id, self.name, late)
 
     def _register_state(self, kind: str, entity_id: str, callback: Callable[..., None]) -> None:
         key = (kind, entity_id)
@@ -865,7 +903,10 @@ class BoneioApiDevice(RemoteDevice):
             del self._registered[entity_id]
 
     def register_output_callback(self, entity_id: str, callback: Callable[[bool, int | None], None]) -> None:
-        """``callback(is_on, brightness)`` on every state of the output, and at once if it is known; brightness 0-255."""
+        """``callback(is_on, brightness)`` on every state of the output, and at once if it is known.
+
+        ``brightness`` is 0-255 or None.
+        """
         self._register_state(OUTPUT, entity_id, callback)
 
     def unregister_output_callback(self, entity_id: str) -> None:
@@ -875,7 +916,8 @@ class BoneioApiDevice(RemoteDevice):
     def register_cover_callback(self, cover_id: str, callback: Callable[[dict[str, Any]], None]) -> None:
         """``callback(state)`` on every state of the cover, and at once if it is known.
 
-        ``state`` has ``position`` and ``tilt`` (0.0-1.0 or None) and ``current_operation`` (0 idle, 1 opening, 2 closing).
+        ``state`` has ``position`` and ``tilt`` (0.0-1.0 or None) and ``current_operation`` (0 idle, 1 opening,
+        2 closing).
         """
         self._register_state(COVER, cover_id, callback)
 
@@ -980,7 +1022,10 @@ class BoneioApiDevice(RemoteDevice):
         brightness: int | None = None,
         brightness_step: int | float | None = None,
     ) -> bool:
-        """Do an output action (ON, OFF, TOGGLE, SET_BRIGHTNESS, BRIGHTNESS_*); ``brightness`` 0-255, the step percent."""
+        """Do an output action (ON, OFF, TOGGLE, SET_BRIGHTNESS, BRIGHTNESS_*).
+
+        ``brightness`` is 0-255, the step percent.
+        """
         key, deadline = (OUTPUT, output_id), self._deadline()
         entity = await self._target(key, deadline)
         if entity is None:
