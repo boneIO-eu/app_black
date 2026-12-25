@@ -906,6 +906,13 @@ class OutputManager:
             group_id = cfg.get("id")
             if group_id:
                 new_group_areas[group_id] = cfg.get("area")
+        # Nor is a group whose entry does not read a deleted one.
+        read_groups = {sanitize_string(str(cfg[ID])) for cfg in output_groups if cfg.get(ID)}
+        unread_groups = {
+            group_id: self._configured_output_groups[group_id]
+            for cfg in config.get("output_group") or [] if cfg.get(ID)
+            if (group_id := sanitize_string(str(cfg[ID]))) in self._configured_output_groups.keys() - read_groups
+        }
         
         # FIRST: Check for area changes and remove old HA Discovery BEFORE clearing cache
         # This must happen before _initialize_outputs clears the autodiscovery cache
@@ -929,6 +936,8 @@ class OutputManager:
         
         # Check for area changes in groups
         for group_id, group in self._configured_output_groups.items():
+            if group_id in unread_groups:
+                continue
             old_area = getattr(group, 'area', None)
             new_area = new_group_areas.get(group_id)
             
@@ -946,12 +955,15 @@ class OutputManager:
         # Their discovery stays: a group that is gone or changed type (e.g.
         # switch -> light) is removed by the diff below. Removing every group
         # here made HA delete and recreate each one on every reload.
-        for group in self._configured_output_groups.values():
+        for group_id, group in self._configured_output_groups.items():
+            if group_id in unread_groups:
+                continue
             try:
                 group.cleanup()
             except Exception as e:
                 _LOGGER.warning(f"Error cleaning up group {group.id}: {e}")
         self._configured_output_groups.clear()
+        self._configured_output_groups.update(unread_groups)
         
         # Wait for HA to process the removal before sending new discovery
         if area_changed:
@@ -987,6 +999,8 @@ class OutputManager:
         # FOURTH: Reload output groups with new output references
         self._outputs_group = output_groups
         self._configure_output_groups(errors)
+        for group_id, group in unread_groups.items():
+            _announce_group(self, group_id, group)
 
         # Deleted outputs, a changed type, an output now driving a cover, a
         # dropped duration number: announced before, not any more.

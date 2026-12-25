@@ -70,6 +70,7 @@ from boneio.core.manager.virtual_switches import VirtualSwitchManager
 from boneio.core.messaging import MessageBus
 from boneio.core.remote.controller_store import ControllerStore
 from boneio.core.state import StateManager
+from boneio.core.utils.naming import resolve_id
 from boneio.core.utils.timeperiod import parse_time_to_ms, parse_time_to_seconds
 from boneio.core.utils.util import registered_id, split_cover_action
 from boneio.hardware.i2c.bus import SMBus2I2C
@@ -1580,7 +1581,9 @@ class Manager:
         config = self._config_helper.get_config() or {}
         errors: list[str] = []
         try:
-            await self.virtual_switches.reload(section_as_started(config, "virtual_switch", errors))
+            entries = section_as_started(config, "virtual_switch", errors)
+            unread = {resolve_id(e) for e in config.get("virtual_switch") or []} - {resolve_id(e) for e in entries}
+            await self.virtual_switches.reload(entries, unread)
         except EntriesFailed as err:
             errors.append(reason_of(err))
         if errors:

@@ -517,7 +517,7 @@ class SensorManager:
     @staticmethod
     def _dallas_id(sensor_config: dict) -> str:
         """A 1-Wire sensor's ID: explicit id > address."""
-        return (sensor_config.get(ID) or sensor_config[ADDRESS]).replace(" ", "_").replace("-", "_")
+        return str(sensor_config.get(ID) or sensor_config.get(ADDRESS)).replace(" ", "_").replace("-", "_")
 
     def _create_dallas_sensor(
         self,
@@ -596,9 +596,9 @@ class SensorManager:
     def _adc_id(gpio: dict) -> str:
         """An ADC sensor's ID: explicit id > name (slugified) > pin."""
         if gpio.get(ID):
-            return gpio[ID].replace(" ", "")
+            return str(gpio[ID]).replace(" ", "")
         if gpio.get("name"):
-            return gpio["name"].replace(" ", "_").lower()
+            return str(gpio["name"]).replace(" ", "_").lower()
         return gpio.get(PIN)
 
     def _create_adc_sensor(self, gpio: dict):
@@ -738,7 +738,7 @@ class SensorManager:
 
         # Get config from ConfigHelper (already reloaded by Manager)
         config = self._manager._config_helper.get_config()
-        entries = config.get(SENSOR_SECTION) or []
+        written = entries = config.get(SENSOR_SECTION) or []
         errors: list[str] = [Reason(f"sensor '{s.get(ID) or ''}': no address") for s in entries if not s.get(ADDRESS)]
         # The fast reload reads raw YAML: a sensor needs the interval and the
         # filters startup would have made of it.
@@ -750,7 +750,9 @@ class SensorManager:
         current = {(s.address, s.id): s for s in self._dallas_sensors}
         _LOGGER.debug("Dallas sensors - current: %s, new: %s", list(current), list(wanted))
 
-        for sensor in [s for s in self._dallas_sensors if (s.address, s.id) not in wanted]:
+        # One whose entry does not read goes on as it was.
+        unread = {self._dallas_id(s) for s in written} - {sensor_id for _, sensor_id in wanted}
+        for sensor in [s for s in self._dallas_sensors if (s.address, s.id) not in wanted and s.id not in unread]:
             _LOGGER.info("Removing Dallas sensor: %s (id: %s)", sensor.address, sensor.id)
             self._discard(sensor)
             self._dallas_sensors.remove(sensor)
@@ -833,7 +835,7 @@ class SensorManager:
 
         # Get config from ConfigHelper (already reloaded by Manager)
         config = self._manager._config_helper.get_config()
-        entries = config.get(ADC) or []
+        written = entries = config.get(ADC) or []
         errors: list[str] = [
             Reason(f"adc '{s.get(ID) or s.get('name') or ''}': no pin") for s in entries if not s.get(PIN)
         ]
@@ -847,7 +849,9 @@ class SensorManager:
         current = {(s._pin, s.id): s for s in self._adc_sensors}
         _LOGGER.debug("ADC sensors - current: %s, new: %s", list(current), list(wanted))
 
-        for sensor in [s for s in self._adc_sensors if (s._pin, s.id) not in wanted]:
+        # One whose entry does not read goes on as it was.
+        unread = {self._adc_id(c) for c in written} - {sensor_id for _, sensor_id in wanted}
+        for sensor in [s for s in self._adc_sensors if (s._pin, s.id) not in wanted and s.id not in unread]:
             _LOGGER.info("Removing ADC sensor on pin %s (id: %s)", sensor._pin, sensor.id)
             self._discard(sensor)
             self._adc_sensors.remove(sensor)

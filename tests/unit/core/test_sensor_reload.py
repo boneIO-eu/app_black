@@ -157,6 +157,22 @@ async def test_a_sensor_taken_out_or_given_another_id_stops(house, before, after
     assert (f"homeassistant/sensor/blk0001/{gone}/config", None) in house.sent
 
 
+@pytest.mark.parametrize(("text", "sensor_id", "wrong"), [
+    (ADC, "supply", ("20s", "soon")), (ADC, "supply", ("P9_33", "P9_1")), (ADC, "supply", ("pin: P9_33, ", "")),
+    (ONE_WIRE, "floor", ("20s", "soon")), (ONE_WIRE, "floor", ("address: 28-0000098c7df0, ", "")),
+])
+async def test_a_sensor_whose_entry_does_not_read_goes_on_as_it_was(house, text, sensor_id, wrong):
+    house.start(text)
+    before = house[sensor_id]
+    value = await house.read(sensor_id)
+
+    with pytest.raises(RuntimeError, match=sensor_id):
+        await house.save(text.replace(*wrong))
+
+    assert house[sensor_id] is before and await house.read(sensor_id) == value
+    assert house.running() == house.announced() == [sensor_id]
+
+
 @pytest.mark.parametrize(("text", "sensor_id"), [(ADC, "supply"), (ONE_WIRE, "floor")])
 async def test_a_sensor_hidden_from_home_assistant_is_taken_out_of_it(house, text, sensor_id):
     house.start(text)

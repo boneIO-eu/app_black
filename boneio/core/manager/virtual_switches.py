@@ -13,6 +13,7 @@ to here.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from boneio.components.virtual_switch import VirtualSwitch
@@ -232,7 +233,7 @@ class VirtualSwitchManager:
 
     # ── reload ───────────────────────────────────────────────────────────
 
-    async def reload(self, config: list[dict] | None) -> None:
+    async def reload(self, config: list[dict] | None, unread: Iterable[str] = ()) -> None:
         """Adopt a new section.
 
         Switches that survive keep their state — reloading the configuration
@@ -244,6 +245,10 @@ class VirtualSwitchManager:
         actions here would fire every configured scene each time anyone saved
         an unrelated edit on this page.
 
+        Args:
+            config: The section.
+            unread: Switches it leaves out that are not deleted: each goes on as it was.
+
         Raises:
             RuntimeError: Some switches were left out. Raised at the end: the
                 others are there.
@@ -251,8 +256,9 @@ class VirtualSwitchManager:
         errors: list[str] = []
         previous = self._switches
         previous_entries = self._entries
-        self._switches = {}
-        self._entries = {}
+        kept_ids = [switch_id for switch_id in previous if switch_id in unread]
+        self._switches = {switch_id: previous[switch_id] for switch_id in kept_ids}
+        self._entries = {switch_id: previous_entries[switch_id] for switch_id in kept_ids}
         self.configure(config or [], errors)
 
         # Delayed actions of a switch that is gone, or whose entry changed,

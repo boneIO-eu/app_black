@@ -201,14 +201,24 @@ async def test_an_entry_that_does_not_read_leaves_what_it_configured_as_it_was(a
     async with application(WRITTEN) as ctl:
         manager = ctl.manager
         before = settings(manager)
+        group, flag = manager.outputs.get_output_group("3"), manager.virtual_switches.get("6")
+        announced = {message["topic"] for message in manager._config_helper.autodiscovery_msgs}
         broken = (WRITTEN.replace("duration_default: 90000", "duration_default: 90000, restore_state: maybe")
                   .replace("open_time: 1000,", "open_time: soon,")
+                  .replace("outputs: ['12', fan], output_type: Light", "outputs: ['12', fan], output_type: kettle")
+                  .replace("name: Away,", "name: Away, restore_state: maybe,")
                   .replace("boneio_input: IN_01", "boneio_input: IN_01\n    area: elsewhere\n    device_class: kettle"))
         Path(manager._config_helper._config_file_path).write_text(broken, encoding="utf-8")
         result = await manager.reload_config(SECTIONS)
         after = settings(manager)
 
     why = {failed["section"]: failed["error"] for failed in result["failed_sections"]}
-    assert why.keys() == {"output", "output_group", "cover", "event", "binary_sensor"}  # inputs and outputs reload as one
+    # Inputs reload as one, and so do outputs and their groups.
+    assert why.keys() == {"output", "output_group", "cover", "event", "binary_sensor", "virtual_switch"}
+    assert "output_group '3': " in why["output_group"] and "virtual_switch '6': " in why["virtual_switch"]
     assert "output 'fan': " in why["output"] and "cover '5': " in why["cover"] and "event 'btn': " in why["event"]
     assert after == before
+    assert manager.outputs.get_output_group("3") is group and manager.virtual_switches.get("6") is flag
+    assert {message["topic"] for message in manager._config_helper.autodiscovery_msgs} == announced
+    # The group switches the outputs there are now.
+    assert group.group_members == [manager.outputs.get_output("12"), manager.outputs.get_output("fan")]

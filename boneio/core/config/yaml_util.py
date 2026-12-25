@@ -693,7 +693,11 @@ def section_as_started(config: dict, section: str, left_out: list[str] | None = 
 
     :func:`normalize_section` and then the board mapping, which adds to an
     input or output what is no field of its model. An entry that does not read
-    is missing: it is not a deleted one, and what it configured stays.
+    is left out, its reason in ``left_out``. It is not a deleted one: outputs,
+    output groups, covers, inputs, virtual switches, ADC and 1-Wire sensors
+    compare with the section as written and go on as they were. Schedules,
+    thresholds, remote inputs and remote outputs are built anew by each
+    reload, so those are gone until their entry reads.
     """
     entries = normalize_section(section, config.get(section) or [], left_out) or []
     if section not in ("output", "event", "binary_sensor") or "boneio" not in config:
