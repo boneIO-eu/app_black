@@ -19,7 +19,7 @@ class PWMOutput(BasicOutput):
         self,
         pin: int,
         pca: PCA9685,
-        percentage_default_brightness: int,
+        percentage_default_brightness: int = 1,
         output_type=SWITCH,
         restored_state: bool = False,
         restored_brightness: int = 0,

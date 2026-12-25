@@ -24,6 +24,7 @@ sys.modules.setdefault("gpiod", mock_gpiod)
 sys.modules.setdefault("gpiod.line", mock_gpiod.line)
 
 from boneio.core.config.config_helper import ConfigHelper  # noqa: E402
+from boneio.core.config.models import load as read_section  # noqa: E402
 from boneio.core.manager import outputs as outputs_module  # noqa: E402
 from boneio.core.manager.outputs import OutputManager  # noqa: E402
 from boneio.integration.interlock import SoftwareInterlockManager  # noqa: E402
@@ -352,3 +353,27 @@ async def test_interlocked_pcf_outputs_saved_as_on_do_not_both_start_on(controll
 
     assert (up.is_active, down.is_active) == (True, False)
     assert (up.state, down.state) == ("ON", "OFF")
+
+
+def led_entry(output_id: str = "stairs", pin: int = 0, **extra) -> dict:
+    return {"id": output_id, "kind": "pca", "pca_id": "pca1", "pin": pin, "output_type": "light", **extra}
+
+
+async def test_leds_without_a_default_brightness_start_and_survive_a_reload(controller):
+    """The field is optional: the start and a reload both leave it out when it is not set."""
+    as_at_start = read_section("output", [led_entry(), entry("hall", 1)])
+    controller.start(*as_at_start)
+
+    led = await controller.reload(led_entry(), entry("hall", 1))
+
+    assert set(controller.outputs.get_all_outputs()) == {"stairs", "hall"}
+    await led.async_turn_on()
+    assert led.brightness == 655 and led.is_active is True   # 1%
+
+
+async def test_a_led_turns_on_at_its_default_brightness(controller):
+    led = controller.start(led_entry(percentage_default_brightness=50))
+
+    await led.async_turn_on()
+
+    assert led.brightness == 32767
