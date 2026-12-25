@@ -233,14 +233,19 @@ def _section_roots(main: Path) -> dict[str, tuple[Path, yaml.Node]]:
     return roots
 
 
-def _persist(config_file: str) -> None:
+def _persist(config_file: str) -> bool | None:
+    """Write the fixes into the files; False when something is left for a hand.
+
+    A start refuses what these fixes take out, so the config then keeps its
+    version and is migrated in memory at every start.
+    """
     from boneio.core.config.yaml_util import load_yaml_file
 
     main = Path(config_file)
     doc = load_yaml_file(str(main))
     fixes = _fixes(doc)
     if not fixes:
-        return
+        return None
 
     roots = _section_roots(main)
     planned: dict[Path, list[tuple[tuple, yaml.Node, yaml.Node | None, Any]]] = {}
@@ -252,6 +257,7 @@ def _persist(config_file: str) -> None:
             continue
         planned.setdefault(file, []).append((path, node, key, value))
 
+    done = len(fixes) == sum(map(len, planned.values()))
     originals: dict[Path, str] = {}
     applied: list[tuple[tuple, Any]] = []
     for file, file_fixes in planned.items():
@@ -262,6 +268,7 @@ def _persist(config_file: str) -> None:
         ranges = sorted((c[0], c[1]) for c in changes if c is not None)
         if None in changes or any(a[1] > b[0] for a, b in zip(ranges, ranges[1:])):
             _LOGGER.warning("Config migration v8: could not edit %s safely; it needs fixing by hand", file)
+            done = False
             continue
         for start, end, replacement in sorted(changes, reverse=True):  # type: ignore[type-var]
             lines[start:end] = replacement
@@ -273,11 +280,17 @@ def _persist(config_file: str) -> None:
         applied += [(path, value) for path, _, _, value in file_fixes]
 
     _apply(doc, applied)
-    if originals and load_yaml_file(str(main)) != doc:
+    try:
+        right = not originals or load_yaml_file(str(main)) == doc
+    except Exception:  # noqa: BLE001 - a file that does not load is as wrong as one that reads back otherwise
+        right = False
+    if not right:
         # The files do not read back as intended: put them back and let
         # start-up report what is wrong.
         for file, text in originals.items():
             write_atomically(file, text)
         _LOGGER.error("Config migration v8 did not apply cleanly; the files are as they were")
-    elif originals:
+        return False
+    if originals:
         _LOGGER.warning("Config migration v8 changed %s (copies in backups/)", ", ".join(f.name for f in originals))
+    return None if done else False

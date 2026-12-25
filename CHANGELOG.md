@@ -69,6 +69,12 @@ All notable changes to boneIO Black are documented in this file.
   again a minute later. It used to stop the application.
 - **An ADC or 1-Wire sensor set not to show in Home Assistant leaves it with
   the save**, not with the next restart.
+- **An upgrade never leaves a config.yaml that does not load.** In a file
+  written by hand with a section on one line, such as `boneio: {name: black}`,
+  the first start after an upgrade broke the file, and the next one ended in
+  recovery mode. Every change an upgrade makes is now read back before it is
+  written, and a form that cannot be changed stays as it is. A save from the
+  panel does the same with config.yaml and says so when it cannot save.
 - **The shortest and longest hold of a long press action work after a restart
   too**, and so do the click sequences a remote input sends over MQTT. The
   panel offered them, but a start left them out, so the action ran on every

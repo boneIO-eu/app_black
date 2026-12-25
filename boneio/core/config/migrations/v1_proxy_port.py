@@ -7,42 +7,22 @@
 from __future__ import annotations
 
 import logging
-import re
 
-from boneio.core.atomic_file import write_atomically
-from boneio.core.config.migrations import register_migration
+import yaml
+
+from boneio.core.config.migrations import edit_scalars, register_migration
 
 _LOGGER = logging.getLogger(__name__)
 
 
-def _persist_proxy_port(config_file: str) -> None:
-    """Replace nginx_proxy_port with proxy_port in the YAML file.
+def _persist_proxy_port(config_file: str) -> bool:
+    """Rename nginx_proxy_port in the file; False when that cannot be done in place."""
 
-    Args:
-        config_file: Path to the YAML config file.
-    """
-    with open(config_file, encoding="utf-8") as f:
-        lines = f.readlines()
+    def change(_section: str, web: yaml.Node) -> list[tuple[yaml.Node, str]]:
+        pairs = web.value if isinstance(web, yaml.MappingNode) else []
+        return [(key, "proxy_port") for key, _ in pairs if key.value == "nginx_proxy_port"]
 
-    updated = False
-    updated_lines: list[str] = []
-    for line in lines:
-        if "nginx_proxy_port:" in line:
-            indent = len(line) - len(line.lstrip())
-            value_part = line.split("nginx_proxy_port:", 1)[1]
-            new_line = " " * indent + "proxy_port:" + value_part
-            updated_lines.append(new_line)
-            updated = True
-            _LOGGER.info(
-                "Replaced in config file: %s -> %s",
-                line.rstrip(),
-                new_line.rstrip(),
-            )
-        else:
-            updated_lines.append(line)
-
-    if updated:
-        write_atomically(config_file, "".join(updated_lines))
+    return edit_scalars(config_file, ("web",), change, migrate)
 
 
 @register_migration(

@@ -17,7 +17,7 @@ import logging
 import re
 from collections.abc import Callable
 from pathlib import Path
-from typing import ParamSpec, TypeVar
+from typing import Any, ParamSpec, TypeVar
 
 import yaml
 
@@ -48,6 +48,121 @@ def _locked(func: Callable[_P, _R]) -> Callable[_P, _R]:
             return func(*args, **kwargs)
 
     return wrapper
+
+
+def read_plain(text: str, secrets: dict[str, str] | None = None) -> Any:
+    """What one YAML file says by itself: a tag it has, such as ``!include``, reads as ``(tag, value)``.
+
+    Args:
+        text: The file's text.
+        secrets: Values to read in place of a ``!secret`` of that name.
+    """
+
+    class Loader(FastSafeLoader):
+        pass
+
+    def tagged(loader: Any, suffix: str, node: yaml.Node) -> Any:
+        if isinstance(node, yaml.MappingNode):
+            value: Any = loader.construct_mapping(node, deep=True)
+        elif isinstance(node, yaml.SequenceNode):
+            value = loader.construct_sequence(node, deep=True)
+        else:
+            value = loader.construct_scalar(node)
+            if suffix == "secret" and secrets and value in secrets:
+                return secrets[value]
+        return f"!{suffix}", value
+
+    Loader.add_multi_constructor("!", tagged)
+    return yaml.load(text, Loader=Loader)  # noqa: S506 - a safe loader
+
+
+def replace_text(path: str | Path, text: str, same: Callable[[Any, Any], bool]) -> None:
+    """Write a YAML file anew, after reading the new text back.
+
+    Args:
+        path: The file.
+        text: Its new text.
+        same: Whether the new content is what it should be; gets the file's
+            content (see :func:`read_plain`) as it is and as it would be.
+
+    Raises:
+        YamlPatchError: The new text does not load, or says something else.
+            The file is as it was.
+    """
+    path = Path(path)
+    try:
+        right = same(read_plain(path.read_bytes().decode("utf-8")), read_plain(text))
+    except (yaml.YAMLError, ValueError) as err:
+        raise YamlPatchError(f"{path.name} would not load after the change; it is as it was") from err
+    if not right:
+        raise YamlPatchError(f"{path.name} would not say the same after the change; it is as it was")
+    write_atomically(path, text)
+
+
+def set_mapping_scalar(config_file: str | Path, section: str, key: str, value: int) -> None:
+    """Set a number in a top-level section that is a mapping, whatever form it is written in.
+
+    A section kept in a file of its own is changed in that file; one that is
+    empty or not there is made. Every other byte stays as it is.
+
+    Raises:
+        YamlPatchError: The section cannot be changed in place, as when it is
+            an alias. The files are as they were.
+    """
+    path = Path(config_file)
+    text = path.read_bytes().decode("utf-8")
+    root = node = yaml.compose(text, Loader=FastSafeLoader)
+    inner = False  # whether the file is the section itself
+    if isinstance(root, yaml.MappingNode):
+        node = _node_at(root, section)
+        if node is not None and node.tag == "!include":
+            path = path.parent / node.value
+            text = path.read_bytes().decode("utf-8")
+            root = node = yaml.compose(text, Loader=FastSafeLoader)
+            inner = True
+    newline = "\r\n" if "\r\n" in text else "\n"
+    entry = f"{key}: {value}"
+
+    if root is None or (node is None and not root.flow_style):
+        # Nothing there: at the end of the file, before the mark of its end.
+        end = root.end_mark.index if root is not None else len(text)
+        end = max(end, len(text)) if not re.search(r"^\.\.\.", text[end:], re.MULTILINE) else end
+        lead = newline if text[:end] and not text[:end].endswith("\n") else ""
+        edit = (end, end, lead + (entry if inner else f"{section}:{newline}  {entry}") + newline)
+    elif node is None:
+        first = root.value[0][0].start_mark.index if root.value else root.start_mark.index + 1
+        edit = (first, first, f"{section}: {{{entry}}}" + (", " if root.value else ""))
+    elif isinstance(node, yaml.MappingNode) and node.value:
+        old, first = _node_at(node, key), node.value[0][0].start_mark
+        if first.index < node.start_mark.index or (inner is False and node.start_mark.index < _key_end(root, section)):
+            raise YamlPatchError(f"'{section}' in {path.name} stands for something written elsewhere")
+        if old is not None:
+            start, end = old.start_mark.index, old.end_mark.index
+            edit = (start, end, str(value) if start < end else f" {value}")
+        elif node.flow_style:
+            edit = (first.index, first.index, f"{entry}, ")
+        else:
+            edit = (first.index, first.index, f"{entry}{newline}{' ' * first.column}")
+    elif node.start_mark.index == node.end_mark.index and not root.flow_style:
+        # Nothing after the colon: a line of its own below it, past a comment.
+        column = next(name.start_mark.column for name, _ in root.value if name.value == section)
+        end = re.compile(r"\r?\n|\Z").search(text, node.start_mark.index).start()
+        edit = (end, end, f"{newline}{' ' * column}  {entry}")
+    else:
+        edit = (node.start_mark.index, node.end_mark.index, f" {{{entry}}}"[text[node.start_mark.index - 1].isspace():])
+
+    def same(before: Any, after: Any) -> bool:
+        held = before if inner else (before or {}).get(section)
+        wanted = {**(held or {}), key: value}
+        return after == (wanted if inner else {**(before or {}), section: wanted})
+
+    start, end, new = edit
+    replace_text(path, text[:start] + new + text[end:], same)
+
+
+def _key_end(root: yaml.MappingNode, key: str) -> int:
+    """Where the last ``key`` of a mapping ends."""
+    return max((name.end_mark.index for name, _ in root.value if name.value == key), default=0)
 
 
 def quote_scalar(value: str) -> str:
@@ -714,7 +829,7 @@ def set_secret(secrets_file: str | Path, name: str, value: str) -> None:
             lines[-1] += "\n"
         lines.append(line)
 
-    write_atomically(file_path, "".join(lines))
+    replace_text(file_path, "".join(lines), lambda before, after: after == {**(before or {}), name: value})
     _LOGGER.info("Wrote the secret %s", name)
 
 
@@ -742,7 +857,8 @@ def move_to_secret(
 
     Raises:
         YamlPatchError: If secrets.yaml is there but is not a mapping — adding
-            a line to a file the loader cannot read would hide the value.
+            a line to a file the loader cannot read would hide the value — or
+            the field is written in a way that a line edit would break.
     """
     import os
 
@@ -776,19 +892,43 @@ def move_to_secret(
         if loaded is not None and not isinstance(loaded, dict):
             raise YamlPatchError(f"{secrets_file} is not a mapping")
         existing = loaded or {}
-    else:
-        write_atomically(secrets_file, "", mode=0o600)
 
     chosen, suffix = name, 1
     while not overwrite and chosen in existing and str(existing[chosen]) != value:
         suffix += 1
         chosen = f"{name}_{suffix}"
+    lines[index] = f"{' ' * parsed[1]}{inner[-1]}: !secret {chosen}\n"
+    text = "".join(lines)
+
+    # Before anything is written: the reference has to stand for what the field held.
+    def held(content: Any) -> str:
+        for part in inner:
+            content = content[part]
+        return str(content)
+
+    try:
+        before = read_plain(file_path.read_text(encoding="utf-8"))
+        after = read_plain(text, {chosen: value})
+        right = held(before) == held(after) == value and _without(before, inner) == _without(after, inner)
+    except (yaml.YAMLError, KeyError, TypeError) as err:
+        raise YamlPatchError(f"{file_path.name}: cannot replace {'.'.join(inner)} in place") from err
+    if not right:
+        raise YamlPatchError(f"{file_path.name}: cannot replace {'.'.join(inner)} in place")
+
+    if not secrets_file.is_file():
+        write_atomically(secrets_file, "", mode=0o600)
     if chosen not in existing or str(existing[chosen]) != value:
         set_secret(secrets_file, chosen, value)
     # It holds a password now, whatever it held before.
     os.chmod(secrets_file, 0o600)
 
-    lines[index] = f"{' ' * parsed[1]}{inner[-1]}: !secret {chosen}\n"
-    write_atomically(file_path, "".join(lines))
+    write_atomically(file_path, text)
     _LOGGER.info("Moved %s in %s to secrets.yaml as %s", ".".join(inner), file_path.name, chosen)
     return chosen
+
+
+def _without(content: Any, path: tuple[str, ...]) -> Any:
+    """A copy of nested mappings without the field at ``path``."""
+    if len(path) == 1:
+        return {key: value for key, value in content.items() if key != path[0]}
+    return {**content, path[0]: _without(content[path[0]], path[1:])}

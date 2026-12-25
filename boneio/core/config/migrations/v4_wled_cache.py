@@ -16,8 +16,7 @@ import logging
 import re
 from pathlib import Path
 
-from boneio.core.atomic_file import write_atomically
-from boneio.core.config.migrations import register_migration
+from boneio.core.config.migrations import register_migration, rewrite
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -100,7 +99,7 @@ def _persist_wled_cache_strip(config_file: str) -> None:
                     # carries device passwords, which is precisely where
                     # !secret belongs.
                     rd_list = load(f, Loader=IncludeLoader)  # noqa: S506
-                _strip_wled_fields_from_file(include_path, rd_list, config_dir)
+                _strip_wled_fields_from_file(include_path, rd_list, config_dir, "remote_devices")
             return
 
         # Inline remote_devices — strip from main config file
@@ -123,7 +122,7 @@ def _persist_wled_cache_strip(config_file: str) -> None:
 
 
 def _strip_wled_fields_from_file(
-    yaml_path: Path, devices: list[dict] | None, config_dir: Path
+    yaml_path: Path, devices: list[dict] | None, config_dir: Path, section: str | None = None
 ) -> None:
     """Extract WLED metadata to JSON cache, then strip from YAML file.
 
@@ -131,6 +130,7 @@ def _strip_wled_fields_from_file(
         yaml_path: Path to the YAML file containing remote_devices.
         devices: Parsed list of remote device dicts.
         config_dir: Config directory for placing the cache file.
+        section: The section, when the file holds only that.
     """
     if not devices:
         return
@@ -200,8 +200,7 @@ def _strip_wled_fields_from_file(
         )
         content = pattern.sub("", content)
 
-    if content != original_content:
-        write_atomically(yaml_path, content)
+    if content != original_content and rewrite(yaml_path, content, migrate, section):
         _LOGGER.info(
             "Stripped WLED cache fields from %s (saved %d bytes)",
             yaml_path.name,

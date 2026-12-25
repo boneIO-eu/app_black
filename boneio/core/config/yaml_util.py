@@ -11,6 +11,7 @@ import traceback
 from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import yaml
@@ -1748,8 +1749,7 @@ def _write_config_section(config_file: str, section: str, data: dict | list) -> 
             # A save writes into the included file.
             _refuse_protected(os.path.join(config_dir, filename), node)
             # Return a special object that preserves the include info
-            include_obj = type("Include", (), {"filename": filename, "tag": "!include"})()
-            return include_obj
+            return SimpleNamespace(filename=filename, tag="!include")
 
         IncludeLoader.add_constructor("!include", include_constructor)
         # Only read to find the sections; config.yaml is rewritten as text, so
@@ -1814,8 +1814,6 @@ def _write_config_section(config_file: str, section: str, data: dict | list) -> 
                 else:
                     # It's a regular section - replace in config.yaml
                     _LOGGER.info(f"Section '{section}' is inline, updating in config.yaml")
-                    config_content[section] = cleaned_data
-
                     # Save updated config.yaml (need to handle !include when saving)
                     # Read original file as text to preserve !include syntax
                     t_reread = time.perf_counter()
@@ -1865,7 +1863,9 @@ def _write_config_section(config_file: str, section: str, data: dict | list) -> 
 
                     # Write updated config
                     t_write = time.perf_counter()
-                    write_atomically(config_file, "".join(updated_lines))
+                    updated = "".join(updated_lines)
+                    _refuse_a_broken_file(updated, {**config_content, section: cleaned_data}, section, IncludeLoader)
+                    write_atomically(config_file, updated)
                     _LOGGER.info(
                         "[SAVE] file write (config.yaml) took %.3fs",
                         time.perf_counter() - t_write,
@@ -1886,7 +1886,9 @@ def _write_config_section(config_file: str, section: str, data: dict | list) -> 
                 )
                 # The panel reads the file whenever it changed: never half of it.
                 original = Path(config_file).read_text(encoding="utf-8")
-                write_atomically(config_file, original + "\n" + section_yaml)
+                updated = original + "\n" + section_yaml
+                _refuse_a_broken_file(updated, {**config_content, section: cleaned_data}, section, IncludeLoader)
+                write_atomically(config_file, updated)
 
                 _LOGGER.info(f"Successfully added new section '{section}' to config.yaml")
 
@@ -1908,6 +1910,34 @@ def _write_config_section(config_file: str, section: str, data: dict | list) -> 
             reason = getattr(e, "reason", str(e))
             _LOGGER.error("Error saving section '%s': %s", section, reason)
             return {"status": "error", "message": str(e), "reason": reason}
+
+
+def _refuse_a_broken_file(text: str, config: dict, section: str, loader: type) -> None:
+    """Read config.yaml's new text back before it is written.
+
+    The section is replaced by lines, and a file written by hand may have it
+    in a form where that leaves half of the old one behind.
+
+    Args:
+        text: The new text.
+        config: What it should say.
+        section: The section that was replaced.
+        loader: A loader that keeps an ``!include`` as it is.
+
+    Raises:
+        ConfigurationException: The text does not load, or says something else.
+    """
+    written = dump({section: config[section]}, Dumper=TimePeriodDumper, allow_unicode=True, sort_keys=False)
+    try:
+        found, wanted = load(text, Loader=loader), {**config, **load(written, Loader=loader)}
+        right = found == wanted or repr(found) == repr(wanted)  # .nan is not equal to itself
+    except Exception:  # noqa: BLE001 - whatever stops it stops the next start
+        right = False
+    if not right:
+        raise ConfigurationException(
+            f"config.yaml has the section '{section}' in a form that cannot be changed from here, so nothing was "
+            "saved. Write it in config.yaml as indented lines below its name"
+        )
 
 
 def edit_config_section(

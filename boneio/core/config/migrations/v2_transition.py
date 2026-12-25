@@ -8,52 +8,54 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterator
+from pathlib import Path
 
-from boneio.core.atomic_file import write_atomically
-from boneio.core.config.migrations import register_migration
+import yaml
+
+from boneio.core.config.migrations import edit_scalars, register_migration, rewrite
 
 _LOGGER = logging.getLogger(__name__)
 
+_SECTIONS = ("event", "binary_sensor")
 
-def _persist_transition(config_file: str) -> None:
-    """Replace bare-number transition values with timeperiod strings in YAML file.
 
-    Matches lines like ``transition: 2`` or ``transition: 0.5`` and appends ``s``.
+def _persist_transition(config_file: str) -> bool:
+    """Give the bare-number transitions of the inputs a unit in the files; False when that cannot be done in place.
+
+    A line that says ``transition: 0`` goes, as it means nothing.
 
     Args:
         config_file: Path to the YAML config file.
     """
-    with open(config_file, encoding="utf-8") as f:
-        lines = f.readlines()
+    main = Path(config_file)
+    lines = main.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept = [line for line in lines if not re.match(r"^\s*transition:\s*0+(?:\.0+)?\s*$", line)]
+    if len(kept) < len(lines):
+        rewrite(main, "".join(kept), migrate)
 
-    updated = False
-    updated_lines: list[str] = []
-    transition_re = re.compile(r"^(\s*transition:\s*)(\d+(?:\.\d+)?)\s*$")
+    def change(_section: str, entries: yaml.Node) -> list[tuple[yaml.Node, str]]:
+        edits = []
+        for value in _transitions(entries):
+            number = yaml.safe_load(value.value) if value.tag.endswith((":int", ":float")) else None
+            if number:
+                edits.append((value, f"{number}s"))
+        return edits
 
-    for line in lines:
-        m = transition_re.match(line)
-        if m:
-            num_val = float(m.group(2))
-            if num_val == 0:
-                # Remove transition: 0 entirely — not meaningful
-                _LOGGER.info(
-                    "Removing from config file: %s", line.rstrip(),
-                )
-                updated = True
-                continue  # skip this line
-            new_line = f"{m.group(1)}{m.group(2)}s\n"
-            updated_lines.append(new_line)
-            updated = True
-            _LOGGER.info(
-                "Replaced in config file: %s -> %s",
-                line.rstrip(),
-                new_line.rstrip(),
-            )
-        else:
-            updated_lines.append(line)
+    return edit_scalars(config_file, _SECTIONS, change, migrate)
 
-    if updated:
-        write_atomically(config_file, "".join(updated_lines))
+
+def _transitions(node: yaml.Node) -> Iterator[yaml.Node]:
+    """The transition of every action below ``node``."""
+    if isinstance(node, yaml.SequenceNode):
+        for item in node.value:
+            yield from _transitions(item)
+    elif isinstance(node, yaml.MappingNode):
+        for key, value in node.value:
+            if key.value == "transition":
+                yield value
+            else:
+                yield from _transitions(value)
 
 
 @register_migration(
@@ -74,7 +76,7 @@ def migrate(doc: dict) -> dict:
     Returns:
         Migrated config dict.
     """
-    for section_name in ("event", "binary_sensor"):
+    for section_name in _SECTIONS:
         for item in doc.get(section_name, []) or []:
             if not isinstance(item, dict):
                 continue

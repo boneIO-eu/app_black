@@ -7,43 +7,23 @@ After:  oled.screens: [- ina]
 from __future__ import annotations
 
 import logging
-import re
 
-from boneio.core.atomic_file import write_atomically
-from boneio.core.config.migrations import register_migration
+import yaml
+
+from boneio.core.config.migrations import edit_scalars, register_migration
 
 _LOGGER = logging.getLogger(__name__)
 
 
 def _persist_ina_screen(config_file: str) -> None:
-    """Replace '- ina219' with '- ina' in YAML file.
+    """Rename the screen in the file. Left as it is, it still shows: both names are read."""
 
-    Args:
-        config_file: Path to the YAML config file.
-    """
-    with open(config_file, encoding="utf-8") as f:
-        lines = f.readlines()
+    def change(_section: str, oled: yaml.Node) -> list[tuple[yaml.Node, str]]:
+        pairs = oled.value if isinstance(oled, yaml.MappingNode) else []
+        screens = [item for key, value in pairs if key.value == "screens" for item in value.value]
+        return [(item, "ina") for item in screens if isinstance(item, yaml.ScalarNode) and item.value == "ina219"]
 
-    updated = False
-    updated_lines: list[str] = []
-    ina_re = re.compile(r"^(\s*-\s*)ina219(\s*)$")
-
-    for line in lines:
-        m = ina_re.match(line)
-        if m:
-            new_line = f"{m.group(1)}ina{m.group(2)}\n"
-            updated_lines.append(new_line)
-            updated = True
-            _LOGGER.info(
-                "Replaced in config file: %s -> %s",
-                line.rstrip(),
-                new_line.rstrip(),
-            )
-        else:
-            updated_lines.append(line)
-
-    if updated:
-        write_atomically(config_file, "".join(updated_lines))
+    edit_scalars(config_file, ("oled",), change, migrate_v5_ina_screen)
 
 
 @register_migration(

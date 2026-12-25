@@ -79,20 +79,25 @@ def _as_list(lines: list[str], node: yaml.Node) -> list[str] | None:
     return lines[:start] + bus + lines[end:]
 
 
-def _persist(config_file: str) -> None:
+def _persist(config_file: str) -> bool | None:
+    """Write the list into the file; False when it is left as it was.
+
+    A start refuses the old section, so the config then keeps its version and
+    is migrated in memory at every start.
+    """
     from boneio.core.config.yaml_util import load_yaml_file
 
     main = Path(config_file)
     doc = load_yaml_file(str(main))
     if not isinstance(doc.get("modbus"), dict):
-        return
+        return None
 
     file, node = _section_roots(main).get("modbus", (None, None))
     text = file.read_text(encoding="utf-8") if file is not None else ""
     edited = _as_list(text.splitlines(keepends=True), node) if node is not None else None
     if edited is None:
         _LOGGER.warning("Config migration v9: the modbus section needs turning into a list of buses by hand")
-        return
+        return False
 
     backup = main.parent / "backups" / f"{file.name}.pre-v9"
     backup.parent.mkdir(exist_ok=True)
@@ -107,5 +112,6 @@ def _persist(config_file: str) -> None:
         # start-up report the section instead.
         write_atomically(file, text)
         _LOGGER.error("Config migration v9 did not apply cleanly; %s is as it was", file.name)
-    else:
-        _LOGGER.warning("Config migration v9 changed %s (copy in backups/)", file.name)
+        return False
+    _LOGGER.warning("Config migration v9 changed %s (copy in backups/)", file.name)
+    return None

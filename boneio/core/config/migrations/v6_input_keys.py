@@ -27,8 +27,7 @@ import logging
 import re
 from pathlib import Path
 
-from boneio.core.atomic_file import write_atomically
-from boneio.core.config.migrations import register_migration
+from boneio.core.config.migrations import register_migration, rewrite
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -112,24 +111,22 @@ def strip_item_keys(config_file: str, sections: tuple[str, ...], keys: tuple[str
             in_section = name in sections
             include = _INCLUDE_RE.match(rest) if in_section else None
             if include:
-                _strip_file(main.parent / include.group(1), keys)
+                _strip_file(main.parent / include.group(1), keys, name)
         block.append(line)
     flush()
 
-    if main_removed:
-        write_atomically(main, "".join(out))
+    if main_removed and rewrite(main, "".join(out), migrate_v6_input_keys):
         _LOGGER.info("Removed %d deprecated line(s) from %s", main_removed, main)
 
 
-def _strip_file(path: Path, keys: tuple[str, ...]) -> None:
+def _strip_file(path: Path, keys: tuple[str, ...], section: str) -> None:
     """Remove ``keys`` from an included file that holds a whole section."""
     if not path.is_file():
         _LOGGER.warning("Included file %s not found, skipping", path)
         return
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
     cleaned, removed = _strip_key_lines(lines, keys)
-    if removed:
-        write_atomically(path, "".join(cleaned))
+    if removed and rewrite(path, "".join(cleaned), migrate_v6_input_keys, section):
         _LOGGER.info("Removed %d deprecated line(s) from %s", removed, path)
 
 

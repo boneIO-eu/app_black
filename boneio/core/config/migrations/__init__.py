@@ -10,11 +10,10 @@ Each migration module registers itself via the @register_migration decorator.
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-
-from boneio.core.atomic_file import write_atomically
+from pathlib import Path
+from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -302,64 +301,83 @@ def run_migrations(
 
 
 def _persist_config_version(config_file: str, version: int) -> None:
-    """Write config_version into the boneio section of the YAML file.
+    """Write config_version into the boneio section, wherever and however it is written.
 
-    Handles three cases:
-    - config_version already exists → update value
-    - boneio section exists but no config_version → insert after 'boneio:'
-    - no boneio section → skip (shouldn't happen in practice)
+    A form that cannot be edited safely stays as it is, with a warning: the
+    migrations then run again, in memory, at every start.
 
     Args:
         config_file: Path to the YAML config file.
         version: New config_version value to write.
     """
-    with open(config_file, encoding="utf-8") as f:
-        lines = f.readlines()
+    from boneio.core.config.yaml_patch import YamlPatchError, set_mapping_scalar
 
-    updated_lines: list[str] = []
-    version_written = False
-    in_boneio = False
-    boneio_indent = -1
-    config_version_re = re.compile(r"^(\s*)config_version:\s*\d+")
-
-    for i, line in enumerate(lines):
-        stripped = line.rstrip()
-
-        # Check if we're entering the boneio section
-        if stripped == "boneio:" or stripped.startswith("boneio:"):
-            in_boneio = True
-            boneio_indent = len(line) - len(line.lstrip())
-            updated_lines.append(line)
-            continue
-
-        if in_boneio and not version_written:
-            line_indent = len(line) - len(line.lstrip())
-
-            # Existing config_version line — replace it
-            if config_version_re.match(line):
-                indent = " " * (boneio_indent + 2)
-                updated_lines.append(f"{indent}config_version: {version}\n")
-                version_written = True
-                continue
-
-            # Left the boneio section (non-empty line at same or lower indent)
-            if stripped and line_indent <= boneio_indent and i > 0:
-                # Insert config_version before leaving
-                indent = " " * (boneio_indent + 2)
-                updated_lines.append(f"{indent}config_version: {version}\n")
-                version_written = True
-                in_boneio = False
-
-        updated_lines.append(line)
-
-    # If boneio was the last section and we haven't written yet
-    if in_boneio and not version_written:
-        indent = " " * (boneio_indent + 2)
-        updated_lines.append(f"{indent}config_version: {version}\n")
-
-    write_atomically(config_file, "".join(updated_lines))
-
+    try:
+        set_mapping_scalar(config_file, "boneio", "config_version", version)
+    except YamlPatchError as err:
+        _LOGGER.warning("config_version: %d could not be written (%s). The configuration works; until the line stands "
+                        "in the boneio section every start checks and migrates it again", version, err)
+        return
     _LOGGER.info("Persisted config_version: %d to %s", version, config_file)
+
+
+def rewrite(file: Path | str, text: str, migrate: Callable[[dict], dict], section: str | None = None) -> bool:
+    """Write a migrated file, unless that changes more than the migration does.
+
+    Args:
+        file: config.yaml or the file one of its sections is kept in.
+        text: The new text.
+        migrate: The migration: the file as it is and the new text have to be
+            the same configuration to it.
+        section: The section, when ``file`` holds only that.
+
+    Returns:
+        False when the text does not load or says something else; the file is as it was.
+    """
+    from boneio.core.config.yaml_patch import YamlPatchError, replace_text
+
+    def migrated(content: Any) -> Any:
+        return migrate({section: content} if section else content)
+
+    try:
+        replace_text(file, text, lambda before, after: migrated(before) == migrated(after))
+    except YamlPatchError as err:
+        _LOGGER.warning("Config migration: %s", err)
+        return False
+    return True
+
+
+def edit_scalars(
+    config_file: str,
+    sections: tuple[str, ...],
+    change: Callable[[str, Any], list[tuple[Any, str]]],
+    migrate: Callable[[dict], dict],
+) -> bool:
+    """Replace keys or values of some sections in place, in whichever file and form they are written.
+
+    Args:
+        config_file: Path to config.yaml.
+        sections: Top-level sections to look in.
+        change: Gets a section's name and its YAML node; returns nodes and what to write for each.
+        migrate: As in :func:`rewrite`.
+
+    Returns:
+        False when a file was left as it was though something in it needs changing.
+    """
+    from boneio.core.config.migrations.v8_dead_entries import _section_roots
+
+    done = True
+    roots = _section_roots(Path(config_file))
+    for file in dict.fromkeys(roots[name][0] for name in sections if name in roots):
+        held = [name for name in sections if name in roots and roots[name][0] == file]
+        edits = [edit for name in held for edit in change(name, roots[name][1])]
+        if not edits:
+            continue
+        text = file.read_text(encoding="utf-8")
+        for node, new in sorted(edits, key=lambda e: e[0].start_mark.index, reverse=True):
+            text = text[: node.start_mark.index] + new + text[node.end_mark.index :]
+        done &= rewrite(file, text, migrate, None if file == Path(config_file) else held[0])
+    return done
 
 
 # Import migration modules to trigger registration
