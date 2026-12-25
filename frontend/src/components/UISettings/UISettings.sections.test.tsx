@@ -8,7 +8,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import UISettings from './UISettings';
 import { CONFIG_SAVED_ELSEWHERE, mayReloadConfig } from '@/components/canNodes';
 
@@ -597,6 +597,165 @@ describe('UISettings, a section made of several and a change made elsewhere', ()
     expect(screen.getAllByText('rack').length).toBeGreaterThan(0);
     expect(notice()).toBeNull();
     expect((screen.getAllByRole('button', { name: 'settings.save' })[0] as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+/** After its save the controller reloads the section, which may have changed others that depend on it. */
+describe('UISettings and what is unsaved when a section is saved', () => {
+  const device = (id: string, name: string) => ({ id, name, protocol: 'mqtt', device_type: 'boneio_black' });
+  const later = () => new Promise((r) => setTimeout(r, 200));
+  const notice = () => screen.queryByText('settings.changed_elsewhere');
+  const saveButton = () => screen.getAllByRole('button', { name: 'settings.save' })[0] as HTMLButtonElement;
+  const remove = (index: number) => fireEvent.click(screen.getAllByTitle(/delete/i)[index]);
+  const open = async (section: string, shown: string) => {
+    fireEvent.click(screen.getByRole('button', { name: `to ${section}` }));
+    await waitFor(() => expect(screen.getAllByText(shown).length).toBeGreaterThan(0));
+  };
+  function Links() {
+    const navigate = useNavigate();
+    return <>{['remote_devices', 'areas'].map(s => <button key={s} onClick={() => navigate(`/settings/${s}`)}>{`to ${s}`}</button>)}</>;
+  }
+  /** Remote devices with Barn taken off and not saved, then the areas, where Hall is taken off. */
+  const start = async () => {
+    const { default: axios } = await import('@/api/axios');
+    vi.mocked(axios.put).mockReset().mockImplementation(async (url: string, data: unknown) => {
+      config[String(url).split('/').pop()!] = JSON.parse(JSON.stringify(data));
+      return { status: 200, data: {} };
+    });
+    vi.mocked(axios.post).mockReset().mockResolvedValue({ status: 200, data: {} });
+    Object.assign(config, {
+      boneio: { name: 't', version: '1.1', device_type: '32x10A' },
+      remote_devices: [device('attic', 'Attic'), device('barn', 'Barn')],
+      areas: [{ id: 'salon', name: 'Salon' }, { id: 'hall', name: 'Hall' }, { id: 'study', name: 'Study' }],
+    });
+    render(
+      <MemoryRouter initialEntries={['/settings/remote_devices']}>
+        <Routes><Route path="/settings/:section?" element={<><UISettings /><Links /></>} /></Routes>
+      </MemoryRouter>,
+    );
+    await settled();
+    await waitFor(() => expect(screen.getAllByText('Barn').length).toBeGreaterThan(0));
+    remove(1);
+    expect(screen.queryAllByText('Barn')).toHaveLength(0);
+    await open('areas', 'Hall');
+    remove(1);
+    expect(screen.queryAllByText('Hall')).toHaveLength(0);
+    return axios;
+  };
+  afterEach(() => {
+    cleanup();
+    for (const key of Object.keys(config)) delete config[key];
+  });
+
+  it('keeps the edits of another section, still to be saved', async () => {
+    const axios = await start();
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith('/api/config/reload', ['areas'], expect.anything()));
+    await later();
+    expect(saveButton().disabled).toBe(true);
+    expect(screen.queryAllByText('Hall')).toHaveLength(0);
+    await open('remote_devices', 'Attic');
+    expect(screen.queryAllByText('Barn')).toHaveLength(0);
+    expect(saveButton().disabled).toBe(false);
+    expect(notice()).toBeNull();
+  });
+
+  it.each([['written', 'put'], ['reloaded', 'post']] as const)('keeps what is edited in the section itself while it is being %s', async (_, step) => {
+    const axios = await start();
+    const done = vi.mocked(axios[step]).getMockImplementation()!;
+    let go!: () => void;
+    vi.mocked(axios[step]).mockImplementation((...args) => new Promise((resolve) => { go = () => resolve(done(...args)); }));
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(go).toBeTruthy());
+    remove(1);
+    expect(screen.queryAllByText('Study')).toHaveLength(0);
+    go();
+    await later();
+    expect(axios.post).toHaveBeenCalled();
+    expect(config.areas).toEqual([expect.objectContaining({ id: 'salon' }), expect.objectContaining({ id: 'study' })]);
+    expect(screen.queryAllByText('Study')).toHaveLength(0);
+    expect(screen.getAllByText('Salon').length).toBeGreaterThan(0);
+    expect(saveButton().disabled).toBe(false);
+    expect(notice()).toBeNull();
+  });
+
+  it('does not take a second save for somebody else\'s while the first one still reloads', async () => {
+    const axios = await start();
+    const tell = (done: boolean) => {
+      for (const listener of socketListeners) listener({ event_type: 'config_reload', sections: ['areas'], done });
+    };
+    const reloads: (() => void)[] = [];
+    vi.mocked(axios.post).mockImplementation(() => new Promise((resolve) => { reloads.push(() => resolve({ status: 200, data: {} })); }));
+    const seen: boolean[] = [];
+    const watch = new MutationObserver(() => { seen.push(notice() !== null); });
+    watch.observe(document.body, { childList: true, subtree: true });
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(reloads).toHaveLength(1));
+    // Study, saved while the first reload goes on.
+    remove(1);
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(reloads).toHaveLength(2));
+    reloads[0]();
+    await later();
+    // Salon, not saved; then the second save is told of.
+    remove(0);
+    tell(false);
+    tell(true);
+    reloads[1]();
+    await later();
+    watch.disconnect();
+    expect(seen).not.toContain(true);
+    expect(screen.queryAllByText('Salon')).toHaveLength(0);
+    expect(saveButton().disabled).toBe(false);
+  });
+
+  it('does not take what a WLED device answers now for a change of its entry', async () => {
+    const { enrichRemoteDevicesWithWled } = await import('@/hooks/useActionEditorData');
+    let effects = ['Solid'];
+    vi.mocked(enrichRemoteDevicesWithWled).mockImplementation(async (devices: unknown) => {
+      for (const d of (devices ?? []) as Record<string, unknown>[]) if (d.id === 'attic') d.wled = { effects, palettes: [], segments: [] };
+    });
+    await start();
+    effects = ['Solid', 'Rainbow'];
+    fireEvent.click(saveButton());
+    await later();
+    await open('remote_devices', 'Attic');
+    vi.mocked(enrichRemoteDevicesWithWled).mockImplementation(async () => {});
+    expect(screen.queryAllByText('Barn')).toHaveLength(0);
+    expect(notice()).toBeNull();
+  });
+
+  it('has what is put back during the save still to be saved', async () => {
+    const axios = await start();
+    const done = vi.mocked(axios.put).getMockImplementation()!;
+    let go!: () => void;
+    vi.mocked(axios.put).mockImplementation((...args) => new Promise((resolve) => { go = () => resolve(done(...args)); }));
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(go).toBeTruthy());
+    fireEvent.click(screen.getAllByRole('button', { name: 'settings.restore' })[0]);
+    expect(screen.getAllByText('Hall').length).toBeGreaterThan(0);
+    go();
+    await later();
+    // Without it on the controller.
+    expect(config.areas).toHaveLength(2);
+    expect(screen.getAllByText('Hall').length).toBeGreaterThan(0);
+    expect(saveButton().disabled).toBe(false);
+  });
+
+  it('says so when the reload changed the other section too', async () => {
+    const axios = await start();
+    vi.mocked(axios.post).mockImplementation(async () => {
+      config.remote_devices = [device('attic', 'Loft'), device('barn', 'Barn')];
+      return { status: 200, data: {} };
+    });
+    fireEvent.click(saveButton());
+    await later();
+    await open('remote_devices', 'Attic');
+    expect(notice()).toBeTruthy();
+    expect(screen.queryAllByText('Barn')).toHaveLength(0);
+    fireEvent.click(notice()!.parentElement!.querySelector('button')!);
+    expect((await screen.findAllByText('Loft')).length).toBeGreaterThan(0);
   });
 });
 

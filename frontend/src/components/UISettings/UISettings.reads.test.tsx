@@ -5,7 +5,7 @@
  * only the network replaced.
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 const net = vi.hoisted(() => ({ config: {} as Record<string, unknown>, reads: 0, delays: [] as number[] }));
@@ -50,6 +50,7 @@ window.matchMedia = vi.fn((query: string) => ({
   addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
 })) as unknown as typeof window.matchMedia;
 
+import { forgetConfig } from '@/api/configCache';
 import { pairController } from '@/api/controllers';
 import UISettings from './UISettings';
 
@@ -63,6 +64,8 @@ const tell = (done: boolean) => {
 const pause = (ms: number) => act(() => new Promise<void>((r) => { setTimeout(r, ms); }));
 
 beforeEach(async () => {
+  // What the test before this one read.
+  forgetConfig();
   net.config = { boneio: { name: 't', version: '1.1', device_type: '32x10A' }, remote_devices: [attic] };
   render(
     <MemoryRouter initialEntries={['/settings/remote_devices']}>
@@ -101,4 +104,23 @@ it('does not read again for an answer that a later change has made useless', asy
   await pause(400);
   expect(screen.getAllByText('Third').length).toBeGreaterThan(0);
   expect(net.reads).toBe(names.length);
+});
+
+it('reads it once for a save of its own', async () => {
+  const { default: axios } = await import('@/api/axios');
+  vi.mocked(axios.put).mockImplementation(async () => {
+    net.config = { ...net.config, remote_devices: [] };
+    return { status: 200, data: {} };
+  });
+  vi.mocked(axios.post).mockImplementationOnce(async () => {
+    tell(false);
+    tell(true);
+    return { status: 200, data: {} };
+  });
+  fireEvent.click(screen.getAllByTitle('remote_devices.delete')[0]);
+  fireEvent.click(screen.getAllByRole('button', { name: 'settings.save' })[0]);
+  await pause(400);
+  expect(axios.post).toHaveBeenCalledWith('/api/config/reload', ['remote_devices'], expect.anything());
+  expect(screen.queryAllByText('Attic')).toHaveLength(0);
+  expect(net.reads).toBe(1);
 });
