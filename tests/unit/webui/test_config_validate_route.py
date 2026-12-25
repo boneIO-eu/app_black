@@ -189,3 +189,19 @@ async def test_a_remote_input_action_on_a_missing_output_is_reported(no_outputs)
              "actions": {"single": [{"action": "output", "boneio_output": "OUT_99"}]}}
     result = await config_core.validate_section_content("remote_inputs", [entry])
     assert "remote_inputs[0].actions.single[0].boneio_output: no output or output group 'OUT_99'; one on another device needs a remote_outputs entry first, saved (a proposal counts once approved)" in result["errors"]
+
+
+@pytest.mark.asyncio
+async def test_hold_limits_that_leave_no_moment_are_refused_unless_stored_so(device):
+    from fastapi import HTTPException
+
+    action = {"action": "output", "boneio_output": "out_01", "min_duration": 3000, "max_duration": 1000}
+    entries = [{"boneio_input": "in_01", "actions": {"long": [action]}}]
+    (error,) = (await config_core.validate_section_content("event", entries))["errors"]
+    assert error.startswith("event[0].actions.long[0]: min_duration (3000 ms) has to be below max_duration (1000 ms)")
+    with pytest.raises(HTTPException) as err:
+        await config_core.update_section_content("event", entries)
+    assert err.value.status_code == 422 and err.value.detail["errors"] == [error]
+
+    device.manager.config_helper.get_section.return_value = entries
+    assert (await config_core.validate_section_content("event", entries))["errors"] == []

@@ -50,7 +50,12 @@ from boneio.core.manager import Manager
 from boneio.core.utils.timeperiod import plain_time_periods
 from boneio.exceptions import HIDDEN, NEEDS_RESTART, ConfigurationException, Reason, as_reason, reason_of
 from boneio.webui import security_events
-from boneio.webui.action_validation import target_check, unknown_cover_group_members, unknown_targets
+from boneio.webui.action_validation import (
+    hold_limit_errors,
+    target_check,
+    unknown_cover_group_members,
+    unknown_targets,
+)
 from boneio.webui.action_validation import validate_section_actions as _validate_section_actions
 from boneio.webui.bind import DEFAULT_PROXY_PORT, proxy_is_serving_cached
 from boneio.webui.input_validation import has_long_bounce_time, validate_bounce_times
@@ -939,6 +944,7 @@ async def _section_errors(section: str, data: dict | list) -> list[str]:
         # Without the stored section every old dangling target would look
         # new, so the check is skipped rather than made stricter.
         errors += unknown_targets(section, data, stored, target_check(_get_app_state().manager))
+        errors += hold_limit_errors(section, data, stored)
 
     if section in ENTRY_ID_SECTIONS and isinstance(data, list):
         # As with targets: unreadable stored section, no check rather than a stricter one.
@@ -1255,7 +1261,7 @@ async def append_section_entries(
         if not fresh:
             return None, None
         appended = [*(config.get(section) or []), *fresh]
-        errors = validate_section(section, appended, boneio)
+        errors = validate_section(section, appended, boneio) + hold_limit_errors(section, appended, current)
         if errors:
             raise _EntriesRefused(errors)
         config[section] = appended

@@ -6,8 +6,10 @@ before being written to disk.
 """
 
 import pytest
+from boneio.core.config import models
 from boneio.webui.action_validation import (
     clean_action_fields as _clean_action_fields,
+    hold_limit_errors,
     validate_action_fields as _validate_action_fields,
     validate_section_actions as _validate_section_actions,
 )
@@ -609,3 +611,42 @@ class TestUnknownTargets:
         assert exists(("output", "OUT_01")) and exists(("output", "all_lights"))
         assert not exists(("output", "OUT_99")) and not exists(("cover", "blind"))
         assert exists(("virtual_switch", "away"))
+
+
+class TestHoldLimits:
+    """A save does not bring in an action whose limits leave it no moment to run in."""
+
+    @staticmethod
+    def _entry(*actions, click="long", **more):
+        return [{"id": "btn", "actions": {click: [{"action": "output", "boneio_output": "a", **a} for a in actions]}, **more}]
+
+    @pytest.mark.parametrize("click", ["long", "double_then_long", "single_then_long"])
+    @pytest.mark.parametrize("limits", [(3000, 2000), (3000, 3000), ("3s", 2000), ("3s", "2s")])
+    def test_a_new_one_is_refused(self, click, limits):
+        shortest, longest = limits
+        (error,) = hold_limit_errors("event", self._entry({}, {"min_duration": shortest, "max_duration": longest}, click=click), [])
+        assert error.startswith(f"event[0].actions.{click}[1]: min_duration (3000 ms) has to be below max_duration (")
+
+    @pytest.mark.parametrize("limits", [
+        {"min_duration": 2000, "max_duration": 3000}, {"min_duration": 2000}, {"max_duration": 5}, {},
+        {"min_duration": 2000, "max_duration": 0}, {"min_duration": None, "max_duration": None},
+        {"min_duration": "abc", "max_duration": 5},  # the model refuses it
+    ])
+    def test_one_that_can_run_passes(self, limits):
+        assert hold_limit_errors("event", self._entry(limits), []) == []
+
+    def test_where_no_limit_applies_none_is_checked(self):
+        bad = {"min_duration": 3000, "max_duration": 2000}
+        assert hold_limit_errors("event", self._entry(bad, click="single"), []) == []
+        assert hold_limit_errors("remote_inputs", self._entry(bad, remote_source="can"), []) == []
+        assert len(hold_limit_errors("remote_inputs", self._entry(bad, remote_source="mqtt"), [])) == 1
+
+    def test_an_old_one_passes_as_it_is_and_not_changed(self):
+        """Stored it may have the defaults of a start in it, and durations read."""
+        old = {"min_duration": 3000, "max_duration": 2000, "delay": "2s"}
+        stored = models.load("event", self._entry(old))
+        moved = self._entry({}, old)
+        assert hold_limit_errors("event", moved, stored) == hold_limit_errors("event", stored, moved) == []
+        assert len(hold_limit_errors("event", self._entry({**old, "delay": "3s"}), stored)) == 1
+        assert len(hold_limit_errors("event", self._entry({**old, "max_duration": 1000}), stored)) == 1
+

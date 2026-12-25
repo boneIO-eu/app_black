@@ -83,7 +83,8 @@ All notable changes to boneIO Black are documented in this file.
   or on another boneIO Black over CAN the time of a hold is not known: the
   action runs on every long press, and the panel says so instead of offering
   the limits. A value in config.yaml that is no time is left out with a warning
-  in the log.
+  in the log, and a shortest hold that is not below the longest is refused when
+  you save it.
 - **A save applies the same settings as a restart.** After saving the inputs,
   an action with a condition such as "30 minutes after sunset" ran at any
   time of day, and saving the schedules stopped those with an offset or a random

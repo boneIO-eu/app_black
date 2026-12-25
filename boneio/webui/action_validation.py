@@ -351,6 +351,49 @@ def unknown_targets(
     ]
 
 
+def hold_limit_errors(section: str, data: object, stored: object) -> list[str]:
+    """Actions whose hold limits leave no moment to run in, brought in by this save.
+
+    An action that is stored as it is passes: it must not block every later
+    save of the section. Only where the limits apply: on a click that ends
+    with a hold, of an input that tells how long it is held.
+
+    Args:
+        section: Section name, for the error paths.
+        data: The section being saved.
+        stored: The section as stored.
+
+    Returns:
+        One ``path: message`` line per such action.
+    """
+    from boneio.core.config import models
+    from boneio.core.config.models.inputs import hold_time
+
+    def held(entries: object):
+        for index, entry in enumerate(entries if isinstance(entries, list) else []):
+            actions = entry.get("actions") if isinstance(entry, dict) and entry.get("remote_source") != "can" else None
+            for click in ("long", "double_then_long", "single_then_long"):
+                items = actions.get(click) if isinstance(actions, dict) else None
+                for position, action in enumerate(items if isinstance(items, list) else []):
+                    if isinstance(action, dict):
+                        yield f"{section}[{index}].actions.{click}[{position}]", action
+
+    def filled(action: dict) -> object:
+        """The action with its defaults, as one side may have them filled in and the other not."""
+        return models.read("event", [{"id": "x", "actions": {"long": [action]}}], at_start=True)[0] or action
+
+    errors = []
+    for where, action in held(data):
+        try:
+            shortest, longest = (hold_time(action.get(key) or 0) for key in ("min_duration", "max_duration"))
+        except ValueError:
+            continue  # the model says so
+        if longest and shortest >= longest and filled(action) not in [filled(old) for _, old in held(stored)]:
+            errors.append(f"{where}: min_duration ({shortest:g} ms) has to be below max_duration ({longest:g} ms), "
+                          "or the action never runs")
+    return errors
+
+
 def target_check(manager) -> Callable[[tuple[str, ...]], bool]:
     """``exists`` for :func:`unknown_targets`, asking the running manager."""
     from boneio.core.utils import strip_accents

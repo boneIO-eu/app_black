@@ -53,6 +53,14 @@ async def test_append_keeps_the_file_and_adds_only_the_entry(device):
     state.manager.reload_config.assert_awaited_once_with(reload_sections=["remote_outputs"])
 
 
+async def test_hold_limits_that_leave_no_moment_refuse_the_append(device):
+    entry = {"id": "btn", "remote_source": "mqtt", "device_id": "peer", "input_id": "in_01", "mode": "event", "actions": {
+        "long": [{"action": "output", "boneio_output": "a", "min_duration": 3000, "max_duration": 1000}]}}
+    with pytest.raises(HTTPException) as err:
+        await config_core.append_section_entries("remote_inputs", [entry])
+    assert err.value.status_code == 422 and "has to be below max_duration" in err.value.detail["errors"][0]
+
+
 async def test_append_names_what_its_reload_put_right_beside(device):
     state, _ = device
     state.manager.reload_config.return_value = {"status": "success", "cleared_sections": ["cover_group"]}
