@@ -2208,6 +2208,7 @@ def edit_section_entries(
     fields: dict[int | None, dict],
     removed: set[int],
     added: list[dict],
+    new: str | None = None,
 ) -> bool:
     """Make changes decided on ``seen`` in the file, entry by entry, as long as the file still holds it.
 
@@ -2220,6 +2221,8 @@ def edit_section_entries(
         section: The section.
         seen: The section, and ``held`` where it is written, as
             :func:`read_section` gave them.
+        new: What :func:`~boneio.core.config.yaml_patch.edited_text` made of
+            ``held`` with these changes, if it was asked.
 
     Returns:
         False when the section is not ``seen`` any more; nothing is written.
@@ -2235,9 +2238,12 @@ def edit_section_entries(
             now, held = read_section(config_file, section)
             if now != seen:
                 return False
+            new = None
         if fields and "!secret" in held.text:
             # Refused, if it has to be, before a changed secret is stored.
-            edited_text(held, fields, removed, added)
+            if new is None:
+                edited_text(held, fields, removed, added)
+            new = None
             changed = {
                 index: {**((seen or {}) if index is None else seen[index]), **values} for index, values in fields.items()
             }
@@ -2248,7 +2254,7 @@ def edit_section_entries(
                 for index, values in fields.items()
             }
         named = _in_memory_v11_entries(config_file, [*fields.values(), *added])
-        edit_entries(config_file, section, fields, removed, added, held)
+        edit_entries(config_file, section, fields, removed, added, held, new)
         _write_missing_entries(config_file, named)
         return True
 

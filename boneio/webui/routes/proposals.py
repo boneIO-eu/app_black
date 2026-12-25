@@ -94,10 +94,12 @@ def _yaml(value: Any) -> list[str]:
     return yaml.safe_dump(plain, sort_keys=False, allow_unicode=True).splitlines()
 
 
-def _diff(section: str, current: Any, proposed: Any) -> str:
-    return "\n".join(
-        difflib.unified_diff(_yaml(current), _yaml(proposed), f"{section} (now)", f"{section} (proposed)", lineterm="")
-    )
+def _diff(section: str, current: Any, proposed: Any, whole: bool = False) -> str:
+    before, after = _yaml(current), _yaml(proposed)
+    return "\n".join(difflib.unified_diff(
+        before, after, f"{section} (now)", f"{section} (proposed)", lineterm="",
+        n=len(before) + len(after) if whole else 3,
+    ))
 
 
 async def file_proposal(section: str, data, rationale: str, request: Request) -> dict:
@@ -196,25 +198,30 @@ async def list_proposals():
         else:
             if files is None:
                 files = await config_entries.read_files()
-            entry |= await asyncio.to_thread(_entries_view, proposal, files)
+            entry |= await _entries_view(proposal, files)
         entry["restart_required"] = proposal.section in RESTART_REQUIRED_SECTIONS
         out.append(entry)
     return {"proposals": out}
 
 
-def _entries_view(proposal: Proposal, files: dict) -> dict:
-    """What a proposal of changes to entries would do to the configuration in ``files``."""
+async def _entries_view(proposal: Proposal, files: dict) -> dict:
+    """What a proposal of changes to entries would do to the configuration in ``files``, or why it cannot be saved."""
     stale = _entries_stale(proposal, files)
     try:
-        pairs = config_entries.apply_ops(proposal.section, files.get(proposal.section), proposal.changes).pairs()
+        # Checked as the approval checks it, and shown as it would be written.
+        edit = await config_entries.prepare(proposal.section, proposal.changes, filed=True)
     except HTTPException as err:
         said = err.detail if isinstance(err.detail, str) else "\n".join(err.detail["errors"])
         return {"diff": "", "stale": stale, "problem": said}
-    before, after = ([mask_secrets(pair[side], AGENT_SECRET_KEYS) for pair in pairs if pair[side] is not None]
-                     for side in (0, 1))
-    if proposal.section in SINGLE_BLOCK_SECTIONS:
-        before, after = (before or [None])[0], after[0]
-    return {"diff": _diff(proposal.section, before or None, after or None), "stale": stale}
+    if edit.changes_nothing():
+        return {"diff": "", "stale": False}
+    seen = [mask_secrets(list(pair), AGENT_SECRET_KEYS) for pair in edit.pairs()]
+    if proposal.section not in SINGLE_BLOCK_SECTIONS:
+        seen = [[[entry] if entry is not None else None for entry in pair] for pair in seen]
+    # Whole entries, each a part of its own: which one it is stands in its first lines.
+    parts = [_diff(proposal.section, before, after, whole=True) for before, after in seen]
+    head = parts[0].split("\n@@")[0] if parts else ""
+    return {"diff": "\n".join([head, *(part[len(head) + 1:] for part in parts if part)]), "stale": stale}
 
 
 def _entries_stale(proposal: Proposal, files: dict) -> bool:
@@ -242,7 +249,9 @@ async def approve_proposal(proposal_id: str, request: Request, body: Approval | 
         )
     forced = bool(body and body.force)
     if proposal.changes is not None:
-        if not forced and _entries_stale(proposal, await config_entries.read_files()):
+        if not forced and _entries_stale(proposal, await config_entries.read_files()) and not (
+            await config_entries.prepare(proposal.section, proposal.changes, filed=True)
+        ).changes_nothing():
             raise HTTPException(status_code=409, detail={
                 "message": f"An entry of '{proposal.section}' this changes is not as it was when this was proposed; "
                            "approving it still changes only what it names.",
@@ -259,13 +268,16 @@ async def approve_proposal(proposal_id: str, request: Request, body: Approval | 
             raise HTTPException(status_code=409, detail={"message": why, "stale": True})
     from boneio.webui.routes.config_backups import restore_point
 
-    if not await restore_point(f"before approving proposal {proposal.id} for '{proposal.section}'"):
-        # A person approved it having seen the diff, as a save in the panel
-        # (which makes no backup either); the change goes ahead.
-        _LOGGER.warning("No restore point before approving proposal %s", proposal.id)
+    async def back_up() -> None:
+        if not await restore_point(f"before approving proposal {proposal.id} for '{proposal.section}'"):
+            # A person approved it having seen the diff, as a save in the panel
+            # (which makes no backup either); the change goes ahead.
+            _LOGGER.warning("No restore point before approving proposal %s", proposal.id)
+
     if proposal.changes is not None:
-        result = await config_entries.save_entries(proposal.section, proposal.changes)
+        result = await config_entries.save_entries(proposal.section, proposal.changes, filed=True, back_up=back_up)
     else:
+        await back_up()
         result = await config_core.update_section_content(proposal.section, copy.deepcopy(proposal.data))
     _LOGGER.info(
         "Proposal %s for '%s' from %s approved by %s",

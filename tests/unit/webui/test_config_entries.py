@@ -166,6 +166,33 @@ def test_a_removed_entry_and_what_still_names_it(house):
     assert load_yaml_file(str(house.config_file))["cover"] == []
 
 
+def test_a_sensor_of_the_device_with_the_longer_id_is_not_the_other_ones(house):
+    house.config_file.write_text(CONFIG + """\
+modbus:
+- {id: rs485, port: uart1}
+modbus_devices:
+- {id: pump, address: 1, model: sdm120}
+- {id: pump_2, address: 2, model: sdm120}
+threshold:
+- {id: t1, sensor_id: pump_voltage, above: 1}
+- {id: t2, sensor_id: pump_2_voltage, above: 1}
+""", encoding="utf-8")
+    assert _save(house, "modbus_devices", {"id": "pump", "remove": True})["still_used_by"] == [
+        {"section": "threshold", "entry": "t1", "field": "sensor_id"}]
+
+
+def test_a_command_topic_of_this_controller_names_an_output_too(house):
+    own = house.state.manager.config_helper.topic_prefix
+    actions = {"single": [
+        {"action": "mqtt", "topic": f"{own}/cmd/output/siren/set", "action_mqtt_msg": "ON"},
+        {"action": "mqtt", "topic": "boneio/blkother/cmd/output/siren/set", "action_mqtt_msg": "ON"},
+        {"action": "mqtt", "topic": f"{own}/cmd/cover/siren/set", "action_mqtt_msg": "OPEN"}]}
+    _save(house, "event", {"id": "in_02", "set": {"actions": actions}})
+    assert {"section": "event", "entry": "in_02", "field": "actions.single[0].topic"} in (
+        found := _save(house, "output", {"id": "siren", "remove": True})["still_used_by"])
+    assert not any("single[1].topic" in e["field"] or "single[2]" in e["field"] for e in found)
+
+
 def test_a_board_terminal_of_the_same_name_is_no_reference(house):
     house.config_file.write_text(CONFIG.replace("- name: Pompa ciepła\n    boneio_output: out_02",
                                                 "- id: OUT_03\n    boneio_output: out_02"), encoding="utf-8")
@@ -219,6 +246,45 @@ def test_a_hundred_changes_at_once(house):
                                      {"id": f"vs{i}", "remove": True} for i in range(100)])
     assert [e["name"] for e in load_yaml_file(str(house.config_file))["virtual_switch"]] == [
         f"S{i}" for i in range(1, 100, 2)]
+
+
+# ---------------------------------------------------------------- no change
+
+
+@pytest.mark.parametrize(("section", "change"), [
+    ("location", {"set": {"longitude": 21.0}}),
+    ("location", {"unset": ["elevation"]}),
+    ("oled", {"unset": ["screens"]}),  # not in the file at all
+    ("output", {"id": "lamp", "set": {"name": "Żarówka"}, "unset": ["interlock_group"]}),
+    ("output", {"id": "lamp", "set": {"id": "lamp"}}),
+    ("areas", {"add": {"name": "Hol", "id": "hall"}}),  # sent again after an answer that got lost
+])
+def test_a_change_that_is_there_already_is_done_without_a_write(house, section, change):
+    answer = _save(house, section, change)
+    assert answer["applied"] is True and "already" in answer["message"]
+    assert answer.get("ids") == (["hall"] if "add" in change else None)
+    assert _file(house) == CONFIG and house.events == [] and not (house.config_file.parent / "backups").exists()
+    house.state.manager.reload_config.assert_not_awaited()
+    token = _key(house, KeyScope.PROPOSE)
+    reply = _call(house, token, "boneio_validate", section=section, changes=[change])
+    assert json.loads(_text(reply))["valid"] is True
+
+
+@pytest.mark.parametrize("latitude", [52.1, 50.0])
+def test_a_value_kept_in_secrets_is_answered_alike_whatever_it_is(house, latitude):
+    answer = _save(house, "location", {"set": {"latitude": latitude}})
+    assert answer == {"status": "success", "message": "Section 'location' saved successfully",
+                      "restart_pending": False, "applied": True}
+    house.state.manager.reload_config.assert_awaited_once()
+
+
+def test_nothing_to_change_does_not_hide_that_the_section_does_not_run(house):
+    from boneio.exceptions import Reason
+
+    house.state.manager.failed_reloads = {"output": Reason("the bus broke: secret text", "output 'lamp' failed")}
+    answer = _save(house, "output", {"id": "lamp", "set": {"name": "Żarówka"}})
+    assert answer["applied"] is False
+    assert answer["not_applied"] == [{"section": "output", "error": "output 'lamp' failed"}]
 
 
 # ------------------------------------------------------------------------ ids
@@ -339,6 +405,39 @@ def test_a_change_that_cannot_be_made_is_named_and_nothing_is_written(house, sec
     house.state.manager.reload_config.assert_not_awaited()
 
 
+@pytest.mark.parametrize("change", [
+    {"id": "lamp", "set": {"name": "x\ud800"}}, {"id": "lamp", "set": {"a": [{"b\udfff": 1}]}},
+    {"add": {"id": "\ud83d", "boneio_output": "OUT_09"}}, {"id": "lamp", "unset": ["\ud800"]}])
+def test_half_a_character_is_refused(house, change):
+    def call(tool, **args):
+        # As a client that escapes everything but ASCII sends it.
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}
+        return house.post("/api/mcp", content=json.dumps(body), headers={
+            "Authorization": f"Bearer {_key(house, KeyScope.WRITE)}", "MCP-Protocol-Version": "2025-06-18"}).json()
+
+    refused = call("boneio_save", section="output", changes=[change])
+    assert refused["result"]["isError"] is True and "surrogate" in _text(refused)
+    whole = call("boneio_validate", section="virtual_switch", data=[{"name": "x\ud800"}])
+    assert json.loads(_text(whole))["valid"] is False and "surrogate" in _text(whole)
+    assert _file(house) == CONFIG
+
+
+def test_a_field_the_controller_does_not_know_is_named_not_refused(house):
+    actions = {"single": [{"action": "output", "boneio_output": "lamp", "colour": "red"}]}
+    changes = [{"id": "door", "set": {"actions": actions}, "unset": ["momentray"]},
+               {"add": {"id": "bell", "boneio_input": "IN_03", "ikon": "x"}}]
+    unknown = [{"entry": "door", "field": "actions.single[0].colour", "hint": "the controller ignores it"},
+               {"entry": "door", "field": "momentray", "hint": "there is no such field"},
+               {"entry": "bell", "field": "ikon", "hint": "the controller ignores it"}]
+    token = _key(house, KeyScope.WRITE)
+    for tool, args in (("boneio_validate", {}), ("boneio_propose", {"rationale": "r"}), ("boneio_save", {})):
+        reply = _call(house, token, tool, section="event", changes=changes, **args)
+        assert json.loads(_text(reply))["unknown_fields"] == unknown, tool
+    dotted = _save(house, "event", {"id": "door", "set": {"actions.long": [{"action": "mqtt"}]}})["unknown_fields"]
+    assert dotted[0]["field"] == "actions.long" and "set the whole 'actions'" in dotted[0]["hint"]
+    assert "unknown_fields" not in _save(house, "event", {"id": "door", "set": {"mqtt_sequences": {"double_then_long": True}}})
+
+
 def test_every_wrong_change_is_told_at_once(house):
     text = _refusal(house, "output", {"id": "nope", "remove": True}, {"id": "lamp", "set": {"name": "x"}}, {"add": {}})
     assert "change 1 (id 'nope')" in text and "change 3" in text and "change 2" not in text
@@ -353,7 +452,15 @@ def test_an_entry_that_was_wrong_before_is_told_apart(house):
 def test_a_file_that_cannot_be_changed_by_entry_says_what_to_do(house):
     house.config_file.write_text(CONFIG.replace("- {id: hall, name: Hol}\n- {id: kitchen, name: Kuchnia}\n",
                                                 "  [{id: hall, name: Hol}, {id: kitchen, name: Kuchnia}]\n"), encoding="utf-8")
-    assert "send the whole section in 'data'" in _refusal(house, "areas", {"id": "hall", "set": {"name": "Korytarz"}})
+    change = {"id": "hall", "set": {"name": "Korytarz"}}
+    for tool, args in (("boneio_save", {}), ("boneio_propose", {"rationale": "r"})):
+        said = _refusal(house, "areas", change, tool=tool, **args)
+        assert "send the whole section in 'data'" in said and "not a list with each entry on its own lines" in said
+    # What is not saved is told by the check too, and costs no backup.
+    token = _key(house, KeyScope.WRITE)
+    checked = json.loads(_text(_call(house, token, "boneio_validate", section="areas", changes=[change])))
+    assert checked["valid"] is False and "send the whole section in 'data'" in checked["errors"][0]
+    assert not (house.config_file.parent / "backups").exists()
 
 
 # ---------------------------------------------------------- the save's own rules
@@ -496,6 +603,18 @@ def test_validate_checks_changes_and_writes_nothing(house):
     assert _file(house) == CONFIG
 
 
+def test_data_left_empty_beside_changes_is_no_section(house):
+    reply = _call(house, _key(house, KeyScope.WRITE), "boneio_save", section="output", data=None,
+                  changes=[{"id": "lamp", "set": {"name": "L", "id": "lamp"}}])
+    assert reply["result"]["isError"] is False, _text(reply)
+    assert "name: L\n" in _file(house)
+
+
+def test_the_tool_list_stays_short():
+    # It is in the model's context for the whole conversation.
+    assert len(json.dumps([tool.definition() for tool in test_mcp.mcp_routes.TOOLS])) < 21_300
+
+
 def test_the_descriptions_show_every_form(house):
     for name in ("boneio_save", "boneio_propose", "boneio_validate"):
         changes = test_mcp.mcp_routes._BY_NAME[name].definition()["inputSchema"]["properties"]["changes"]
@@ -546,12 +665,55 @@ async def test_the_diff_shows_only_what_is_touched_as_it_is_in_the_file(house):
     assert "lamp" not in entry["diff"] and "pin" not in entry["diff"]
 
 
+async def test_the_diff_is_what_will_be_written_with_each_entry_from_its_first_line(house):
+    long = {"id": "in_02", "set": {"actions": {"long": [
+        # 'data' is of a cover action; a save takes it out.
+        {"action": "output", "boneio_output": "lamp", "data": {"position": 5}}]}}}
+    made = _propose(house, "event", {"id": "door", "set": {"bounce_time": "30ms"}}, long)
+    diff = (await _pending())[made["id"]]["diff"]
+    first, second = diff.split("\n@@")[1:]
+    assert first.splitlines()[1] == " - id: door" and "+  bounce_time: 30ms" in first
+    assert " " * 5 + "- action: output" in first  # all of the entry, not three lines around the change
+    assert second.splitlines()[1] == " - boneio_input: IN_02" and "position" not in diff
+
+
+async def test_what_can_no_longer_be_saved_is_told_in_the_panel(house):
+    file = _propose(house, "areas", {"id": "hall", "set": {"name": "Korytarz"}})
+    area = _propose(house, "output", {"id": "siren", "set": {"area": "kitchen"}})
+    house.config_file.write_text(CONFIG.replace("- {id: hall, name: Hol}\n- {id: kitchen, name: Kuchnia}\n",
+                                                "  [{id: hall, name: Hol}]\n"), encoding="utf-8")
+    pending = await _pending()
+    assert "send the whole section" in pending[file["id"]]["problem"]
+    assert "no area 'kitchen'" in pending[area["id"]]["problem"]
+    with pytest.raises(HTTPException) as err:
+        await _approve(area)
+    assert err.value.status_code == 422 and not (house.config_file.parent / "backups").exists()
+
+
+async def test_a_proposal_somebody_made_true_already_is_approved_without_a_write(house):
+    changes = ([{"id": "lamp", "set": {"name": "Lampa"}}],
+               [{"add": {"id": "fan", "boneio_output": "OUT_07"}}], [{"id": "siren", "remove": True}])
+    made = [_propose(house, "output", *change) for change in changes]
+    for change in changes:
+        await config_entries.save_entries("output", change)
+    before = _file(house)
+    for proposal in made:
+        entry = (await _pending())[proposal["id"]]
+        assert entry["stale"] is False and entry["diff"] == "" and "problem" not in entry
+        assert (await _approve(proposal))["applied"] is True
+    assert _file(house) == before and await _pending() == {}
+    assert not (house.config_file.parent / "backups").exists()
+
+
 async def test_a_diff_hides_codes_and_keys(house, monkeypatch):
     monkeypatch.setattr(config_entries, "secret_sections", frozenset)
-    house.config_file.write_text(CONFIG + "template:\n- id: t\n  platform: x\n  codes:\n  - code: '975'\n", encoding="utf-8")
+    house.config_file.write_text(CONFIG + (
+        "template:\n- id: t\n  platform: thermostat\n  sensor_id: s\n  output_id: lamp\n  codes:\n  - {code: '975', name: Ja}\n"), encoding="utf-8")
     store = proposal_routes._store()
     made = store.add("template", None, "", "key:x", "", changes=[{"id": "t", "set": {"name": "T", "encryption_key": "k3y"}}])
-    diff = (await _pending())[made.id]["diff"]
+    entry = (await _pending())[made.id]
+    assert "problem" not in entry, entry
+    diff = entry["diff"]
     assert "+  name: T" in diff and "975" not in diff and "k3y" not in diff
 
 

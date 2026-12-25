@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import hashlib
+import json
 import logging
 import re
 import sys
@@ -1028,6 +1029,10 @@ async def check_section(section: str, data: dict | list) -> list[str]:
 
     Like :func:`_section_errors`, it cleans stale action fields in ``data``.
     """
+    try:
+        json.dumps(data, ensure_ascii=False, default=str).encode()
+    except UnicodeEncodeError:
+        return [f"{section}: a text holds half of a character (a lone surrogate)"]
     malformed = None
     try:
         errors = await _section_errors(section, data)
@@ -1476,13 +1481,28 @@ async def reload_after_save(
 
 
 async def apply_saved(section: str, saved: dict, request: Request | None) -> dict:
-    """Apply a section that :func:`update_section_content` answered ``saved`` for; :func:`outcome` of it."""
+    """Apply a section a save answered ``saved`` for; :func:`outcome` of it, or nothing when ``saved`` says it."""
+    if "applied" in saved:
+        return {}  # nothing was written
     if saved.get("restart_required"):
         return outcome([{"section": section, "error": NEEDS_RESTART}])
     if section in RESTART_REQUIRED_SECTIONS:
         return outcome([])  # what runs is what is stored: put back so, or adopted by the save
     cleared: list[str] = []
     return outcome(await reload_after_save([section], request, cleared), cleared)
+
+
+def standing(section: str, request: Request | None) -> dict:
+    """:func:`outcome` for a section as it runs now, for a save that had nothing to write."""
+    manager = _get_app_state().manager
+    if section in RESTART_REQUIRED_SECTIONS:
+        waits = manager.config_helper.restart_required_sections
+        return outcome([{"section": section, "error": NEEDS_RESTART}] if section in waits else [])
+    failed = manager.failed_reloads
+    name = {"output_group": "output", "event": "input", "binary_sensor": "input"}.get(section, section)
+    why = failed.get(name) if isinstance(failed, dict) else None
+    found = [{"section": section, "error": why}] if why else []
+    return outcome(found if _is_administrator(request) else _for_readers(found))
 
 
 def _is_administrator(request: Request | None) -> bool:

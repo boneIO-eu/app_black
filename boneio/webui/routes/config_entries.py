@@ -21,13 +21,17 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import functools
 import json
 import logging
 import re
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field
+from functools import cache
+from pathlib import Path
 from typing import Any
 
+import yaml
 from fastapi import HTTPException, Request
 from pydantic import BaseModel
 
@@ -36,14 +40,15 @@ from boneio.core.config.migrations.v11_remote_actions import has_legacy_actions
 from boneio.core.config.modbus_buses import device_id
 from boneio.core.config.models import remote_devices
 from boneio.core.config.onewire_address import loaded_address
-from boneio.core.config.secret_masking import MASK
+from boneio.core.config.secret_masking import MASK, is_secret_key
 from boneio.core.config.sections import (
     ACCESS_SECTIONS,
+    AGENT_SECRET_KEYS,
     PERSON_ONLY_SECTIONS,
     SINGLE_BLOCK_SECTIONS,
     secret_sections,
 )
-from boneio.core.config.yaml_patch import SectionText, YamlPatchError
+from boneio.core.config.yaml_patch import SectionText, YamlPatchError, edited_text
 from boneio.core.config.yaml_util import (
     _strip_empty_strings_deep,
     edit_section_entries,
@@ -98,6 +103,9 @@ class Edit:
     #: The entries removed, each with its ids; what still names them is looked up in the whole configuration.
     gone: list[tuple[dict, tuple[str | None, str | None]]] = field(default_factory=list)
     still_used_by: list[dict] = field(default_factory=list)
+    unknown_fields: list[dict] = field(default_factory=list)
+    #: By index in ``stored``, the fields whose value in the file is not told to everybody who asks.
+    hidden: dict[int | None, set[str]] = field(default_factory=dict)
 
     def pairs(self) -> list[tuple[Any, Any]]:
         """Each entry changed, removed or added: as stored and as it will be, None where there is none."""
@@ -113,20 +121,35 @@ class Edit:
         return out + [(None, entry) for entry in new]
 
     def fields(self) -> dict[int | None, dict]:
-        """The fields to write, by entry; None takes one out. One that is in the file as it is, is left out."""
+        """The fields to write, by entry; None takes one out.
+
+        One that is in the file as it is, is left out - not a hidden one: that
+        there is nothing to write would tell what it holds.
+        """
         out: dict[int | None, dict] = {}
         for index, names in self.named.items():
             old = (self.stored or {}) if index is None else self.stored[index]
             new = self.data if index is None else self.data[index - sum(gone < index for gone in self.removed)]
-            changes = {name: new.get(name) for name in names if not _same(old.get(name), new.get(name))}
+            hidden = self.hidden.get(index, ())
+            changes = {name: new.get(name) for name in names
+                       if name in hidden or not _same(old.get(name), new.get(name))}
             if changes:
                 out[index] = changes
         return out
 
+    def new(self) -> list[dict]:
+        """The entries added."""
+        return self.data[len(self.data) - self.added:] if self.added else []
+
+    def changes_nothing(self) -> bool:
+        """Whether the file holds all of it already."""
+        return not (self.added or self.removed or self.fields())
+
     def answer(self) -> dict:
-        """What an answer says of it: the ids of what was added, and what still names what was removed."""
-        return {**({"ids": self.ids} if self.added else {}),
-                **({"still_used_by": self.still_used_by} if self.removed else {})}
+        """What an answer says of it: the ids of what was added, what still names what was removed, fields ignored."""
+        return {**({"ids": self.ids} if self.ids else {}),
+                **({"still_used_by": self.still_used_by} if self.removed else {}),
+                **({"unknown_fields": self.unknown_fields} if self.unknown_fields else {})}
 
 
 def _same(one: Any, other: Any) -> bool:
@@ -252,6 +275,37 @@ def _holds_mask(value: Any) -> bool:
     return value == MASK
 
 
+def _secret_fields(held: SectionText) -> dict[int | None, set[str]]:
+    """:attr:`Edit.hidden` of a section: fields with a ``!secret`` (or a file) anywhere in them, or a key whose value is masked."""
+
+    def hides(node: yaml.Node) -> bool:
+        if node.tag.startswith("!"):  # !secret, or !include of a file that may have one
+            return True
+        if isinstance(node, yaml.MappingNode):
+            return any(is_secret_key(key.value) or str(key.value).lower() in AGENT_SECRET_KEYS or hides(value)
+                       for key, value in node.value)
+        return isinstance(node, yaml.SequenceNode) and any(map(hides, node.value))
+
+    def fields(node: yaml.Node) -> set[str]:
+        pairs = node.value if isinstance(node, yaml.MappingNode) else []
+        return {key.value for key, value in pairs
+                if is_secret_key(key.value) or str(key.value).lower() in AGENT_SECRET_KEYS or hides(value)}
+
+    section = held.nodes[1]
+    if isinstance(section, yaml.SequenceNode):
+        return {index: found for index, item in enumerate(section.value) if (found := fields(item))}
+    return {None: fields(section)} if section is not None else {}
+
+
+def _half_characters(value: Any) -> bool:
+    """Whether a text in it holds a lone surrogate, which no file can."""
+    if isinstance(value, dict):
+        return any(_half_characters(k) or _half_characters(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(map(_half_characters, value))
+    return isinstance(value, str) and any("\ud800" <= char <= "\udfff" for char in value)
+
+
 def _cleaned(entry: dict) -> dict:
     """The entry as a save writes it: durations as text, nothing empty or null."""
     return strip_default_values(_strip_empty_strings_deep(plain_time_periods(copy.deepcopy(entry))))
@@ -266,6 +320,8 @@ def _shape_errors(op: Any, single: bool) -> list[str]:
     """What is wrong with one change before the section is looked at."""
     if not isinstance(op, dict):
         return [f"it is not an object: send {FORMS}."]
+    if _half_characters(op):
+        return ["a text holds half of a character (a lone surrogate): send whole characters."]
     if unknown := sorted(str(key) for key in op if key not in ("id", "set", "unset", "add", "remove")):
         return [f"it has {', '.join(map(repr, unknown))}, which is not one of the forms: {FORMS}. The entry's own "
                 "fields go inside 'set' or 'add'."]
@@ -291,7 +347,7 @@ def _shape_errors(op: Any, single: bool) -> list[str]:
         return ["it needs 'set' (an object of fields) or 'unset' (a list of field names); an entry is removed by "
                 '"remove": true.']
     errors = []
-    if not single and ("id" in fields or "id" in gone):
+    if not single and ("id" in gone or str(fields.get("id", op["id"])) != str(op["id"])):
         errors.append("an entry keeps its id, which other entries and Home Assistant know it by: take 'id' out of "
                       "'set' and 'unset'. For another id, remove the entry and add a new one.")
     if both := sorted(fields.keys() & set(gone)):
@@ -301,8 +357,15 @@ def _shape_errors(op: Any, single: bool) -> list[str]:
     return errors
 
 
-def apply_ops(section: str, stored: Any, ops: Any) -> Edit:
+def apply_ops(
+    section: str, stored: Any, ops: Any, hidden: dict[int | None, set[str]] | None = None, filed: bool = False
+) -> Edit:
     """The section with the changes made, in order; ``stored`` is it as the file holds it, None without one.
+
+    Args:
+        hidden: See :attr:`Edit.hidden`.
+        filed: The changes were checked when they were proposed: an entry to
+            remove that is gone was removed since, and is no mistake.
 
     Raises:
         HTTPException: 403 or 404 from :func:`_guard`; 422 naming every
@@ -342,7 +405,9 @@ def apply_ops(section: str, stored: Any, ops: Any) -> Edit:
             _set(block, _cleaned(op.get("set", {})), names)
         if errors:
             raise _refused(section, errors)
-        return Edit(stored, block, {None: named})
+        edit = Edit(stored, block, {None: named}, hidden=hidden or {})
+        edit.unknown_fields = _unknown_fields(section, section, block, named, stored or {})
+        return edit
 
     before = list(stored or [])
     ids = _ids(section, before)
@@ -351,6 +416,8 @@ def apply_ops(section: str, stored: Any, ops: Any) -> Edit:
     labels: dict[int, str] = {}
     removed: dict[int, None] = {}
     fresh: list[tuple[dict, str, str]] = []
+    there: list[str] = []
+    unknown: list[dict] = []
     claims: dict[tuple[str, str], None] = {}
     for entry, names in zip(before, ids, strict=True):
         claims.update(dict.fromkeys(_claims(section, entry, names)))
@@ -371,6 +438,11 @@ def apply_ops(section: str, stored: Any, ops: Any) -> Edit:
                 note(number, op, "give the new entry an 'id': it is changed and removed by it later.")
                 continue
             claimed = _claims(section, entry, names)
+            unknown += _unknown_fields(section, name, entry, entry, {})
+            same = matching(ids, name)
+            if len(same) == 1 and same[0] not in (hidden or {}) and _same(before[same[0]], entry):
+                there.append(name)  # sent again, or somebody added it meanwhile
+                continue
             if claimed & claims.keys():
                 note(number, op, f"the id {name!r} is taken in '{section}'. Change that entry with "
                                  f'{{"id": {json.dumps(name)}, "set": {{…}}}}, or give the new one another "id".')
@@ -380,6 +452,8 @@ def apply_ops(section: str, stored: Any, ops: Any) -> Edit:
             continue
         wanted = str(op["id"])
         found = matching(ids, wanted)
+        if not found and op.get("remove") and filed:
+            continue
         if not found:
             added = any(name == wanted for _, name, _ in fresh)
             note(number, op, "it names an entry added in the same call: put everything in that 'add'." if added
@@ -396,10 +470,12 @@ def apply_ops(section: str, stored: Any, ops: Any) -> Edit:
         if op.get("remove"):
             removed[index] = None
             continue
-        entry, names = entries[index], dict.fromkeys([*op.get("set", {}), *op.get("unset", [])])
+        op = {**op, "set": {key: value for key, value in op.get("set", {}).items() if key != "id"}}
+        entry, names = entries[index], dict.fromkeys([*op["set"], *op.get("unset", [])])
         labels[index] = label(number, op)
         named_by[index] = names
-        fields = _cleaned(op.get("set", {}))
+        fields = _cleaned(op["set"])
+        unknown += _unknown_fields(section, wanted, fields, names, entry)
         if entry.get(terminal) and terminal not in names and (derived := sorted(fields.keys() & set(from_terminal))):
             note(number, op, f"{', '.join(map(repr, derived))} follows from {terminal!r}, the terminal it is "
                              f"connected to: set {terminal!r} instead.")
@@ -423,7 +499,8 @@ def apply_ops(section: str, stored: Any, ops: Any) -> Edit:
 
     kept = [index for index in range(len(entries)) if index not in removed]
     data = [entries[index] for index in kept] + [entry for entry, _, _ in fresh]
-    edit = Edit(stored, data, named_by, set(removed), len(fresh), ids=[name for _, name, _ in fresh])
+    edit = Edit(stored, data, named_by, set(removed), len(fresh),
+                ids=there + [name for _, name, _ in fresh], unknown_fields=unknown, hidden=hidden or {})
     for position, index in enumerate(kept):
         edit.labels[position] = labels.get(index) or (
             f"entry {ids[index][0] or ids[index][1] or position + 1!r}, which you did not change"
@@ -459,6 +536,62 @@ def touched(section: str, stored: Any, ops: list) -> dict[str, Any]:
             wanted = str(op.get("id"))
         found = [entries[index] for index in matching(ids, wanted)]
         out[wanted] = found[0] if len(found) == 1 else found or None
+    return out
+
+
+# ------------------------------------------------- fields nobody will read
+
+
+@cache
+def _entry_schema(section: str) -> tuple[dict, dict]:
+    """The published schema of an entry of the section, or of the section when it is a single block, and its definitions."""
+    path = Path(__file__).resolve().parent.parent / "schema" / f"{section}.schema.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    schema = document["properties"][section]
+    return (schema if section in SINGLE_BLOCK_SECTIONS else schema["items"]), document.get("$defs", {})
+
+
+def _unread(value: Any, schemas: list[dict], definitions: dict, path: str = "") -> Iterator[str]:
+    """The path of every key in ``value`` that none of the schemas it may follow has."""
+    waiting, flat = list(schemas), []
+    while waiting:
+        schema = waiting.pop()
+        if "$ref" in schema:
+            waiting.append(definitions[schema["$ref"].rsplit("/", 1)[-1]])
+        waiting += [*schema.get("oneOf", ()), *schema.get("anyOf", ())]
+        flat.append(schema)
+    if isinstance(value, list):
+        inner = [schema["items"] for schema in flat if isinstance(schema.get("items"), dict)]
+        for index, item in enumerate(value):
+            yield from _unread(item, inner, definitions, f"{path}[{index}]")
+    elif isinstance(value, dict):
+        known = [schema["properties"] for schema in flat if schema.get("properties")]
+        if not known:
+            return  # a table with names of its own as keys
+        for name, item in value.items():
+            where = f"{path}.{name}" if path else str(name)
+            fields = [properties[name] for properties in known if name in properties]
+            if fields:
+                yield from _unread(item, fields, definitions, where)
+            else:
+                yield where
+
+
+def _unknown_fields(section: str, entry: str, fields: dict, names: Iterable[str], stored: dict) -> list[dict]:
+    """What a change names and the controller has no use for: said, not refused, as the file may hold it."""
+    schema, definitions = _entry_schema(section)
+    out = []
+    for name in names:
+        top = {name: fields[name]} if name in fields else {} if name in stored else {name: None}
+        for path in _unread(top, [schema], definitions):
+            if _FLAT_ACTIONS.fullmatch(path):
+                continue
+            parent = name.split(".")[0]
+            if path == name and parent != name:
+                hint = f"a name with a dot is no path: set the whole '{parent}'"
+            else:
+                hint = "the controller ignores it" if name in fields else "there is no such field"
+            out.append({"entry": entry, "field": path, "hint": hint})
     return out
 
 
@@ -510,6 +643,8 @@ _REFERENCES: dict[str, tuple[str, frozenset[str] | None]] = {
     "pcf_id": ("pcf", None),
     "pca_id": ("pca", None),
 }
+#: The kinds of command topic (``<prefix>/cmd/<kind>/<id>/...``) an entry answers to.
+_COMMANDS = {_OUTPUTS: ("output", "group"), _COVERS: ("cover",), _SWITCHES: ("virtual_switch",)}
 #: What a condition's ``entity_id`` names, by its ``entity``.
 _CONDITION_KINDS = {
     "output": _OUTPUTS, "light": _OUTPUTS, "remote_output": _OUTPUTS, "cover": _COVERS, "remote_cover": _COVERS,
@@ -526,6 +661,8 @@ def _references(section: str, value: Any, path: str = "", key: str = "") -> Iter
                 kind = _CONDITION_KINDS.get(str(value.get("entity")))
                 if kind and isinstance(inner, str):
                     yield where, kind, inner
+            elif name == "topic" and isinstance(inner, str):
+                yield where, "topic", inner
             else:
                 yield from _references(section, inner, where, f"{key}.id" if name == "id" else str(name))
     elif isinstance(value, list):
@@ -537,16 +674,32 @@ def _references(section: str, value: Any, path: str = "", key: str = "") -> Iter
             yield path, kind, str(value)
 
 
-def still_used_by(section: str, entry: dict, names: tuple[str | None, str | None], config: dict) -> list[dict]:
-    """Where ``config`` still names an entry taken out of ``section``: in the fields that refer to one, not in texts."""
+def still_used_by(
+    section: str, entry: dict, names: tuple[str | None, str | None], config: dict, topic_prefix: str = ""
+) -> list[dict]:
+    """Where ``config`` still names an entry taken out of ``section``: in the fields that refer to one, not in texts.
+
+    An MQTT topic counts when it is the entry's own command topic, under
+    ``topic_prefix``.
+    """
     kind = _KINDS.get(section)
     if section == "remote_outputs" and remote_devices.entry_scope(section, entry) == "cover":
         kind = _COVERS
     gone = {strip_accents(name) for name in names if name}
+    topics = tuple(f"{topic_prefix}/cmd/{what}/{name}/" for name in names if name
+                   for what in _COMMANDS.get(kind or "", ())) if topic_prefix else ()
+    # Every other thing a sensor's id may begin with; the longest one says whose it is.
+    others = {strip_accents(name).lower() for where in _KINDS
+              if section in _WITH_SENSORS and _KINDS[where] in (_SENSORS, "modbus_device")
+              for one in _ids(where, [e for e in config.get(where) or [] if isinstance(e, dict)]) for name in one if name}
 
     def is_it(what: str, name: str) -> bool:
+        if what == "topic":
+            return name.startswith(topics) if topics else False
         if section in _WITH_SENSORS and what == _SENSORS:
-            return any(strip_accents(name).lower().startswith(one.lower()) for one in gone)
+            asked = strip_accents(name).lower()
+            mine = max((len(one) for one in gone if asked.startswith(one.lower())), default=0)
+            return mine > max((len(one) for one in others if asked.startswith(one)), default=0)
         return what == kind and strip_accents(name) in gone
 
     out = []
@@ -598,18 +751,24 @@ def _with_runtime_ids(section: str, value: Any) -> Any:
     return [{**entry, "id": known} if (known := runtime_id(section, entry)) else entry for entry in value]
 
 
-async def prepare(section: str, ops: Any, key: Any = None) -> Edit:
-    """The changes made and checked as a save of the whole section checks it, for ``key`` if one asks.
+async def prepare(section: str, ops: Any, key: Any = None, filed: bool = False) -> Edit:
+    """The changes made and checked as a save checks them, the text of the file included, for ``key`` if one asks.
+
+    What passes here is saved; changes that the file holds already are not
+    checked, as nothing would be written.
+
+    Args:
+        filed: See :func:`apply_ops`.
 
     Raises:
         HTTPException: As :func:`apply_ops`; 403 when the key's permissions
             do not reach that far; 422 with every reason it would not save.
     """
-    return (await _prepared(section, ops, key))[0]
+    return (await _prepared(section, ops, key, filed))[0]
 
 
-async def _prepared(section: str, ops: Any, key: Any) -> tuple[Edit, SectionText]:
-    """:func:`prepare`, and where the section is written."""
+async def _prepared(section: str, ops: Any, key: Any, filed: bool = False) -> tuple[Edit, SectionText, str | None]:
+    """:func:`prepare`, with where the section is written and the file's new text (None: nothing to write)."""
     # The other sections too have to load: the checks look at them.
     served = await config_core.current_config()
     try:
@@ -617,7 +776,9 @@ async def _prepared(section: str, ops: Any, key: Any) -> tuple[Edit, SectionText
             read_section, config_core._get_app_state().yaml_config_file, section)
     except Exception as err:
         raise config_core.ReasonError("Error loading configuration", err) from err
-    edit = await asyncio.to_thread(apply_ops, section, stored, ops)
+    edit = await asyncio.to_thread(apply_ops, section, stored, ops, _secret_fields(held), filed)
+    if edit.changes_nothing():
+        return edit, held, None
     if section == "output" and edit.stored is None and served.get(section):
         # One entry in the file would stand for all the outputs the board's map gives.
         raise _refused(section, ["the outputs come from the board, the file has none yet: send the whole section in "
@@ -634,9 +795,22 @@ async def _prepared(section: str, ops: Any, key: Any) -> tuple[Edit, SectionText
         raise HTTPException(
             status_code=422, detail={"message": f"Invalid {section} configuration", "errors": errors}
         )
+    try:
+        new = await asyncio.to_thread(edited_text, held, edit.fields(), edit.removed, edit.new())
+    except YamlPatchError as err:
+        raise _not_by_entry(section, err) from err
+    prefix = getattr(config_core._get_app_state().manager.config_helper, "topic_prefix", None)
     for entry, names in edit.gone:
-        edit.still_used_by += still_used_by(section, entry, names, {**served, section: edit.data})
-    return edit, held
+        edit.still_used_by += still_used_by(section, entry, names, {**served, section: edit.data},
+                                            prefix if isinstance(prefix, str) else "")
+    return edit, held, new
+
+
+def _not_by_entry(section: str, err: YamlPatchError) -> HTTPException:
+    """The refusal of a change to a section whose text cannot be changed entry by entry."""
+    _LOGGER.warning("Could not change single entries of %s: %s", section, err)
+    return _refused(section, [f"the file cannot be changed entry by entry here: {err}; send the whole section in "
+                              "'data', or have the person change it in the panel."])
 
 
 async def validate_entries(section: str, ops: Any) -> dict:
@@ -650,35 +824,49 @@ async def validate_entries(section: str, ops: Any) -> dict:
     return {"valid": True, "errors": [], **edit.answer()}
 
 
-async def save_entries(section: str, ops: Any, request: Request | None = None) -> dict:
-    """Make the changes in the file; what a save answers, with ``ids`` and ``still_used_by``. Nothing is reloaded.
+async def save_entries(
+    section: str,
+    ops: Any,
+    request: Request | None = None,
+    filed: bool = False,
+    back_up: Callable[[], Awaitable[Any]] | None = None,
+) -> dict:
+    """Make the changes in the file; what a save answers, and :meth:`Edit.answer`. Nothing is reloaded.
 
     Written only as long as the section is what the checks saw. Changed
-    meanwhile, everything is done once more on what is there now.
+    meanwhile, everything is done once more on what is there now. When the
+    file holds all of it already, nothing is written or backed up, and the
+    answer has ``applied`` in it: there is nothing to reload.
+
+    Args:
+        filed: See :func:`apply_ops`.
+        back_up: Makes the way back, just before the write; the one of an API
+            key's save when a key asks.
 
     Raises:
         HTTPException: As :func:`prepare`; 409 when the section keeps
             changing; 503 when an API key's save could not be backed up.
     """
     key = getattr(getattr(request, "state", None), "api_key", None)
+    if key is not None:
+        back_up = functools.partial(config_core.back_up_for, key, section)
     config_file = config_core._get_app_state().yaml_config_file
-    for attempt in range(2):
-        edit, held = await _prepared(section, ops, key)
-        if key is not None and not attempt:
-            await config_core.back_up_for(key, section)
+    for _ in range(2):
+        edit, held, new = await _prepared(section, ops, key, filed)
+        if new is None:
+            return {"status": "success", "message": f"Nothing to change: '{section}' holds this already",
+                    **config_core.standing(section, request), **edit.answer()}
+        if back_up is not None:
+            await back_up()
+            back_up = None
         previous = config_core.running_section(section, {section: edit.stored})
-        added = edit.data[len(edit.data) - edit.added:] if edit.added else []
         try:
             written = await asyncio.to_thread(
-                edit_section_entries, config_file, section, edit.stored, held, edit.fields(), edit.removed, added
+                edit_section_entries, config_file, section, edit.stored, held, edit.fields(), edit.removed,
+                edit.new(), new
             )
         except YamlPatchError as err:
-            _LOGGER.warning("Could not change single entries of %s: %s", section, err)
-            raise _refused(section, [
-                "the file has this section written in a way that does not let one entry be changed safely (on one "
-                "line, with a YAML anchor, or in several files): send the whole section in 'data', or have the "
-                "person change it in the panel."
-            ]) from err
+            raise _not_by_entry(section, err) from err
         except Exception as err:
             _LOGGER.error("Error saving entries of '%s': %s", section, err)
             raise config_core.ReasonError("Error saving section", err) from err
@@ -701,8 +889,9 @@ async def change_entries(section: str, body: Entries, request: Request = None): 
     """Add, change and remove single entries of a section, and apply it.
 
     The answer is that of a save, with ``applied`` and ``not_applied`` (see
-    :func:`config_core.outcome`), the ``ids`` of the entries added, and
-    ``still_used_by``: where the configuration still names an entry removed.
+    :func:`config_core.outcome`), the ``ids`` of the entries added,
+    ``still_used_by``: where the configuration still names an entry removed,
+    and ``unknown_fields``: what was sent and the controller ignores.
     """
     saved = await save_entries(section, body.changes, request)
     return saved | await config_core.apply_saved(section, saved, request)

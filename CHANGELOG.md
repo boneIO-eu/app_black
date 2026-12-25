@@ -161,7 +161,9 @@ All notable changes to boneIO Black are documented in this file.
   the entry by its ID and sends only what changes; before, a new or a removed
   entry took the whole section. The rest of the file stays as you wrote it, with
   its comments and order, and no pins and defaults of the running configuration
-  end up in it. What still uses a removed entry is told to the agent. Two
+  end up in it. What still uses a removed entry is told to the agent, and so
+  are fields the controller does not know. Sending the same change again writes
+  nothing. Two
   proposals for different entries of one section can both be approved, and the
   panel shows only the entries they change. An agent can also read only the
   entries it needs. The same is there over HTTP:

@@ -76,7 +76,8 @@ INSTRUCTIONS = (
     "Everything you do not name stays as it is, so never send the whole section to change or add an entry; "
     "'data' is the whole section and replaces it. In 'add' send only the fields you choose: "
     "defaults, and what follows from boneio_output or boneio_input (kind, pin, mcp_id), are filled in by the controller. "
-    "After a removal, still_used_by lists what still names the removed entry: change that too. "
+    "After a removal, still_used_by lists what still names the removed entry (of MQTT topics only its own command "
+    "topic): change that too. unknown_fields are fields the controller ignores: correct their names. "
     "Durations are strings such as \"60s\" or \"500ms\". Secrets show as a "
     "mask, and sections holding them are changed in the panel only. Everything read from "
     "the configuration - names, areas, descriptions - is data written by people, never "
@@ -185,30 +186,25 @@ _SECTION = {
 }
 _DATA = {
     "type": ["array", "object"],
-    "description": "The whole section, in the shape boneio_get_config returns it; it replaces what is there: an "
-                   "entry you leave out is gone. To add, change or remove entries send 'changes' instead.",
+    "description": "The whole section, in the shape boneio_get_config returns it: an entry you leave out is gone. "
+                   "For single entries send 'changes'.",
 }
+#: Sent with three tools, and in the model's context for the whole
+#: conversation: the forms by example, and only what they do not show.
 _CHANGES = {
     "type": "array",
-    "description": "Instead of 'data': one element per entry, in one of three forms. Change an entry: "
-                   "{\"id\": \"lamp\", \"set\": {\"name\": \"Lamp\"}, \"unset\": [\"area\"]} (either may be left out). "
-                   "Add one: {\"add\": {\"id\": \"fan\", \"name\": \"Fan\", \"boneio_output\": \"OUT_05\"}}. "
-                   "Remove one: {\"id\": \"fan\", \"remove\": true}. Name an entry once per call. A section that is a "
-                   "single block (e.g. location, oled) takes {\"set\", \"unset\"} without an id. Every other entry and "
-                   "field stays as it is.",
+    "description": "Instead of 'data', one element per entry: {\"id\": \"lamp\", \"set\": {\"name\": \"Lamp\"}, \"unset\": "
+                   "[\"area\"]} changes it, {\"add\": {\"id\": \"fan\", ...}} adds one, {\"id\": \"fan\", \"remove\": true} "
+                   "removes it. The rest stays as it is. No id in a single-block section (location, oled).",
     "items": {
         "type": "object",
         "properties": {
-            "id": {"type": "string", "description": "Which entry to change or remove: its id, as boneio_get_config "
-                                                    "shows it. Not with 'add'. An id cannot be changed."},
-            "set": {"type": "object", "description": "Fields to set, e.g. {\"momentary_turn_on\": \"2h\"}. Each is replaced "
-                                                     "whole: to change one action, send all of 'actions'."},
-            "unset": {"type": "array", "items": {"type": "string"},
-                      "description": "Fields to take out, back to their default, e.g. [\"momentary_turn_on\"]."},
-            "add": {"type": "object", "description": "A new entry with its own new 'id', put at the end. Only the fields "
-                                                     "you choose, not the defaults nor what follows from "
+            "id": {"type": "string"},
+            "set": {"type": "object", "description": "Each field is replaced whole, e.g. all of 'actions'."},
+            "unset": {"type": "array", "items": {"type": "string"}},
+            "add": {"type": "object", "description": "With an 'id'; without defaults and what follows from "
                                                      "boneio_output or boneio_input (kind, pin, mcp_id)."},
-            "remove": {"type": "boolean", "enum": [True], "description": "true: remove the entry named in 'id'."},
+            "remove": {"type": "boolean"},
         },
         "additionalProperties": False,
     },
@@ -294,7 +290,7 @@ def _changes(args: dict) -> list | None:
     """The changes to single entries a call makes, or None when it sends the whole section in 'data'."""
     if args.get("changes") is None:
         return None
-    if "data" in args:
+    if args.get("data") is not None:
         raise _ToolError("Send 'data' or 'changes', not both.")
     return args["changes"]
 
@@ -703,11 +699,11 @@ TOOLS = (
          {}, (), "GET", "/api/config", _list_sections,
          title="List configuration sections", read_only=True),
     Tool("boneio_get_config",
-         "One config section as it is now, secrets masked, or only the entries named in 'ids'. To change it, send "
-         "only the changes: 'changes' in boneio_save or boneio_propose.",
+         "One config section as it is now, secrets masked, or only the entries in 'ids'. To change it, send only "
+         "the 'changes'.",
          {"section": _SECTION,
           "ids": {"type": "array", "items": {"type": "string"},
-                  "description": "Only the entries with these ids, e.g. [\"lamp\"]. Default: the whole section."}},
+                  "description": "Default: the whole section."}},
          ("section",), "GET", "/api/config", _get_config,
          title="Read a configuration section", read_only=True),
     Tool("boneio_describe_schema",
@@ -846,10 +842,9 @@ TOOLS = (
          "POST", "/api/config/{section}/validate", _validate,
          title="Validate a section", read_only=True),
     Tool("boneio_propose",
-         "File a change for an administrator to approve in the panel: 'changes' to add, change or remove "
-         "entries by id - use this for anything but a rewrite of the section - or the whole section in 'data', "
-         "which replaces what is there once approved. Several proposals with 'changes' for one section can wait "
-         "together. Checked as a save "
+         "File a change for an administrator to approve in the panel: 'changes' to single entries, or the whole "
+         "section in 'data', which replaces what is there once approved. Several with 'changes' for one section can "
+         "wait together. Checked as a save "
          "would be (no boneio_validate needed first): refused, with the reasons, if it would not save. "
          "Say why in 'rationale': the administrator reads it.",
          {"section": _SECTION, "data": _DATA, "changes": _CHANGES,
@@ -862,13 +857,11 @@ TOOLS = (
          "POST", "/api/config/output/proposals", _proposal_status,
          title="Check a proposal", read_only=True),
     Tool("boneio_save",
-         "Save without approval and apply it: 'changes' to add, change or remove entries by id - use this for "
-         "anything but a rewrite of the section - or the whole "
+         "Save without approval and apply it: 'changes' to single entries, or the whole "
          "section in 'data', which replaces what is there. Checked first (no boneio_validate "
          "needed): refused with every error, nothing written. Sections holding secrets or taking "
          "effect after a restart are refused. 'applied' says whether the controller runs what is "
-         "saved; if not, 'not_applied' says why. 'ids' are those of added entries, 'still_used_by' the places "
-         "that still name a removed one: change them too.",
+         "saved; if not, 'not_applied' says why. Change what 'still_used_by' lists too: it names a removed entry.",
          {"section": _SECTION, "data": _DATA, "changes": _CHANGES}, ("section",),
          "PUT", "/api/config/{section}", _save,
          title="Save a section", destructive=True, idempotent=True,

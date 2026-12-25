@@ -82,10 +82,103 @@ def test_a_field_is_changed_and_nothing_else(config, index, fields, old, new, ne
     assert _read(config) == FILE.replace(old, new).replace("\n", newline)
 
 
-def test_an_entry_goes_with_the_comment_right_above_it(config):
+def test_a_removed_entry_leaves_the_comments_around_it(config):
+    # A heading of a group reads like a comment on its first entry, and lost text does not come back.
     edit_entries(config, "output", {}, {1}, [])
-    assert _read(config) == FILE.replace(
-        "  # Pump, do not touch\n  - {id: pump, name: 'Pompa', boneio_output: OUT_02}  # z\n", "")
+    assert _read(config) == FILE.replace("  - {id: pump, name: 'Pompa', boneio_output: OUT_02}  # z\n", "")
+    edit_entries(config, "output", {}, {0, 1}, [])
+    text = _read(config)
+    assert load_yaml_file(str(config))["output"] == []
+    for comment in ("# Parter", "# Pump, do not touch", "# after the last one", "# Areas"):
+        assert comment in text
+
+
+FLOW = """\
+output:
+- {id: a,  # first, the lamp
+   name: A,   # its name, short
+
+   # where it is
+   area: hall}  # end
+- id: b
+"""
+
+
+@pytest.mark.parametrize(("fields", "old", "new"), [
+    ({"name": "B"}, "name: A,", "name: B,"),
+    ({"area": None}, "   area: hall}", "   }"),
+    ({"name": None}, "   name: A,   # its", "   # its"),
+    ({"area": "x", "icon": "i"}, "area: hall}", "area: x, icon: i}"),
+    ({"area": None, "icon": "i"}, "area: hall}", "icon: i}"),
+])
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_an_entry_in_braces_over_several_lines_keeps_its_comments(config, fields, old, new, newline):
+    assert FLOW.count(old) == 1
+    config.write_bytes(FLOW.replace("\n", newline).encode())
+    edit_entries(config, "output", {0: fields}, set(), [])
+    assert _read(config) == FLOW.replace(old, new).replace("\n", newline)
+
+
+BLOCK = """\
+output:
+- id: a
+
+  actions:  # what it does
+    single:
+    - x
+  list: [1,
+    2]  # two of them
+
+  text: |  # said
+    one
+    two
+
+  name: A
+"""
+
+
+@pytest.mark.parametrize(("field", "value", "old", "new"), [
+    ("actions", {"long": ["y"]}, "    single:\n    - x\n", "    long:\n    - y\n"),
+    ("actions", "none", "actions:  # what it does\n    single:\n    - x\n", "actions: none  # what it does\n"),
+    ("list", [3], "list: [1,\n    2]  # two of them\n", "list:  # two of them\n  - 3\n"),
+    ("text", "short", "text: |  # said\n    one\n    two\n", "text: short  # said\n"),
+    ("name", ["n"], "name: A\n", "name:\n  - n\n"),
+    ("actions", None, "  actions:  # what it does\n    single:\n    - x\n", ""),
+])
+def test_blank_lines_and_the_comment_beside_a_replaced_value_stay(config, field, value, old, new):
+    assert BLOCK.count(old) == 1
+    config.write_text(BLOCK, encoding="utf-8")
+    edit_entries(config, "output", {0: {field: value}}, set(), [])
+    assert _read(config) == BLOCK.replace(old, new)
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_a_text_block_keeps_the_empty_lines_that_belong_to_it(config, newline):
+    text = "output:\n- id: a\n  text: |+\n    one\n\n\nother: 1\n"
+    config.write_bytes(text.replace("\n", newline).encode())
+    edit_entries(config, "output", {}, set(), [{"id": "b"}])
+    assert _read(config) == text.replace("other", "- id: b\nother").replace("\n", newline)
+    # At the end of the file, where a line break would become part of it.
+    config.write_text("output:\n- id: a\nlast: |+\n  one", encoding="utf-8")
+    with pytest.raises(YamlPatchError, match="text block"):
+        edit_entries(config, "cover", {}, set(), [{"id": "b"}])
+
+
+@pytest.mark.parametrize("null", ["~", "null", "null  # none"])
+def test_a_null_section_is_an_empty_one(config, null):
+    config.write_text(FILE.replace("event: []", f"event: {null}"), encoding="utf-8")
+    edit_entries(config, "event", {}, set(), [{"id": "in1"}])
+    assert load_yaml_file(str(config))["event"] == [{"id": "in1"}]
+    assert ("# none" in null) == ("event:  # none\n" in _read(config))
+
+
+def test_a_file_with_a_byte_order_mark_or_an_end_mark(config):
+    config.write_text("\ufeff" + FILE + "...\n# end\n", encoding="utf-8")
+    edit_entries(config, "output", {0: {"name": "L"}}, set(), [])
+    edit_entries(config, "cover", {}, set(), [{"id": "c1"}])
+    text = _read(config)
+    assert text == "\ufeff" + FILE.replace('"Żarówka"', "L") + "cover:\n- id: c1\n...\n# end\n"
+    assert load_yaml_file(str(config))["cover"] == [{"id": "c1"}]
 
 
 def test_a_comment_of_the_entry_before_stays(config):
@@ -114,6 +207,7 @@ def test_an_included_section_changes_in_its_own_file(config):
     assert _read(areas) == AREAS.replace("Hol", "Korytarz") + "\n- id: attic\n  name: Strych"
     edit_entries(config, "areas", {}, {0, 1, 2}, [])
     assert load_yaml_file(str(config))["areas"] == [] and _read(config) == FILE
+    assert "# rooms\n" in _read(areas) and "# upstairs\n" in _read(areas)
 
 
 @pytest.mark.parametrize("was", ["event: []", "event:", "event:  # none yet", "event: []  # none yet"])

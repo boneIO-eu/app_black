@@ -749,6 +749,13 @@ class SectionText:
     root: yaml.Node | None
     #: config.yaml, when the section is in a file of its own.
     named_in: tuple[Path, str] | None = None
+    #: What the file begins with and ``text`` leaves out: a byte order mark, or nothing.
+    mark: str = ""
+
+    @property
+    def called(self) -> str:
+        """What a refusal calls it."""
+        return f"'{self.name}'" if self.name else f"{self.path.name}"
 
     @property
     def nodes(self) -> tuple[yaml.Node | None, yaml.Node | None]:
@@ -762,7 +769,14 @@ class SectionText:
     def is_current(self) -> bool:
         """Whether the files still hold what was read."""
         both = [(self.path, self.text)] + ([self.named_in] if self.named_in else [])
-        return all(path.read_bytes().decode("utf-8") == text for path, text in both)
+        return all(_read_exactly(path)[1] == text for path, text in both)
+
+
+def _read_exactly(path: Path) -> tuple[str, str]:
+    """A file's byte order mark, if it has one, and its text with the line breaks it has."""
+    # Bytes, as reading text would turn \r\n into \n.
+    text = path.read_bytes().decode("utf-8")
+    return ("\ufeff", text[1:]) if text.startswith("\ufeff") else ("", text)
 
 
 def read_section_text(config_file: str | Path, section: str) -> SectionText:
@@ -772,10 +786,9 @@ def read_section_text(config_file: str | Path, section: str) -> SectionText:
         OSError: A file cannot be read.
         yaml.YAMLError: It does not read as YAML.
     """
-    # Bytes, as reading text would turn \r\n into \n.
     path = Path(config_file)
-    text = path.read_bytes().decode("utf-8")
-    found = SectionText(path, section, text, yaml.compose(text, Loader=FastSafeLoader))
+    mark, text = _read_exactly(path)
+    found = SectionText(path, section, text, yaml.compose(text, Loader=FastSafeLoader), mark=mark)
     held = found.nodes[1]
     if held is None or held.tag != "!include":
         return found
@@ -783,8 +796,8 @@ def read_section_text(config_file: str | Path, section: str) -> SectionText:
 
     named_in, path = (path, text), path.parent / held.value
     _refuse_protected(str(path), held)
-    text = path.read_bytes().decode("utf-8")
-    return SectionText(path, None, text, yaml.compose(text, Loader=FastSafeLoader), named_in)
+    mark, text = _read_exactly(path)
+    return SectionText(path, None, text, yaml.compose(text, Loader=FastSafeLoader), named_in, mark)
 
 
 def _line_start(text: str, index: int) -> int:
@@ -804,13 +817,30 @@ def _own_end(text: str, node: yaml.Node) -> int:
         if value.start_mark.index < key.start_mark.index:
             # An alias: what it stands for is elsewhere in the file.
             if key is node:
-                raise YamlPatchError("an alias ends the entry")
+                raise YamlPatchError("an entry ends in a YAML alias")
             return key.end_mark.index
         node = value
     end = node.end_mark.index
-    if isinstance(node, yaml.ScalarNode) and node.style in ("|", ">"):
-        end = len(text[:end].rstrip())
+    if _is_text_block(node):
+        kept = _KEEPS_BREAKS.match(text, node.start_mark.index) and text[end - 1] == "\n"
+        # The empty lines after it are part of a |+ block and of no other.
+        end = end - 1 if kept else len(text[:end].rstrip())
     return end
+
+
+def _is_text_block(node: yaml.Node) -> bool:
+    return isinstance(node, yaml.ScalarNode) and node.style in ("|", ">")
+
+
+_KEEPS_BREAKS = re.compile(r"[^\n#]*?[|>]\d?\+")
+
+
+def _last_text(node: yaml.Node) -> object:
+    """The last value written in the node: what a line break put after it could change."""
+    while isinstance(node, yaml.CollectionNode) and node.value:
+        last = node.value[-1]
+        node = last[1] if isinstance(last, tuple) else last
+    return node.value
 
 
 def _dumped(value: object, flow: bool = False) -> str:
@@ -834,31 +864,23 @@ def _edited_mapping(text: str, node: yaml.MappingNode, fields: dict, newline: st
     fields = dict(fields)
     first = node.value[0][0].start_mark
     if text[node.start_mark.index] == "&":
-        raise YamlPatchError("what an alias stands for would change with it")
+        raise YamlPatchError("the entry has a YAML anchor, and what its aliases stand for would change")
     if node.flow_style:
-        parts = []
-        for key, value in node.value:
-            if value.start_mark.index < key.start_mark.index or not isinstance(key, yaml.ScalarNode):
-                raise YamlPatchError("an entry written in an unusual way")
-            if key.value not in fields:
-                parts.append(text[key.start_mark.index : value.end_mark.index])
-            elif (new := fields.pop(key.value)) is not None:
-                parts.append(_dumped({key.value: new}, flow=True)[1:-1])
-        parts += [_dumped({key: new}, flow=True)[1:-1] for key, new in fields.items() if new is not None]
-        start = text.index("{", node.start_mark.index)
-        return start, node.end_mark.index, "{" + ", ".join(parts) + "}"
+        return _edited_braces(text, node, fields, newline)
 
     column, begin = first.column, _line_start(text, first.index)
     lines, at = [], first.index
     for key, value in node.value:
         if not isinstance(key, yaml.ScalarNode):
-            raise YamlPatchError("an entry written in an unusual way")
+            raise YamlPatchError("the entry is written in an unusual way")
         start = key.start_mark.index
         if start < at or key.start_mark.column != column:
-            raise YamlPatchError("an entry written in an unusual way")
+            raise YamlPatchError("the entry is written in an unusual way")
         between = text[at : _line_start(text, start)] if start > at else ""
-        if between.strip():
-            lines.append(between if lines else " " * column + between.lstrip())
+        if lines:
+            lines.append(between)
+        elif between.strip():
+            lines.append(" " * column + between.lstrip())
         end = _own_end(text, value) if value.start_mark.index >= start else key.end_mark.index
         at = _after_line(text, end)
         if key.value not in fields:
@@ -868,10 +890,58 @@ def _edited_mapping(text: str, node: yaml.MappingNode, fields: dict, newline: st
             if "\n" not in block and "\n" not in text[start:end] and isinstance(value, yaml.ScalarNode):
                 lines.append(" " * column + block + text[end:at])  # with the comment beside it
             else:
+                first_line, rest = block.partition("\n")[::2]
+                beside = _comment_beside(text, key, value, end)
+                if first_line.endswith(":") or not rest:
+                    block = f"{first_line}{beside}" + (f"\n{rest}" if rest else "")
+                else:
+                    block += beside
                 lines.append(_indented(block, column, newline))
     lines += [_indented(_dumped({key: new}), column, newline) for key, new in fields.items() if new is not None]
     # Before the first key stands what the entry starts with: spaces, or spaces and a dash.
     return begin, at, text[begin : first.index] + "".join(lines)[column:]
+
+
+def _comment_beside(text: str, key: yaml.Node, value: yaml.Node, end: int) -> str:
+    """The comment on the line of a field, or beside the end of a value that ends in the line; "" without one."""
+    if _is_text_block(value):
+        start = value.start_mark.index
+    elif isinstance(value, yaml.CollectionNode) and not value.flow_style:
+        start = key.end_mark.index
+    else:
+        start = end
+    found = re.compile(r"[^\r\n#]*?([ \t]+#[^\r\n]*)").match(text, start)
+    return found.group(1) if found else ""
+
+
+def _edited_braces(text: str, node: yaml.MappingNode, fields: dict, newline: str) -> tuple[int, int, str]:
+    """:func:`_edited_mapping` for an entry in ``{}``; the comments and line breaks between its fields stay."""
+    start = text.index("{", node.start_mark.index)
+    out = [text[start : node.value[0][0].start_mark.index]]
+    for number, (key, value) in enumerate(node.value, 1):
+        if value.start_mark.index < key.start_mark.index or not isinstance(key, yaml.ScalarNode):
+            raise YamlPatchError("the entry is written in an unusual way")
+        is_last = number == len(node.value)
+        after = node.end_mark.index if is_last else node.value[number][0].start_mark.index
+        between = text[value.end_mark.index : after]
+        written = []
+        if key.value not in fields:
+            written.append(text[key.start_mark.index : value.end_mark.index])
+        elif (new := fields.pop(key.value)) is not None:
+            written.append(_dumped({key.value: new}, flow=True)[1:-1])
+        if is_last:
+            written += [_dumped({name: new}, flow=True)[1:-1] for name, new in fields.items() if new is not None]
+        if written:
+            out += [", ".join(written).replace("\r\n", "\n").replace("\n", newline), between]
+            continue
+        # Its comma goes with it, unless that is in a comment.
+        comma = next((found.start() for found in re.finditer(r"#[^\n]*|,", between) if found.group() == ","), None)
+        if comma is not None:
+            between = between[:comma] + between[comma + 1 :]
+        elif is_last and out[-1].strip() == ",":
+            out.pop()
+        out.append(between.lstrip(" "))
+    return start, node.end_mark.index, "".join(out)
 
 
 def _item_start(text: str, item: yaml.Node, column: int, after: int) -> int:
@@ -879,22 +949,22 @@ def _item_start(text: str, item: yaml.Node, column: int, after: int) -> int:
     line = _line_start(text, item.start_mark.index)
     while text[line : line + column].strip() or text[line + column : line + column + 1] != "-":
         if line <= after:
-            raise YamlPatchError("a list written in an unusual way")
+            raise YamlPatchError("the list is written in an unusual way")
         line = _line_start(text, line - 1)
     return line
 
 
 def _edited(held: SectionText, fields: dict, removed: set[int], added: list[dict]) -> str:
     """The text of the file with the section changed."""
-    text, section = held.text, held.name
+    text, section, called = held.text, held.name, held.called
     newline = "\r\n" if "\r\n" in text else "\n"
     key, value = held.nodes
     if value is not None and value.tag.startswith("!"):
-        raise YamlPatchError(f"'{section}' is put together from several files")
+        raise YamlPatchError(f"{called} is put together from several files")
     if key is not None and value.start_mark.index < key.start_mark.index:
-        raise YamlPatchError(f"'{section}' is an alias")
+        raise YamlPatchError(f"{called} is a YAML alias")
     if value is not None and value.value and text[value.start_mark.index] == "&":
-        raise YamlPatchError(f"what an alias stands for would change with '{section}'")
+        raise YamlPatchError(f"{called} has a YAML anchor, and what its aliases stand for would change")
 
     # A last line without a line break gets one while lines are moved about.
     unended = bool(text) and not text.endswith("\n")
@@ -902,13 +972,15 @@ def _edited(held: SectionText, fields: dict, removed: set[int], added: list[dict
         text += newline
     edits: list[tuple[int, int, str]] = []
     block = _dumped(added) if added else ""
-    if value is None or not value.value:
+    if value is None or not value.value or value.tag == "tag:yaml.org,2002:null":
         # Nothing is there: the whole section is written.
         block = _dumped({k: v for k, v in fields[None].items() if v is not None}) if None in fields else block
         column = 2 if None in fields and section is not None else 0
         lines = _indented(block, column, newline)
         if section is not None and key is None:
-            return text + f"{section}:{newline}" + lines
+            ended = re.compile(r"^\.\.\.\s*$", re.MULTILINE).search(text)
+            at = ended.start() if ended else len(text)
+            return text[:at] + f"{section}:{newline}" + lines + text[at:]
         if value is not None and value.start_mark.index < value.end_mark.index:  # [] or {}
             start = key.end_mark.index + 1 if key is not None else value.start_mark.index
             edits.append((start, value.end_mark.index, ""))
@@ -916,7 +988,7 @@ def _edited(held: SectionText, fields: dict, removed: set[int], added: list[dict
         edits.append((at, at, lines))
     elif None in fields:
         if not isinstance(value, yaml.MappingNode):
-            raise YamlPatchError(f"'{section}' is not a single block")
+            raise YamlPatchError(f"{called} is not a single block")
         start, end, new = _edited_mapping(text, value, fields[None], newline)
         if new.strip():
             edits.append((start, end, new))
@@ -924,25 +996,20 @@ def _edited(held: SectionText, fields: dict, removed: set[int], added: list[dict
             edits += _emptied(key, start, end, "{}", newline)
     else:
         if not isinstance(value, yaml.SequenceNode) or value.flow_style:
-            raise YamlPatchError(f"'{section}' is not a list with each entry on its own lines")
+            raise YamlPatchError(f"{called} is not a list with each entry on its own lines")
         column = value.start_mark.column
         end = key.end_mark.index if key is not None else 0
         for index, item in enumerate(value.value):
             if item.start_mark.index < end:
-                raise YamlPatchError("an entry is an alias")
+                raise YamlPatchError("an entry is a YAML alias")
             start = _item_start(text, item, column, _line_start(text, end))
-            before = _after_line(text, end) if end else 0
             end = _own_end(text, item)
             if index in removed:
-                # The comment right above it, at the dash, is about it.
-                while start > before and text[(above := _line_start(text, start - 1)) : start].startswith(
-                    " " * column + "#"
-                ):
-                    start = above
+                # Comments around it stay: one may be the heading of a group, or an entry somebody put aside.
                 edits.append((start, _after_line(text, end), ""))
             elif index in fields:
                 if not isinstance(item, yaml.MappingNode) or not item.value:
-                    raise YamlPatchError("the entry is kept in another file")
+                    raise YamlPatchError("the entry is in a file of its own")
                 edits.append(_edited_mapping(text, item, fields[index], newline))
         at = _after_line(text, end)
         if added:
@@ -983,11 +1050,11 @@ def _check(held: SectionText, new: str, fields: dict, removed: set[int], added: 
 
     def others(of: SectionText) -> list:
         pairs = of.root.value if of.name is not None and isinstance(of.root, yaml.MappingNode) else []
-        return [(key.value, of.text[value.start_mark.index : value.end_mark.index].rstrip())
+        return [(key.value, of.text[value.start_mark.index : value.end_mark.index].rstrip(), _last_text(value))
                 for key, value in pairs if key.value != of.name]
 
-    def entry(of: SectionText, node: yaml.Node) -> str:
-        return of.text[node.start_mark.index : _own_end(of.text, node)]
+    def entry(of: SectionText, node: yaml.Node) -> tuple:
+        return of.text[node.start_mark.index : _own_end(of.text, node)], _last_text(node)
 
     old_value, new_value = held.nodes[1], after.nodes[1]
     good = others(held) == others(after)
@@ -1007,7 +1074,8 @@ def _check(held: SectionText, new: str, fields: dict, removed: set[int], added: 
         fresh = new_value.value[len(kept):]
         good = good and [plain.construct_document(node) for node in fresh] == [_as_read(value) for value in added]
     if not good:
-        raise YamlPatchError(f"'{held.name or held.path.name}' would not hold what was asked")
+        raise YamlPatchError(f"{held.called} would not hold exactly what was asked (a YAML anchor or alias, or a text "
+                             "block that would gain or lose an empty line)")
 
 
 def edited_text(held: SectionText, fields: dict, removed: set[int], added: list[dict]) -> str:
@@ -1020,7 +1088,7 @@ def edited_text(held: SectionText, fields: dict, removed: set[int], added: list[
         new = _edited(held, fields, removed, added)
         _check(held, new, fields, removed, added)
     except yaml.YAMLError as err:
-        raise YamlPatchError(f"the edited '{held.name or held.path.name}' would not read: {err}") from err
+        raise YamlPatchError(f"{held.called} would not read after it (a YAML anchor or alias)") from err
     return new
 
 
@@ -1032,6 +1100,7 @@ def edit_entries(
     removed: set[int],
     added: list[dict],
     held: SectionText | None = None,
+    new: str | None = None,
 ) -> None:
     """Change, remove and add entries of a list section; every byte not named stays as it is.
 
@@ -1045,20 +1114,22 @@ def edit_entries(
         section: The top-level section.
         fields: By the entry's index, the fields to set; None takes a field
             out. The only key of a single-block section is None.
-        removed: Indexes of the entries to remove, with the comment right
-            above each.
+        removed: Indexes of the entries to remove. Of comments only those on
+            an entry's own lines go with it.
         added: New entries, put after the last one.
         held: The section as :func:`read_section_text` read it, if it is
             what the files hold now.
+        new: What :func:`edited_text` made of ``held`` with these changes.
 
     Raises:
         YamlPatchError: When the section is written in a way that this could
             damage; nothing is written then.
     """
     held = held or read_section_text(config_file, section)
-    new = edited_text(held, fields, removed, added)
+    if new is None:
+        new = edited_text(held, fields, removed, added)
     if new != held.text:
-        write_atomically(held.path, new)
+        write_atomically(held.path, held.mark + new)
 
 
 def _strip_comment(rest: str) -> str:
