@@ -652,6 +652,7 @@ class OutputManager:
         remote_outputs: dict[str, Any] = {}
         previous = dict(self._outputs)
         failed: list[str] = [*unread]
+        skipped: list[dict[str, Any]] = []
         if reload_config:
             remote_outputs = {
                 output_id: output
@@ -739,9 +740,7 @@ class OutputManager:
             if out is None:
                 _LOGGER.warning("Skipping output '%s' - failed to configure (expander not available)", _id)
                 # Add to hardware errors for WebUI display
-                if not hasattr(self._manager, '_hardware_errors'):
-                    self._manager._hardware_errors = []
-                self._manager._hardware_errors.append({
+                skipped.append({
                     'type': 'output',
                     'id': _id,
                     'name': _name,
@@ -821,6 +820,13 @@ class OutputManager:
                 failed.append(output_id)
 
         self._keep_replaced(previous, failed)
+
+        # Every output was looked at anew: those of an earlier look are over,
+        # and one that goes on as before the reload works.
+        hardware_errors = getattr(self._manager, "_hardware_errors", [])
+        hardware_errors[:] = [error for error in hardware_errors if error["type"] != "output"] + [
+            error for error in skipped if error["id"] not in self._outputs
+        ]
 
         if reload_config:
             self._prune_expander_groups()

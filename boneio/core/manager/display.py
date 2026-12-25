@@ -323,6 +323,9 @@ class DisplayManager:
             oled_config = self._manager._config_helper.get_config().get("oled")
             if oled_config and oled_config.get("enabled") is not False:
                 raise NotApplied("the display is not running; it is started with the controller", restart=True)
+            # Turned off: that it did not start is no error any more.
+            errors = self._manager._hardware_errors
+            errors[:] = [error for error in errors if error["type"] != "display"]
             return
 
         try:
