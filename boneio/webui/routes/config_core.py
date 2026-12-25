@@ -248,7 +248,7 @@ def _do_cache_rebuild(config_file: str) -> None:
         load_config_from_file(config_file)
         _LOGGER.info("Background config cache rebuild completed")
     except Exception as e:
-        _LOGGER.warning("Background config cache rebuild failed: %s", e)
+        _LOGGER.warning("Background config cache rebuild failed: %s", getattr(e, "reason", e))
     finally:
         with _cache_rebuild_lock:
             _cache_rebuild_timer = None

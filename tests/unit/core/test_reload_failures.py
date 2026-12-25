@@ -32,7 +32,7 @@ from boneio.core.manager.sensors import SensorManager  # noqa: E402
 from boneio.core.manager.sun import SunProvider  # noqa: E402
 from boneio.core.manager.templates import TemplateManager  # noqa: E402
 from boneio.core.manager.virtual_switches import VirtualSwitchManager  # noqa: E402
-from boneio.exceptions import HIDDEN, ConfigurationException, ReloadFailed  # noqa: E402
+from boneio.exceptions import HIDDEN, NEEDS_RESTART, ConfigurationException, ReloadFailed, reason_of  # noqa: E402
 
 THERMOSTAT = {"id": "heating", "platform": "thermostat", "sensor_id": "t1", "output_id": "fan"}
 GATE = {"id": "gate", "platform": "gate_cover", "pulse_output": "fan"}
@@ -671,6 +671,72 @@ async def test_a_section_no_reload_applies_is_not_said_to_be_applied(manager):
     assert result["status"] == "partial" and result["reloaded_sections"] == ["cover"]
     assert "restart" in result["failed_sections"][0]["error"] and result["failed_sections"][0]["error"].restart
     assert (await manager.reload_config(["mcp"]))["status"] == "success"
+
+
+async def test_a_section_only_a_restart_applies_is_kept_unless_the_save_keeps_it_or_it_is_none(manager):
+    # The configuration helper keeps those of RESTART_REQUIRED_SECTIONS, also when they are put back.
+    await manager.reload_config(["pca9685", "mqtt", "no_such_section"])
+    assert manager.failed_reloads == {"pca9685": NEEDS_RESTART} and manager.failed_reloads["pca9685"].restart
+
+
+async def test_files_that_load_again_are_not_said_not_to(manager):
+    good = manager._config_helper.reload_config
+    manager._config_helper.reload_config = MagicMock(side_effect=ConfigurationException("config.yaml, line 9"))
+    await manager.reload_config(["cover"])
+    await manager.reload_config(["output", "cover"])
+    manager._config_helper.reload_config = good
+
+    assert (await manager.reload_config(["output"]))["status"] == "success"
+    # What was to be reloaded then is still not applied.
+    (why,) = manager.failed_reloads.values()
+    assert list(manager.failed_reloads) == ["cover"] and "line 9" not in why
+    assert "not reloaded since" in why.for_readers and not why.restart
+
+    assert (await manager.reload_config(["cover"]))["cleared_sections"] == ["cover"]
+    assert manager.failed_reloads == {}
+
+
+async def test_a_reason_found_since_is_not_taken_for_that_of_the_files(manager):
+    good = manager._config_helper.reload_config
+    manager._config_helper.reload_config = MagicMock(side_effect=ConfigurationException("config.yaml, line 9"))
+    await manager.reload_config(["cover"])
+    await manager._reload_by_button("cover", MagicMock(side_effect=ValueError("cover 'a': no")))
+    manager._config_helper.reload_config = good
+    await manager.reload_config(["output"])
+    assert manager.failed_reloads == {"cover": "cover 'a': no"}
+
+
+ALARM_CONFIG = "template:\n  - {id: alarm, platform: alarm_control_panel, arming_time: hunter2}\n"
+
+
+@pytest.mark.parametrize(("config", "place"), [
+    (ALARM_CONFIG, "template"),
+    ("output:\n  - {id: hunter2, kind: gpio, pin: 30}\n", "output"),
+    ("schedule:\n  - {name: hunter2, trigger: {type: time, at: '7:00'}, actions: [{action: virtual_switch, "
+     "action_virtual_switch: 'ON', boneio_virtual_switch: gone}]}\n", "virtual switches"),
+], ids=["a section", "an output's type", "a reference"])
+def test_a_configuration_that_is_wrong_names_only_the_place_to_a_reader(tmp_path, config, place):
+    from boneio.core.config.yaml_util import load_config_from_file
+
+    file = tmp_path / "config.yaml"
+    file.write_text("boneio: {name: t, config_version: 12}\n" + config, encoding="utf-8")
+    with pytest.raises(ConfigurationException) as err:
+        load_config_from_file(str(file))
+    assert "hunter2" in err.value.reason or "output[0].output_type" in err.value.reason
+    told = reason_of(err.value).for_readers
+    assert place in told and "hunter2" not in told and "gone" not in told
+
+
+def test_the_log_says_all_that_is_wrong_with_a_configuration(tmp_path, caplog):
+    from boneio.core.manager.canopen import _store_sdo_config
+    from boneio.webui.routes.config_core import _do_cache_rebuild
+
+    file = tmp_path / "config.yaml"
+    file.write_text("boneio: {name: t, config_version: 12}\n" + ALARM_CONFIG, encoding="utf-8")
+    for attempt in (lambda: _do_cache_rebuild(str(file)), lambda: _store_sdo_config(str(file), file.read_text())):
+        caplog.clear()
+        attempt()
+        assert "template[0].arming_time: " in caplog.text
 
 
 @pytest.mark.parametrize(("asked", "sections"), [

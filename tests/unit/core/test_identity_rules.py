@@ -46,7 +46,7 @@ class TestAVirtualSwitchNeedsOnlyAName:
     def test_a_switch_with_no_name_is_refused(self):
         with pytest.raises(ConfigurationException) as excinfo:
             load("virtual_switch:\n  - description: no name here\n")
-        assert "name" in str(excinfo.value)
+        assert "name" in excinfo.value.reason
 
     def test_an_explicit_id_is_still_accepted(self):
         """It exists so the reference survives a rename."""
@@ -60,7 +60,7 @@ class TestIdentifiersHaveToBeDistinct:
     def test_two_names_that_fold_together_are_refused(self):
         with pytest.raises(ConfigurationException) as excinfo:
             load("virtual_switch:\n  - name: Salon\n  - name: 'salon!'\n")
-        message = str(excinfo.value)
+        message = excinfo.value.reason
         assert "salon" in message
         assert "explicit 'id'" in message, message
 
@@ -74,7 +74,7 @@ class TestIdentifiersHaveToBeDistinct:
         """"!!!" folds to the empty string, which is not an identifier."""
         with pytest.raises(ConfigurationException) as excinfo:
             load("virtual_switch:\n  - name: '!!!'\n")
-        assert "identifier" in str(excinfo.value)
+        assert "identifier" in excinfo.value.reason
 
     def test_accents_do_not_make_two_switches_collide(self):
         """Folding is aggressive enough to be worth checking in the other
@@ -89,7 +89,7 @@ class TestIdentifiersHaveToBeDistinct:
                 "  - name: Wieczór\n" + TRIGGER + ACTIONS +
                 "  - name: 'wieczor'\n" + TRIGGER + ACTIONS
             )
-        assert "wieczor" in str(excinfo.value)
+        assert "wieczor" in excinfo.value.reason
 
 
 class TestSelfReferenceThroughADerivedId:
@@ -107,7 +107,7 @@ class TestSelfReferenceThroughADerivedId:
                 "          boneio_virtual_switch: away\n"
                 '          action_output: "OFF"\n'
             )
-        assert "sets itself" in str(excinfo.value)
+        assert "sets itself" in excinfo.value.reason
 
     def test_setting_a_different_switch_is_fine(self):
         config = load(
@@ -146,7 +146,7 @@ class TestDanglingVirtualSwitchReferences:
                 "      entity: virtual_switch\n"
                 "      entity_id: presence_awya\n" + TRIGGER + ACTIONS
             )
-        message = str(excinfo.value)
+        message = excinfo.value.reason
         assert "presence_awya" in message
         # The message names what *is* defined, because the answer is usually
         # one letter away from the question.
@@ -176,7 +176,7 @@ class TestDanglingVirtualSwitchReferences:
                 "          boneio_virtual_switch: guest_mode\n"
                 '          action_output: "ON"\n'
             )
-        message = str(excinfo.value)
+        message = excinfo.value.reason
         assert "guest_mode" in message
         # Inputs have no id, so the pin is what identifies them to somebody
         # hunting the typo.
@@ -198,7 +198,7 @@ class TestDanglingVirtualSwitchReferences:
                 "            entity: virtual_switch\n"
                 "            entity_id: nope\n"
             )
-        assert "nope" in str(excinfo.value)
+        assert "nope" in excinfo.value.reason
 
     def test_a_grouped_condition_list_is_walked_too(self):
         with pytest.raises(ConfigurationException) as excinfo:
@@ -215,7 +215,7 @@ class TestDanglingVirtualSwitchReferences:
                 "          entity: virtual_switch\n"
                 "          entity_id: missing_one\n" + TRIGGER + ACTIONS
             )
-        assert "missing_one" in str(excinfo.value)
+        assert "missing_one" in excinfo.value.reason
 
     def test_one_switch_referring_to_another_is_checked(self):
         with pytest.raises(ConfigurationException) as excinfo:
@@ -228,7 +228,7 @@ class TestDanglingVirtualSwitchReferences:
                 "          boneio_virtual_switch: guest_mode\n"
                 '          action_output: "OFF"\n'
             )
-        assert "guest_mode" in str(excinfo.value)
+        assert "guest_mode" in excinfo.value.reason
 
     def test_conditions_on_other_entity_types_are_left_alone(self):
         """Outputs, covers and inputs come from several places — a board file,

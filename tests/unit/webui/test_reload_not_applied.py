@@ -145,14 +145,21 @@ def test_a_key_is_told_that_its_save_is_stored_and_not_applied(device, reload, s
     text = _text(reply)
     assert reply["result"]["isError"] is False
     assert '"applied":false' in text and "its expander is not available" in text
-    assert "Saved, not applied: output: " in text and "put back" in text
+    assert "Saved, not applied: output 'far': " in text and "put back" in text
     assert "OUT 01" in device.config_file.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(("entries", "says", "not_says"), [
     ([WRONG], ["correct the entry named"], ["restarts the controller", "not part of what you saved"]),
     ([{"section": "cover_group", "error": Reason("cover group 'g': no")}],
-     ["'cover_group' is not part of what you saved"], ["correct the entry named", "restarts the controller"]),
+     ["cover group 'g': no (section cover_group)", "'cover_group' is not part of what you saved"],
+     ["correct the entry named", "restarts the controller"]),
+    # A reload of the outputs builds the groups too: the entry leads to its section, the section to a wrong one.
+    ([{"section": "output", "error": Reason("output group 'g': output 'x' not found")}],
+     ["Saved, not applied: output group 'g': output 'x' not found (section output or output_group)",
+      "correct the entry named, in the section it is in"], ["not part of what you saved"]),
+    ([{"section": "event", "error": Reason("binary_sensor 'b': no pin")}],
+     ["binary_sensor 'b': no pin (section event or binary_sensor)"], []),
     ([{"section": "output", "error": NEEDS_RESTART}], ["restarts the controller"], ["correct the entry named"]),
     ([WRONG, {"section": "cover_group", "error": Reason("cover group 'g': no")}],
      ["correct the entry named", "'cover_group' is not part"], ["restarts the controller"]),
@@ -175,7 +182,7 @@ def test_an_import_that_is_not_applied_is_saved(device, reload):  # noqa: F811
     reload({"status": "partial", "reloaded_sections": ["remote_inputs"],
             "failed_sections": [{"section": "remote_devices", "error": Reason("remote device 'x': no")}]})
     text = _text(_call(device, _key(device, KeyScope.WRITE), "boneio_import_ropam", content=FILE))
-    assert '"saved":true' in text and '"applied":false' in text and "Saved, not applied: remote_devices: " in text
+    assert '"saved":true' in text and '"applied":false' in text and "Saved, not applied: " in text
 
 
 @pytest.mark.parametrize("status", ["error", "partial"])

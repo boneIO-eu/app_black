@@ -541,7 +541,7 @@ class TestVirtualSwitchSelfReference:
     def test_setting_itself_is_refused(self):
         with pytest.raises(Exception) as excinfo:
             self._load(self._config("away"))
-        assert "sets itself" in str(excinfo.value)
+        assert "sets itself" in excinfo.value.reason
 
     def test_setting_another_switch_is_fine(self):
         config = self._load(self._config("other"))

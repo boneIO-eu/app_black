@@ -40,6 +40,7 @@ from boneio.core.config.sections import (
     PERSON_ONLY_SECTIONS,
     RESTART_REQUIRED_SECTIONS,
     secret_sections,
+    entry_sections,
 )
 from boneio.core.config import models as config_models
 from boneio.core.config.models.remote_devices import entry_id, entry_scope
@@ -485,8 +486,8 @@ def _told(result: dict, *saved: str) -> dict:
         (waiting if waits else own if entry["section"] in saved else other).append(entry)
     advice = []
     if own:
-        advice.append("The change is stored: correct the entry named and save again, or put back what was there "
-                      "before; tell the person where your key may not save.")
+        advice.append("The change is stored: correct the entry named, in the section it is in, and save again, or "
+                      "put back what was there before; tell the person where your key may not save.")
     if other:
         names = ", ".join(f"'{entry['section']}'" for entry in other)
         advice.append(f"What is named in {names} is not part of what you saved: tell the person of it, or correct it "
@@ -494,7 +495,9 @@ def _told(result: dict, *saved: str) -> dict:
     if waiting:
         advice.append("What waits for a restart is stored and needs no other change: the person restarts the "
                       "controller in the panel.")
-    result["message"] = f"Saved, not applied: {config_core.listed(result['not_applied'])}. {' '.join(advice)}"
+    # The entry leads: one of output_group may be told of under output.
+    said = "; ".join(f"{entry['error']} (section {entry_sections(entry['section'])})" for entry in result["not_applied"])
+    result["message"] = f"Saved, not applied: {said}. {' '.join(advice)}"
     return result
 
 

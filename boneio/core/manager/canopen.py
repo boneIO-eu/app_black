@@ -164,7 +164,7 @@ def _store_sdo_config(config_path: str, config_str: str) -> bool:
         try:
             loaded = load_config_from_file(candidate)
         except Exception as err:
-            _LOGGER.error("Rejected configuration pushed over CAN: %s", err)
+            _LOGGER.error("Rejected configuration pushed over CAN: %s", getattr(err, "reason", err))
             return False
         if not loaded:
             _LOGGER.error("Rejected configuration pushed over CAN: it is empty")

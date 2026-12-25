@@ -334,8 +334,9 @@ def run(
         _LOGGER.info("Message: %s", err)
         return 0
     except (ConfigurationException, YAMLError) as err:
-        _LOGGER.error("Failed to load config. %s", err)
-        draw_config_error(str(err)[:100])
+        reason = getattr(err, "reason", err)
+        _LOGGER.error("Failed to load config. %s", reason)
+        draw_config_error(str(reason)[:100])
         return _recover(describe_config_error(err, config))
     except Exception as err:
         _LOGGER.error("Unexpected error during startup: %s", err, exc_info=True)

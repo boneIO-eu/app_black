@@ -130,6 +130,9 @@ All notable changes to boneIO Black are documented in this file.
   locked while the cover uses it, and the notice now has an "Open the cover"
   button. The lock also works for an output with its own ID; until now such an
   output could be changed under the cover.
+- **A configuration that is wrong shows its content to an administrator only.** A
+  read-only account and an API key read which sections are wrong, not the
+  values quoted in the errors. The log and an administrator get every error as before.
 - **The hardware errors list only what does not work now.** An output without its
   expander was added again with every save of the outputs, and stayed in the list
   after it was moved to another terminal or deleted. A display that did not start

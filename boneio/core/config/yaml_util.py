@@ -1134,13 +1134,19 @@ def _untyped_outputs(doc: dict) -> list[str]:
     ]
 
 
+def _invalid(sections: list[str], errors: list[str]) -> ConfigurationException:
+    """What to raise for sections that do not validate: its text names them, its ``reason`` every error."""
+    return ConfigurationException(
+        f"Configuration validation failed in: {', '.join(sections)}",
+        reason="Configuration validation failed:\n" + "\n".join(f"- {error}" for error in errors),
+    )
+
+
 def _refuse_untyped_outputs(doc: dict) -> None:
     """Raise ConfigurationException if ``_untyped_outputs`` finds any."""
     errors = _untyped_outputs(doc)
     if errors:
-        raise ConfigurationException(
-            "Configuration validation failed:\n" + "\n".join(f"- {error}" for error in errors)
-        )
+        raise _invalid(["output"], errors)
 
 
 def _check_virtual_switch_references(doc: dict) -> None:
@@ -1210,10 +1216,8 @@ def _check_virtual_switch_references(doc: dict) -> None:
                         note(f"{where}, in an action", name)
 
     if problems:
-        raise ConfigurationException(
-            "Configuration refers to virtual switches that do not exist:\n\n- "
-            + "\n- ".join(problems)
-        )
+        text = "Configuration refers to virtual switches that do not exist"
+        raise ConfigurationException(text, reason=f"{text}:\n\n- " + "\n- ".join(problems))
 
 
 def _referenced_switch(condition: dict) -> str:
@@ -1261,6 +1265,7 @@ def _read_sections(doc: dict, downgraded: bool = False) -> dict:
 
     out: dict = {}
     errors: list[str] = []
+    wrong: list[str] = []
     for section, raw in doc.items():
         if section not in models.SECTIONS:
             continue
@@ -1269,6 +1274,7 @@ def _read_sections(doc: dict, downgraded: bool = False) -> dict:
         if not section_errors:
             out[section] = _keep_secrets(raw, value)
         elif not downgraded:
+            wrong.append(section)
             errors += section_errors
         elif isinstance(raw, list):
             out[section] = []
@@ -1281,7 +1287,7 @@ def _read_sections(doc: dict, downgraded: bool = False) -> dict:
         else:
             _LOGGER.warning("Left out after a downgrade: %s", "; ".join(section_errors))
     if errors:
-        raise ConfigurationException("Configuration validation failed:\n" + "\n".join(f"- {e}" for e in errors))
+        raise _invalid(wrong, errors)
     return out
 
 

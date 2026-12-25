@@ -76,8 +76,9 @@ async def validate_device_type_change(request: dict = Body(...)):
         config_file = _get_app_state().yaml_config_file
         current_config = load_config_from_file(config_file)
     except Exception as e:
-        _LOGGER.error("Failed to load current config: %s", e)
-        raise HTTPException(status_code=500, detail=f"Failed to load config: {e}") from e
+        reason = getattr(e, "reason", e)  # only an administrator gets here
+        _LOGGER.error("Failed to load current config: %s", reason)
+        raise HTTPException(status_code=500, detail=f"Failed to load config: {reason}") from e
 
     try:
         board_file = get_board_config_path(f"output_{normalized_type}", normalized_version)

@@ -73,6 +73,11 @@ class Reason(str):
 NEEDS_RESTART = Reason("no reload applies this section; it waits for a restart of the controller", restart=True)
 
 
+#: Why a section is not applied that was to be reloaded while the files did not load, once they do.
+NOT_RELOADED_SINCE = Reason("the configuration files did not load when it was to be reloaded; they load now, but it "
+                            "was not reloaded since: save it again")
+
+
 def as_reason(text: str) -> Reason:
     """``text`` as a reason; one that is not a :class:`Reason` is hidden from readers."""
     return text if isinstance(text, Reason) else Reason(text, HIDDEN)

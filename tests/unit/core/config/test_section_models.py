@@ -613,8 +613,9 @@ def test_start_up_refuses_an_output_with_no_type():
         "boneio:\n  name: t\n  config_version: 7\n  device_type: 24x16A\n  version: 0.7\n"
         "output:\n  - boneio_output: out_01\n"
     )
-    with pytest.raises(ConfigurationException, match=r"output\[0\]\.output_type: required field"):
+    with pytest.raises(ConfigurationException) as err:
         load_config_from_string(config)
+    assert "output[0].output_type: required field" in err.value.reason
     assert load_config_from_string(config + "    output_type: switch\n")["output"][0]["output_type"] == "switch"
 
 

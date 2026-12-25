@@ -231,7 +231,7 @@ async def restore_config(
         except Exception as e:
             validation_status = "warning"
             validation_message = f"Configuration restored but validation failed: {getattr(e, 'reason', e)}"
-            _LOGGER.warning(f"Restored config validation failed: {e}")
+            _LOGGER.warning("Restored config validation failed: %s", getattr(e, "reason", e))
 
         return {
             "status": "success",
@@ -401,7 +401,7 @@ async def restore_config_backup(
         except Exception as e:
             validation_status = "warning"
             validation_message = f"Configuration restored but validation failed: {getattr(e, 'reason', e)}"
-            _LOGGER.warning(f"Restored config validation failed: {e}")
+            _LOGGER.warning("Restored config validation failed: %s", getattr(e, "reason", e))
 
         return {
             "status": "success",

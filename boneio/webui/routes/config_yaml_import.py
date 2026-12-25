@@ -345,9 +345,10 @@ async def import_yaml(body: YamlImport) -> dict:
             try:
                 _write(sections, config_file)
             except Exception as err:
-                _LOGGER.error("Loading a configuration from YAML failed, the files are as before: %s", err)
+                reason = getattr(err, "reason", err)  # only an administrator gets here
+                _LOGGER.error("Loading a configuration from YAML failed, the files are as before: %s", reason)
                 raise HTTPException(
-                    status_code=500, detail={"code": "write", "message": f"Nothing was saved: {err}"}
+                    status_code=500, detail={"code": "write", "message": f"Nothing was saved: {reason}"}
                 ) from err
             return sections, backup
 

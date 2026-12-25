@@ -45,6 +45,8 @@ from boneio.const import (
 )
 from boneio.core.cause import caused
 from boneio.core.config import ConfigHelper
+from boneio.core.config.models import SECTIONS
+from boneio.core.config.sections import RESTART_REQUIRED_SECTIONS
 from boneio.core.config.yaml_util import section_as_started
 from boneio.core.discovery import BlackDiscoveryPublisher
 from boneio.core.events import EventBus
@@ -81,6 +83,7 @@ from boneio.exceptions import (
     ModbusWriteFailed,
     ModbusWriteRejected,
     NEEDS_RESTART,
+    NOT_RELOADED_SINCE,
     NotApplied,
     Reason,
     ReloadFailed,
@@ -107,6 +110,10 @@ _ALSO_RELOADED = {
 }
 #: What a reload without a list of sections reloads.
 _DEFAULT_RELOAD = (OUTPUT, COVER, "input", "modbus_devices", "sensor", "cover_group")
+
+
+class _NotLoaded(Reason):
+    """Why a section is not applied: the files do not load."""
 
 
 def _remote_light_dims(
@@ -2333,16 +2340,21 @@ class Manager:
             # Update areas mapping from reloaded config
             self._config_helper.set_areas(config.get("areas", []))
         except Exception as e:
-            _LOGGER.error(f"Failed to reload config: {e}")
+            _LOGGER.error("Failed to reload config: %s", getattr(e, "reason", e))
             # Safety net: if fast-reload fails, force-clear cache so the next
             # get_config() re-reads from disk (via full validation as fallback).
             self._config_helper._config_cache = None
             why = reason_of(e)
             for section in reload_sections or _DEFAULT_RELOAD:
                 own = _RELOAD_ALIASES.get(section, section)
-                self._reload_reasons[own, own] = why
+                self._reload_reasons[own, own] = _NotLoaded(why, why.for_readers)
             return {"status": "error", "message": why.for_readers, "reason": str(why),
                     "reloaded_sections": [], "failed_sections": []}
+
+        # The files load again; what was to be reloaded when they did not is still as it was.
+        for where, why in self._reload_reasons.items():
+            if isinstance(why, _NotLoaded):
+                self._reload_reasons[where] = NOT_RELOADED_SINCE
 
         failed: dict[str, Reason] = {}
 
@@ -2389,6 +2401,10 @@ class Manager:
                 else:
                     _LOGGER.warning(f"Unknown reload section: {section}")
                     failed[section] = NEEDS_RESTART
+                    # Those of RESTART_REQUIRED_SECTIONS the configuration helper keeps,
+                    # and drops when they are put back as they run.
+                    if section in SECTIONS - RESTART_REQUIRED_SECTIONS:
+                        self._reload_reasons[section, section] = NEEDS_RESTART
         else:
             # By default, reload all supported sections (but only once for inputs)
             sections_to_reload = {section: hot_reloadable_sections[section] for section in _DEFAULT_RELOAD}
