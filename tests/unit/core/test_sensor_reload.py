@@ -207,6 +207,44 @@ async def test_a_reading_that_raises_leaves_the_sensor_without_a_value(house, mo
     assert await house.read(sensor_id)
 
 
+async def test_a_fault_is_told_in_full_once_then_once_a_minute_and_when_it_is_over(house, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    clock = {"now": 1000.0}
+    monkeypatch.setattr("boneio.core.utils.async_updater._now", lambda: clock["now"])
+    house.start(ADC)
+    await house.read("supply")
+    sensor = house["supply"]
+
+    async def update(after: float) -> list[tuple[str, bool]]:
+        """What one more update logs: the level of each line, and whether it has a traceback."""
+        caplog.clear()
+        clock["now"] += after
+        sensor.request_update()
+        await asyncio.sleep(0.02)
+        return [(r.levelname, bool(r.exc_info)) for r in caplog.records if r.name == "boneio.core.utils.async_updater"
+                and r.levelno > 10]
+
+    def one(*_args, **_kwargs):
+        raise TypeError(f"a bug at {clock['now']}")
+
+    def another(*_args, **_kwargs):
+        raise KeyError("another")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(sensor), "update", one)
+        assert await update(0) == [("ERROR", True)]
+        assert [await update(20) for _ in range(6)] == [[], [], [("ERROR", False)], [], [], [("ERROR", False)]]
+        patch.setattr(type(sensor), "update", another)
+        assert await update(1) == [("ERROR", True)]
+        patch.setattr(type(sensor), "update", one)
+        assert await update(1) == []                      # told of already
+    assert await update(1) == [("INFO", False)]
+    assert await update(1) == []
+    with monkeypatch.context() as patch:
+        patch.setattr(type(sensor), "update", one)
+        assert await update(1) == [("ERROR", True)]       # it worked in between
+
+
 async def test_an_update_that_raises_is_tried_again_no_sooner_than_in_a_minute(house, monkeypatch):
     calls = []
 

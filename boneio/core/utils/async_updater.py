@@ -15,8 +15,10 @@ from boneio.core.utils.timeperiod import TimePeriod
 
 _LOGGER = logging.getLogger(__name__)
 
-#: Seconds until an update that raised is tried again.
+#: Seconds until an update that raised is tried again, and between two lines about it in the log.
 RETRY_INTERVAL = 60.0
+
+_now = time.monotonic
 
 
 class AsyncUpdater:
@@ -34,6 +36,9 @@ class AsyncUpdater:
 
     # Set by stop_updates(); the refresh loop then returns.
     _stopped = False
+    # Where updates have raised since one last worked, and when the log was told.
+    _faults: frozenset[tuple] = frozenset()
+    _fault_told = 0.0
 
     def __init__(
         self,
@@ -124,6 +129,22 @@ class AsyncUpdater:
         # If not overridden, _refresh will use async_update() instead
         return None
 
+    def _tell_fault(self, err: Exception) -> None:
+        """Log an update that raised: in full the first time it does so there, then in a line a minute at most."""
+        trace = err.__traceback__
+        while trace is not None and trace.tb_next is not None:
+            trace = trace.tb_next
+        fault = (type(err), trace and (trace.tb_frame.f_code, trace.tb_lineno))
+        if fault not in self._faults:
+            self._faults |= {fault}
+            _LOGGER.error("%s: update failed, next try in %ds: %s", getattr(self, "id", "unknown"), RETRY_INTERVAL, err,
+                          exc_info=err)
+        elif _now() - self._fault_told >= RETRY_INTERVAL:
+            _LOGGER.error("%s: update still fails: %s: %s", getattr(self, "id", "unknown"), type(err).__name__, err)
+        else:
+            return
+        self._fault_told = _now()
+
     def update_failed(self, timestamp: float) -> None:
         """Called when an update raised; a sensor says here that it has no value."""
 
@@ -162,13 +183,17 @@ class AsyncUpdater:
                     else:
                         # Use sync update (fallback)
                         update_interval = self.update(timestamp=timestamp) or self._update_interval.total_in_seconds
-                except Exception:
+                except Exception as err:
                     # The task may sit in the runner's main gather, where one
                     # that raises ends the program.
                     update_interval = RETRY_INTERVAL
-                    _LOGGER.exception("%s: update failed, next try in %ds", getattr(self, "id", "unknown"), RETRY_INTERVAL)
+                    self._tell_fault(err)
                     with contextlib.suppress(Exception):
                         self.update_failed(timestamp)
+                else:
+                    if self._faults:
+                        self._faults = frozenset()
+                        _LOGGER.info("%s: updates work again", getattr(self, "id", "unknown"))
                 # Sleep until update_interval expires OR wakeup event is triggered
                 try:
                     await asyncio.wait_for(self._wakeup_event.wait(), timeout=update_interval)
