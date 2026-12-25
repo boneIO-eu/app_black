@@ -110,6 +110,11 @@ class ThermostatManager:
             area=area,
         )
 
+        thermostat.sharing = lambda: [
+            t for t in self._items if t is not thermostat and t.output.id == thermostat.output.id
+        ]
+        thermostat.find_heating()
+
         self._items.append(thermostat)
 
         # Register sensor → thermostat mapping for each sensor ID
@@ -164,8 +169,6 @@ class ThermostatManager:
         """
         if new is not None and new.take_over(old):
             return
-        if any(t.is_heating and t.output.id == old.output.id for t in self._items):
-            return  # another one heats with it
         await old.release()
 
     # -- HA Discovery --------------------------------------------------------

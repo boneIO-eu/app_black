@@ -144,6 +144,98 @@ async def test_no_event_reaches_an_alarm_that_waits_for_the_broker_to_stop(house
     assert on(house) == []
 
 
+# ── a power cut ──────────────────────────────────────────────────────────
+
+SHORT = {**LOUD, "trigger_time": "150ms"}
+
+
+async def after_a_power_cut(house: House, *entries: dict, stored: dict, on: tuple = ("siren",)) -> None:  # noqa: F811
+    """The application starts with the states on disk and the relays as they were."""
+    house.states.update({("alarm_control_panel", alarm): state for alarm, state in stored.items() if state})
+    await started(house, *entries)
+    for name in on:
+        house.relay(name).state = "ON"
+    await Manager._turn_off_leftovers(SimpleNamespace(templates=house.templates, irrigation=house.irrigation))
+
+
+@pytest.mark.parametrize("armed", ["armed_away", "armed_home", "armed_night"])
+async def test_a_power_cut_does_not_end_a_sounding_alarm(house, armed):  # noqa: F811
+    await after_a_power_cut(house, SHORT, stored={"alarm": armed})
+    assert house.alarm.state == "triggered" and on(house) == ["siren", "motor"]
+    await until(lambda: on(house) == [])
+    assert house.alarm.state == armed and house.states["alarm_control_panel", "alarm"] == armed
+    assert house.bus._retain_values[house.alarm._state_topic] == armed
+
+
+async def test_a_disarm_ends_an_alarm_that_went_on_after_a_power_cut(house):  # noqa: F811
+    await after_a_power_cut(house, LOUD, stored={"alarm": "armed_away"})
+    await house.alarm.handle_command("", PIN % "DISARM")
+    assert on(house) == [] and house.alarm.state == "disarmed" and house.alarm._trigger_timer is None
+    assert house.states["alarm_control_panel", "alarm"] == "disarmed"
+
+
+@pytest.mark.parametrize("stored", ["disarmed", None])
+async def test_a_siren_of_an_alarm_that_is_not_armed_is_turned_off_after_a_power_cut(house, stored):  # noqa: F811
+    await after_a_power_cut(house, LOUD, stored={"alarm": stored})
+    assert on(house) == [] and house.alarm.state == "disarmed"
+
+
+async def test_only_a_siren_tells_that_an_alarm_was_sounding(house):  # noqa: F811
+    entry = {**LOUD, "outputs": [{"id": "siren"}, {"id": "motor", "type": "light"}]}
+    await after_a_power_cut(house, entry, stored={"alarm": "armed_away"}, on=("motor",))
+    assert house.alarm.state == "armed_away" and on(house) == ["motor"]
+
+
+@pytest.mark.parametrize("order", [("alarm", "garage"), ("garage", "alarm")])
+async def test_a_shared_siren_sounds_on_for_the_alarm_that_was_armed(house, order):  # noqa: F811
+    await after_a_power_cut(
+        house, *({**SHORT, "id": i} for i in order), stored={"alarm": "armed_away", "garage": "disarmed"})
+    assert house.alarm.state == "triggered" and house.templates.alarm_manager.get("garage").state == "disarmed"
+    assert on(house) == ["siren", "motor"] and "OFF" not in house.relay("siren").calls
+    await until(lambda: on(house) == [])
+
+
+async def test_a_power_cut_while_the_sirens_are_being_turned_off_finds_the_alarm_disarmed(house):  # noqa: F811
+    await started(house, LOUD)
+    await house.armed()
+    await house.alarm.handle_command("", "TRIGGER")
+    asyncio.create_task(house.alarm.handle_command("", PIN % "DISARM"))
+    await asyncio.sleep(0)
+    assert on(house) and house.states["alarm_control_panel", "alarm"] == "disarmed"
+    await until(lambda: on(house) == [])
+
+
+# ── what an alarm did not turn on ────────────────────────────────────────
+
+
+@pytest.mark.parametrize("entries", [[{**LOUD, "name": "New"}], [HEATING]], ids=["changed", "removed"])
+@pytest.mark.parametrize("by_alarm", [False, True])
+async def test_a_light_of_an_alarm_goes_off_with_it_only_if_the_alarm_turned_it_on(house, entries, by_alarm):  # noqa: F811
+    lit = {**LOUD, "outputs": [{"id": "siren"}, {"id": "motor", "type": "light"}]}
+    await started(house, lit)
+    if by_alarm:
+        await house.alarm.handle_command("", "TRIGGER")
+    else:
+        house.relay("siren").state = house.relay("motor").state = "ON"
+    await house.save(*({**e, "outputs": lit["outputs"]} if e["id"] == "alarm" else e for e in entries))
+    assert on(house) == ([] if by_alarm else ["motor"])
+
+
+@pytest.mark.parametrize("end", ["disarm", "time"])
+async def test_a_siren_two_alarms_sound_ends_with_the_last(house, end):  # noqa: F811
+    await started(house, SHORT if end == "time" else LOUD, {**LOUD, "id": "garage"})
+    garage = house.templates.alarm_manager.get("garage")
+    await garage.handle_command("", "TRIGGER")
+    await house.alarm.handle_command("", "TRIGGER")
+    if end == "disarm":
+        await house.alarm.handle_command("", PIN % "DISARM")
+    await until(lambda: house.alarm.state == "disarmed")
+    await asyncio.sleep(0.02)
+    assert on(house) == ["siren", "motor"] and "OFF" not in house.relay("siren").calls
+    await garage.handle_command("", PIN % "DISARM")
+    assert on(house) == []
+
+
 # ── heaters ──────────────────────────────────────────────────────────────
 
 
@@ -229,12 +321,16 @@ async def test_heat_sent_to_one_that_heats_does_not_make_it_forget_that(house): 
     await until(lambda: on(house) == [])
 
 
-async def test_a_heater_a_restart_brought_back_on_is_turned_off_when_warm(house, monkeypatch):  # noqa: F811
+def heater_on_at_start(monkeypatch) -> None:
     from tests.unit.core import test_template_reload_keeps_running as home
 
     monkeypatch.setattr(home, "Relay", SlowRelay)
     monkeypatch.setattr(SlowRelay, "__init__", lambda self, i, real=SlowRelay.__init__: (
         real(self, i), setattr(self, "state", "ON" if i == "heater" else "OFF"))[0])
+
+
+async def test_a_heater_a_restart_brought_back_on_is_turned_off_when_warm(house, monkeypatch):  # noqa: F811
+    heater_on_at_start(monkeypatch)
     await house.start(HEATING)
     thermostat(house).update_sensor_temperature("t1", 24.0)
     await until(lambda: on(house) == [])
@@ -248,6 +344,142 @@ async def test_a_heater_a_restart_brought_back_on_under_a_thermostat_that_is_off
     house.relay("heater").state = "ON"
     await house.templates.turn_off_leftovers()
     assert on(house) == ["motor"]  # another thermostat heats with it
+
+
+# ── thermostats that share a heater ──────────────────────────────────────
+
+ROOM_A = {**HEATING, "id": "a", "sensor_id": "ta"}
+ROOM_B = {**HEATING, "id": "b", "sensor_id": "tb"}
+
+
+def warm(house: House, room: str, temperature: float) -> None:  # noqa: F811
+    house.templates.thermostat_manager.get(room).update_sensor_temperature(f"t{room}", temperature)
+
+
+def action(house: House, room: str) -> str:  # noqa: F811
+    return house.templates.thermostat_manager.get(room).action
+
+
+async def both_heat(house: House, *others: dict) -> None:  # noqa: F811
+    await started(house, ROOM_A, ROOM_B, *others)
+    warm(house, "a", 15.0)
+    warm(house, "b", 15.0)
+    await asyncio.sleep(0.02)
+    assert on(house) == ["heater"]
+    house.relay("heater").calls.clear()
+
+
+@pytest.mark.parametrize("entries", [(ROOM_A, ROOM_B), (ROOM_B, ROOM_A)], ids=["ab", "ba"])
+@pytest.mark.parametrize("first", ["a", "b"])
+async def test_after_a_restart_the_cold_room_keeps_the_shared_heater_on(house, monkeypatch, entries, first):  # noqa: F811
+    heater_on_at_start(monkeypatch)
+    await house.start(*entries)
+    for room in ("a", "b") if first == "a" else ("b", "a"):
+        warm(house, room, 17.0 if room == "a" else 24.0)
+        await asyncio.sleep(0.01)
+    assert "OFF" not in house.relay("heater").calls and on(house) == ["heater"]
+    assert (action(house, "a"), action(house, "b")) == ("heating", "idle")
+    warm(house, "a", 24.0)
+    await until(lambda: on(house) == [])
+
+
+async def test_the_last_room_that_gets_warm_turns_the_shared_heater_off(house):  # noqa: F811
+    await both_heat(house)
+    warm(house, "b", 24.0)
+    await asyncio.sleep(0.02)
+    assert on(house) == ["heater"] and "OFF" not in house.relay("heater").calls
+    assert (action(house, "a"), action(house, "b")) == ("heating", "idle")
+    warm(house, "a", 24.0)
+    await until(lambda: on(house) == [])
+
+
+async def test_a_warm_room_added_to_a_heater_that_is_on_leaves_it_on(house):  # noqa: F811
+    await started(house, ROOM_A)
+    warm(house, "a", 15.0)
+    await until(lambda: on(house) == ["heater"])
+    await house.save(ROOM_A, ROOM_B)
+    warm(house, "b", 24.0)
+    await asyncio.sleep(0.02)
+    assert house.relay("heater").calls == ["ON"] and action(house, "b") == "idle"
+    warm(house, "a", 24.0)
+    await until(lambda: on(house) == [])
+
+
+@pytest.mark.parametrize("entries", [
+    [{**ROOM_A, "target_temperature": 10.0}, ROOM_B], [{**ROOM_A, "output_id": "motor"}, ROOM_B],
+    [{**ROOM_A, "sensor_id": "tz"}, ROOM_B], [{**ROOM_A, "mode": "off"}, ROOM_B], [ROOM_B],
+], ids=["target", "output", "sensor", "mode", "removed"])
+async def test_one_of_two_changed_or_removed_leaves_the_heater_to_the_other(house, entries):  # noqa: F811
+    await both_heat(house)
+    await house.save(*entries)
+    await asyncio.sleep(0.02)
+    assert "heater" in on(house) and "OFF" not in house.relay("heater").calls
+    warm(house, "b", 24.0)
+    await until(lambda: "heater" not in on(house))
+
+
+async def test_off_for_one_of_two_leaves_the_heater_to_the_other(house):  # noqa: F811
+    await both_heat(house)
+    await house.templates.thermostat_manager.get("a").handle_mode_command("", "off")
+    assert on(house) == ["heater"] and action(house, "a") == "off"
+    await house.templates.thermostat_manager.get("b").handle_mode_command("", "off")
+    assert on(house) == []
+
+
+async def test_a_call_for_heat_right_after_the_other_ended_wins(house):  # noqa: F811
+    await started(house, ROOM_A, ROOM_B)
+    warm(house, "a", 15.0)
+    await until(lambda: on(house) == ["heater"])
+    turn_off = house.relay("heater").async_turn_off
+
+    async def slow(timestamp=None):
+        await asyncio.sleep(0.03)
+        return await turn_off()
+
+    house.relay("heater").async_turn_off = slow
+    warm(house, "a", 24.0)
+    await asyncio.sleep(0.01)
+    warm(house, "b", 15.0)
+    await asyncio.sleep(0.1)
+    assert on(house) == ["heater"]
+
+
+# ── a sensor or a relay that does not answer ─────────────────────────────
+
+
+async def test_a_heater_found_on_without_a_temperature_in_time_is_turned_off(house, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("boneio.components.template.thermostat.FIRST_READING_LIMIT_S", 0.1)
+    heater_on_at_start(monkeypatch)
+    await house.start(HEATING)
+    await asyncio.sleep(0.02)
+    assert on(house) == ["heater"] and thermostat(house).action == "idle"
+    await until(lambda: on(house) == [])
+    thermostat(house).update_sensor_temperature("t1", 15.0)
+    await until(lambda: on(house) == ["heater"])
+
+
+async def test_a_silent_sensor_does_not_take_the_heater_from_the_other_room(house, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("boneio.components.template.thermostat.FIRST_READING_LIMIT_S", 0.05)
+    heater_on_at_start(monkeypatch)
+    await house.start(ROOM_A, ROOM_B)
+    warm(house, "a", 17.0)
+    await asyncio.sleep(0.1)
+    assert on(house) == ["heater"] and not house.templates.thermostat_manager.get("b").calls_for_heat
+
+
+async def test_a_relay_that_does_not_answer_holds_up_neither_a_command_nor_a_save(house, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("boneio.components.template.thermostat.COMMAND_LIMIT_S", 0.03)
+    await started(house, HEATING, GATE)
+    house.relay("heater").held = asyncio.Event()
+    thermostat(house).update_sensor_temperature("t1", 15.0)
+    await until(lambda: "ON" in house.relay("heater").calls)
+    async with asyncio.timeout(1):
+        await thermostat(house).handle_mode_command("", "off")
+        await house.save(GATE)
+    let_go(house, "heater")  # it comes on after all
+    await until(lambda: house.relay("heater").calls[-1] == "OFF" and on(house) == [])
+    await asyncio.sleep(0.02)
+    assert on(house) == []
 
 
 # ── gates ────────────────────────────────────────────────────────────────

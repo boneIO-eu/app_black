@@ -320,12 +320,15 @@ class BoneIOAlarmPanel:
         self._triggered_input: str | None = None
         # Whether this alarm turned its outputs on and has not turned them off.
         self._outputs_on = False
+        # The outputs among them that are on by its doing.
+        self._turned_on: set[str] = set()
         # Stopped for good: another object may have this id by now, so this
         # one changes, stores and publishes no state any more.
         self._stopped = False
         # Being turned off: goes on when the command that asked is cancelled.
         self._turning_off: asyncio.Future | None = None
-        self._sounds_elsewhere: Callable[[str], bool] = lambda _output_id: False
+        #: Whether another alarm sounds an output, set by their manager.
+        self.sounds_elsewhere: Callable[[str], bool] = lambda _output_id: False
 
         # Wrong-code throttling. One counter for the panel, whatever the code
         # came through — HA, the web UI, a keypad — so switching paths does
@@ -790,23 +793,28 @@ class BoneIOAlarmPanel:
 
     async def _disarm(self) -> None:
         """Disarm the alarm, cancel all timers, turn off outputs."""
+        await self._come_to_rest(DISARMED)
+
+    async def _come_to_rest(self, state: str) -> None:
+        """End what goes on, turn off outputs and be in ``state``, disarmed or armed."""
         if self._stopped:
             return
         self._cancel_all_timers()
-        self._state = DISARMED
+        self._state = state
         self._pending_arm_mode = None
         self._arming_started_at = None
         self._triggered_zone = None
         self._triggered_input = None
+        # First: after a power cut the stored state decides about the siren.
+        self._persist_state()
 
-        self._turning_off = asyncio.ensure_future(self._finish_disarm())
+        self._turning_off = asyncio.ensure_future(self._finish_coming_to_rest())
         await asyncio.shield(self._turning_off)
 
-    async def _finish_disarm(self) -> None:
+    async def _finish_coming_to_rest(self) -> None:
         await self._deactivate_outputs()
         self._publish_state()
-        self._persist_state()
-        _LOGGER.info("Alarm %s disarmed", self._id)
+        _LOGGER.info("Alarm %s: %s", self._id, self._state)
 
     def _enter_pending(self, zone_name: str, input_id: str) -> None:
         """Enter pending state (entry delay).
@@ -834,12 +842,13 @@ class BoneIOAlarmPanel:
                 ),
             )
 
-    async def _trigger(self, zone_name: str, input_id: str) -> None:
+    async def _trigger(self, zone_name: str, input_id: str, afterwards: str = DISARMED) -> None:
         """Trigger the alarm — activate outputs.
 
         Args:
             zone_name: Name of the zone that triggered.
             input_id: ID of the input that triggered.
+            afterwards: The state it ends in by itself.
         """
         if self._stopped:
             return
@@ -852,14 +861,14 @@ class BoneIOAlarmPanel:
         _LOGGER.warning("Alarm %s TRIGGERED by zone '%s' input %s",
                          self._id, zone_name, input_id)
 
-        # Auto-disarm after trigger_time. Armed before the first output is on,
+        # Its end after trigger_time. Armed before the first output is on,
         # so nothing that breaks off in between leaves a siren without an end.
         if self._trigger_time_s > 0:
             loop = asyncio.get_running_loop()
             with caused(None):
                 self._trigger_timer = loop.call_later(
                     self._trigger_time_s,
-                    lambda: asyncio.ensure_future(self._disarm()),
+                    lambda: asyncio.ensure_future(self._come_to_rest(afterwards)),
                 )
         await self._activate_outputs()
 
@@ -873,6 +882,7 @@ class BoneIOAlarmPanel:
         """
         self._outputs_on = True
         for alarm_output in self._outputs:
+            self._turned_on.add(alarm_output.output.id)
             try:
                 await alarm_output.output.async_turn_on()
                 _LOGGER.info("Alarm output %s (%s) activated",
@@ -887,22 +897,33 @@ class BoneIOAlarmPanel:
                 return
 
     async def _deactivate_outputs(self) -> None:
-        """Turn off all alarm outputs, or those that are left when it triggers again meanwhile."""
+        """Turn off the alarm outputs, up to the one at which it triggers again meanwhile.
+
+        A stopped alarm turns off its sirens, and of the others what it turned
+        on: a light may be on for another reason.
+        """
         self._outputs_on = False
         for alarm_output in self._outputs:
             if self._outputs_on:
                 return
+            if (
+                self._stopped and alarm_output.output_type != OUTPUT_SIREN
+                and alarm_output.output.id not in self._turned_on
+            ):
+                continue
             await self._turn_off(alarm_output)
 
     async def _turn_off(self, alarm_output: AlarmOutput) -> None:
-        """Turn off one output; once this alarm is stopped, not one that another alarm sounds."""
-        if self._stopped and self._sounds_elsewhere(alarm_output.output.id):
+        """Turn off one output, unless another alarm sounds it: that one turns it off then."""
+        self._turned_on.discard(alarm_output.output.id)
+        if self.sounds_elsewhere(alarm_output.output.id):
             return
         try:
             await alarm_output.output.async_turn_off()
             _LOGGER.debug("Alarm output %s (%s) deactivated",
                            alarm_output.output.id, alarm_output.output_type)
         except Exception as err:
+            self._turned_on.add(alarm_output.output.id)
             _LOGGER.error("Failed to deactivate alarm output %s: %s",
                            alarm_output.output.id, err)
 
@@ -977,13 +998,25 @@ class BoneIOAlarmPanel:
         for alarm_output in self._outputs:
             alarm_output.output = resolve(alarm_output.output)
 
-    async def turn_off_leftovers(self, sounds_elsewhere: Callable[[str], bool]) -> None:
-        """Turn off the sirens a restart brought back on: nothing is triggered, so nothing would end them."""
+    async def sound_on(self) -> None:
+        """Go on with an alarm that a restart broke off: armed, and one of its sirens is on.
+
+        Being triggered is not stored, so the siren tells. With its full time
+        again, after which it is armed as before.
+        """
+        if self._state in (ARMED_HOME, ARMED_AWAY, ARMED_NIGHT) and any(
+            o.output_type == OUTPUT_SIREN and o.output.state == ON for o in self._outputs
+        ):
+            await self._trigger("restart", "restart", afterwards=self._state)
+
+    async def turn_off_leftovers(self) -> None:
+        """Turn off the sirens a restart brought back on while nothing here would end them."""
         for alarm_output in self._outputs:
             output = alarm_output.output
             if (
                 alarm_output.output_type == OUTPUT_SIREN and output.state == ON
-                and not self._outputs_on and not sounds_elsewhere(output.id)
+                and self._state not in (PENDING, TRIGGERED)
+                and not self._outputs_on and not self.sounds_elsewhere(output.id)
             ):
                 _LOGGER.warning("Alarm %s: siren %s is on without a cause, turning it off", self._id, output.id)
                 await self._turn_off(alarm_output)
@@ -992,23 +1025,19 @@ class BoneIOAlarmPanel:
         """Whether this alarm has the output on."""
         return self._outputs_on and any(o.output.id == output_id for o in self._outputs)
 
-    async def stop(self, sounds_elsewhere: Callable[[str], bool] | None = None) -> None:
+    async def stop(self, removed: bool = False) -> None:
         """Stop alarm panel for good — cancel timers, turn off outputs and unsubscribe.
 
         Args:
-            sounds_elsewhere: Given when the alarm is removed: every output of
-                it is turned off then, also one a restart brought back on,
-                but those another alarm sounds, as this tells. Without it only
-                what this alarm turned on.
+            removed: The alarm is changed or removed: its sirens are turned
+                off then, also those it did not turn on.
         """
         self._stopped = True
         self._cancel_all_timers()
         if self._code_unlock_timer is not None:
             self._code_unlock_timer.cancel()
             self._code_unlock_timer = None
-        if sounds_elsewhere is not None:
-            self._sounds_elsewhere = sounds_elsewhere
-        if self._outputs_on or sounds_elsewhere is not None:
+        if self._turned_on or removed:
             await self._deactivate_outputs()
         with contextlib.suppress(Exception):
             await self._message_bus.unsubscribe_and_stop_listen(self._cmd_topic, self.handle_command)

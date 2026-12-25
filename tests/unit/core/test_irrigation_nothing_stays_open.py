@@ -297,6 +297,25 @@ async def test_a_cycle_that_runs_already_is_no_leftover(house):  # noqa: F811
     assert on(house) == ["valve_1", "pump", "motor"]
 
 
+async def test_a_cycle_started_while_leftovers_are_turned_off_keeps_its_water(house):  # noqa: F811
+    await started(house, garden())
+    for name in ("valve_2", "motor", "pump"):
+        house.relay(name).state = "ON"
+    turn_off, go_on = house.relay("valve_2").async_turn_off, asyncio.Event()
+
+    async def slow(timestamp=None):
+        await go_on.wait()
+        return await turn_off()
+
+    house.relay("valve_2").async_turn_off = slow
+    leftovers = asyncio.create_task(house.irrigation.turn_off_leftovers())
+    await asyncio.sleep(0)
+    await house.garden.start_full_cycle()
+    go_on.set()
+    await leftovers
+    assert on(house) == ["valve_1", "pump", "motor"]
+
+
 @pytest.mark.parametrize("command", ["OFF", "PAUSE"])
 async def test_a_stop_that_is_cancelled_is_carried_out(house, command):  # noqa: F811
     await started(house, garden({"pump_stop_pump_delay": "1s", "output_stop_delay": "1s"}))

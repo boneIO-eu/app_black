@@ -10,16 +10,30 @@ All notable changes to boneIO Black are documented in this file.
   saved just as its siren came on left the siren sounding. A thermostat that was
   changed or removed while heating left its heater on, and a gate saved during its
   pulse left its relay on. They are turned off now, also when the application
-  stops, and sirens and gate relays that a restart brought back on are turned off
-  as it starts. A changed thermostat goes on heating as long as it knows the
+  stops. A changed thermostat goes on heating as long as it knows the
   temperature. An alarm that is triggered cannot be armed before it is disarmed.
+- **Two thermostats can share one heater, and two alarms one siren.** The heater
+  stays on until the last room that calls for heat is warm, and the siren until
+  the last alarm that sounds it ends. Before, the first to finish turned it off
+  for both.
+- **After a power cut or a restart nothing that was on is left without an end.**
+  - Siren: if the alarm was armed and its siren was on, the alarm is triggered
+    again. The siren sounds for its full time, unless you disarm it, and then the
+    alarm is armed as before. If the alarm was not armed, the siren is turned off.
+    This does not cover sirens on another device.
+  - Valves and pumps of irrigation are turned off. An interrupted cycle does not
+    go on; the next one starts as scheduled.
+  - Heater: it stays on until its thermostat reads the temperature and decides. It
+    is turned off if no temperature comes within 5 minutes, or at once if the
+    thermostat is off.
+  - Gate relays are turned off.
 - **No valve or pump stays open when watering is stopped, paused or changed while
   it starts.** An OFF or a save that came during a pump or valve delay, or while
   a relay was just switching, let the start go on: the valve opened afterwards and
   nothing closed it. A pause now turns off the pump too, the last zone is closed
   before a cycle repeats, and a water source chosen during a cycle no longer
-  leaves the running one on. After a restart, and when an idle irrigation
-  controller is saved or removed, its valves and pumps that are on are turned off.
+  leaves the running one on. When an idle irrigation controller is saved or
+  removed, its valves and pumps that are on are turned off.
 - **Saving one template leaves the others running.** A save of a thermostat used
   to build every thermostat, alarm, gate and irrigation controller again: it
   silenced a sounding siren, broke off the exit or entry delay of an alarm and

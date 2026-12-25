@@ -154,11 +154,14 @@ class IrrigationManager:
         A restart brings a relay back as it was, but not the cycle that would
         turn it off. What another controller is using is left alone.
         """
-        in_use = {
-            output.id for other in self._controllers.values() if other is not ctrl for output in other.outputs_in_use
-        }
         for output in ctrl.outputs:
-            if output.state != ON or output.id in in_use:
+            # Looked at again for each: a start may come while a relay switches.
+            if not (ctrl.is_idle or ctrl.is_retired):
+                return
+            if output.state != ON or any(
+                output.id == used.id
+                for other in self._controllers.values() if other is not ctrl for used in other.outputs_in_use
+            ):
                 continue
             _LOGGER.warning("Irrigation '%s' is idle but its output '%s' is on, turning it off", ctrl.id, output.id)
             try:
@@ -169,8 +172,7 @@ class IrrigationManager:
     async def turn_off_leftovers(self) -> None:
         """Turn off the valves and pumps a restart brought back on; once, as the application starts."""
         for ctrl in list(self._controllers.values()):
-            if ctrl.is_idle:
-                await self._close_leftovers(ctrl)
+            await self._close_leftovers(ctrl)
 
     def _build_zone(self, zone_cfg: dict[str, Any], problems: list[str]) -> IrrigationZone | None:
         zone_id = str(zone_cfg.get("id", "")).strip()

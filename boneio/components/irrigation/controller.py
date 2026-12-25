@@ -206,6 +206,11 @@ class IrrigationController:
         )
 
     @property
+    def is_retired(self) -> bool:
+        """Whether it was torn down and starts nothing any more."""
+        return self._retired
+
+    @property
     def outputs(self) -> list[Any]:
         """Every output it may switch: the zones' valves, then the water sources' outputs."""
         return [zone.valve for zone in self._zones] + [o for source in self._water_sources for o in source.outputs]

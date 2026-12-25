@@ -188,6 +188,10 @@ class AlarmManager:
             state_manager=self._manager.state_manager,
         )
 
+        alarm.sounds_elsewhere = lambda output_id: any(
+            a is not alarm and a.sounds(output_id) for a in self._items
+        )
+
         self._items.append(alarm)
 
         # Register input → alarm mapping
@@ -264,9 +268,7 @@ class AlarmManager:
             if not self._input_map[input_id]:
                 del self._input_map[input_id]
 
-        await alarm.stop(
-            sounds_elsewhere=lambda output_id: any(a is not alarm and a.sounds(output_id) for a in self._items)
-        )
+        await alarm.stop(removed=True)
 
         self._remove_ha_discovery(entity_id)
         self._items = [a for a in self._items if a is not alarm]

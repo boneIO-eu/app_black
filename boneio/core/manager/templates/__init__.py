@@ -162,16 +162,19 @@ class TemplateManager:
         await item.start()
 
     async def turn_off_leftovers(self) -> None:
-        """Turn off the sirens, gate relays and heaters a restart brought back on; once, as the application starts.
+        """Settle what a restart brought back on; once, as the application starts.
 
-        A thermostat in heat mode takes a heater that is on for its own and
-        turns it off itself; one that is off would leave it on.
+        A siren of an armed alarm sounds on, triggered again; any other, gate
+        relays and heaters of a thermostat that is off are turned off. One in
+        heat mode decides about its heater itself.
         """
         for thermostat in list(self._thermostats.items):
-            if not any(t.is_heating and t.output.id == thermostat.output.id for t in self._thermostats.items):
-                await thermostat.turn_off_leftovers()
+            await thermostat.turn_off_leftovers()
+        # Those that go on sounding first: they may share a siren with others.
         for alarm in list(self._alarms.items):
-            await alarm.turn_off_leftovers(lambda output_id: any(a.sounds(output_id) for a in self._alarms.items))
+            await alarm.sound_on()
+        for alarm in list(self._alarms.items):
+            await alarm.turn_off_leftovers()
         for gate in list(self._gates.items):
             await gate.turn_off_leftovers()
 

@@ -33,6 +33,12 @@ ACTION_OFF = "off"
 ACTION_IDLE = "idle"
 ACTION_HEATING = "heating"
 
+# How long a heater found on may wait for the first temperature. Sensors are
+# read every minute unless configured otherwise, and some start late.
+FIRST_READING_LIMIT_S = 300.0
+# How long a command that does not come back holds up what waits for it.
+COMMAND_LIMIT_S = 10.0
+
 
 class BoneIOThermostat:
     """Bang-bang thermostat that controls an output based on temperature.
@@ -86,10 +92,6 @@ class BoneIOThermostat:
         self._max_temperature = max_temperature
         self._current_temperature: float | None = None
         self._action = ACTION_IDLE if self._mode == MODE_HEAT else ACTION_OFF
-        if self._mode == MODE_HEAT and output.state == ON:
-            # It heats already (a restart brings the relay back on): taken for
-            # its own, it is turned off once it is warm enough.
-            self._action = ACTION_HEATING
 
         # Per-sensor temperature readings for averaging
         self._sensor_readings: dict[str, float] = {}
@@ -104,6 +106,11 @@ class BoneIOThermostat:
         # Last command sent to the output by the control logic
         self._command: asyncio.Future | None = None
         self._stopped = False
+        # Running while the output is on and no temperature says yet whether
+        # this thermostat calls for it.
+        self._first_reading_timer: asyncio.TimerHandle | None = None
+        #: The other thermostats with the same output, set by their manager.
+        self.sharing: Callable[[], list[BoneIOThermostat]] = lambda: []
 
         _LOGGER.info(
             "Initialized BoneIOThermostat: id=%s, sensors=%s, output=%s, "
@@ -174,8 +181,8 @@ class BoneIOThermostat:
         self._mode = mode
 
         if mode == MODE_OFF:
-            self._action = ACTION_OFF
-            await asyncio.wait({self._send(False)})
+            self._stop_calling(ACTION_OFF)
+            await self._command_done()
         elif self._action == ACTION_OFF:
             self._action = ACTION_IDLE
 
@@ -247,8 +254,7 @@ class BoneIOThermostat:
             return
         if self._mode == MODE_OFF:
             if self._action != ACTION_OFF:
-                self._action = ACTION_OFF
-                self._send(False)
+                self._stop_calling(ACTION_OFF)
             else:
                 self._resend_to_remote_output()
             return
@@ -259,18 +265,27 @@ class BoneIOThermostat:
         low = self._target_temperature - self._hysteresis
         high = self._target_temperature + self._hysteresis
 
+        if self._first_reading_timer is not None:
+            # The heater was on before this first temperature: go on until it
+            # is warm enough.
+            if self._current_temperature >= high:
+                self._stop_calling(ACTION_IDLE)
+                return
+            self._forget_first_reading()
+            if self._output.state == ON:
+                self._action = ACTION_HEATING
+
         if self._current_temperature <= low:
             if self._action != ACTION_HEATING:
                 self._action = ACTION_HEATING
-                self._send(True)
+                self._send()
                 _LOGGER.debug(
                     "Thermostat %s: %.1f°C <= %.1f°C (low), heating ON",
                     self._id, self._current_temperature, low,
                 )
                 return
         elif self._current_temperature >= high and self._action != ACTION_IDLE:
-            self._action = ACTION_IDLE
-            self._send(False)
+            self._stop_calling(ACTION_IDLE)
             _LOGGER.debug(
                 "Thermostat %s: %.1f°C >= %.1f°C (high), heating OFF",
                 self._id, self._current_temperature, high,
@@ -279,7 +294,7 @@ class BoneIOThermostat:
         self._resend_to_remote_output()
 
     def _resend_to_remote_output(self) -> None:
-        """Send a remote output the state the action wants when it reports another.
+        """Send a remote output the state it is to have when it reports another.
 
         A command to a remote device can be lost on the way; a local relay
         switched by hand keeps its state. Nothing is sent while a command is
@@ -289,26 +304,81 @@ class BoneIOThermostat:
             return
         if self._command is not None and not self._command.done():
             return
-        want_on = self._action == ACTION_HEATING
+        want_on = self._heat_wanted()
         if (self._output.state == ON) == want_on:
             return
         _LOGGER.info(
             "Thermostat %s: remote output %s is %s, sending it %s again",
             self._id, self._output.id, self._output.state, ON if want_on else OFF,
         )
-        self._send(want_on)
+        self._send()
 
-    def _send(self, on: bool) -> asyncio.Future:
-        """Send the output a command after the ones on their way, so that the last one decides."""
-        before = self._command
+    @property
+    def calls_for_heat(self) -> bool:
+        """Whether it needs its output on, or cannot tell yet and found it on."""
+        return self._action == ACTION_HEATING or self._first_reading_timer is not None
+
+    def _wanted_elsewhere(self) -> bool:
+        return any(other.calls_for_heat for other in self.sharing())
+
+    def _heat_wanted(self) -> bool:
+        """Whether this thermostat or another one with the same output calls for heat."""
+        return self.calls_for_heat or self._wanted_elsewhere()
+
+    def _stop_calling(self, action: str) -> None:
+        """Call for heat no more; the last one to do so turns the output off."""
+        self._action = action
+        self._forget_first_reading()
+        if not self._wanted_elsewhere():
+            self._send()
+
+    def _send(self) -> None:
+        """Turn the output on or off, as the thermostats that share it need it then.
+
+        After every command to it that is on its way, whoever sent it.
+        """
+        before = {
+            t._command for t in (self, *self.sharing()) if t._command is not None and not t._command.done()
+        }
 
         async def send() -> None:
-            if before is not None and not before.done():
-                await asyncio.wait({before})
-            await (self._turn_output_on() if on else self._turn_output_off())
+            if before:
+                await asyncio.wait(before, timeout=COMMAND_LIMIT_S)
+            wanted = self._heat_wanted()
+            await (self._turn_output_on() if wanted else self._turn_output_off())
+            if wanted and not self._heat_wanted():
+                # What turned it off may not have waited for this one to come on.
+                await self._turn_output_off()
 
         self._command = asyncio.ensure_future(send())
-        return self._command
+
+    async def _command_done(self) -> None:
+        """Wait for the last command, but not for ever."""
+        if self._command is not None and not self._command.done():
+            await asyncio.wait({self._command}, timeout=COMMAND_LIMIT_S)
+
+    def find_heating(self) -> None:
+        """Look whether the output is on already, as after a restart, before anything called for heat.
+
+        Then it stays on until the first temperature decides, or until none came in time.
+        """
+        if self._mode != MODE_HEAT or self._output.state != ON or any(t.is_heating for t in self.sharing()):
+            return
+        self._first_reading_timer = asyncio.get_event_loop().call_later(
+            FIRST_READING_LIMIT_S, self._on_no_first_reading
+        )
+
+    def _on_no_first_reading(self) -> None:
+        _LOGGER.warning(
+            "Thermostat %s: no temperature within %.0f s, not keeping output %s on",
+            self._id, FIRST_READING_LIMIT_S, self._output.id,
+        )
+        self._stop_calling(ACTION_IDLE)
+
+    def _forget_first_reading(self) -> None:
+        if self._first_reading_timer is not None:
+            self._first_reading_timer.cancel()
+            self._first_reading_timer = None
 
     async def _turn_output_on(self) -> None:
         """Turn the heating output ON."""
@@ -366,7 +436,7 @@ class BoneIOThermostat:
 
     @property
     def is_heating(self) -> bool:
-        """Whether it has its output on."""
+        """Whether it knows it needs its output on."""
         return self._action == ACTION_HEATING
 
     @property
@@ -384,6 +454,7 @@ class BoneIOThermostat:
         """
         if self._output.id != old._output.id:
             return False
+        self._forget_first_reading()
         self._sensor_readings = {s: t for s, t in old._sensor_readings.items() if s in self._sensor_ids}
         self._action = ACTION_OFF if self._mode == MODE_OFF else ACTION_IDLE
         if self._sensor_readings:
@@ -398,14 +469,17 @@ class BoneIOThermostat:
     async def turn_off_leftovers(self) -> None:
         """Turn off a heater a restart brought back on while the mode is off."""
         if self._mode == MODE_OFF and self._output.state == ON:
+            if self._wanted_elsewhere():
+                return
             _LOGGER.warning("Thermostat %s is off but output %s is on, turning it off", self._id, self._output.id)
-            await asyncio.wait({self._send(False)})
+            self._send()
+            await self._command_done()
 
     async def release(self) -> None:
-        """Turn off the output if the thermostat, stopped now, left it on."""
-        if self._action == ACTION_HEATING:
-            self._action = ACTION_OFF
-            await asyncio.wait({self._send(False)})
+        """Turn off the output if the thermostat, stopped now, left it on and no other needs it."""
+        if self.calls_for_heat:
+            self._stop_calling(ACTION_OFF)
+            await self._command_done()
 
     async def stop(self) -> None:
         """Stop for good: no more commands to the output, the last one carried out.
@@ -413,8 +487,7 @@ class BoneIOThermostat:
         The output stays as it is, for :meth:`release` or a successor.
         """
         self._stopped = True
-        if self._command is not None and not self._command.done():
-            await asyncio.wait({self._command})
+        await self._command_done()
         try:
             await self._message_bus.unsubscribe_and_stop_listen(self._cmd_mode_topic, self.handle_mode_command)
             await self._message_bus.unsubscribe_and_stop_listen(
