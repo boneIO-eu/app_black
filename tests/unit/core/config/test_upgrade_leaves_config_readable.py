@@ -9,7 +9,12 @@ import pytest
 
 from boneio.core.config import migrations
 from boneio.core.config.migrations import CURRENT_SCHEMA_VERSION as NOW
-from boneio.core.config.yaml_util import edit_config_section, load_config_from_file, load_yaml_file, update_config_section
+from boneio.core.config.yaml_util import (
+    edit_config_section,
+    load_config_from_file,
+    load_yaml_file,
+    update_config_section,
+)
 
 REST = "output:\n- id: lamp\n  boneio_output: out_01\n  output_type: light\n"
 BONEIO = {"name": "czarny", "device_type": "32x10a", "version": "1.0"}
@@ -151,30 +156,52 @@ def test_a_secrets_file_that_cannot_take_the_password_stays(tmp_path):
     assert load_config_from_file(path)["mqtt"]["password"] == "tajne"
 
 
-@pytest.mark.parametrize("text", [
-    "template: [\n  {id: a, platform: alarm_control_panel, codes: [{name: x, code: '1234'}]}\n]\n",
-    "template:\n  - id: a\n    platform: alarm_control_panel\n# drugi\n  - id: b\n    platform: thermostat\n",
-    "'template':\n- id: a\n  platform: thermostat\n",
-    "template :\n- id: a\n  platform: thermostat\n",
+MODEL = "id: a\n    platform: thermostat\n"
+
+
+@pytest.mark.parametrize(("text", "comments"), [
+    ("template: [\n  {id: a, platform: thermostat}\n]\n", []),
+    ("template: [{id: a, platform: thermostat}] # x\n", []),
+    ("template:\n  - " + MODEL + "# drugi: ż\n  - id: b\n    platform: thermostat\n\n#  - id: stary\n  - id: c\n",
+     ["# drugi: ż", "#  - id: stary"]),
+    ("template:\n# pierwszy\n  - " + MODEL + "\n# wyjścia\n", ["# pierwszy"]),
+    ("'template':\n- id: a\n  platform: thermostat\n", []),
+    ("template :\n- id: a\n  platform: thermostat\n", []),
+    ("template: &t\n- id: a\n  platform: thermostat\n", []),
+    ("template:\n", []),
 ])
-def test_a_section_save_writes_the_section_or_nothing(tmp_path, text):
+@pytest.mark.parametrize("last", [False, True])
+def test_a_section_save_takes_the_whole_section_and_keeps_the_comments(tmp_path, text, comments, last):
     """The start hashes alarm codes through it."""
-    path = _write(tmp_path, f"boneio:\n  name: x\n  config_version: {NOW}\n{text}{REST}")
+    head = f"boneio:\n  name: x\n  config_version: {NOW}\n# szablony\n"
+    path = _write(tmp_path, head + (REST + text if last else text + REST))
+    wanted = {**load_yaml_file(path), "template": [{"id": "n", "platform": "thermostat"}]}
+
+    assert update_config_section(path, "template", copy.deepcopy(wanted["template"]))["status"] == "success"
+
+    assert load_yaml_file(path) == wanted
+    now = Path(path).read_text(encoding="utf-8").splitlines()
+    margin = [line for line in now if line.startswith("#")]
+    outer = [line for line in text.splitlines() if line.startswith("#") and line not in comments]
+    assert margin == ["# szablony", *comments, *outer]
+    assert comments == now[now.index("template:") - len(comments) : now.index("template:")]
+
+
+def test_a_save_that_would_leave_an_alias_without_its_anchor_says_which(tmp_path):
+    path = _write(tmp_path, "output: &moje\n- id: a\nx:\n  y: *moje\n")
     before = Path(path).read_bytes()
-    wanted = copy.deepcopy(load_yaml_file(path))
-    wanted["template"][0]["name"] = "Nowa"
-
-    status = update_config_section(path, "template", copy.deepcopy(wanted["template"]))["status"]
-
-    if status == "success":
-        assert load_yaml_file(path) == wanted
-    else:
-        assert Path(path).read_bytes() == before
+    answer = update_config_section(path, "output", [{"id": "b"}])
+    assert answer["status"] == "error" and Path(path).read_bytes() == before
+    assert "'output'" in answer["message"] and "&moje" in answer["message"] and "line " in answer["message"]
+    assert update_config_section(path, "x", {"y": 1})["status"] == "success"  # the alias itself may go
+    assert load_yaml_file(path) == {"output": [{"id": "a"}], "x": {"y": 1}}
 
 
 def test_a_section_added_to_a_file_on_one_line_leaves_it_readable(tmp_path):
     path = _write(tmp_path, "{boneio: {name: x}}")
-    assert update_config_section(path, "output", [{"id": "a"}])["status"] == "error"
+    answer = update_config_section(path, "output", [{"id": "a"}])
+    assert answer["status"] == "error" and "on one line" in answer["message"]
+    assert "on one line" in update_config_section(path, "boneio", {"name": "y"})["message"]
     assert load_yaml_file(path) == {"boneio": {"name": "x"}}
     assert edit_config_section(path, lambda config: (None, None))[0] is None
 

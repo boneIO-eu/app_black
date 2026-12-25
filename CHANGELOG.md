@@ -77,6 +77,10 @@ All notable changes to boneIO Black are documented in this file.
   disk or a folder that cannot be written in the middle of an upgrade loses
   nothing either: the controller starts with the whole configuration, and a
   later start writes the rest.
+- **Saving a section kept in config.yaml keeps the comments at the left margin
+  inside it**, above the section. Such a comment used to end the section, and
+  the rest of it was left in the file. A form that cannot be saved is refused
+  with what to change in it.
 - **The shortest and longest hold of a long press action work after a restart
   too**, and so do the click sequences a remote input sends over MQTT. The
   panel offered them, but a start left them out, so the action ran on every

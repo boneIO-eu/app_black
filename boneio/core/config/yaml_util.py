@@ -1868,37 +1868,15 @@ def _write_config_section(config_file: str, section: str, data: dict | list) -> 
                     )
 
                     # Find and replace the section in the original text
-                    updated_lines = []
-                    in_section = False
-
                     t_dump = time.perf_counter()
-                    for line in original_lines:
-                        stripped = line.strip()
-                        # The section starts at a top-level key only: the same
-                        # name nested deeper (remote_devices[].can holds an
-                        # Edge Input 4's serial) is another key.
-                        if line == line.lstrip() and (
-                            stripped == f"{section}:" or stripped.startswith(f"{section}: ")
-                        ):
-                            in_section = True
-                            # Add the complete new section (header + data)
-                            section_yaml = dump(
-                                {section: cleaned_data},
-                                Dumper=TimePeriodDumper,
-                                default_flow_style=False,
-                                allow_unicode=True,
-                                sort_keys=False,
-                            )
-                            updated_lines.append(section_yaml + "\n")
-                        elif in_section:
-                            # Still in the section until the next top-level line
-                            # that is not one of its list items.
-                            if stripped and line == line.lstrip() and not stripped.startswith("-"):
-                                in_section = False
-                                updated_lines.append(line)
-                            # Skip lines that are part of the old section
-                        else:
-                            updated_lines.append(line)
+                    section_yaml = dump(
+                        {section: cleaned_data},
+                        Dumper=TimePeriodDumper,
+                        default_flow_style=False,
+                        allow_unicode=True,
+                        sort_keys=False,
+                    )
+                    updated_lines = _with_section_replaced(original_lines, section, section_yaml + "\n")
                     _LOGGER.info(
                         "[SAVE] yaml.dump(section) + line replace took %.3fs",
                         time.perf_counter() - t_dump,
@@ -1929,6 +1907,7 @@ def _write_config_section(config_file: str, section: str, data: dict | list) -> 
                 )
                 # The panel reads the file whenever it changed: never half of it.
                 original = Path(config_file).read_text(encoding="utf-8")
+                _in_lines(original, section)
                 updated = original + "\n" + section_yaml
                 _refuse_a_broken_file(updated, {**config_content, section: cleaned_data}, section, IncludeLoader)
                 write_atomically(config_file, updated)
@@ -1955,11 +1934,48 @@ def _write_config_section(config_file: str, section: str, data: dict | list) -> 
             return {"status": "error", "message": str(e), "reason": reason}
 
 
+def _in_lines(text: str, section: str) -> yaml.Node | None:
+    """The root of config.yaml, whose sections have to be on lines of their own for ``section`` to be written.
+
+    Raises:
+        ConfigurationException: The whole file is one pair of braces.
+    """
+    root = yaml.compose(text, Loader=FastSafeLoader)
+    if root is not None and root.flow_style:
+        raise ConfigurationException(
+            f"config.yaml is written on one line, so the section '{section}' cannot be changed from here and nothing was "
+            "saved. Give each section lines of its own in config.yaml, then save again"
+        )
+    return root
+
+
+def _with_section_replaced(lines: list[str], section: str, new: str) -> list[str]:
+    """The lines of config.yaml with a top-level section written anew.
+
+    A comment at the left margin between the section's own lines is no part of
+    any entry the new text could keep it beside, so it goes above the section.
+
+    Raises:
+        ConfigurationException: As :func:`_in_lines`.
+    """
+    root = _in_lines("".join(lines), section)
+    keys = [(key.start_mark.line, key, value) for key, value in root.value]
+    start, key, value = next(k for k in reversed(keys) if k[1].value == section)
+    after = min((line for line, *_ in keys if line > start), default=len(lines))
+    # An alias has its value, and so its end, somewhere else.
+    end = value.end_mark.line + bool(lines[value.end_mark.line:] and lines[value.end_mark.line][: value.end_mark.column].strip())
+    end = min(max(end, start + 1), after)
+    while end > start + 1 and (not lines[end - 1].strip() or lines[end - 1].lstrip().startswith("#")):
+        end -= 1
+    comments = [line for line in lines[start + 1 : end] if line.startswith("#")]
+    # Blank and indented lines behind it went with the section; what starts at the margin belongs to what follows.
+    while end < after and (not lines[end].strip() or lines[end][0] in " \t"):
+        end += 1
+    return [*lines[:start], *comments, new, *lines[end:]]
+
+
 def _refuse_a_broken_file(text: str, config: dict, section: str, loader: type) -> None:
     """Read config.yaml's new text back before it is written.
-
-    The section is replaced by lines, and a file written by hand may have it
-    in a form where that leaves half of the old one behind.
 
     Args:
         text: The new text.
@@ -1968,18 +1984,27 @@ def _refuse_a_broken_file(text: str, config: dict, section: str, loader: type) -
         loader: A loader that keeps an ``!include`` as it is.
 
     Raises:
-        ConfigurationException: The text does not load, or says something else.
+        ConfigurationException: The text does not load, or says something
+            else; it names what stands in the way.
     """
     written = dump({section: config[section]}, Dumper=TimePeriodDumper, allow_unicode=True, sort_keys=False)
     try:
         found, wanted = load(text, Loader=loader), {**config, **load(written, Loader=loader)}
         right = found == wanted or repr(found) == repr(wanted)  # .nan is not equal to itself
-    except Exception:  # noqa: BLE001 - whatever stops it stops the next start
+    except Exception as err:  # noqa: BLE001 - whatever stops it stops the next start
+        mark = getattr(err, "problem_mark", None)
+        if mark is not None and "undefined alias" in str(err):
+            alias = re.search(r"\*([^\s,\]}]+)", text.splitlines()[mark.line][mark.column - 1 :])
+            named = alias.group(1) if alias else "?"
+            raise ConfigurationException(
+                f"The section '{section}' in config.yaml holds the anchor &{named}, which line {mark.line + 1} uses as "
+                f"*{named}, so nothing was saved. Write the value out in place of *{named}, then save again"
+            ) from err
         right = False
     if not right:
         raise ConfigurationException(
-            f"config.yaml has the section '{section}' in a form that cannot be changed from here, so nothing was "
-            "saved. Write it in config.yaml as indented lines below its name"
+            f"config.yaml would not read the same with the section '{section}' changed, so nothing was saved. Write the "
+            "section as indented lines below its name in config.yaml, then save again"
         )
 
 
