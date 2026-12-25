@@ -13,7 +13,11 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from boneio.core.config.models.base import Model, Str, section
-from boneio.core.config.models.inputs import UNION_TAGS, Action  # noqa: F401 - UNION_TAGS for error paths
+from boneio.core.config.models.inputs import (  # noqa: F401 - UNION_TAGS for error paths
+    UNION_TAGS,
+    Action,
+    MqttSequences,
+)
 
 
 class RemoteInput(Model):
@@ -39,6 +43,7 @@ class RemoteInput(Model):
     sequence_mode: Literal["immediate", "exclusive"] | None = Field(None, description="Sequence Mode")
     long_press_mqtt_mode: Literal["single", "periodic"] | None = Field(None, description="Long Press MQTT Mode")
     enable_triple_click: bool = Field(False, description="Enable Triple Click")
+    mqtt_sequences: MqttSequences | None = Field(None, description="MQTT Sequences")
     actions: dict[str, list[Action]] | None = Field(None, description="Actions")
 
     @model_validator(mode="after")

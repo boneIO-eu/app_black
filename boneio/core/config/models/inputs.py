@@ -145,6 +145,17 @@ def _action_schema(schema: dict, cls: type) -> None:
     with_details(schema, cls)
 
 
+_period = coerce("positive_time_period")
+
+
+def _milliseconds(value: Any) -> Any:
+    """A bare number as it is, a duration with a unit as its milliseconds."""
+    return _period(value).total_milliseconds if isinstance(value, str) else value
+
+
+HoldTime = Annotated[Union[float, int], BeforeValidator(_milliseconds)]
+
+
 class _Action(Model):
     """Every field any action may carry, each checked on every action.
 
@@ -193,6 +204,8 @@ class _Action(Model):
     )
     repeat: bool = Field(False, description="Repeat on Hold")
     repeat_interval: Period = Field("800ms", validate_default=True, description="Repeat Interval")
+    min_duration: HoldTime | None = Field(None, description="Not before the button is held this long (ms)")
+    max_duration: HoldTime | None = Field(None, description="Not once the button is held this long (ms)")
     probability: Annotated[Union[float, int], Field(ge=0, le=1)] | None = Field(None, description="Chance of running")
     delay: Period | None = Field(None, description="Delay Before Execution")
     delay_cancel_on: list[Literal["pressed", "released", "single", "double", "triple", "long"]] | None = Field(

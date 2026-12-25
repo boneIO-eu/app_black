@@ -610,6 +610,26 @@
           "x-timeperiod": true,
           "title": "Repeat interval"
         },
+        "min_duration": {
+          "description": "Not before the button is held this long (ms)",
+          "markdownDescription": "Not before the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs once, when\nthe button has been held this long. Several actions with different times\ndo different things on a longer hold.\nExample: 3000",
+          "type": [
+            "integer",
+            "number",
+            "string"
+          ],
+          "title": "Min duration"
+        },
+        "max_duration": {
+          "description": "Not once the button is held this long (ms)",
+          "markdownDescription": "Not once the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs only while\nthe button has been held for less than this.",
+          "type": [
+            "integer",
+            "number",
+            "string"
+          ],
+          "title": "Max duration"
+        },
         "probability": {
           "description": "Chance of running",
           "markdownDescription": "Chance of running\n\nRun this action only some of the time. 1 (the default) always, 0.7\nseven times out of ten, 0 never.\n\nFor presence simulation. `jitter` on a schedule randomises *when* a\nstep happens; this randomises *whether* it happens at all, which is\nthe difference between lights on a timer and somebody living there \u2014\nthree evenings of the same four steps is a pattern an observer can\nread.\n\nDrawn per firing, after the conditions: a `probability` of 0.5 on an\naction whose condition is false still never runs.",
@@ -870,6 +890,26 @@
           ],
           "x-timeperiod": true,
           "title": "Repeat interval"
+        },
+        "min_duration": {
+          "description": "Not before the button is held this long (ms)",
+          "markdownDescription": "Not before the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs once, when\nthe button has been held this long. Several actions with different times\ndo different things on a longer hold.\nExample: 3000",
+          "type": [
+            "integer",
+            "number",
+            "string"
+          ],
+          "title": "Min duration"
+        },
+        "max_duration": {
+          "description": "Not once the button is held this long (ms)",
+          "markdownDescription": "Not once the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs only while\nthe button has been held for less than this.",
+          "type": [
+            "integer",
+            "number",
+            "string"
+          ],
+          "title": "Max duration"
         },
         "probability": {
           "description": "Chance of running",
@@ -1169,6 +1209,26 @@
           ],
           "x-timeperiod": true,
           "title": "Repeat interval"
+        },
+        "min_duration": {
+          "description": "Not before the button is held this long (ms)",
+          "markdownDescription": "Not before the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs once, when\nthe button has been held this long. Several actions with different times\ndo different things on a longer hold.\nExample: 3000",
+          "type": [
+            "integer",
+            "number",
+            "string"
+          ],
+          "title": "Min duration"
+        },
+        "max_duration": {
+          "description": "Not once the button is held this long (ms)",
+          "markdownDescription": "Not once the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs only while\nthe button has been held for less than this.",
+          "type": [
+            "integer",
+            "number",
+            "string"
+          ],
+          "title": "Max duration"
         },
         "probability": {
           "description": "Chance of running",
@@ -1526,6 +1586,26 @@
           ],
           "x-timeperiod": true,
           "title": "Repeat interval"
+        },
+        "min_duration": {
+          "description": "Not before the button is held this long (ms)",
+          "markdownDescription": "Not before the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs once, when\nthe button has been held this long. Several actions with different times\ndo different things on a longer hold.\nExample: 3000",
+          "type": [
+            "integer",
+            "number",
+            "string"
+          ],
+          "title": "Min duration"
+        },
+        "max_duration": {
+          "description": "Not once the button is held this long (ms)",
+          "markdownDescription": "Not once the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs only while\nthe button has been held for less than this.",
+          "type": [
+            "integer",
+            "number",
+            "string"
+          ],
+          "title": "Max duration"
         },
         "probability": {
           "description": "Chance of running",

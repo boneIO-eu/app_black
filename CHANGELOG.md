@@ -54,6 +54,10 @@ All notable changes to boneIO Black are documented in this file.
   again a minute later. It used to stop the application.
 - **An ADC or 1-Wire sensor set not to show in Home Assistant leaves it with
   the save**, not with the next restart.
+- **The shortest and longest hold of a long press action work after a restart
+  too**, and so do the click sequences a remote input sends over MQTT. The
+  panel offered them, but a start left them out, so the action ran on every
+  long press until the input was saved again.
 - **The panel says when not everything saved works, and why.** After saving a
   section, approving a proposal or adding a device, an entry that the
   controller could not apply is listed with the reason at the top of the panel,

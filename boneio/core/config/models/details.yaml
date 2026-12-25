@@ -136,6 +136,14 @@ fields:
     cancelled and the action is not executed. Optional for clicks; not used by
     virtual switches, which cancel on a state change by themselves.
     Example: ['pressed'] — cancel OFF delay when motion re-detected.
+  _Action.max_duration: |
+    Only for the 'long' click type, in milliseconds: the action runs only while
+    the button has been held for less than this.
+  _Action.min_duration: |
+    Only for the 'long' click type, in milliseconds: the action runs once, when
+    the button has been held this long. Several actions with different times
+    do different things on a longer hold.
+    Example: 3000
   _Action.presets: |
     List of effect names (ESPHome) or effect IDs (WLED) to cycle through on each press.
     For ESPHome: list of effect name strings, e.g. ["Rainbow", "Strobe", "Color Wipe"]
