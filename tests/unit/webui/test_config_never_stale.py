@@ -104,7 +104,7 @@ async def test_a_read_between_the_write_and_the_end_of_the_reload_has_the_entry(
     assert await _ids("remote_outputs") == ["lamp"]
 
     device.manager.go.set()
-    assert await append == {"written": True, "reloaded": True}
+    assert await append == {"written": True, "reloaded": True, "applied": True}
     assert await _ids("remote_outputs") == ["lamp"]
 
 
@@ -206,7 +206,9 @@ async def test_a_reload_that_ends_during_a_section_s_change_is_not_undone(device
 async def test_after_a_reload_that_failed_the_new_configuration_is_served_and_told(device):
     device.manager.failure = "a device would not start"
     device.manager.go.set()
-    assert await config_core.append_section_entries("remote_outputs", [LAMP]) == {"written": True, "reloaded": False}
+    assert await config_core.append_section_entries("remote_outputs", [LAMP]) == {
+        "written": True, "reloaded": False, "applied": False,
+        "not_applied": [{"section": "remote_outputs", "error": "a device would not start"}]}
     assert await _ids("remote_outputs") == ["lamp"]
     assert [m["event_type"] for m in device.told] == ["config_reload", "config_reload", "states"]
 

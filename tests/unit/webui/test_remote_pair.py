@@ -528,6 +528,28 @@ async def test_a_reload_that_fails_is_told_apart_from_a_write_that_failed(here, 
     assert _refused(await here.finish(SERIAL), 500, "not_applied")["serial"] == SERIAL
 
 
+@pytest.mark.parametrize("section", ["remote_inputs", "remote_devices"])
+async def test_another_entry_that_cannot_work_does_not_fail_a_pairing(here, there, section):
+    real = here.manager.reload_config.side_effect
+
+    async def partly(reload_sections=None):
+        await real(reload_sections)
+        return {"status": "partial", "failed_sections": [{"section": section, "error": "'x': no"}]}
+
+    here.manager.reload_config.side_effect = partly
+    reply = await here.pair(code=there.code())
+    assert reply.status_code == 200, reply.text
+    assert (await here.finish(SERIAL)).status_code == 200
+
+
+async def test_a_paired_device_that_does_not_load_is_told_with_the_reason(here, there):
+    here.manager.reload_config.side_effect = None
+    here.manager.reload_config.return_value = {
+        "status": "error", "failed_sections": [{"section": "remote_devices", "error": "remote device 'blk_test01': no"}]}
+    body = _refused(await here.pair(code=there.code()), 500, "not_applied")
+    assert "remote device 'blk_test01': no" in body["detail"]
+
+
 async def test_only_one_pairing_at_a_time(here, there):
     code = there.code()
     replies = await asyncio.gather(here.pair(code=code), here.pair(code=code))

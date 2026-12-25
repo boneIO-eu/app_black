@@ -32,6 +32,27 @@ class ConfigurationException(BoneIOException):
         super().__init__(*args)
         self.reason = reason or str(self)
 
+
+def reason_of(err: Exception) -> str:
+    """The text of an exception, never empty and not just the name of a missing key."""
+    text = str(err)
+    if not text:
+        return type(err).__name__
+    return f"missing {text}" if isinstance(err, KeyError) else text
+
+
+class ReloadFailed(RuntimeError):
+    """What a reload of the configuration could not apply; the rest of it is live.
+
+    ``failed`` holds the reason by the section to put right, for a reload
+    that rebuilds more than the section it was asked for.
+    """
+
+    def __init__(self, failed: dict[str, str]) -> None:
+        super().__init__("; ".join(failed.values()))
+        self.failed = failed
+
+
 class CoverConfigurationException(BoneIOException):
     """Cover configuration exception."""
 

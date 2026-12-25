@@ -52,12 +52,19 @@ class GateCoverManager:
 
     # -- Configuration -------------------------------------------------------
 
-    def configure(self, config: dict[str, Any]) -> None:
+    def configure(self, config: dict[str, Any]) -> list[str]:
         """Configure a gate cover from YAML config.
 
         Args:
             config: Gate cover configuration dictionary.
+
+        Returns:
+            What the gate works without, though the configuration names it.
+
+        Raises:
+            ValueError: It cannot work; the text says why.
         """
+        missing: list[str] = []
         entity_id = config.get("id", "")
         name = config.get("name", entity_id)
         area = config.get("area")
@@ -65,8 +72,7 @@ class GateCoverManager:
         control_mode = config.get("control_mode", "cycle")
 
         if not entity_id:
-            _LOGGER.error("Gate cover config missing 'id': %s", config)
-            return
+            raise ValueError("no id")
 
         # Parse pulse_duration (optional for open_only)
         pulse_duration_ms = parse_time_to_ms(
@@ -85,11 +91,9 @@ class GateCoverManager:
             if pulse_id:
                 pulse_output = self._manager.outputs.get_output(pulse_id)
                 if pulse_output is None:
-                    _LOGGER.error("Gate %s: pulse_output '%s' not found", entity_id, pulse_id)
-                    return
+                    raise ValueError(f"pulse_output '{pulse_id}' not found")
             else:
-                _LOGGER.error("Gate %s: pulse_output required for mode '%s'", entity_id, control_mode)
-                return
+                raise ValueError(f"pulse_output is required for mode '{control_mode}'")
         elif control_mode == "separate":
             open_id = config.get("open_output", "")
             close_id = config.get("close_output", "")
@@ -97,20 +101,18 @@ class GateCoverManager:
             if open_id:
                 open_output = self._manager.outputs.get_output(open_id)
                 if open_output is None:
-                    _LOGGER.error("Gate %s: open_output '%s' not found", entity_id, open_id)
-                    return
+                    raise ValueError(f"open_output '{open_id}' not found")
             if close_id:
                 close_output = self._manager.outputs.get_output(close_id)
                 if close_output is None:
-                    _LOGGER.error("Gate %s: close_output '%s' not found", entity_id, close_id)
-                    return
+                    raise ValueError(f"close_output '{close_id}' not found")
             if stop_id:
                 stop_output = self._manager.outputs.get_output(stop_id)
                 if stop_output is None:
                     _LOGGER.warning("Gate %s: stop_output '%s' not found", entity_id, stop_id)
+                    missing.append(f"stop_output '{stop_id}' not found")
             if not open_id and not close_id:
-                _LOGGER.error("Gate %s: open_output or close_output required for 'separate' mode", entity_id)
-                return
+                raise ValueError("open_output or close_output is required for mode 'separate'")
 
         # Contact sensors
         closed_sensor_id = config.get("closed_sensor")
@@ -150,6 +152,7 @@ class GateCoverManager:
             "Configured gate cover '%s' (mode=%s, device_class=%s)",
             entity_id, control_mode, device_class,
         )
+        return missing
 
     # -- Initial state sync --------------------------------------------------
 

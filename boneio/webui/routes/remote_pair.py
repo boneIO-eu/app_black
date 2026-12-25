@@ -208,10 +208,8 @@ async def _configure(paired: PairedController, name: str | None, request: Reques
     except Exception as err:  # noqa: BLE001 - say why, as a section save does
         raise _not_saved(paired, err) from err
     if entry is not None:
-        try:
-            await config_core.reload_configuration([SECTION])
-        except HTTPException as err:
-            raise _not_applied(paired, err) from err
+        running = _running(entry)
+        _applied(paired, entry, running, await config_core.reload_after_save([SECTION], request))
         at = entry["boneio_api"]
         return {"saved": True, "repaired": True, "id": str(entry.get("id")), "name": entry.get("name"),
                 "serial": paired.serial, "host": at.get("host"), "port": at.get("port") or 8443}
@@ -233,13 +231,15 @@ async def _configure(paired: PairedController, name: str | None, request: Reques
     }
     try:
         shown = copy.deepcopy(await proposal_routes._current(SECTION) or [])
-        await remote_add._save_or_propose({SECTION: (shown, [entry])}, "", request, "The new device would not save")
+        saved = await remote_add._save_or_propose(
+            {SECTION: (shown, [entry])}, "", request, "The new device would not save")
     except HTTPException as err:
         try:
             written = neighbour_entry(await asyncio.to_thread(_entries, config_file), paired.serial) is not None
         except Exception:  # noqa: BLE001 - the first reason is the one to tell
             written = False
         raise (_not_applied if written else _not_saved)(paired, err) from err
+    _applied(paired, entry, None, saved.get("not_applied") or [])
     return {"saved": True, "repaired": False, "id": entry["id"], "name": entry["name"],
             "serial": paired.serial, "host": paired.host, "port": paired.port}
 
@@ -254,6 +254,32 @@ def _why(err: Exception) -> str:
 def _not_saved(paired: PairedController, err: Exception) -> Refused:
     return Refused(500, "not_saved", "The controllers are paired, but the configuration could not be changed: "
                     f"{_why(err)}. Try again: no new code is needed.", serial=paired.serial)
+
+
+def _running(entry: dict) -> Any:
+    """The device that runs under the entry's id, or None."""
+    return config_core._get_app_state().manager.remote_devices.get_device(str(entry.get("id")))
+
+
+def _applied(paired: PairedController, entry: dict, before: Any, not_applied: list[dict]) -> None:
+    """Refused unless the paired controller's device runs as its entry says.
+
+    Another device that cannot work, or an input or output that the reload
+    rebuilds, is no matter of this pairing. ``before`` is the device that ran
+    before the reload: kept, it has to use the stored key.
+    """
+    why = [failed["error"] for failed in not_applied if failed["section"] == SECTION]
+    if not why:
+        return
+    at, now = entry["boneio_api"], _running(entry)
+    if (
+        getattr(now, "protocol", None) is RemoteDeviceProtocol.BONEIO_API
+        and now.is_at(at.get("host"), at.get("port") or 8443, str(at.get("serial")))
+        and (now is not before or now.goes_on)
+    ):
+        _LOGGER.warning("%s is paired; not all remote devices were loaded: %s", paired.serial, "; ".join(why))
+        return
+    raise _not_applied(paired, Exception("; ".join(why)))
 
 
 def _not_applied(paired: PairedController, err: Exception) -> Refused:

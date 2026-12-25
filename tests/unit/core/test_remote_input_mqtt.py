@@ -662,8 +662,8 @@ async def test_registering_after_the_broker_connected_still_subscribes():
     manager.remote_devices.get_device.return_value = MagicMock(spec=[])
     manager.inputs._remote_registrar = registrar
     manager.canopen = None  # no CAN here
-    manager.inputs.register_remote_inputs = lambda devices, config: registrar.register_all(
-        {}, devices, config
+    manager.inputs.register_remote_inputs = lambda devices, config, errors: registrar.register_all(
+        {}, devices, config, errors
     )
     await Manager.register_remote_inputs(manager)
 

@@ -646,13 +646,14 @@ def _section_document(section: str, data: Any, boneio_section: dict | None) -> d
     return _strip_empty_strings_deep(doc)
 
 
-def normalize_section(section: str, data: Any) -> Any:
+def normalize_section(section: str, data: Any, left_out: list[str] | None = None) -> Any:
     """One section with the coercions and defaults startup applies to it.
 
     The fast reload path skips validation, so a reloaded section is raw YAML
     ("50cm", "SDM120", 30000 for 30000 ms); this gives it the values the
     running objects were built from. An entry of a list that does not read is
-    left out, with a warning, rather than stopping the reload.
+    left out, with a warning, rather than stopping the reload; ``left_out``
+    gets the entry and why.
     """
     from boneio.core.config import models
 
@@ -668,6 +669,9 @@ def normalize_section(section: str, data: Any) -> Any:
         value, errors = models.read(section, [entry], at_start=True)
         if not errors:
             kept += _keep_secrets([entry], value)
+        elif left_out is not None:
+            name = (entry.get("id") or entry.get("name") or "") if isinstance(entry, dict) else ""
+            left_out.append(f"{section} '{name}': {'; '.join(errors)}")
     return kept
 
 

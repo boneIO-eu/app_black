@@ -34,6 +34,7 @@ from boneio.components.input import (
 from boneio.components.input.threshold import ThresholdInput
 from boneio.const import BINARY_SENSOR, EVENT_ENTITY, RELEASED
 from boneio.core.remote.base import RemoteDeviceProtocol
+from boneio.exceptions import reason_of
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
@@ -91,6 +92,7 @@ class RemoteInputRegistrar:
         inputs_dict: dict[str, Any],
         remote_device_manager: Any,
         remote_inputs_config: list[dict[str, Any]] | None = None,
+        errors: list[str] | None = None,
     ) -> None:
         """Register remote inputs from the ``remote_inputs`` config section.
 
@@ -106,8 +108,10 @@ class RemoteInputRegistrar:
             remote_device_manager: Initialized :class:`RemoteDeviceManager`.
             remote_inputs_config: List of remote input dicts from
                 ``config['remote_inputs']``.
+            errors: Why an entry is not registered is added here. Not for one
+                whose device is not there: it is registered with the device.
         """
-        for _ in self.register_steps(inputs_dict, remote_device_manager, remote_inputs_config):
+        for _ in self.register_steps(inputs_dict, remote_device_manager, remote_inputs_config, errors):
             pass
 
     def register_steps(
@@ -115,15 +119,19 @@ class RemoteInputRegistrar:
         inputs_dict: dict[str, Any],
         remote_device_manager: Any,
         remote_inputs_config: list[dict[str, Any]] | None,
+        errors: list[str] | None = None,
     ) -> Iterator[None]:
         """Finish one input per step. A reload consumes all steps atomically."""
         count = 0
         for ri_cfg in remote_inputs_config or ():
-            registered = self._register_single(
-                inputs_dict, remote_device_manager, ri_cfg
-            )
-            if registered:
-                count += 1
+            try:
+                if self._register_single(inputs_dict, remote_device_manager, ri_cfg):
+                    count += 1
+            except Exception as err:  # noqa: BLE001 - one input, not all of them
+                input_id = ri_cfg.get("id") or "_".join(filter(None, (ri_cfg.get("device_id"), ri_cfg.get("input_id"))))
+                _LOGGER.error("Remote input '%s' skipped: %s", input_id, reason_of(err))
+                if errors is not None:
+                    errors.append(f"remote input '{input_id}': {reason_of(err)}")
             yield
         # What a removed entry knew is not kept for a later reload.
         self._previous = {}
@@ -175,27 +183,25 @@ class RemoteInputRegistrar:
             ri_cfg: Single remote input config dict.
 
         Returns:
-            True if registration succeeded, False otherwise.
+            True if registration succeeded, False when its device is not
+            there or the entry is registered already.
+
+        Raises:
+            ValueError: The entry cannot work; the text says why.
         """
         device_id = ri_cfg.get("device_id")
         input_id = ri_cfg.get("input_id")
         remote_source = ri_cfg.get("remote_source", "esphome_api")
 
         if not device_id or not input_id:
-            _LOGGER.warning(
-                "Skipping remote input with missing device_id or input_id: %s",
-                ri_cfg,
-            )
-            return False
+            raise ValueError("no device_id or input_id")
 
         # Build input ID: custom id or auto-generated
         custom_id = ri_cfg.get("id") or f"{device_id}_{input_id}"
-        if custom_id in inputs_dict:
-            _LOGGER.debug(
-                "Remote input '%s' already registered, skipping",
-                custom_id,
-            )
-            return False
+        if (used := inputs_dict.get(custom_id)) is not None:
+            if (getattr(used, "_device_id", None), getattr(used, "_sensor_id", None)) == (device_id, input_id):
+                return False  # this very entry, registered by a reload meanwhile
+            raise ValueError("another input has this id")
 
         # Resolve device from remote device manager
         device = remote_device_manager.get_device(device_id)
@@ -261,26 +267,11 @@ class RemoteInputRegistrar:
 
             canopen = getattr(self._manager, "canopen", None)
             if canopen is None or not canopen.handles_modules:
-                _LOGGER.warning(
-                    "Remote input '%s' is a CAN input, but only a CAN master takes them "
-                    "(CAN off, or slave mode). Skipping.",
-                    custom_id,
-                )
-                return False
+                raise ValueError("only a CAN master takes CAN inputs, and CAN is off or in slave mode")
             if not isinstance(device, CANInputDevice):
-                _LOGGER.error(
-                    "Remote input '%s' uses remote_source 'can', but device '%s' is not on CAN "
-                    "(protocol: can). Skipping.",
-                    custom_id,
-                    device_id,
-                )
-                return False
+                raise ValueError(f"its remote_source is 'can', but device '{device_id}' is not on CAN (protocol: can)")
             if not str(input_id).isdigit() or not 1 <= int(input_id) <= device.INPUTS:
-                _LOGGER.error(
-                    "Remote input '%s': device '%s' has inputs 1-%d, not '%s'. Skipping.",
-                    custom_id, device_id, device.INPUTS, input_id,
-                )
-                return False
+                raise ValueError(f"device '{device_id}' has inputs 1-{device.INPUTS}, not '{input_id}'")
             input_id = str(int(input_id))
             # The module detects clicks itself: none of the timing settings apply.
             for key in ("double_click_duration", "long_press_duration", "mqtt_sequences", "sequence_mode",
@@ -298,13 +289,10 @@ class RemoteInputRegistrar:
             from boneio.core.remote.zigbee2mqtt import Zigbee2MQTTDevice
 
             if not isinstance(device, Zigbee2MQTTDevice):
-                _LOGGER.error(
-                    "Remote input '%s' uses remote_source 'zigbee2mqtt', but device '%s' is not a "
-                    "Zigbee2MQTT bridge (protocol: zigbee2mqtt). Skipping.",
-                    custom_id,
-                    device_id,
+                raise ValueError(
+                    f"its remote_source is 'zigbee2mqtt', but device '{device_id}' is not a "
+                    "Zigbee2MQTT bridge (protocol: zigbee2mqtt)"
                 )
-                return False
             # The device need not be listed yet: the callback waits for it.
             remote_input = Zigbee2MQTTInput(**common)
             device.register_input_callback(input_id, remote_input.on_zigbee_state, owner=custom_id)
@@ -312,19 +300,14 @@ class RemoteInputRegistrar:
         elif remote_source == "boneio_api":
             # By protocol, not by class: that would import the client library.
             if device.protocol is not RemoteDeviceProtocol.BONEIO_API:
-                _LOGGER.error(
-                    "Remote input '%s' uses remote_source 'boneio_api', but device '%s' is not a boneIO Black "
-                    "over its native API (protocol: boneio_api). Skipping.",
-                    custom_id,
-                    device_id,
+                raise ValueError(
+                    f"its remote_source is 'boneio_api', but device '{device_id}' is not a boneIO Black "
+                    "over its native API (protocol: boneio_api)"
                 )
-                return False
             if (used := self._boneio_api_inputs.get((device, input_id))) is not None:
-                _LOGGER.error(
-                    "Remote input '%s': input '%s' of '%s' is already used by '%s'; put the actions there. Skipping.",
-                    custom_id, input_id, device_id, used.id,
+                raise ValueError(
+                    f"input '{input_id}' of '{device_id}' is already used by '{used.id}'; put the actions there"
                 )
-                return False
             remote_input = BoneioApiInput(**common)
             self._boneio_api_inputs[(device, input_id)] = remote_input
             device.register_input_callback(
@@ -341,13 +324,10 @@ class RemoteInputRegistrar:
             # Refused rather than created: an input nothing ever updates would
             # appear in Home Assistant as an entity frozen at "released", which
             # looks like a wiring fault rather than a missing feature.
-            _LOGGER.error(
-                "Remote input '%s' uses remote_source '%s', which is not "
-                "implemented. Use 'esphome_api', 'mqtt', 'can', 'zigbee2mqtt' or 'boneio_api'. Skipping.",
-                custom_id,
-                remote_source,
+            raise ValueError(
+                f"its remote_source '{remote_source}' is not implemented. "
+                "Use 'esphome_api', 'mqtt', 'can', 'zigbee2mqtt' or 'boneio_api'"
             )
-            return False
 
         # Store as a regular input
         inputs_dict[custom_id] = remote_input
@@ -384,51 +364,73 @@ class RemoteInputRegistrar:
         return True
 
     def register_thresholds(
-        self, inputs_dict: dict[str, Any], thresholds_config: list[dict[str, Any]] | None
+        self,
+        inputs_dict: dict[str, Any],
+        thresholds_config: list[dict[str, Any]] | None,
+        errors: list[str] | None = None,
     ) -> None:
         """Register the ``threshold`` section's entries as inputs.
 
         Each threshold listens to its sensor on the EventBus under the listener
         id ``threshold_<id>``; :meth:`unregister_thresholds` removes exactly
         those. An id another input already has is skipped.
+
+        Args:
+            inputs_dict: Shared ``InputManager._inputs`` dictionary.
+            thresholds_config: The section's entries.
+            errors: What failed is added here, whatever it was, and the other
+                thresholds are registered.
         """
-        event_bus = self._manager._event_bus
         for cfg in thresholds_config or []:
-            threshold_id = cfg["id"]
+            threshold_id = cfg.get("id", "")
             if threshold_id in inputs_dict:
                 _LOGGER.warning("Threshold '%s': an input with this id already exists. Skipping.", threshold_id)
+                if errors is not None:
+                    errors.append(f"threshold '{threshold_id}': an input has this id")
                 continue
-            raw_actions = {k: v for k, v in (cfg.get("actions") or {}).items() if v}
-            name = cfg.get("name") or threshold_id
-            threshold = ThresholdInput(
-                id=threshold_id,
+            try:
+                self._register_threshold(inputs_dict, cfg)
+            except Exception as err:
+                if errors is None:
+                    raise
+                _LOGGER.exception("Could not set up threshold '%s'", threshold_id)
+                errors.append(f"threshold '{threshold_id}': {reason_of(err)}")
+
+    def _register_threshold(self, inputs_dict: dict[str, Any], cfg: dict[str, Any]) -> None:
+        """Register one entry of the ``threshold`` section."""
+        event_bus = self._manager._event_bus
+        threshold_id = cfg["id"]
+        raw_actions = {k: v for k, v in (cfg.get("actions") or {}).items() if v}
+        name = cfg.get("name") or threshold_id
+        threshold = ThresholdInput(
+            id=threshold_id,
+            name=name,
+            sensor_id=cfg["sensor_id"],
+            above=cfg.get("above"),
+            below=cfg.get("below"),
+            hysteresis=cfg.get("hysteresis", 0),
+            event_bus=event_bus,
+            actions=self._manager.parse_actions(pin=threshold_id, actions=raw_actions) if raw_actions else {},
+            device_class=cfg.get("device_class"),
+            area=cfg.get("area"),
+            show_in_ha=cfg.get("show_in_ha", False),
+        )
+        inputs_dict[threshold_id] = threshold
+        event_bus.add_event_listener(
+            event_type="sensor",
+            entity_id=threshold.sensor_id,
+            listener_id=f"threshold_{threshold_id}",
+            target=threshold.on_sensor_event,
+        )
+        if threshold.show_in_ha and self._ha_discovery_fn:
+            self._ha_discovery_fn(
+                ha_type=BINARY_SENSOR,
+                input_id=threshold_id,
                 name=name,
-                sensor_id=cfg["sensor_id"],
-                above=cfg.get("above"),
-                below=cfg.get("below"),
-                hysteresis=cfg.get("hysteresis", 0),
-                event_bus=event_bus,
-                actions=self._manager.parse_actions(pin=threshold_id, actions=raw_actions) if raw_actions else {},
                 device_class=cfg.get("device_class"),
                 area=cfg.get("area"),
-                show_in_ha=cfg.get("show_in_ha", False),
             )
-            inputs_dict[threshold_id] = threshold
-            event_bus.add_event_listener(
-                event_type="sensor",
-                entity_id=threshold.sensor_id,
-                listener_id=f"threshold_{threshold_id}",
-                target=threshold.on_sensor_event,
-            )
-            if threshold.show_in_ha and self._ha_discovery_fn:
-                self._ha_discovery_fn(
-                    ha_type=BINARY_SENSOR,
-                    input_id=threshold_id,
-                    name=name,
-                    device_class=cfg.get("device_class"),
-                    area=cfg.get("area"),
-                )
-            _LOGGER.info("Registered threshold '%s' on sensor '%s'", threshold_id, threshold.sensor_id)
+        _LOGGER.info("Registered threshold '%s' on sensor '%s'", threshold_id, threshold.sensor_id)
 
     def unregister_thresholds(self, inputs_dict: dict[str, Any]) -> None:
         """Remove every threshold from the inputs and stop its sensor listener."""

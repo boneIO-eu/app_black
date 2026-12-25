@@ -47,6 +47,7 @@ from boneio.core.cause import caused
 from boneio.core.utils import TimePeriod, strip_accents
 from boneio.core.utils.util import registered_id
 from boneio.core.utils.util import sanitize_string
+from boneio.exceptions import reason_of
 from boneio.hardware.gpio.expanders import MCP23017, PCA9685, PCF8575
 from boneio.integration.homeassistant import (
     ha_group_availabilty_message,
@@ -279,20 +280,25 @@ class OutputManager:
         """Configure output groups; ``errors`` as in :meth:`_initialize_outputs`."""
         _LOGGER.info("Configuring output groups. Found %d groups in config.", len(self._outputs_group))
         
-        def get_outputs(output_list):
+        def get_outputs(group_id, output_list):
             outputs = []
+            left_out = []
             for x in output_list:
                 x = registered_id(x, self._outputs.get)
                 if x in self._outputs:
                     output = self._outputs[x]
                     if output.output_type == COVER:
                         _LOGGER.warning("You can't add cover output to group.")
+                        left_out.append(f"output '{x}' drives a cover")
                     else:
                         outputs.append(output)
                         _LOGGER.debug("Found output '%s' -> %s", x, output.id)
                 else:
                     _LOGGER.warning("Output '%s' not found in _outputs. Available keys: %s", 
                                    x, list(self._outputs.keys())[:10])
+                    left_out.append(f"output '{x}' not found")
+            if errors is not None:
+                errors.extend(f"output group '{group_id}': {why}" for why in left_out)
             return outputs
 
         def configure(group: dict) -> None:
@@ -300,11 +306,13 @@ class OutputManager:
             group_copy = group.copy()
             
             member_ids = group_copy.pop("outputs")
-            members = get_outputs(member_ids)
+            members = get_outputs(group_copy.get(ID), member_ids)
             if not members:
                 _LOGGER.warning(
                     "Output group %s doesn't have any members. Omitting.", group_copy.get(ID)
                 )
+                if errors is not None:
+                    raise ValueError("no output is left in it")
                 return
             
             _id = sanitize_string(group_copy.pop(ID))
@@ -340,7 +348,7 @@ class OutputManager:
                 if errors is None:
                     raise
                 _LOGGER.exception("Could not set up output group '%s'", group.get(ID))
-                errors.append(f"output group '{group.get(ID)}': {err}")
+                errors.append(f"output group '{group.get(ID)}': {reason_of(err)}")
 
     def _create_output_group(self, id: str, name: str, members: list, **kwargs) -> Any:
         """Create an output group instance.
@@ -699,6 +707,8 @@ class OutputManager:
             # Skip if we couldn't determine valid id or name
             if not _id or not _name:
                 _LOGGER.warning("Skipping output with missing id or name: %s", config_copy)
+                if errors is not None:
+                    raise ValueError("no id or name")
                 return
 
             restore_state = config_copy.pop(RESTORE_STATE, False)
@@ -732,6 +742,9 @@ class OutputManager:
                     'error': 'Expander not available',
                     'message': f"Output '{_id}' ({_name}) skipped - expander not initialized"
                 })
+                if errors is not None:
+                    kind = _config.get(KIND)
+                    raise RuntimeError(f"its expander is not available: {kind} '{_config.get(f'{kind}_id')}'")
                 return
             
             # Store area on output object for later use
@@ -798,7 +811,7 @@ class OutputManager:
                     raise
                 output_id = _config.get(ID) or _config.get("boneio_output") or strip_accents(_config.get("name") or "")
                 _LOGGER.exception("Could not set up output '%s'", output_id)
-                errors.append(f"output '{output_id}': {err}")
+                errors.append(f"output '{output_id}': {reason_of(err)}")
                 failed.append(output_id)
 
         self._keep_replaced(previous, failed)
@@ -979,7 +992,7 @@ class OutputManager:
         # Outputs and groups are new objects now. Covers, irrigation,
         # templates and virtual energy sensors took theirs at their own setup
         # and would keep driving and reading the old ones.
-        self.rebind_dependents()
+        errors += self.rebind_dependents()
         
         _LOGGER.info(
             "Output reload complete: %d outputs, %d groups",
@@ -1071,15 +1084,17 @@ class OutputManager:
             return output
         return current
 
-    def rebind_dependents(self) -> None:
-        """Point every subsystem holding outputs at the current objects."""
+    def rebind_dependents(self) -> list[str]:
+        """Point every subsystem holding outputs at the current objects; returns what could not be."""
+        errors: list[str] = []
         for group in self._configured_output_groups.values():
             try:
                 group.rebind_outputs(
                     lambda o, g=group: self.resolve_current(o, holder=f"Output group '{g.id}'")
                 )
-            except Exception:
+            except Exception as err:
                 _LOGGER.exception("Could not rebind outputs in output group %s", group.id)
+                errors.append(f"output group '{group.id}': {reason_of(err)}")
         for name in ("covers", "irrigation", "templates", "sensors"):
             owner = getattr(self._manager, name, None)
             rebind = getattr(owner, "rebind_outputs", None)
@@ -1087,8 +1102,10 @@ class OutputManager:
                 continue
             try:
                 rebind()
-            except Exception:
+            except Exception as err:
                 _LOGGER.exception("Could not rebind outputs in %s", name)
+                errors.append(f"{name}: {reason_of(err)}")
+        return errors
 
     def _publish_discovery(
         self, id: str, ha_type: str, payload: dict, remote: bool = False

@@ -285,7 +285,8 @@ def test_dropping_a_group_shadowed_by_a_cover_keeps_the_cover_discovery():
     mgr._configure_cover_groups()
     manager._config_helper.get_autodiscovery_topics_for_id.return_value = [("cover", DISCOVERY_TOPIC)]
     mgr._covers["g"] = member()
-    mgr.reload_cover_groups()
+    with pytest.raises(RuntimeError, match="a cover has this id"):
+        mgr.reload_cover_groups()
     assert mgr.get_cover_group("g") is None
     manager.send_message.assert_not_called()
     manager._config_helper.remove_autodiscovery_msg.assert_not_called()

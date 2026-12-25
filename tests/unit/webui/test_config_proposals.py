@@ -193,8 +193,9 @@ async def test_rejecting_drops_it_unsaved(device):
 async def test_a_reload_that_fails_leaves_it_saved_and_out_of_the_queue(device):
     made = await _propose()
     device.manager.reload_config.side_effect = RuntimeError("bus gone")
-    with pytest.raises(HTTPException):
-        await routes.approve_proposal(made["id"], AGENT, None)
+    answer = await routes.approve_proposal(made["id"], AGENT, None)
+    assert answer["applied"] is False
+    assert answer["not_applied"] == [{"section": "output", "error": "bus gone"}]
     assert "OUT 01" in _stored(device)
     assert (await routes.list_proposals())["proposals"] == []
 
@@ -203,7 +204,7 @@ async def test_a_reload_that_fails_leaves_it_saved_and_out_of_the_queue(device):
 async def test_a_section_applied_at_restart_is_not_reloaded(device):
     made = await _propose(section="modbus", data=[{"id": "rs485", "port": "uart1"}])
     result = await routes.approve_proposal(made["id"], AGENT, None)
-    assert result["restart_required"] is True
+    assert result["restart_required"] is True and "applied" not in result
     device.manager.reload_config.assert_not_awaited()
 
 

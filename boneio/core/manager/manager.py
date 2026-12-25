@@ -20,10 +20,12 @@ from boneio.components.cover.remote import RemoteCoverOutput
 from boneio.components.input.remote.base import RemoteInputBase
 from boneio.components.output.remote import RemoteOutputBase
 from boneio.const import (
+    BINARY_SENSOR,
     BUTTON,
     CAN,
     COVER,
     ENABLED,
+    EVENT_ENTITY,
     GROUP,
     LIGHT_FIELDS,
     MQTT,
@@ -71,12 +73,17 @@ from boneio.core.utils.timeperiod import parse_time_to_ms, parse_time_to_seconds
 from boneio.core.utils.util import registered_id, split_cover_action
 from boneio.hardware.i2c.bus import SMBus2I2C
 from boneio.migrations import MigrationRunner
-from boneio.exceptions import ModbusWriteFailed, ModbusWriteRejected
+from boneio.exceptions import ModbusWriteFailed, ModbusWriteRejected, ReloadFailed, reason_of
 
 if TYPE_CHECKING:
     pass
 
 _LOGGER = logging.getLogger(__name__)
+
+#: Sections one reload applies together, by the name ``Manager.failed_reloads`` knows them under.
+_RELOAD_ALIASES = {"output_group": OUTPUT, EVENT_ENTITY: "input", BINARY_SENSOR: "input"}
+#: Sections the reload of another one applies too.
+_ALSO_RELOADED = {"remote_devices": ("remote_outputs", "remote_inputs"), "template": ("irrigation",)}
 
 
 def _remote_light_dims(
@@ -217,6 +224,9 @@ class Manager:
         # One reload at a time: they re-read the file and rebuild entity maps
         # across awaits, so two interleaved runs corrupt each other's state.
         self._reload_lock = asyncio.Lock()
+        #: Why a section is not applied, or not all of it, by section; until a reload of it succeeds.
+        #: The reasons may quote the configuration, secrets included.
+        self.failed_reloads: dict[str, str] = {}
 
         # Where the Sun is. Built even when `location:` is absent: an
         # unconfigured provider answers "not ready" and says so once, which is
@@ -1533,9 +1543,16 @@ class Manager:
     async def _reload_schedule(self) -> None:
         """Adopt a new schedule section, disarming whatever was armed before."""
         config = self._config_helper.get_config() or {}
-        await self.scheduler.reload(config.get("schedule") or [])
+        errors: list[str] = []
+        try:
+            await self.scheduler.reload(config.get("schedule") or [])
+        except Exception as err:
+            _LOGGER.error("Schedules were not all reloaded: %s", err)
+            errors.append(reason_of(err))
         # A device that started with no schedules never started the supervisor.
-        await self.scheduler.start()
+        await self.scheduler.start(errors)
+        if errors:
+            raise RuntimeError("; ".join(errors))
 
     def _reload_location(self) -> None:
         """Adopt new coordinates and drop every cached sun answer.
@@ -1544,13 +1561,16 @@ class Manager:
         is a configure call and three cache clears.
         """
         config = self._config_helper.get_config() or {}
-        self.sun.configure(config.get("location"))
+        location = config.get("location")
+        self.sun.configure(location)
         # Coordinates may have just appeared, in which case the sun sensors
         # were never built. Existing ones need nothing: they read the provider
         # on every update, so new coordinates reach them by themselves.
         self.sensors.configure_sun_sensors()
         # Without coordinates there is nothing to say about any window.
         self.facade_sun.publish_discovery()
+        if location and not self.sun.configured:
+            raise ValueError("location: latitude is a number from -90 to 90 and longitude one from -180 to 180")
 
     async def _reload_mqtt_credentials(self) -> None:
         """Adopt new broker credentials without a restart.
@@ -1608,6 +1628,10 @@ class Manager:
         Handles ESPHome connections properly (stops old, starts new).
         Also re-registers remote inputs (binary sensors from remote devices),
         and leaves every holder of a remote output on its new object.
+
+        Raises:
+            ReloadFailed: Some entries do not work, by the section they are
+                in. Raised at the end: the others do.
         """
         config = self._config_helper.get_config()
         remote_devices_config = config.get("remote_devices", [])
@@ -1619,15 +1643,22 @@ class Manager:
         await self.inputs._remote_registrar.stop()
         self.inputs.unregister_remote_inputs()
         replaced = self.unregister_remote_outputs()
-        await self.remote_devices.reload(remote_devices_config)
+        failed: dict[str, list[str]] = {section: [] for section in ("remote_devices", "remote_outputs", "remote_inputs")}
+        try:
+            await self.remote_devices.reload(remote_devices_config)
+        except Exception as err:
+            _LOGGER.error("Remote devices were not all configured: %s", err)
+            failed["remote_devices"].append(reason_of(err))
         # Outputs before inputs: a remote input's action finds its target
         # (possibly a remote output) when it is parsed, on registration.
-        self.register_remote_outputs(replaced)
-        self.outputs.rebind_dependents()
+        self.register_remote_outputs(replaced, failed["remote_outputs"])
+        failed["remote_outputs"] += self.outputs.rebind_dependents()
         self.covers.refresh_cover_groups()
-        await self.register_remote_inputs()
+        await self.register_remote_inputs(errors=failed["remote_inputs"])
         # Broadcast all input states so frontend picks up new/removed remote inputs
         self.inputs._broadcast_all_input_states()
+        if any(failed.values()):
+            raise ReloadFailed({section: "; ".join(errors) for section, errors in failed.items() if errors})
         _LOGGER.info("Remote devices configuration reloaded successfully")
 
     async def _reload_remote_inputs(self) -> None:
@@ -1641,26 +1672,33 @@ class Manager:
         # previous callbacks would run the old actions alongside the new ones.
         await self.inputs._remote_registrar.stop()
         self.inputs.unregister_remote_inputs()
-        await self.register_remote_inputs()
+        errors: list[str] = []
+        await self.register_remote_inputs(errors=errors)
         # Broadcast all input states so frontend picks up new/removed remote inputs
         self.inputs._broadcast_all_input_states()
+        if errors:
+            raise RuntimeError("; ".join(errors))
         _LOGGER.info("Remote inputs configuration reloaded successfully")
 
     async def _reload_thresholds(self) -> None:
         """Rebuild the ``threshold`` section: old listeners off, new ones on."""
         self.inputs.unregister_thresholds()
-        self.inputs.register_thresholds(self._config_helper.get_config().get("threshold"))
+        errors: list[str] = []
+        self.inputs.register_thresholds(self._config_helper.get_config().get("threshold"), errors)
         # Broadcast all input states so the panel picks up new/removed thresholds
         self.inputs._broadcast_all_input_states()
+        if errors:
+            raise RuntimeError("; ".join(errors))
 
     async def register_remote_inputs(
-        self, *, early_ids: set[str] | None = None, remaining: bool = False
+        self, *, early_ids: set[str] | None = None, remaining: bool = False, errors: list[str] | None = None
     ) -> None:
         """Register remote inputs from the ``remote_inputs`` config section.
 
         Delegates to :meth:`InputManager.register_remote_inputs`.
         With early_ids, run once for lightweight devices and then with
-        remaining=True for devices loaded after the web stack.
+        remaining=True for devices loaded after the web stack. A reload
+        passes ``errors`` for what cannot be registered.
         """
         # At start the remote devices are built in the background, after the
         # remote outputs and covers: bind those to their devices now, or no
@@ -1679,7 +1717,7 @@ class Manager:
         if early_ids is not None and not remaining:
             await self.inputs.register_startup_inputs(self.remote_devices, remote_inputs_config)
         else:
-            self.inputs.register_remote_inputs(self.remote_devices, remote_inputs_config)
+            self.inputs.register_remote_inputs(self.remote_devices, remote_inputs_config, errors)
         if remaining:
             return  # only ESPHome/WLED left, CAN and MQTT are already listening
         if self.canopen is not None:
@@ -1698,7 +1736,9 @@ class Manager:
     # Keep backward-compatible alias
     register_esphome_binary_sensors = register_remote_inputs
 
-    def register_remote_outputs(self, replaced: dict[str, Any] | None = None) -> None:
+    def register_remote_outputs(
+        self, replaced: dict[str, Any] | None = None, errors: list[str] | None = None
+    ) -> None:
         """Register remote outputs from the ``remote_outputs`` config section.
 
         Creates ``RemoteOutputBase`` instances and registers them in
@@ -1713,6 +1753,8 @@ class Manager:
 
         Args:
             replaced: The outputs ``unregister_remote_outputs`` took out, by id.
+            errors: Why an entry is not registered is added here. Not for one
+                whose device is not there: it follows the device once it is.
         """
         config = self._config_helper.get_config()
         remote_outputs_config: list[dict] = config.get("remote_outputs", [])
@@ -1722,8 +1764,11 @@ class Manager:
             # One entry that cannot be built must not cost the others theirs.
             try:
                 self._register_remote_output(out_cfg, config, replaced)
-            except Exception:  # noqa: BLE001 - logged, and the next entry is built
+            except Exception as err:  # noqa: BLE001 - logged, and the next entry is built
                 _LOGGER.exception("Remote output %s could not be set up; skipped", out_cfg.get("id") or out_cfg)
+                if errors is not None:
+                    entry = out_cfg.get("id") or out_cfg.get("output_id") or ""
+                    errors.append(f"remote output '{entry}': {reason_of(err)}")
 
         outputs = self.outputs._outputs
         for members in self.outputs._interlock_manager.groups.values():
@@ -1738,27 +1783,27 @@ class Manager:
         )
 
     def _register_remote_output(self, out_cfg: dict, config: dict, replaced: dict[str, Any]) -> None:
-        """Build one ``remote_outputs`` entry and register it; see ``register_remote_outputs``."""
+        """Build one ``remote_outputs`` entry and register it; see ``register_remote_outputs``.
+
+        Raises:
+            ValueError: The entry cannot work; the text says why.
+        """
         device_id = out_cfg.get("device_id", "")
         output_id = out_cfg.get("output_id", "")
         remote_source = out_cfg.get("remote_source", "esphome_api")
 
         if not device_id or not output_id:
-            _LOGGER.error("Remote output config missing device_id or output_id: %s", out_cfg)
-            return
+            raise ValueError("no device_id or output_id")
 
         if remote_source == "zigbee2mqtt":
             from boneio.core.remote.zigbee2mqtt import Zigbee2MQTTDevice
 
             device = self.remote_devices.get_device(device_id)
             if device is not None and not isinstance(device, Zigbee2MQTTDevice):
-                _LOGGER.error(
-                    "Remote output '%s' uses remote_source 'zigbee2mqtt', but device '%s' is not a "
-                    "Zigbee2MQTT bridge (protocol: zigbee2mqtt). Skipping.",
-                    out_cfg.get("id") or output_id,
-                    device_id,
+                raise ValueError(
+                    f"its remote_source is 'zigbee2mqtt', but device '{device_id}' is not a "
+                    "Zigbee2MQTT bridge (protocol: zigbee2mqtt)"
                 )
-                return
 
         # Build entity ID
         entity_id = out_cfg.get("id", "").strip()
@@ -1792,17 +1837,9 @@ class Manager:
         # Check for duplicates
         if output_type == "cover":
             if self.covers.get_controllable(entity_id) is not None:
-                _LOGGER.warning(
-                    "Remote cover '%s' conflicts with existing cover, skipping",
-                    entity_id,
-                )
-                return
+                raise ValueError("another cover or cover group has this id")
         elif self.outputs.get_output(entity_id) is not None:
-            _LOGGER.warning(
-                "Remote output '%s' conflicts with existing output, skipping",
-                entity_id,
-            )
-            return
+            raise ValueError("another output has this id")
 
         if output_type == "cover":
             # ── Cover path ──────────────────────────────────────────
@@ -1995,9 +2032,12 @@ class Manager:
         one no longer follows its device.
         """
         _LOGGER.info("Reloading remote outputs configuration")
-        self.register_remote_outputs(self.unregister_remote_outputs())
-        self.outputs.rebind_dependents()
+        errors: list[str] = []
+        self.register_remote_outputs(self.unregister_remote_outputs(), errors)
+        errors += self.outputs.rebind_dependents()
         self.covers.refresh_cover_groups()
+        if errors:
+            raise RuntimeError("; ".join(errors))
 
     async def _reload_templates_and_irrigation(self) -> None:
         """Reload templates and irrigation when the template section changes.
@@ -2005,9 +2045,27 @@ class Manager:
         The template section may contain irrigation-platform entries, so both
         TemplateManager and IrrigationManager must be reloaded together.
         TemplateManager.reload_templates filters out irrigation entries internally.
+
+        Raises:
+            ReloadFailed: Some entries do not work, by the section they are
+                in. Raised after both were reloaded.
         """
-        await self.templates.reload_templates()
-        await self.irrigation.reload_irrigation()
+        failed: dict[str, str] = {}
+        try:
+            await self.templates.reload_templates()
+        except Exception as err:
+            _LOGGER.error("Templates were not all reloaded: %s", err)
+            failed["template"] = reason_of(err)
+        try:
+            await self.irrigation.reload_irrigation()
+        except ReloadFailed as err:
+            for section, reason in err.failed.items():
+                failed[section] = "; ".join(filter(None, (failed.get(section), reason)))
+        except Exception as err:
+            _LOGGER.exception("Irrigation was not reloaded")
+            failed["irrigation"] = reason_of(err)
+        if failed:
+            raise ReloadFailed(failed)
 
     async def publish_discovery(self) -> None:
         """Publish all device discovery information to MQTT.
@@ -2082,7 +2140,10 @@ class Manager:
             dict: Status of reload operation with details:
                 - status: 'success', 'partial', or 'error'
                 - reloaded_sections: List of successfully reloaded sections
-                - failed_sections: List of sections that failed to reload
+                - failed_sections: Each section that is not applied, or not
+                  all of it, with the reason (``error``). One that was not
+                  asked for is there when what was asked for rebuilds it too.
+                  Empty when the files do not load: ``message`` says so then.
         """
         # What a reload builds (outputs, covers, timers, connections) outlives
         # whatever asked for it, and what it republishes is no change of its
@@ -2095,6 +2156,15 @@ class Manager:
         """Reload inputs without racing a config reload already running."""
         async with self._reload_lock:
             await self.inputs.reload_inputs()
+
+    async def _reload_by_button(self, reload: Callable[[], Any]) -> None:
+        """Run a reload nobody waits for an answer of: what it could not apply goes to the log."""
+        try:
+            done = reload()
+            if asyncio.iscoroutine(done):
+                await done
+        except Exception as err:
+            _LOGGER.error("Not all was reloaded: %s", err)
 
     async def change_area(
         self, source: str, config_id: str, area: str | None, persist: Callable[[], Awaitable[None]]
@@ -2116,7 +2186,7 @@ class Manager:
                 and id; nothing was written.
         """
         async with self._reload_lock:
-            item = self._area_item(source, config_id)
+            item = self.live_item(source, config_id)
             if item is None:
                 raise LookupError(f"No {source} '{config_id}' whose area can be set")
             if getattr(item, "area", None) == area:
@@ -2140,7 +2210,7 @@ class Manager:
                     raise RuntimeError(f"{source} '{config_id}' is saved in area {area} but not moved") from None
             return True
 
-    def _area_item(self, source: str, config_id: str) -> Any:
+    def live_item(self, source: str, config_id: str) -> Any:
         """The live output, group, cover or input of the configuration's own sections, or None."""
         if source == "output":
             item = self.outputs.get_output(config_id)
@@ -2157,8 +2227,6 @@ class Manager:
 
     async def _reload_config_locked(self, reload_sections: list[str] | None) -> dict:
         """Body of :meth:`reload_config`; the caller holds ``_reload_lock``."""
-        from boneio.const import BINARY_SENSOR, EVENT_ENTITY
-
         _LOGGER.info("Starting config reload")
 
         # Reload config cache in ConfigHelper
@@ -2174,10 +2242,11 @@ class Manager:
             # Safety net: if fast-reload fails, force-clear cache so the next
             # get_config() re-reads from disk (via full validation as fallback).
             self._config_helper._config_cache = None
+            # The place only: the reason may quote a password of a file whose secrets nobody can list.
+            self.failed_reloads.update({_RELOAD_ALIASES.get(s, s): str(e) for s in reload_sections or ()})
             return {"status": "error", "message": str(e), "reason": getattr(e, "reason", str(e)), "reloaded_sections": [], "failed_sections": []}
 
-        reloaded_sections = []
-        failed_sections = []
+        failed: dict[str, str] = {}
 
         import inspect
 
@@ -2209,6 +2278,7 @@ class Manager:
             "oled": self.display.reload_oled,  # OLED display screens, screensaver
             # Read by reload_config above; the route then tells the clients.
             "client_permissions": lambda: None,
+            "mcp": lambda: None,  # Read from the configuration on every request
             "usage_history": lambda: self.usage_history.configure(
                 (self._config_helper.get_config() or {}).get("usage_history")
             ),  # Usage counts for AI suggestions: on, off and forget
@@ -2222,6 +2292,7 @@ class Manager:
                     sections_to_reload[section] = hot_reloadable_sections[section]
                 else:
                     _LOGGER.warning(f"Unknown reload section: {section}")
+                    failed[section] = "no reload applies this section; it takes a restart"
         else:
             # By default, reload all supported sections (but only once for inputs)
             sections_to_reload = {
@@ -2245,16 +2316,26 @@ class Manager:
 
         # Execute reloads (handle both sync and async functions)
         for section, reload_func in sections_to_reload.items():
+            also = _ALSO_RELOADED.get(section, ())
             try:
                 if inspect.iscoroutinefunction(reload_func):
                     await reload_func()
                 else:
                     reload_func()
-                reloaded_sections.append(section)
+                now: dict[str, str] = {}
                 _LOGGER.info(f"Successfully reloaded section: {section}")
             except Exception as e:
                 _LOGGER.error(f"Failed to reload section {section}: {e}", exc_info=True)
-                failed_sections.append({"section": section, "error": str(e)})
+                now = e.failed if isinstance(e, ReloadFailed) else {section: reason_of(e)}
+                if not isinstance(e, ReloadFailed):
+                    also = ()  # how far it got is not known
+            for name in {section, *also, *now}:
+                failed.pop(name, None)
+                self.failed_reloads.pop(_RELOAD_ALIASES.get(name, name), None)
+            failed.update(now)
+            self.failed_reloads.update({_RELOAD_ALIASES.get(name, name): reason for name, reason in now.items()})
+        reloaded_sections = [section for section in sections_to_reload if section not in failed]
+        failed_sections = [{"section": section, "error": reason} for section, reason in failed.items()]
 
         # A delayed action scheduled by an input that is gone, or whose
         # actions changed, belongs to a config that no longer exists.
@@ -2276,14 +2357,12 @@ class Manager:
 
         if status == "success":
             _LOGGER.info("Config reload completed successfully")
-            # Publish updated discovery for reloaded sections
-            await self._publish_discovery_for_sections(reloaded_sections)
         elif status == "partial":
             _LOGGER.warning("Config reload completed with some failures")
-            # Publish discovery for successfully reloaded sections
-            await self._publish_discovery_for_sections(reloaded_sections)
         else:
             _LOGGER.error("Config reload failed")
+        # Of a section that failed as well: all of it but the wrong entries is live.
+        await self._publish_discovery_for_sections(list(sections_to_reload))
 
         return result
 
@@ -2618,13 +2697,13 @@ class Manager:
             with caused(None):
                 if device_id == "inputs_reload" and message == "inputs_reload":
                     _LOGGER.info("Reloading events and binary sensors actions")
-                    asyncio.create_task(self.reload_inputs_serialized())
+                    asyncio.create_task(self._reload_by_button(self.reload_inputs_serialized))
                 elif device_id == "cover_reload" and message == "cover_reload":
                     _LOGGER.info("Reloading covers actions")
-                    self.covers.reload_covers()
+                    await self._reload_by_button(self.covers.reload_covers)
                 elif device_id == "outputs_reload" and message == "outputs_reload":
                     _LOGGER.info("Reloading outputs and groups")
-                    asyncio.create_task(self.outputs.reload_outputs())
+                    asyncio.create_task(self._reload_by_button(self.outputs.reload_outputs))
             return
 
         if msg_type == "modbus" and command == "set_polling":

@@ -195,3 +195,13 @@ def test_a_reload_that_fails_is_internal_and_the_file_keeps_the_name(api, monkey
     api.told.assert_not_awaited()
 
 
+def test_a_rename_beside_an_entry_that_cannot_work_is_done(api, monkeypatch):
+    async def partly(sections):
+        api.mgr.outputs.get_output("out1")._name = "Reading lamp"
+        return {"status": "error", "failed_sections": [{"section": "output", "error": "output 'far': no"}]}
+
+    monkeypatch.setattr(api.mgr, "reload_config", partly)
+    _ok(_name(api, _device("output", "out1"), "Reading lamp"))
+    api.told.assert_awaited_once_with(["output"])
+
+

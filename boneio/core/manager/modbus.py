@@ -16,6 +16,7 @@ from boneio.core.config.modbus_buses import device_bus, serial_device
 from boneio.core.config.modbus_buses import device_id as modbus_device_id
 from boneio.core.config.yaml_util import normalize_section
 from boneio.core.utils.timeperiod import TimePeriod, parse_time_to_ms, parse_time_to_seconds
+from boneio.exceptions import reason_of
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
@@ -105,29 +106,37 @@ class ModbusManager:
             _LOGGER.error("Failed to configure Modbus bus %s on %s: %s", bus.get(ID), bus.get("port"), err)
             return None
 
-    def _unique_devices(self, devices: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-        """Device configs by id; of two with one id the first is kept, the other logged."""
+    def _unique_devices(
+        self, devices: list[dict[str, Any]], errors: list[str] | None = None
+    ) -> dict[str, dict[str, Any]]:
+        """Device configs by id; of two with one id the first is kept, the other logged and added to ``errors``."""
         unique: dict[str, dict[str, Any]] = {}
         for device_config in devices:
             device_id = self._get_device_id_from_config(device_config)
             if device_id in unique:
                 _LOGGER.error("Modbus device %r skipped: another device has the same id.", device_id)
+                if errors is not None:
+                    errors.append(f"modbus device '{device_id}': another one has this id; the first one is used")
                 continue
             unique[device_id] = device_config
         return unique
 
-    def _configure_modbus_coordinators(self, devices: list[dict[str, Any]]) -> dict:
+    def _configure_modbus_coordinators(
+        self, devices: list[dict[str, Any]], errors: list[str] | None = None
+    ) -> dict:
         """Build a coordinator for each device on the client of its bus.
 
         A device whose bus is not running is skipped with an error.
 
         Args:
             devices: List of device configurations
+            errors: Why a device is skipped is added here
 
         Returns:
             Dictionary of ModbusCoordinator instances
         """
         coordinators = {}
+        errors = [] if errors is None else errors
 
         try:
             from boneio.modbus.coordinator import ModbusCoordinator
@@ -147,6 +156,10 @@ class ModbusManager:
                     if modbus is None:
                         _LOGGER.error(
                             "Modbus device %r skipped: its bus %r is not running.", device_id, inputs["bus"]
+                        )
+                        errors.append(
+                            f"modbus device '{device_id}': its bus '{inputs['bus']}' is not running; "
+                            "a bus is started with the controller"
                         )
                         continue
                     _LOGGER.debug("Configuring Modbus coordinator: %s (address: %s, model: %s, bus: %s)",
@@ -170,9 +183,11 @@ class ModbusManager:
                         err,
                         exc_info=True  # This will log the full traceback
                     )
+                    errors.append(f"modbus device '{self._get_device_id_from_config(device_config)}': {reason_of(err)}")
 
         except ImportError as err:
             _LOGGER.error("Failed to import ModbusCoordinator: %s", err)
+            errors.append(f"modbus: {err}")
 
         return coordinators
 
@@ -295,6 +310,11 @@ class ModbusManager:
         - Add new devices
         
         The buses and their clients are not recreated.
+
+        Raises:
+            RuntimeError: Some devices do not work. Raised at the end: the
+                others are reloaded. A device that does not answer is polled
+                again and is not one of them.
         """
         
         _LOGGER.info("Reloading Modbus devices configuration")
@@ -304,7 +324,8 @@ class ModbusManager:
         
         # The fast reload reads raw YAML; compare and build from what startup
         # would have made of it.
-        new_devices = normalize_section("modbus_devices", config.get("modbus_devices") or [])
+        errors: list[str] = []
+        new_devices = normalize_section("modbus_devices", config.get("modbus_devices") or [], errors)
         
         if new_devices and self._bus_configs and not self._modbus_coordinators:
             # Import off the GPIO/CAN loop on the first add. Clients themselves
@@ -314,13 +335,13 @@ class ModbusManager:
                 await asyncio.to_thread(import_module, "boneio.modbus.coordinator")
             except ImportError as err:
                 _LOGGER.error("Failed to load Modbus for reload: %s", err)
-                return
+                raise
 
         # Build set of old device IDs
         old_device_ids = set(self._modbus_coordinators.keys())
         
         # Build set of new device IDs and map config by ID
-        new_device_configs = self._unique_devices(new_devices)
+        new_device_configs = self._unique_devices(new_devices, errors)
         new_device_ids = set(new_device_configs)
         
         # Find devices to remove (in old but not in new)
@@ -363,11 +384,17 @@ class ModbusManager:
         
         # Add new devices and recreated devices
         devices_to_create = devices_to_add | devices_to_recreate
-        if devices_to_create and self._clients():
+        if devices_to_create and not self._clients():
+            errors += [
+                f"modbus device '{device_id}': no Modbus bus is running; a bus is started with the controller"
+                for device_id in new_device_configs
+                if device_id in devices_to_create
+            ]
+        elif devices_to_create:
             configs_to_add = [
                 new_device_configs[device_id] for device_id in devices_to_create
             ]
-            new_coordinators = self._configure_modbus_coordinators(devices=configs_to_add)
+            new_coordinators = self._configure_modbus_coordinators(devices=configs_to_add, errors=errors)
             self._modbus_coordinators.update(new_coordinators)
             _LOGGER.info("Added/recreated %d Modbus devices", len(new_coordinators))
             
@@ -390,3 +417,5 @@ class ModbusManager:
             len(devices_to_add),
             len(devices_to_recreate)
         )
+        if errors:
+            raise RuntimeError("; ".join(errors))

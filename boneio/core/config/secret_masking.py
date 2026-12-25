@@ -176,7 +176,7 @@ def restore_secrets(incoming: Any, stored: Any) -> Any:
     return incoming
 
 
-def collect_secrets(config: Any) -> set[str]:
+def collect_secrets(config: Any, extra_keys: frozenset[str] = frozenset()) -> set[str]:
     """Every secret value configured on this device.
 
     Used to scrub them out of log output, where they arrive as free text rather
@@ -184,6 +184,9 @@ def collect_secrets(config: Any) -> set[str]:
 
     Args:
         config: Parsed configuration.
+        extra_keys: Keys whose values are taken on top of SECRET_KEYS, lower
+            case. One written without quotes may be a number: it is taken as
+            its text.
 
     Returns:
         The set of non-empty secret values.
@@ -193,8 +196,9 @@ def collect_secrets(config: Any) -> set[str]:
     def _walk(value: Any) -> None:
         if isinstance(value, dict):
             for key, item in value.items():
-                if is_secret_key(key) and isinstance(item, str) and item:
-                    found.add(item)
+                secret = is_secret_key(key) or (isinstance(key, str) and key.strip().lower() in extra_keys)
+                if secret and isinstance(item, (str, int)) and not isinstance(item, bool) and item != "":
+                    found.add(str(item))
                 else:
                     _walk(item)
         elif isinstance(value, list):
@@ -231,3 +235,24 @@ def scrub_text(text: str, secrets: set[str]) -> str:
             continue
         cleaned = cleaned.replace(secret, MASK)
     return cleaned
+
+
+#: What stands in place of a text :func:`text_for_readers` withholds.
+WITHHELD = "not shown: it holds a protected value, which an administrator sees in the panel"
+
+
+def text_for_readers(text: str, secrets: set[str] | None) -> str:
+    """A reason or a log line as whoever may not read the secrets gets it.
+
+    A secret is cut out of it. A short one, or one of digits only - an alarm
+    code - may be part of an ordinary number: cut out it would mangle the
+    text and tell where it stood, so the whole text is withheld.
+
+    Args:
+        text: The text for an administrator.
+        secrets: Values to keep out, from :func:`collect_secrets`; None when
+            they are not known, and then the text is withheld.
+    """
+    if secrets is None or any(secret in text for secret in secrets if len(secret) <= 4 or secret.isdigit()):
+        return WITHHELD
+    return scrub_text(text, secrets)

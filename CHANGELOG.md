@@ -25,6 +25,18 @@ All notable changes to boneIO Black are documented in this file.
   up, and everything after it was gone until a restart. Now all the others are
   reloaded, an output that failed keeps working as before the save, and the
   log names it.
+- **A reload says what could not be applied, and one wrong entry no longer costs
+  the others.** A cover group with the ID of a cover, a thermostat on an output
+  that is gone, a second device with the same ID and the like were only written
+  to the log, and the reload was reported as done. Now every section works this
+  way: all that can work is reloaded, and the answer names each entry that does
+  not work and why. An alarm without one of its sirens keeps working and is
+  named too. A device that is offline is not an error, as before.
+- **An AI agent is told when its save is stored but not applied.** The MCP tools
+  that save, and the approval of a proposal, answer with `applied` and, when it
+  is false, with the reason for each section. Passwords, encryption keys and
+  alarm codes are kept out of the reasons a key or a read-only account gets.
+- **An alarm panel entry without an ID no longer writes its codes to the log.**
 - **An output deleted while it waited to turn off stays off when it is added
   back.** It was turned off with the deletion but remembered as on, so it came on
   by itself and did not turn off again.

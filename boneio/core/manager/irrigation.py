@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from boneio.const import NEXT_VALVE, ON, PAUSE, RESUME
 from boneio.core.utils.timeperiod import parse_time_to_seconds
+from boneio.exceptions import ReloadFailed, reason_of
 from boneio.integration.homeassistant import (
     _ha_irrigation_device,
     ha_irrigation_button_message,
@@ -46,33 +47,39 @@ class IrrigationManager:
 
     def _initialize(self, irrigation_config: list[dict[str, Any]]) -> None:
         for cfg in irrigation_config:
-            ctrl = self._build_controller(cfg)
+            ctrl = self._build_controller(cfg, [])
             if ctrl is None:
                 continue
             self._controllers[ctrl.id] = ctrl
 
-    def _build_controller(self, cfg: dict[str, Any]) -> IrrigationController | None:
+    def _build_controller(self, cfg: dict[str, Any], problems: list[str]) -> IrrigationController | None:
+        """The controller ``cfg`` describes, without the zones and water sources that cannot work.
+
+        What it lacks, or why there is none, is logged and added to ``problems``.
+        """
         ctrl_id = str(cfg.get("id", "")).strip()
         if not ctrl_id:
             _LOGGER.error("Irrigation controller missing required field 'id': %s", cfg)
+            problems.append("no id")
             return None
 
         name = str(cfg.get("name", ctrl_id)).strip() or ctrl_id
 
         zones: list[IrrigationZone] = []
         for zone_cfg in cfg.get("zones", []):
-            zone = self._build_zone(zone_cfg)
+            zone = self._build_zone(zone_cfg, problems)
             if zone is not None:
                 zones.append(zone)
 
         if not zones:
             _LOGGER.warning("Irrigation controller '%s' has no valid zones", ctrl_id)
+            problems.append("no zone is left")
             return None
 
         # Build water sources
         water_sources: list[WaterSource] = []
         for ws_cfg in cfg.get("water_sources", []):
-            ws = self._build_water_source(ws_cfg)
+            ws = self._build_water_source(ws_cfg, problems)
             if ws is not None:
                 water_sources.append(ws)
 
@@ -103,17 +110,19 @@ class IrrigationManager:
             area_id=cfg.get("area"),
         )
 
-    def _build_zone(self, zone_cfg: dict[str, Any]) -> IrrigationZone | None:
+    def _build_zone(self, zone_cfg: dict[str, Any], problems: list[str]) -> IrrigationZone | None:
         zone_id = str(zone_cfg.get("id", "")).strip()
         valve_id = str(zone_cfg.get("valve_id", "")).strip()
 
         if not zone_id or not valve_id:
             _LOGGER.error("Irrigation zone missing required fields 'id' or 'valve_id': %s", zone_cfg)
+            problems.append(f"zone '{zone_id}': no id or valve_id")
             return None
 
         valve: BasicOutput | None = self._manager.outputs.get_output(valve_id)
         if valve is None:
             _LOGGER.error("Irrigation zone '%s': valve '%s' not found", zone_id, valve_id)
+            problems.append(f"zone '{zone_id}': valve '{valve_id}' not found")
             return None
 
         # Home Assistant, the panel and the MCP tools set durations in whole
@@ -141,11 +150,12 @@ class IrrigationManager:
             run_every_n=run_every_n,
         )
 
-    def _build_water_source(self, ws_cfg: dict[str, Any]) -> WaterSource | None:
+    def _build_water_source(self, ws_cfg: dict[str, Any], problems: list[str]) -> WaterSource | None:
         """Build a WaterSource from config.
 
         Args:
             ws_cfg: Water source configuration dict.
+            problems: Why there is none is added here.
 
         Returns:
             WaterSource instance or None if config is invalid.
@@ -153,6 +163,7 @@ class IrrigationManager:
         ws_id = str(ws_cfg.get("id", "")).strip()
         if not ws_id:
             _LOGGER.error("Water source missing required field 'id': %s", ws_cfg)
+            problems.append("water source '': no id")
             return None
 
         name = str(ws_cfg.get("name", ws_id)).strip() or ws_id
@@ -160,6 +171,7 @@ class IrrigationManager:
         output_ids = ws_cfg.get("outputs", [])
         if not isinstance(output_ids, list) or not output_ids:
             _LOGGER.error("Water source '%s' must have at least one output", ws_id)
+            problems.append(f"water source '{ws_id}': no outputs")
             return None
 
         outputs = []
@@ -167,6 +179,7 @@ class IrrigationManager:
             output = self._manager.outputs.get_output(str(oid))
             if output is None:
                 _LOGGER.error("Water source '%s': output '%s' not found", ws_id, oid)
+                problems.append(f"water source '{ws_id}': output '{oid}' not found")
                 return None
             outputs.append(output)
 
@@ -252,19 +265,28 @@ class IrrigationManager:
 
         Handles adding, removing, and updating irrigation controllers
         without requiring a full application restart.
+
+        Raises:
+            ReloadFailed: Some controllers, or parts of them, do not work, by
+                the section their entry is in. Raised at the end: the others
+                are reloaded.
         """
         _LOGGER.info("Reloading irrigation configuration")
 
         config = self._manager._config_helper.get_config()
         # Read from dedicated irrigation section
-        new_irrigation_config: list[dict[str, Any]] = list(config.get("irrigation", []))
+        new_irrigation_config: list[tuple[str, dict[str, Any]]] = [
+            ("irrigation", cfg) for cfg in config.get("irrigation") or []
+        ]
         # Also include irrigation entries from template section
-        for entry in config.get("template", []):
+        for entry in config.get("template") or []:
             if entry.get("platform") == "irrigation":
-                new_irrigation_config.append(entry)
+                new_irrigation_config.append(("template", entry))
+        failed: dict[str, list[str]] = {}
+        built: set[str] = set()
 
         new_ids = set()
-        for cfg in new_irrigation_config:
+        for _, cfg in new_irrigation_config:
             ctrl_id = str(cfg.get("id", "")).strip()
             if ctrl_id:
                 new_ids.add(ctrl_id)
@@ -285,31 +307,36 @@ class IrrigationManager:
             del self._controllers[ctrl_id]
 
         # Add new / update existing controllers
-        for cfg in new_irrigation_config:
+        for section, cfg in new_irrigation_config:
             ctrl_id = str(cfg.get("id", "")).strip()
-            if not ctrl_id:
-                continue
+            problems: list[str] = []
+            if ctrl_id in built:
+                problems.append("two controllers have this id; the last one is used")
+            built.add(ctrl_id)
+            try:
+                # Remove existing controller (will be re-created)
+                if ctrl_id in self._controllers:
+                    old_ctrl = self._controllers[ctrl_id]
+                    old_ctrl.stop_schedules()
+                    await old_ctrl.full_stop()
+                    del self._controllers[ctrl_id]
 
-            # Remove existing controller (will be re-created)
-            if ctrl_id in self._controllers:
-                old_ctrl = self._controllers[ctrl_id]
-                old_ctrl.stop_schedules()
-                await old_ctrl.full_stop()
-                del self._controllers[ctrl_id]
+                # Build new controller
+                ctrl = self._build_controller(cfg, problems)
+                if ctrl is not None:
+                    self._controllers[ctrl_id] = ctrl
 
-            # Build new controller
-            ctrl = self._build_controller(cfg)
-            if ctrl is None:
-                _LOGGER.error("Failed to rebuild irrigation controller '%s'", ctrl_id)
-                continue
-            self._controllers[ctrl_id] = ctrl
-
-            # Subscribe, publish discovery, start schedules
-            await self._subscribe_controller(ctrl)
-            self._publish_discovery(ctrl)
-            ctrl.start_schedules()
-            await ctrl.publish_all_states()
-            _LOGGER.info("Reloaded irrigation controller '%s'", ctrl_id)
+                    # Subscribe, publish discovery, start schedules
+                    await self._subscribe_controller(ctrl)
+                    self._publish_discovery(ctrl)
+                    ctrl.start_schedules()
+                    await ctrl.publish_all_states()
+                    _LOGGER.info("Reloaded irrigation controller '%s'", ctrl_id)
+            except Exception as err:
+                _LOGGER.exception("Failed to rebuild irrigation controller '%s'", ctrl_id)
+                problems.append(reason_of(err))
+            if problems:
+                failed.setdefault(section, []).append(f"irrigation '{ctrl_id}': {'; '.join(problems)}")
 
         # Unsubscribe topics of controllers, zones and schedules that are gone
         stale_topics = self._subscribed_topics - self._topic_handlers.keys()
@@ -322,6 +349,8 @@ class IrrigationManager:
             "Irrigation reload complete: %d controllers active",
             len(self._controllers),
         )
+        if failed:
+            raise ReloadFailed({section: "; ".join(errors) for section, errors in failed.items()})
 
     def _remove_discovery(self, ctrl: IrrigationController) -> None:
         """Remove HA discovery messages for an irrigation controller.

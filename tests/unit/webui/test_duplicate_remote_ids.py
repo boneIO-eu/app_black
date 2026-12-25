@@ -84,7 +84,7 @@ async def test_different_entries_pass(stored):
 
 async def test_the_last_of_two_devices_with_one_id_is_used(caplog):
     manager = RemoteDeviceManager()
-    with caplog.at_level(logging.ERROR):
+    with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError, match="'Two' is used, not 'One'"):
         await manager.reload([mqtt("salon", "One"), mqtt("salon", "Two")])
     assert manager.get_device("salon").name == "Two"
     assert len(caplog.records) == 1
@@ -93,7 +93,8 @@ async def test_the_last_of_two_devices_with_one_id_is_used(caplog):
 
 async def test_a_broken_last_entry_leaves_the_first_to_be_used():
     manager = RemoteDeviceManager()
-    await manager.reload([mqtt("salon", "One"), {"id": "salon", "protocol": "can"}])
+    with pytest.raises(RuntimeError, match="no valid can.serial"):
+        await manager.reload([mqtt("salon", "One"), {"id": "salon", "protocol": "can"}])
     assert manager.get_device("salon").name == "One"
 
 
@@ -114,7 +115,8 @@ async def test_start_and_reload_choose_the_same_of_an_early_and_a_late_protocol(
     assert manager.get_device("salon") is None
     await manager.initialize(0, light_started=True)
     assert manager.get_device("salon").name == pair[1]["name"]
-    await manager.reload(config)
+    with pytest.raises(RuntimeError, match="two devices have this id"):
+        await manager.reload(config)
     assert manager.get_device("salon").name == pair[1]["name"]
 
 

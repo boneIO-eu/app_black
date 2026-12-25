@@ -41,6 +41,7 @@ from boneio.core.manager.action_conditions import (
 )
 from boneio.core.utils.naming import resolve_id
 from boneio.core.utils.sun import FACADE_EVENTS
+from boneio.exceptions import reason_of
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
@@ -281,25 +282,22 @@ class Scheduler:
 
     # ── configuration ────────────────────────────────────────────────────
 
-    def _load(self, schedules: list[dict]) -> None:
-        """Build entries and parse their actions once."""
+    def _load(self, schedules: list[dict], errors: list[str] | None = None) -> None:
+        """Build entries and parse their actions once.
+
+        What fails is added to ``errors``, whatever it was, and the other
+        schedules are built; without it the first failure is raised.
+        """
         self._entries = []
         for index, config in enumerate(schedules or []):
-            entry = _Entry(config, index)
-            # The same parser the inputs use, so a schedule's actions support
-            # exactly what a button's do — including their own conditions.
-            parsed = self._manager.parse_actions(entry.id, {"fire": config.get("actions", [])})
-            entry.actions = parsed.get("fire", [])
-            self._restore(entry)
-            if not entry.actions:
-                _LOGGER.warning(
-                    "Schedule '%s' has no usable actions; it will not be armed.", entry.id
-                )
-                # After the restore, deliberately: a schedule with nothing to
-                # do stays unarmed no matter what anyone switched on.
-                entry.enabled = False
-            entry.condition = precompile_conditions(config, self._manager.sun)
-            self._entries.append(entry)
+            try:
+                self._load_entry(config, index, errors)
+            except Exception as err:
+                if errors is None:
+                    raise
+                schedule_id = config.get("id") or config.get("name") or ""
+                _LOGGER.exception("Could not set up schedule '%s'", schedule_id)
+                errors.append(f"schedule '{schedule_id}': {reason_of(err)}")
 
         if self._entries:
             _LOGGER.info(
@@ -307,6 +305,26 @@ class Scheduler:
                 len(self._entries),
                 [e.id for e in self._entries],
             )
+
+    def _load_entry(self, config: dict, index: int, errors: list[str] | None) -> None:
+        """Build one schedule; one with nothing to do is kept unarmed and added to ``errors``."""
+        entry = _Entry(config, index)
+        # The same parser the inputs use, so a schedule's actions support
+        # exactly what a button's do — including their own conditions.
+        parsed = self._manager.parse_actions(entry.id, {"fire": config.get("actions", [])})
+        entry.actions = parsed.get("fire", [])
+        self._restore(entry)
+        if not entry.actions:
+            _LOGGER.warning(
+                "Schedule '%s' has no usable actions; it will not be armed.", entry.id
+            )
+            if errors is not None and entry.config_enabled and config.get("actions"):
+                errors.append(f"schedule '{entry.id}': none of its actions can run")
+            # After the restore, deliberately: a schedule with nothing to
+            # do stays unarmed no matter what anyone switched on.
+            entry.enabled = False
+        entry.condition = precompile_conditions(config, self._manager.sun)
+        self._entries.append(entry)
 
     # ── persistence ──────────────────────────────────────────────────────
 
@@ -520,20 +538,28 @@ class Scheduler:
         return True
 
     async def reload(self, schedules: list[dict] | None) -> None:
-        """Adopt a new ``schedule:`` section, disarming the old one first."""
+        """Adopt a new ``schedule:`` section, disarming the old one first.
+
+        Raises:
+            RuntimeError: Some schedules will not fire. Raised at the end: the
+                others are armed.
+        """
+        errors: list[str] = []
         for entry in self._entries:
             entry.disarm()
-        self._load(schedules or [])
+        self._load(schedules or [], errors)
         self._skipped_today.clear()
         if self._running:
-            self._plan()
+            self._plan(errors)
             self.publish_discovery()
             self.announce_all()
+        if errors:
+            raise RuntimeError("; ".join(errors))
 
     # ── lifecycle ────────────────────────────────────────────────────────
 
-    async def start(self) -> None:
-        """Arm the schedules and keep them armed.
+    async def start(self, errors: list[str] | None = None) -> None:
+        """Arm the schedules and keep them armed; ``errors`` as in :meth:`_plan`.
 
         Catch-up runs here and only here: a schedule due while the device was
         off is a startup question, and re-asking it every minute would fire it
@@ -545,7 +571,7 @@ class Scheduler:
         if not self._entries:
             return
         self._catch_up()
-        self._plan()
+        self._plan(errors)
         self.publish_discovery()
         self.announce_all()
         self._task = self._manager.append_task(coro=self._supervise, name="scheduler")
@@ -609,8 +635,8 @@ class Scheduler:
             )
         return False
 
-    def _plan(self) -> None:
-        """Make each enabled schedule's armed timer match its next firing."""
+    def _plan(self, errors: list[str] | None = None) -> None:
+        """Make each enabled schedule's armed timer match its next firing; ``errors`` gets those that have none."""
         now = datetime.now().astimezone()
         if not self._clock_ready(now):
             return
@@ -625,6 +651,8 @@ class Scheduler:
             except Exception as err:  # noqa: BLE001 - one bad entry, not all
                 entry.last_error = str(err)
                 _LOGGER.error("Schedule '%s': cannot compute next firing: %s", entry.id, err)
+                if errors is not None:
+                    errors.append(f"schedule '{entry.id}': {reason_of(err)}")
                 entry.disarm()
                 continue
 

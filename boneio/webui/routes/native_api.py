@@ -868,7 +868,8 @@ async def _rename(state: Any, key: ApiKey, old: str, new: str) -> str | None:
         _LOGGER.exception("Area '%s' is renamed in the file but not on the controller", old)
         return "internal"
     if result.get("status") != "success":
-        _LOGGER.error("Area '%s' is renamed in the file but not on the controller: %s", old, result.get("message"))
+        _LOGGER.error("Area '%s' is renamed in the file but not on the controller: %s", old,
+                      result.get("message") or result.get("failed_sections"))
         return "internal"
     _LOGGER.info("API key '%s' renamed area '%s' to '%s'", key.name, old, new)
     await config_core.tell_panels(["areas"])
@@ -936,7 +937,7 @@ async def _name(state: Any, key: ApiKey, device: str, target: tuple[str, str, st
     """
     from boneio.webui.routes import config_backups, config_core
 
-    _, section, item_id = target
+    source, section, item_id = target
     manager = state.manager
     try:
         # As the file will be changed: a request it turns down costs no backup.
@@ -963,8 +964,12 @@ async def _name(state: Any, key: ApiKey, device: str, target: tuple[str, str, st
         _LOGGER.exception("%s is renamed in the file but not on the controller", device)
         return "internal"
     if result.get("status") != "success":
-        _LOGGER.error("%s is renamed in the file but not on the controller: %s", device, result.get("message"))
-        return "internal"
+        why = result.get("message") or result.get("failed_sections")
+        # Another entry of the section that cannot work is no failure of this one.
+        if getattr(manager.live_item(source, item_id), "name", None) != name:
+            _LOGGER.error("%s is renamed in the file but not on the controller: %s", device, why)
+            return "internal"
+        _LOGGER.warning("%s is renamed; not all of '%s' was reloaded: %s", device, section, why)
     _LOGGER.info("API key '%s' renamed %s to '%s'", key.name, device, name)
     await config_core.tell_panels([section])
     return None

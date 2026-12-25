@@ -12,6 +12,8 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 mock_gpiod = MagicMock()
 sys.modules.setdefault("gpiod", mock_gpiod)
 sys.modules.setdefault("gpiod.line", mock_gpiod.line)
@@ -140,7 +142,8 @@ def test_sensor_on_an_output_that_is_off_waits_for_it():
 def test_sensor_keeps_its_output_when_the_new_one_does_not_exist():
     sm, sensor = _sensor_manager({})
 
-    _reload_sensors(sm, "nope")
+    with pytest.raises(RuntimeError, match="virtual energy sensor 'licznik': output 'nope' not found"):
+        _reload_sensors(sm, "nope")
 
     sensor.rebind_output.assert_not_called()
     sm._manager._event_bus.add_event_listener.assert_not_called()

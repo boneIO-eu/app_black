@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from boneio.core.manager.templates.alarm import AlarmManager
 from boneio.core.manager.templates.gate_cover import GateCoverManager
 from boneio.core.manager.templates.thermostat import ThermostatManager
+from boneio.exceptions import reason_of
 
 if TYPE_CHECKING:
     from boneio.core.manager.manager import Manager
@@ -190,79 +191,55 @@ class TemplateManager:
 
         Handles adding, removing, and updating all template entities
         without requiring a full application restart.
+
+        Raises:
+            RuntimeError: Some entries, or parts of them, do not work. Raised
+                at the end: the others are reloaded.
         """
         _LOGGER.info("Reloading template configuration")
 
         config = self._manager._config_helper.get_config()
-        new_template_config: list[dict[str, Any]] = config.get("template", [])
+        kinds = {
+            "thermostat": ("thermostat", self._thermostats),
+            "alarm_control_panel": ("alarm panel", self._alarms),
+            "gate_cover": ("gate cover", self._gates),
+        }
+        errors: list[str] = []
 
         # Build maps of new entities by ID
-        new_thermostats: dict[str, dict[str, Any]] = {}
-        new_alarms: dict[str, dict[str, Any]] = {}
-        new_gates: dict[str, dict[str, Any]] = {}
-        for entry in new_template_config:
+        new: dict[str, dict[str, dict[str, Any]]] = {platform: {} for platform in kinds}
+        for entry in config.get("template") or []:
             platform = entry.get("platform", "")
             eid = entry.get("id", "")
-            if not eid:
-                continue
-            if platform == "thermostat":
-                new_thermostats[eid] = entry
-            elif platform == "alarm_control_panel":
-                new_alarms[eid] = entry
-            elif platform == "gate_cover":
-                new_gates[eid] = entry
-
-        current_thermostat_ids = {t.id for t in self._thermostats.items}
-        current_alarm_ids = {a.id for a in self._alarms.items}
-        current_gate_ids = {g.id for g in self._gates.items}
+            if platform == "irrigation":
+                continue  # IrrigationManager's, though it stands in this section
+            if platform not in kinds:
+                errors.append(f"template '{eid}': unknown platform '{platform}'")
+            elif not eid:
+                errors.append(f"{kinds[platform][0]} '': no id")
+            else:
+                if eid in new[platform]:
+                    errors.append(f"{kinds[platform][0]} '{eid}': two entries have this id; the last one is used")
+                new[platform][eid] = entry
 
         # --- Remove deleted ---
-        for tid in current_thermostat_ids - set(new_thermostats.keys()):
-            await self._thermostats.remove(tid)
-        for aid in current_alarm_ids - set(new_alarms.keys()):
-            await self._alarms.remove(aid)
-        for gid in current_gate_ids - set(new_gates.keys()):
-            await self._gates.remove(gid)
+        for platform, (_, manager) in kinds.items():
+            for eid in {item.id for item in manager.items} - set(new[platform]):
+                await manager.remove(eid)
 
-        # --- Add new / update existing thermostats ---
-        for eid, entry in new_thermostats.items():
-            if eid in current_thermostat_ids:
-                await self._thermostats.remove(eid)
-            try:
-                self._thermostats.configure(entry)
-            except Exception as err:
-                _LOGGER.error("Failed to configure thermostat '%s': %s", eid, err)
-                continue
-            thermostat = self._thermostats.get(eid)
-            if thermostat:
-                await thermostat.start()
-
-        # --- Add new / update existing alarm panels ---
-        for eid, entry in new_alarms.items():
-            if eid in current_alarm_ids:
-                await self._alarms.remove(eid)
-            try:
-                self._alarms.configure(entry)
-            except Exception as err:
-                _LOGGER.error("Failed to configure alarm panel '%s': %s", eid, err)
-                continue
-            alarm = self._alarms.get(eid)
-            if alarm:
-                await alarm.start()
-
-        # --- Add new / update existing gate covers ---
-        for eid, entry in new_gates.items():
-            if eid in current_gate_ids:
-                await self._gates.remove(eid)
-            try:
-                self._gates.configure(entry)
-            except Exception as err:
-                _LOGGER.error("Failed to configure gate cover '%s': %s", eid, err)
-                continue
-            gate = self._gates.get(eid)
-            if gate:
-                self._gates.sync_initial_state(gate)
-                await gate.start()
+        # --- Add new / update existing ---
+        for platform, (kind, manager) in kinds.items():
+            for eid, entry in new[platform].items():
+                try:
+                    await manager.remove(eid)
+                    errors += [f"{kind} '{eid}': {what}" for what in manager.configure(entry) or ()]
+                    item = manager.get(eid)
+                    if manager is self._gates:
+                        self._gates.sync_initial_state(item)
+                    await item.start()
+                except Exception as err:
+                    _LOGGER.error("Failed to configure %s '%s': %s", kind, eid, err)
+                    errors.append(f"{kind} '{eid}': {reason_of(err)}")
 
         # Re-register all sensor EventBus listeners (clean slate)
         self._register_sensor_listeners()
@@ -273,6 +250,8 @@ class TemplateManager:
             len(self._alarms.items),
             len(self._gates.items),
         )
+        if errors:
+            raise RuntimeError("; ".join(errors))
 
     # -- Internal helpers ----------------------------------------------------
 

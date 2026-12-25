@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -345,6 +346,7 @@ def _make(config: dict, native_api: bool = True, child_devices: bool = False) ->
 def make(monkeypatch):
     for module in (binary_sensor_module, event_module):
         monkeypatch.setattr(module, "get_gpio_manager", MagicMock())
+    monkeypatch.setattr("boneio.hardware.gpio.input.get_gpio_manager", MagicMock())
     monkeypatch.setattr(inputs_module, "DISCOVERY_REMOVAL_PAUSE", 0)
     monkeypatch.setattr(bus_module, "QUIET_SECONDS", 0.05)
     return _make
@@ -537,7 +539,9 @@ async def _output_group(make) -> SimpleNamespace:
 
     async def regroup(*members):
         config["output_group"][0]["outputs"] = list(members)
-        await ctl.mgr.outputs.reload_outputs()
+        lost = pytest.raises(RuntimeError, match="'nowhere' not found") if "nowhere" in members else nullcontext()
+        with lost:
+            await ctl.mgr.outputs.reload_outputs()
         # A full announcement reads the group again.
         await ctl.mgr.outputs.send_ha_autodiscovery()
 

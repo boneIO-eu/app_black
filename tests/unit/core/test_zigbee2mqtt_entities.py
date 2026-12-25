@@ -138,7 +138,7 @@ def build(cfg=None, *, device_now=True):
     manager.inputs = SimpleNamespace(
         _inputs=inputs,
         _remote_registrar=registrar,
-        register_remote_inputs=lambda devs, cfg_: registrar.register_all(inputs, devs, cfg_),
+        register_remote_inputs=lambda devs, cfg_, errors: registrar.register_all(inputs, devs, cfg_, errors),
         unregister_remote_inputs=lambda: registrar.unregister_all(inputs),
         _broadcast_all_input_states=lambda: None,
     )
@@ -550,7 +550,8 @@ async def test_a_zigbee_output_on_a_device_that_is_not_a_bridge_is_skipped_on_re
     cfg["remote_outputs"].insert(0, {"id": "zle", "remote_source": "zigbee2mqtt", "device_id": "esp",
                                      "output_id": f"{PLUG}/state", "output_type": "light"})
     manager._config_helper.get_config.return_value = cfg
-    await manager._reload_remote_outputs()
+    with pytest.raises(RuntimeError, match="remote output 'zle': .* is not a Zigbee2MQTT bridge"):
+        await manager._reload_remote_outputs()
 
     assert manager.outputs.get_output("zle") is None
     assert manager.outputs.get_output("gniazdko") is not None

@@ -110,7 +110,8 @@ async def build(child_devices: bool = False, serial: str = "blk0001") -> SimpleN
                  "_dallas_sensors", "_adc_sensors"):
         setattr(sensors, name, [])
     sensors._virtual_energy_sensors = [
-        SimpleNamespace(id=sensor_id, name=sensor_id.upper(), _sensor_type="power", area=area, output_id="out1")
+        SimpleNamespace(id=sensor_id, name=sensor_id.upper(), _sensor_type="power", area=area, output_id="out1",
+                        rebind_output=lambda resolve: None)
         for sensor_id, area in ENERGY
     ]
     mgr.sensors = sensors

@@ -19,6 +19,7 @@ from boneio.components.virtual_switch import VirtualSwitch
 from boneio.const import VIRTUAL_SWITCH
 from boneio.core.messaging.dispatch import PRIVATE_META_KEY
 from boneio.core.utils.naming import resolve_id
+from boneio.exceptions import reason_of
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
@@ -46,13 +47,17 @@ class VirtualSwitchManager:
         if config:
             self.configure(config)
 
-    def configure(self, config: list[dict]) -> None:
+    def configure(self, config: list[dict], errors: list[str] | None = None) -> None:
         """Build the switches, restoring the state of the ones that ask for it.
+
+        One left out is added to ``errors``, and so is one whose actions
+        cannot be read; without ``errors`` the latter is raised.
 
         The manager calls this after binding the object to
         ``manager.virtual_switches``: an action that targets another switch is
         resolved through that attribute, so it has to exist by then.
         """
+        reloading, errors = errors is not None, [] if errors is None else errors
         for entry in config:
             # An explicit id wins; otherwise it is made from the name, so that
             # `name: Nie ma nas w domu` is enough and the config says the same
@@ -62,9 +67,11 @@ class VirtualSwitchManager:
                 _LOGGER.error(
                     "Virtual switch with no name to make an id from, skipping: %s", entry
                 )
+                errors.append("virtual switch '': no id or name")
                 continue
             if switch_id in self._switches:
                 _LOGGER.error("Duplicate virtual switch id '%s', skipping.", switch_id)
+                errors.append(f"virtual switch '{switch_id}': another one has this id")
                 continue
 
             restore = entry.get("restore_state", True)
@@ -104,14 +111,16 @@ class VirtualSwitchManager:
         # resolving that needs every switch to exist first.
         for entry in config:
             switch = self._switches.get(resolve_id(entry))
-            if switch is None:
-                continue
             raw = entry.get("actions") or {}
-            if not raw:
+            if switch is None or not raw:
                 continue
-            switch.set_actions(
-                self._manager.parse_actions(pin=switch.id, actions=raw)
-            )
+            try:
+                switch.set_actions(self._manager.parse_actions(pin=switch.id, actions=raw))
+            except Exception as err:
+                if not reloading:
+                    raise
+                _LOGGER.exception("Could not set the actions of virtual switch '%s'", switch.id)
+                errors.append(f"virtual switch '{switch.id}': its actions: {reason_of(err)}")
 
         if self._switches:
             _LOGGER.info(
@@ -234,12 +243,17 @@ class VirtualSwitchManager:
         on: a reload is not somebody flipping the switch, and running the
         actions here would fire every configured scene each time anyone saved
         an unrelated edit on this page.
+
+        Raises:
+            RuntimeError: Some switches were left out. Raised at the end: the
+                others are there.
         """
+        errors: list[str] = []
         previous = self._switches
         previous_entries = self._entries
         self._switches = {}
         self._entries = {}
-        self.configure(config or [])
+        self.configure(config or [], errors)
 
         # Delayed actions of a switch that is gone, or whose entry changed,
         # belong to a config that no longer exists.
@@ -265,3 +279,5 @@ class VirtualSwitchManager:
                 self._remove_discovery(old)
         self.publish_discovery()
         await self.republish_states()
+        if errors:
+            raise RuntimeError("; ".join(errors))

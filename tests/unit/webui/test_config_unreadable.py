@@ -293,7 +293,9 @@ async def test_the_manager_tells_place_and_reason_apart(device):
     config.write_text(config.read_text() + "mqtt:\n  password: !!hunter2\n", encoding="utf-8")
     manager = Manager.__new__(Manager)
     manager._config_helper = device.helper
+    manager.failed_reloads = {}
     result = await manager._reload_config_locked(["remote_devices"])
+    assert "hunter2" not in manager.failed_reloads["remote_devices"]
     assert "hunter2" not in result["message"] and "hunter2" in result["reason"]
 
 

@@ -32,7 +32,7 @@ from boneio.const import (
 )
 from boneio.core.config.yaml_util import normalize_section
 from boneio.core.utils import TimePeriod
-from boneio.exceptions import I2CError
+from boneio.exceptions import I2CError, reason_of
 from boneio.integration.homeassistant import (
     ha_adc_sensor_availabilty_message,
     ha_sensor_ina_availabilty_message,
@@ -518,12 +518,14 @@ class SensorManager:
         self,
         address: str,
         sensor_config: dict,
+        errors: list[str] | None = None,
     ) -> DallasSensor | None:
         """Create Dallas temperature sensor instance.
 
         Args:
             address: Device address
             sensor_config: Sensor configuration dict
+            errors: Why there is none is added here.
 
         Returns:
             DallasSensor instance or None
@@ -560,6 +562,8 @@ class SensorManager:
             return sensor
         except Exception as err:
             _LOGGER.error("Failed to create Dallas sensor %s: %s", address, err)
+            if errors is not None:
+                errors.append(f"sensor '{sensor_config.get(ID) or address}': {reason_of(err)}")
             return None
 
     # -------------------------------------------------------------------------
@@ -690,6 +694,10 @@ class SensorManager:
         - Adding new sensors
         - Removing deleted sensors
         - Updating existing sensor configurations
+
+        Raises:
+            RuntimeError: Some entries do not work. Raised at the end: the
+                others are reloaded.
         """
         from boneio.const import SENSOR as SENSOR_SECTION
 
@@ -702,6 +710,7 @@ class SensorManager:
         # Get current sensor addresses
         current_addresses = {s._address for s in self._dallas_sensors}
         new_addresses = {s.get("address") for s in new_sensors_config if s.get("address")}
+        errors = [f"sensor '{s.get(ID) or ''}': no address" for s in new_sensors_config if not s.get("address")]
 
         # Find sensors to add and remove
         to_add = new_addresses - current_addresses
@@ -736,6 +745,7 @@ class SensorManager:
                 sensor = self._create_dallas_sensor(
                     address=address,
                     sensor_config=sensor_config,
+                    errors=errors,
                 )
                 if sensor:
                     self._dallas_sensors.append(sensor)
@@ -777,6 +787,8 @@ class SensorManager:
 
         # Broadcast updated states to WebSocket clients
         await self._broadcast_all_sensor_states()
+        if errors:
+            raise RuntimeError("; ".join(errors))
 
     async def _broadcast_all_sensor_states(self) -> None:
         """Broadcast current state of all sensors via WebSocket.
@@ -818,6 +830,10 @@ class SensorManager:
         - Adding new ADC sensors
         - Removing deleted ADC sensors (including HA discovery cleanup)
         - Updating existing sensor configurations (filters, update_interval, show_in_ha)
+
+        Raises:
+            RuntimeError: Some entries do not work. Raised at the end: the
+                others are reloaded.
         """
         from boneio.const import ADC
 
@@ -830,6 +846,7 @@ class SensorManager:
         # Get current sensor pins
         current_pins = {s._pin for s in self._adc_sensors}
         new_pins = {s.get(PIN) for s in new_adc_config if s.get(PIN)}
+        errors = [f"adc '{s.get(ID) or s.get('name') or ''}': no pin" for s in new_adc_config if not s.get(PIN)]
 
         # Find sensors to add and remove
         to_add = new_pins - current_pins
@@ -862,7 +879,12 @@ class SensorManager:
             pin = sensor_config.get(PIN)
             if pin and pin in to_add:
                 _LOGGER.info("Adding new ADC sensor on pin %s", pin)
-                sensor = self._create_adc_sensor(sensor_config)
+                try:
+                    sensor = self._create_adc_sensor(sensor_config)
+                except Exception as err:
+                    _LOGGER.error("Can't configure ADC sensor on pin %s: %s", pin, err)
+                    errors.append(f"adc '{sensor_config.get(ID) or sensor_config.get('name') or pin}': {reason_of(err)}")
+                    continue
                 if sensor:
                     self._adc_sensors.append(sensor)
 
@@ -922,6 +944,8 @@ class SensorManager:
 
         # Broadcast updated states to WebSocket clients
         await self._broadcast_adc_states()
+        if errors:
+            raise RuntimeError("; ".join(errors))
 
     async def _broadcast_adc_states(self) -> None:
         """Broadcast current state of all ADC sensors via WebSocket.
@@ -1278,6 +1302,10 @@ class SensorManager:
         - Adding new sensors
         - Removing deleted sensors
         - Updating existing sensor configurations
+
+        Raises:
+            RuntimeError: Some entries do not work. Raised at the end: the
+                others are reloaded.
         """
         from boneio.components.sensor import VirtualEnergySensor
         from boneio.core.utils.util import sanitize_string
@@ -1289,27 +1317,26 @@ class SensorManager:
         config = self._manager._config_helper.get_config()
         # The fast reload reads raw YAML: "60W" has to become the number
         # startup would have made of it before a sensor multiplies by it.
-        new_configs = normalize_section(VIRTUAL_ENERGY_SENSOR, config.get(VIRTUAL_ENERGY_SENSOR) or [])
+        errors: list[str] = []
+        new_configs = normalize_section(VIRTUAL_ENERGY_SENSOR, config.get(VIRTUAL_ENERGY_SENSOR) or [], errors)
 
         # Get current and new sensor IDs, detecting duplicates
         current_ids = {s.id for s in self._virtual_energy_sensors}
-        new_ids = set()
-        duplicate_ids = set()
+        by_id: dict[str, dict] = {}
         for cfg in new_configs:
             sensor_id = cfg.get("id") or sanitize_string(cfg.get("name", ""))
-            if sensor_id:
-                if sensor_id in new_ids:
-                    duplicate_ids.add(sensor_id)
-                    _LOGGER.error(
-                        "Duplicate virtual_energy_sensor ID '%s' detected. Only first occurrence will be used.",
-                        sensor_id,
-                    )
-                else:
-                    new_ids.add(sensor_id)
+            if sensor_id in by_id:
+                _LOGGER.error(
+                    "Duplicate virtual_energy_sensor ID '%s' detected. Only first occurrence will be used.",
+                    sensor_id,
+                )
+                errors.append(f"virtual energy sensor '{sensor_id}': another one has this id; the first one is used")
+            elif sensor_id:
+                by_id[sensor_id] = cfg
+        new_configs = list(by_id.values())
+        new_ids = set(by_id)
 
-        _LOGGER.debug(
-            "Virtual energy sensors - current: %s, new: %s, duplicates: %s", current_ids, new_ids, duplicate_ids
-        )
+        _LOGGER.debug("Virtual energy sensors - current: %s, new: %s", current_ids, new_ids)
 
         # Find sensors to add and remove
         to_add = new_ids - current_ids
@@ -1346,19 +1373,19 @@ class SensorManager:
                     # Remove from list
                     self._virtual_energy_sensors.remove(sensor)
 
-        # Add new sensors (skip duplicates - only first occurrence is used)
-        added_ids = set()
-        for cfg in new_configs:
-            sensor_id = cfg.get("id") or sanitize_string(cfg.get("name", ""))
-            if sensor_id and sensor_id in to_add and sensor_id not in added_ids and sensor_id not in duplicate_ids:
+        # Add new sensors
+        for sensor_id, cfg in by_id.items():
+            if sensor_id in to_add:
                 _LOGGER.info("Adding new virtual energy sensor: %s", sensor_id)
-                self._create_virtual_energy_sensor(cfg)
-                added_ids.add(sensor_id)
+                try:
+                    self._create_virtual_energy_sensor(cfg)
+                except Exception as err:
+                    _LOGGER.error("Can't set up virtual energy sensor '%s': %s", sensor_id, err)
+                    errors.append(f"virtual energy sensor '{sensor_id}': {reason_of(err)}")
 
         # Update existing sensors
-        for cfg in new_configs:
-            sensor_id = cfg.get("id") or sanitize_string(cfg.get("name", ""))
-            if sensor_id and sensor_id not in to_add and sensor_id not in to_remove:
+        for sensor_id, cfg in by_id.items():
+            if sensor_id not in to_add:
                 for sensor in self._virtual_energy_sensors:
                     if sensor.id == sensor_id:
                         # Update sensor properties
@@ -1382,7 +1409,9 @@ class SensorManager:
 
                         new_output_id = str(cfg.get("output_id") or "")
                         if new_output_id and new_output_id != sensor.output_id:
-                            self._move_virtual_energy_sensor(sensor, new_output_id)
+                            why = self._move_virtual_energy_sensor(sensor, new_output_id)
+                            if why:
+                                errors.append(f"virtual energy sensor '{sensor_id}': {why}")
 
                         # Resend HA autodiscovery with updated info
                         area = cfg.get("area")
@@ -1403,9 +1432,11 @@ class SensorManager:
 
         # Broadcast updated states
         await self._broadcast_virtual_energy_states()
+        if errors:
+            raise RuntimeError("; ".join(errors))
 
-    def _move_virtual_energy_sensor(self, sensor: VirtualEnergySensor, output_id: str) -> None:
-        """Make an existing sensor track another output, keeping what it counted.
+    def _move_virtual_energy_sensor(self, sensor: VirtualEnergySensor, output_id: str) -> str | None:
+        """Make an existing sensor track another output, keeping what it counted; why not, if it cannot.
 
         Args:
             sensor: The sensor whose ``output_id`` changed in the config.
@@ -1419,7 +1450,7 @@ class SensorManager:
                 output_id,
                 sensor.output_id,
             )
-            return
+            return f"output '{output_id}' not found, it still follows '{sensor.output_id}'"
         _LOGGER.info("Virtual energy sensor %s now tracks %s (was %s)", sensor.id, output_id, sensor.output_id)
         # Close the period counted on the old output before switching.
         sensor.stop_tracking()
@@ -1436,12 +1467,16 @@ class SensorManager:
         )
         if output.state == ON:
             sensor.start_tracking()
+        return None
 
     def _create_virtual_energy_sensor(self, config: dict) -> None:
         """Create a single virtual energy sensor from config.
 
         Args:
             config: Sensor configuration dictionary
+
+        Raises:
+            ValueError: It cannot work; the text says why.
         """
         from boneio.components.sensor import VirtualEnergySensor
         from boneio.core.utils.util import sanitize_string
@@ -1452,19 +1487,12 @@ class SensorManager:
         sensor_type = config.get("sensor_type")
 
         if not name or not output_id or not sensor_type:
-            _LOGGER.error(
-                "Invalid virtual_energy_sensor config: name=%s, output_id=%s, sensor_type=%s",
-                name,
-                output_id,
-                sensor_type,
-            )
-            return
+            raise ValueError("name, output_id and sensor_type are required")
 
         # Get the output reference
         output = self._manager.outputs.get_output(output_id)
         if not output:
-            _LOGGER.error("Output '%s' not found for virtual_energy_sensor '%s'", output_id, name)
-            return
+            raise ValueError(f"output '{output_id}' not found")
 
         # Generate ID if not provided
         sensor_id = config.get("id") or sanitize_string(name)
@@ -1475,11 +1503,9 @@ class SensorManager:
         flow_rate = config.get("flow_rate") if sensor_type == "water" else None
 
         if sensor_type == "power" and power_usage is None:
-            _LOGGER.error("power_usage required for sensor_type='power' in virtual_energy_sensor '%s'", name)
-            return
+            raise ValueError("power_usage is required for sensor_type 'power'")
         if sensor_type == "water" and flow_rate is None:
-            _LOGGER.error("flow_rate required for sensor_type='water' in virtual_energy_sensor '%s'", name)
-            return
+            raise ValueError("flow_rate is required for sensor_type 'water'")
 
         # Create the sensor
         sensor = VirtualEnergySensor(

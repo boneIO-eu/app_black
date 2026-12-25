@@ -313,9 +313,15 @@ class DisplayManager:
         
         Reloads screens list, screen order, extra sensors, and screensaver timeout
         without reinitializing the I2C hardware.
+
+        Raises:
+            RuntimeError: The display is configured and not running.
         """
         if not self._oled:
             _LOGGER.warning("Cannot reload OLED: display not initialized")
+            oled_config = self._manager._config_helper.get_config().get("oled")
+            if oled_config and oled_config.get("enabled") is not False:
+                raise RuntimeError("the display is not running; it is started with the controller, so restart it")
             return
 
         try:
@@ -366,6 +372,7 @@ class DisplayManager:
             )
         except Exception as e:
             _LOGGER.error("Failed to reload OLED configuration: %s", e, exc_info=True)
+            raise
 
     async def send_ha_autodiscovery(self) -> None:
         """Send Home Assistant autodiscovery for OLED entities."""

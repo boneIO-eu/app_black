@@ -112,7 +112,7 @@ async def test_move_group_to_area_reannounces():
 
 def test_area_item_finds_group():
     group = _group()
-    assert _manager(group)._area_item("cover", "parter") is group
+    assert _manager(group).live_item("cover", "parter") is group
 
 
 def test_validation_member_with_accents_and_stripped_group_id():

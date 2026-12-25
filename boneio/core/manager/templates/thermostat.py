@@ -57,6 +57,9 @@ class ThermostatManager:
 
         Args:
             config: Thermostat configuration dictionary.
+
+        Raises:
+            ValueError: It cannot work; the text says why.
         """
         entity_id = config.get("id", "")
         name = config.get("name", entity_id)
@@ -81,19 +84,14 @@ class ThermostatManager:
         max_temp = config.get("max_temperature", 35.0)
 
         if not entity_id or not sensor_ids or not output_id:
-            _LOGGER.error(
-                "Thermostat config missing required fields (id, sensor_id(s), output_id): %s",
-                config,
-            )
-            return
+            raise ValueError("id, sensor_id(s) and output_id are required")
 
         # Resolve output
         output = self._manager.outputs.get_output(output_id)
         if output is None:
             output = self._manager.outputs.get_output_group(output_id)
         if output is None:
-            _LOGGER.error("Thermostat %s: output '%s' not found", entity_id, output_id)
-            return
+            raise ValueError(f"output '{output_id}' not found")
 
         thermostat = BoneIOThermostat(
             id=entity_id,

@@ -20,6 +20,7 @@ from boneio.core.remote.base import (
 )
 from boneio.core.remote.mqtt import MQTTRemoteDevice
 from boneio.core.utils.naming import is_serial
+from boneio.exceptions import reason_of
 
 if TYPE_CHECKING:
     from boneio.core.events import EventBus
@@ -161,7 +162,7 @@ class RemoteDeviceManager:
 
     async def _configure_devices(
         self, config: list[dict[str, Any]], kept: dict[str, RemoteDevice] | None = None
-    ) -> None:
+    ) -> list[str]:
         """Configure remote devices from config.
 
         Of two entries with one id the last that can be built is used.
@@ -175,26 +176,35 @@ class RemoteDeviceManager:
         Args:
             config: List of remote device configurations
             kept: Devices to go on with instead of a new one, by id
+
+        Returns:
+            Which entries are not used, and why
         """
+        errors: list[str] = []
         used: dict[str, str] = {}  # id -> name of the entry configured under it
         for device_config in config:
             await asyncio.sleep(0)
             try:
                 device = (kept or {}).get(device_config.get("id", "")) or self._create_device(device_config)
-                if device:
-                    name = device_config.get("name") or device.id
-                    if device.id in used:
-                        _LOGGER.error(
-                            "Two remote devices have the id '%s': '%s' is used, not '%s'",
-                            device.id, name, used[device.id],
-                        )
-                    used[device.id] = name
-                    self._devices[device.id] = device
-                    _LOGGER.info("Configured remote device '%s' (protocol=%s)", device.name, device.protocol.value)
-                    # Publish managed_by to the remote device
-                    self._publish_managed_by(device)
+                name = device_config.get("name") or device.id
+                if device.id in used:
+                    _LOGGER.error(
+                        "Two remote devices have the id '%s': '%s' is used, not '%s'",
+                        device.id, name, used[device.id],
+                    )
+                    errors.append(
+                        f"remote device '{device.id}': two devices have this id; "
+                        f"'{name}' is used, not '{used[device.id]}'"
+                    )
+                used[device.id] = name
+                self._devices[device.id] = device
+                _LOGGER.info("Configured remote device '%s' (protocol=%s)", device.name, device.protocol.value)
+                # Publish managed_by to the remote device
+                self._publish_managed_by(device)
             except Exception as e:
                 _LOGGER.error("Failed to configure remote device '%s': %s", device_config.get("id", "unknown"), e)
+                errors.append(f"remote device '{device_config.get('id') or ''}': {reason_of(e)}")
+        return errors
 
     def _publish_managed_by(self, device: RemoteDevice) -> None:
         """Publish managed_by message to remote device.
@@ -234,14 +244,18 @@ class RemoteDeviceManager:
         )
         _LOGGER.info("Published managed_by to %s (topic=%s)", device.id, topic)
 
-    def _create_device(self, config: dict[str, Any]) -> RemoteDevice | None:
+    def _create_device(self, config: dict[str, Any]) -> RemoteDevice:
         """Create remote device from config.
 
         Args:
             config: Device configuration
 
         Returns:
-            RemoteDevice instance or None if creation failed
+            RemoteDevice instance
+
+        Raises:
+            ValueError: The entry cannot work; the text says why. Another
+                exception says so too.
         """
         device_id = config.get("id")
         name = config.get("name") or device_id or "unknown"
@@ -249,14 +263,12 @@ class RemoteDeviceManager:
         device_type_str = config.get("device_type", "boneio_black")  # the schema default
 
         if not device_id:
-            _LOGGER.error("Remote device config missing 'id'")
-            return None
+            raise ValueError("no id")
 
         try:
             protocol = RemoteDeviceProtocol(protocol_str)
         except ValueError:
-            _LOGGER.error("Unknown protocol '%s' for device '%s'", protocol_str, device_id)
-            return None
+            raise ValueError(f"unknown protocol '{protocol_str}'") from None
 
         try:
             device_type = RemoteDeviceType(device_type_str)
@@ -273,16 +285,13 @@ class RemoteDeviceManager:
             try:
                 serial = int((config.get("can") or {})["serial"], 16)
             except (KeyError, TypeError, ValueError):
-                _LOGGER.error("CAN device '%s' has no valid can.serial", device_id)
-                return None
+                raise ValueError("no valid can.serial") from None
             cls = BlackDevice if device_type is RemoteDeviceType.BONEIO_BLACK else EdgeInput4Device
             return cls(id=device_id, name=name, serial=serial)
         elif protocol == RemoteDeviceProtocol.LOX:
-            _LOGGER.warning("Lox protocol not yet implemented for device '%s'", device_id)
-            return None
+            raise ValueError("the lox protocol is not implemented yet")
         elif protocol == RemoteDeviceProtocol.ESPHOME_UDP:
-            _LOGGER.warning("ESPHome UDP protocol not yet implemented for device '%s'", device_id)
-            return None
+            raise ValueError("the ESPHome UDP protocol is not implemented yet")
         elif protocol == RemoteDeviceProtocol.ESPHOME_API:
             return self._create_esphome_device(device_id, name, config)
         elif protocol == RemoteDeviceProtocol.WLED:
@@ -300,8 +309,7 @@ class RemoteDeviceManager:
         elif protocol == RemoteDeviceProtocol.BONEIO_API:
             return self._create_boneio_api_device(device_id, name, config)
         else:
-            _LOGGER.error("Unsupported protocol '%s' for device '%s'", protocol, device_id)
-            return None
+            raise ValueError(f"unsupported protocol '{protocol}'")
 
     @staticmethod
     def _boneio_api_address(config: dict[str, Any]) -> tuple[str, int, str]:
@@ -315,18 +323,16 @@ class RemoteDeviceManager:
             raise ValueError("not a serial")
         return str(block["host"]), int(block.get("port") or 8443), serial
 
-    def _create_boneio_api_device(self, device_id: str, name: str, config: dict[str, Any]) -> RemoteDevice | None:
+    def _create_boneio_api_device(self, device_id: str, name: str, config: dict[str, Any]) -> RemoteDevice:
         """Another boneIO Black over its native API; its key and trust are read when it connects."""
         from boneio.core.remote.boneio_api import BoneioApiDevice
 
         if self.controllers is None:
-            _LOGGER.error("No store of paired controllers - cannot create device '%s'", device_id)
-            return None
+            raise ValueError("no store of paired controllers")
         try:
             host, port, serial = self._boneio_api_address(config)
         except (KeyError, TypeError, ValueError):
-            _LOGGER.error("Device '%s' has no valid host, port and serial in boneio_api", device_id)
-            return None
+            raise ValueError("no valid host, port and serial in boneio_api") from None
         return BoneioApiDevice(device_id, name, host, port, serial, self.controllers)
 
     def _create_mqtt_device(
@@ -335,7 +341,7 @@ class RemoteDeviceManager:
         name: str,
         device_type: RemoteDeviceType,
         config: dict[str, Any],
-    ) -> MQTTRemoteDevice | None:
+    ) -> MQTTRemoteDevice:
         """Create MQTT remote device.
 
         Args:
@@ -345,7 +351,7 @@ class RemoteDeviceManager:
             config: Full device configuration
 
         Returns:
-            MQTTRemoteDevice instance or None if creation failed
+            MQTTRemoteDevice instance
         """
         mqtt_config = config.get("mqtt", {})
         outputs = mqtt_config.get("outputs", [])
@@ -374,7 +380,7 @@ class RemoteDeviceManager:
         device_id: str,
         name: str,
         config: dict[str, Any],
-    ) -> RemoteDevice | None:
+    ) -> RemoteDevice:
         """Create ESPHome API remote device.
 
         Args:
@@ -383,20 +389,18 @@ class RemoteDeviceManager:
             config: Full device configuration
 
         Returns:
-            ESPHomeRemoteDevice instance or None if creation failed
+            ESPHomeRemoteDevice instance
         """
         from boneio.core.remote.esphome import ESPHOME_API_AVAILABLE, ESPHomeRemoteDevice
 
         if not ESPHOME_API_AVAILABLE:
-            _LOGGER.error("aioesphomeapi not installed - cannot create ESPHome device '%s'", device_id)
-            return None
+            raise ValueError("aioesphomeapi is not installed")
 
         esphome_config = config.get("esphome_api", {})
         host = esphome_config.get("host")
 
         if not host:
-            _LOGGER.error("ESPHome device '%s' missing 'host' in esphome_api config", device_id)
-            return None
+            raise ValueError("no host in esphome_api")
 
         port = esphome_config.get("port", 6053)
         password = esphome_config.get("password", "")
@@ -422,7 +426,7 @@ class RemoteDeviceManager:
         device_id: str,
         name: str,
         config: dict[str, Any],
-    ) -> RemoteDevice | None:
+    ) -> RemoteDevice:
         """Create WLED remote device.
 
         Args:
@@ -431,7 +435,7 @@ class RemoteDeviceManager:
             config: Full device configuration
 
         Returns:
-            WLEDRemoteDevice instance or None if creation failed
+            WLEDRemoteDevice instance
         """
         from boneio.core.remote.wled import WLEDRemoteDevice
 
@@ -439,8 +443,7 @@ class RemoteDeviceManager:
         host = wled_config.get("host")
 
         if not host:
-            _LOGGER.error("WLED device '%s' missing 'host' in wled config", device_id)
-            return None
+            raise ValueError("no host in wled")
 
         port = wled_config.get("port", 80)
         segments = wled_config.get("segments", [])
@@ -526,12 +529,13 @@ class RemoteDeviceManager:
             except Exception as e:
                 _LOGGER.error("Failed to start connection for ESPHome device '%s': %s", device_id, e)
 
-    def _start_wled_ws_listeners(self) -> None:
-        """Start WebSocket listeners for all WLED devices.
+    def _start_wled_ws_listeners(self) -> list[str]:
+        """Start WebSocket listeners for all WLED devices; returns those not started and why.
 
         Each WLED device gets a background task that maintains a persistent
         WebSocket connection for real-time state updates.
         """
+        errors: list[str] = []
         wled_devices = [
             (device_id, device)
             for device_id, device in self._devices.items()
@@ -543,9 +547,15 @@ class RemoteDeviceManager:
                 cast(Any, device).start_ws_listener()
             except Exception as e:
                 _LOGGER.error("Failed to start WLED WS for '%s': %s", device_id, e)
+                errors.append(f"remote device '{device_id}': {reason_of(e)}")
+        return errors
 
-    async def _start_boneio_api_connections(self) -> None:
-        """Connect to every controller used over its native API; returns without waiting for any."""
+    async def _start_boneio_api_connections(self) -> list[str]:
+        """Connect to every controller used over its native API, without waiting for any.
+
+        Returns those whose connection was not started, and why.
+        """
+        errors: list[str] = []
         for device_id, device in self._devices.items():
             if device.protocol != RemoteDeviceProtocol.BONEIO_API:
                 continue
@@ -553,11 +563,14 @@ class RemoteDeviceManager:
                 await cast(Any, device).start_connection()
             except Exception as e:
                 _LOGGER.error("Failed to start the connection to '%s': %s", device_id, e)
+                errors.append(f"remote device '{device_id}': {reason_of(e)}")
+        return errors
 
-    async def _start_zigbee2mqtt(self) -> None:
-        """Subscribe every Zigbee2MQTT bridge; returns without waiting for the broker."""
+    async def _start_zigbee2mqtt(self) -> list[str]:
+        """Subscribe every Zigbee2MQTT bridge, without waiting for the broker; returns those not started and why."""
+        errors: list[str] = []
         if self._message_bus is None:
-            return
+            return errors
         for device_id, device in self._devices.items():
             if device.protocol != RemoteDeviceProtocol.ZIGBEE2MQTT:
                 continue
@@ -565,6 +578,8 @@ class RemoteDeviceManager:
                 await cast(Any, device).start(self._message_bus)
             except Exception as e:
                 _LOGGER.error("Failed to start Zigbee2MQTT bridge '%s': %s", device_id, e)
+                errors.append(f"remote device '{device_id}': {reason_of(e)}")
+        return errors
 
     async def _listen_for_zigbee2mqtt_bridges(self) -> None:
         """Subscribe the bridge state topic, once for the manager's lifetime."""
@@ -991,6 +1006,11 @@ class RemoteDeviceManager:
 
         Args:
             remote_devices_config: New list of remote device configurations
+
+        Raises:
+            RuntimeError: Some entries cannot work. Raised at the end: the
+                others are configured. A device that is not reached is
+                connected to later and is not one of them.
         """
         _LOGGER.info("Reloading remote devices configuration")
         # The start-up configuration is out of date now: initialize() must not
@@ -1004,18 +1024,19 @@ class RemoteDeviceManager:
 
         self._devices.clear()
 
-        if remote_devices_config:
-            await self._configure_devices(remote_devices_config, kept)
+        errors = await self._configure_devices(remote_devices_config or [], kept)
 
         # Start WLED WS listeners and Zigbee2MQTT subscriptions immediately
-        self._start_wled_ws_listeners()
-        await self._start_boneio_api_connections()
-        await self._start_zigbee2mqtt()
+        errors += self._start_wled_ws_listeners()
+        errors += await self._start_boneio_api_connections()
+        errors += await self._start_zigbee2mqtt()
 
         # Start ESPHome connections immediately (no delay for reload)
-        await self._start_esphome_connections_immediate()
+        errors += await self._start_esphome_connections_immediate()
 
         _LOGGER.info("Reloaded %d remote devices", len(self._devices))
+        if errors:
+            raise RuntimeError("; ".join(errors))
 
     def _kept_connections(self, config: list[dict[str, Any]]) -> dict[str, RemoteDevice]:
         """The controllers whose connection goes on, at the address they have in ``config`` too, by id.
@@ -1042,11 +1063,12 @@ class RemoteDeviceManager:
                 kept[device.id] = device
         return kept
 
-    async def _start_esphome_connections_immediate(self) -> None:
-        """Start ESPHome connections immediately without delay.
+    async def _start_esphome_connections_immediate(self) -> list[str]:
+        """Start ESPHome connections immediately without delay; returns those not started and why.
 
         Used during reload when we want connections to start right away.
         """
+        errors: list[str] = []
         esphome_devices = [
             (device_id, device)
             for device_id, device in self._devices.items()
@@ -1054,7 +1076,7 @@ class RemoteDeviceManager:
         ]
 
         if not esphome_devices:
-            return
+            return errors
 
         _LOGGER.info("Starting %d ESPHome connection(s)...", len(esphome_devices))
         for device_id, device in esphome_devices:
@@ -1063,6 +1085,8 @@ class RemoteDeviceManager:
                 _LOGGER.info("Started connection for ESPHome device '%s'", device_id)
             except Exception as e:
                 _LOGGER.error("Failed to start connection for ESPHome device '%s': %s", device_id, e)
+                errors.append(f"remote device '{device_id}': {reason_of(e)}")
+        return errors
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary representation.

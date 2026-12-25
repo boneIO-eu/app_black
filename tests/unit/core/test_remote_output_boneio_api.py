@@ -26,6 +26,7 @@ from boneio.core.remote import boneio_api
 from boneio.core.remote.boneio_api import LinkState
 from boneio.integration.interlock import SoftwareInterlockManager
 from boneio.models.control import OutputEvent
+from boneio.exceptions import ReloadFailed
 from boneio.webui.routes import native_api as route
 from tests.unit.core.remote.test_boneio_api_device import (  # noqa: F401
     SERIAL,
@@ -822,7 +823,8 @@ async def test_a_connection_goes_on_only_for_the_last_entry_of_its_id(peer, star
         other = _device(port, name="Other")
         other["boneio_api"] = other["boneio_api"] | {"host": "localhost"}
         config["remote_devices"] = [other, _device(port)] if last else [_device(port), other]
-        await manager._reload_remote_devices()
+        with pytest.raises(ReloadFailed, match="two devices have this id"):
+            await manager._reload_remote_devices()
         now = manager.remote_devices.get_device("cellar")
         assert (now is device) is last and now.name == ("Cellar" if last else "Other")
         assert last or device._task.done()
@@ -998,7 +1000,7 @@ async def test_the_first_such_device_is_imported_off_the_loop(peer, monkeypatch)
         side_effect=lambda _import, module: order.append((module, manager.outputs.get_output("relay") is not None))))
     create = remote._create_device
     monkeypatch.setattr(remote, "_create_device", lambda config: order.append("created") or create(config))
-    monkeypatch.setattr(remote, "_start_boneio_api_connections", AsyncMock())
+    monkeypatch.setattr(remote, "_start_boneio_api_connections", AsyncMock(return_value=[]))
     config["remote_devices"] = [_device(1)]
     await manager._reload_remote_devices()
     assert order == [("boneio.core.remote.boneio_api", True), "created"]

@@ -38,7 +38,7 @@ from boneio.const import (
 )
 from boneio.core.cause import caused, current, resumed
 from boneio.core.manager.remote_input_registrar import RemoteInputRegistrar
-from boneio.exceptions import GPIOInputException
+from boneio.exceptions import GPIOInputException, reason_of
 from boneio.integration.homeassistant import (
     ha_binary_sensor_availabilty_message,
     ha_event_availabilty_message,
@@ -167,11 +167,13 @@ class InputManager:
             len(binary_pins),
         )
 
-    def _configure_inputs(self, reload_config: bool = False) -> None:
+    def _configure_inputs(self, reload_config: bool = False, errors: list[str] | None = None) -> None:
         """Configure inputs (events and binary sensors).
 
         Args:
             reload_config: If True, reload configuration from file and update existing inputs
+            errors: What failed is added here, whatever it was, and the other
+                inputs are configured.
         """
 
         def get_input_id_from_gpio(gpio: dict, pin: str) -> str:
@@ -213,6 +215,8 @@ class InputManager:
                 pin = gpio_copy.pop(PIN)
             except (AttributeError, KeyError) as err:
                 _LOGGER.error("PIN is required for input configuration: %s", err)
+                if errors is not None:
+                    raise ValueError("no pin") from err
                 return
 
             # Get input_id to check if already configured (uses same logic as _configure_*_sensor)
@@ -244,6 +248,14 @@ class InputManager:
 
             if input_device:
                 self._inputs[input_device.id] = input_device
+                if errors is not None:
+                    from boneio.hardware.gpio.input import get_gpio_manager
+
+                    # The lines are requested once, at the start, and an input stays on the one it was made for.
+                    if existing_input is not None and existing_input.pin != pin:
+                        raise ValueError(f"it stays on pin {existing_input.pin}; it moves to {pin} after a restart")
+                    if not get_gpio_manager().is_pin_registered(pin):
+                        raise ValueError(f"its pin {pin} was not in use at the start; it works after a restart")
 
         # Reload configuration if requested
         if reload_config:
@@ -260,27 +272,19 @@ class InputManager:
                 # (security events, the OLED button). Removed and hidden inputs
                 # take their own entries out.
 
-        # Configure event buttons
-        for gpio in self._event_pins:
-            try:
-                configure_single_input(
-                    configure_sensor_func=self._configure_event_sensor,
-                    gpio=gpio,
-                    expected_class=GpioEventButton,
-                )
-            except GPIOInputException as err:
-                _LOGGER.error("Failed to configure event input: %s", err)
-
-        # Configure binary sensors
-        for gpio in self._binary_pins:
-            try:
-                configure_single_input(
-                    configure_sensor_func=self._configure_binary_sensor,
-                    gpio=gpio,
-                    expected_class=GpioInputBinarySensor,
-                )
-            except GPIOInputException as err:
-                _LOGGER.error("Failed to configure binary sensor: %s", err)
+        for kind, pins, configure, expected_class in (
+            (EVENT_ENTITY, self._event_pins, self._configure_event_sensor, GpioEventButton),
+            (BINARY_SENSOR, self._binary_pins, self._configure_binary_sensor, GpioInputBinarySensor),
+        ):
+            for gpio in pins:
+                try:
+                    configure_single_input(configure_sensor_func=configure, gpio=gpio, expected_class=expected_class)
+                except Exception as err:
+                    if errors is None and not isinstance(err, GPIOInputException):
+                        raise
+                    _LOGGER.error("Failed to configure %s input: %s", kind, err)
+                    if errors is not None:
+                        errors.append(f"{kind} '{get_input_id_from_gpio(gpio, gpio.get(PIN, ''))}': {reason_of(err)}")
 
     def _configure_event_sensor(
         self,
@@ -621,6 +625,10 @@ class InputManager:
         - Updating existing inputs (actions, area, name)
         - Removing deleted inputs (from internal state and HA Discovery)
         - Adding inputs that use already-registered GPIO pins (e.g., moving from event to binary_sensor)
+
+        Raises:
+            RuntimeError: Some inputs do not work. Raised at the end: the
+                others are reloaded.
         """
         _LOGGER.info("Reloading input configuration")
 
@@ -715,11 +723,14 @@ class InputManager:
         # - Update existing inputs (actions, area, name)
         # - Create new inputs for type-changed entries (old objects removed above)
         # - Add new inputs if their GPIO pin is already registered
-        self._configure_inputs(reload_config=True)
+        errors: list[str] = []
+        self._configure_inputs(reload_config=True, errors=errors)
 
         # Broadcast all input states to WebSocket clients
         # Global listeners will receive these events for all inputs (including new ones)
         self._broadcast_all_input_states()
+        if errors:
+            raise RuntimeError("; ".join(errors))
 
     def resend_binary_sensor_states(self) -> None:
         """Publish the pin state of every GPIO binary sensor, MQTT only.
@@ -1215,6 +1226,7 @@ class InputManager:
         self,
         remote_device_manager: Any,
         remote_inputs_config: list[dict[str, Any]] | None = None,
+        errors: list[str] | None = None,
     ) -> None:
         """Register remote inputs — delegates to :class:`RemoteInputRegistrar`.
 
@@ -1222,8 +1234,9 @@ class InputManager:
             remote_device_manager: Initialized :class:`RemoteDeviceManager`.
             remote_inputs_config: List of remote input dicts from
                 ``config['remote_inputs']``.
+            errors: Why an entry is not registered is added here.
         """
-        self._remote_registrar.register_all(self._inputs, remote_device_manager, remote_inputs_config)
+        self._remote_registrar.register_all(self._inputs, remote_device_manager, remote_inputs_config, errors)
 
     # Keep backward-compatible alias
     register_esphome_binary_sensors = register_remote_inputs
@@ -1238,9 +1251,11 @@ class InputManager:
     # Keep backward-compatible alias
     unregister_esphome_binary_sensors = unregister_remote_inputs
 
-    def register_thresholds(self, thresholds_config: list[dict[str, Any]] | None) -> None:
+    def register_thresholds(
+        self, thresholds_config: list[dict[str, Any]] | None, errors: list[str] | None = None
+    ) -> None:
         """Register the ``threshold`` section — delegates to :class:`RemoteInputRegistrar`."""
-        self._remote_registrar.register_thresholds(self._inputs, thresholds_config)
+        self._remote_registrar.register_thresholds(self._inputs, thresholds_config, errors)
 
     def unregister_thresholds(self) -> None:
         """Remove every threshold and its sensor listener."""

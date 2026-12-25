@@ -164,7 +164,11 @@ async def list_proposals():
 
 @router.post("/proposals/{proposal_id}/approve")
 async def approve_proposal(proposal_id: str, request: Request, body: Approval | None = Body(None)):
-    """Save the proposed section, through the save route, and reload it."""
+    """Save the proposed section, through the save route, and reload it.
+
+    Not applied, it is saved all the same: the answer says so in ``applied``
+    and ``not_applied``. Neither is there when a restart applies it.
+    """
     store = _store()
     try:
         proposal = await asyncio.to_thread(store.get, proposal_id)
@@ -199,8 +203,10 @@ async def approve_proposal(proposal_id: str, request: Request, body: Approval | 
     # leaves a saved section, and approving it again would save it twice.
     with contextlib.suppress(ProposalError):  # approved twice at once
         await asyncio.to_thread(store.remove, proposal.id)
-    if not result.get("restart_required"):
-        await config_core.reload_configuration([proposal.section])
+    if proposal.section not in RESTART_REQUIRED_SECTIONS:
+        result |= config_core.outcome(await config_core.reload_after_save([proposal.section], request))
+    elif not result.get("restart_required"):
+        result |= config_core.outcome([])  # what runs is what is stored: put back so, or adopted by the save
     return result
 
 

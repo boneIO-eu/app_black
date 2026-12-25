@@ -472,3 +472,35 @@ async def test_a_group_that_cannot_be_built_costs_no_other(controller):
 
     assert set(controller.outputs.get_all_output_groups()) == {"all"}
     assert controller.outputs.get_output("stairs") is not None
+
+
+@pytest.mark.parametrize(("bad", "why"), [
+    ({"id": "", "kind": "mcp", "mcp_id": "mcp1", "pin": 3, "output_type": "light"}, "output '': no id or name"),
+    (entry("far", mcp_id="mcp9"), "output 'far': its expander is not available: mcp 'mcp9'"),
+    (entry("odd", kind="smoke"), "output 'odd': its expander is not available: smoke"),
+])
+async def test_an_output_left_out_is_told_of(controller, bad, why):
+    controller.start(entry())
+    with pytest.raises(RuntimeError) as err:
+        await controller.reload(entry(), bad)
+    assert str(err.value).startswith(why)
+    assert set(controller.outputs.get_all_outputs()) == {"stairs"}
+
+
+async def test_a_group_says_which_of_its_outputs_it_is_without(controller):
+    controller.start(entry())
+    controller.groups[:] = [{"id": "all", "outputs": ["stairs", "gone"]}, {"id": "none", "outputs": ["gone"]}]
+
+    with pytest.raises(RuntimeError) as err:
+        await controller.reload(entry())
+
+    assert str(err.value) == ("output group 'all': output 'gone' not found; output group 'none': output 'gone' not found; "
+                              "output group 'none': no output is left in it")
+    assert set(controller.outputs.get_all_output_groups()) == {"all"}
+
+
+async def test_a_holder_that_could_not_take_the_new_outputs_is_told_of(controller):
+    controller.start(entry())
+    controller.outputs._manager.covers = MagicMock(rebind_outputs=MagicMock(side_effect=ValueError("no relay")))
+    with pytest.raises(RuntimeError, match="covers: no relay"):
+        await controller.reload(entry())

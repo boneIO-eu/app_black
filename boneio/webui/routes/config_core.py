@@ -33,7 +33,7 @@ from boneio.core.config.models.remote_devices import (
     entry_scope,
     zigbee2mqtt_topic_errors,
 )
-from boneio.core.config.secret_masking import mask_secrets, restore_secrets
+from boneio.core.config.secret_masking import collect_secrets, mask_secrets, restore_secrets, text_for_readers
 from boneio.core.config.sections import ACCESS_SECTIONS, AGENT_SECRET_KEYS, RESTART_REQUIRED_SECTIONS
 from boneio.core.config.yaml_util import (
     _strip_empty_strings_deep,
@@ -48,7 +48,7 @@ from boneio.core.config.yaml_util import (
 )
 from boneio.core.manager import Manager
 from boneio.core.utils.timeperiod import plain_time_periods
-from boneio.exceptions import ConfigurationException
+from boneio.exceptions import ConfigurationException, reason_of
 from boneio.webui import security_events
 from boneio.webui.action_validation import target_check, unknown_cover_group_members, unknown_targets
 from boneio.webui.action_validation import validate_section_actions as _validate_section_actions
@@ -1199,7 +1199,11 @@ class _EntriesRefused(Exception):
 
 
 @router.post("/config/{section}/append")
-async def append_section_entries(section: str, entries: list[dict] = Body(...)):
+async def append_section_entries(
+    section: str,
+    entries: list[dict] = Body(...),
+    request: Request = None,  # type: ignore[assignment]
+):
     """Add entries at the end of remote_outputs or remote_inputs and apply them.
 
     The section is read from the file, not from the running config, and
@@ -1209,7 +1213,8 @@ async def append_section_entries(section: str, entries: list[dict] = Body(...)):
     is taken by another entry, in the file or in this request, refuses the
     whole append. The reload failing is
     not an error: the file is written, ``reloaded`` says whether the
-    controller runs it.
+    controller runs it, and so do ``applied`` and ``not_applied`` (see
+    :func:`outcome`).
 
     Raises:
         HTTPException: 404 for another section; 409 with code
@@ -1267,13 +1272,10 @@ async def append_section_entries(section: str, entries: list[dict] = Body(...)):
         _LOGGER.error("Could not append to %s: %s", section, err)
         raise ReasonError("Error saving section", err) from err
     if written is None:
-        return {"written": False, "reloaded": True}
+        return {"written": False, "reloaded": True, "applied": True}
     invalidate_config_cache()
-    try:
-        await reload_configuration([section])
-    except HTTPException:
-        return {"written": True, "reloaded": False}
-    return {"written": True, "reloaded": True}
+    not_applied = await reload_after_save([section], request)
+    return {"written": True, "reloaded": not not_applied, **outcome(not_applied)}
 
 
 async def _announce_reload(sections: list[str], done: bool) -> None:
@@ -1320,23 +1322,47 @@ async def tell_panels(sections: list[str]) -> None:
         await _push_states(_app_state.manager)
 
 
+async def _reload(sections: list[str] | None) -> dict:
+    """Reload ``sections`` with every open panel told; the manager's result."""
+    try:
+        # The configuration they read is new from here on: a save from
+        # one that shows the old one would undo the change.
+        await _announce_reload(sections or ["all"], done=False)
+        return await _get_app_state().manager.reload_config(reload_sections=sections)
+    finally:
+        # A reload that failed, too: the files changed, and part of what
+        # runs may have. Shielded: so may it when nobody waits any more.
+        await asyncio.shield(tell_panels(sections or ["all"]))
+
+
+async def _for_readers(failed: list[dict]) -> list[dict]:
+    """``failed_sections`` with the secrets out of the reasons."""
+    try:
+        secrets = collect_secrets(await current_config(), AGENT_SECRET_KEYS)
+    except Exception:  # noqa: BLE001 - not known, so nothing they may stand in is told
+        secrets = None
+    return [{**entry, "error": text_for_readers(entry["error"], secrets)} for entry in failed]
+
+
 @router.post("/config/reload")
 async def reload_configuration(
     sections: list[str] | None = Body(None, description="Optional list of sections to reload"),
+    request: Request = None,  # type: ignore[assignment]
 ):
-    """Reload configuration from file."""
-    manager: Manager = _get_app_state().manager
-    try:
-        try:
-            # The configuration they read is new from here on: a save from
-            # one that shows the old one would undo the change.
-            await _announce_reload(sections or ["all"], done=False)
-            result = await manager.reload_config(reload_sections=sections)
-        finally:
-            # A reload that failed, too: the files changed, and part of what
-            # runs may have. Shielded: so may it when nobody waits any more.
-            await asyncio.shield(tell_panels(sections or ["all"]))
+    """Reload configuration from file.
 
+    A section with one entry that cannot work is in ``failed_sections`` with
+    the reason, though the rest of it is live. When nothing asked for was
+    reloaded whole, that is a 500 with the same reasons.
+    """
+    try:
+        result = await _reload(sections)
+        failed = result.get("failed_sections") if result.get("status") in ("error", "partial") else None
+        if failed:
+            told = await _for_readers(failed)
+            if result["status"] == "partial":
+                return result if _is_administrator(request) else {**result, "failed_sections": told}
+            raise ReasonError("Reload", ConfigurationException(_listed(told), reason=_listed(failed)))
         if result.get("status") == "error":
             message = result.get("message", "Failed to reload configuration")
             raise ReasonError("Reload", ConfigurationException(message, reason=result.get("reason")))
@@ -1346,7 +1372,47 @@ async def reload_configuration(
         raise
     except Exception as e:
         _LOGGER.error(f"Error reloading config: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Error reloading config: {str(e)}") from e
+        (told,) = await _for_readers([{"error": reason_of(e)}])
+        raise ReasonError("Error reloading config", ConfigurationException(told["error"], reason=reason_of(e))) from e
+
+
+async def reload_after_save(sections: list[str], request: Request | None = None) -> list[dict]:
+    """Apply ``sections``, which are stored already; what is not applied, as ``[{"section", "error"}]``.
+
+    Never raises for a reload that failed: the change is stored either way,
+    and an error would say that it is not. The reasons are without secrets
+    unless ``request`` is an administrator's.
+    """
+    try:
+        result = await _reload(sections)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.error("Saved, not applied: %s: %s", ", ".join(sections), err, exc_info=True)
+        failed = [{"section": section, "error": reason_of(err)} for section in sections]
+    else:
+        if result.get("status") not in ("error", "partial"):
+            return []
+        failed = result.get("failed_sections") or []
+        if not failed:
+            # The files do not load; ``message`` names the place and quotes nothing.
+            why = result.get("message") or "the reload failed"
+            if _is_administrator(request):
+                why = result.get("reason") or why
+            return [{"section": section, "error": why} for section in sections]
+    return failed if _is_administrator(request) else await _for_readers(failed)
+
+
+def _is_administrator(request: Request | None) -> bool:
+    """Whether the answer goes to somebody known to read the secrets."""
+    return request is not None and not reads_only(request)
+
+
+def _listed(failed: list[dict]) -> str:
+    return "; ".join(f"{entry['section']}: {entry['error']}" for entry in failed)
+
+
+def outcome(not_applied: list[dict]) -> dict:
+    """What an answer to a save says of :func:`reload_after_save`'s result."""
+    return {"applied": False, "not_applied": not_applied} if not_applied else {"applied": True}
 
 
 @router.get("/config/checksum")

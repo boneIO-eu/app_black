@@ -138,7 +138,8 @@ async def test_reload_of_a_duplicate_keeps_the_first(sim):
     old = modbus.get_coordinator("lg")
     assert old._address == 1
 
-    await modbus.reload_modbus_devices()
+    with pytest.raises(RuntimeError, match="modbus device 'lg': another one has this id"):
+        await modbus.reload_modbus_devices()
 
     assert modbus.get_coordinator("lg") is old
 
@@ -197,3 +198,26 @@ async def test_first_device_on_idle_bus_added_by_reload(sim):
     assert modbus.bus_ids() == ["a", "b"]
     await modbus.reload_modbus_devices()
     assert modbus.get_modbus_client("b") is client
+
+
+async def test_a_reload_says_which_devices_do_not_work_and_starts_the_others(sim):
+    modbus, config = _manager(BUSES, [])
+    config["modbus_devices"] = [{**SDM, "id": "lost", "bus": "new"}, {**SDM, "id": "odd", "update_interval": "soon"},
+                                {**SDM, "id": "model", "model": "no-such-model"}, LG]
+
+    with pytest.raises(RuntimeError) as err:
+        await modbus.reload_modbus_devices()
+
+    why = str(err.value)
+    assert "modbus device 'lost': its bus 'new' is not running" in why
+    assert "modbus_devices 'odd': " in why and "'model': " in why
+    assert list(modbus.get_all_coordinators()) == ["lg"]
+
+
+async def test_a_reload_with_no_bus_says_that_the_devices_are_not_polled(monkeypatch):
+    modbus, config = _manager([], [])
+    # Nothing is built, so nothing is imported on the event loop either.
+    monkeypatch.setattr(modbus, "_configure_modbus_coordinators", MagicMock(side_effect=AssertionError))
+    config["modbus_devices"] = [LG]
+    with pytest.raises(RuntimeError, match="modbus device 'lg': no Modbus bus is running"):
+        await modbus.reload_modbus_devices()

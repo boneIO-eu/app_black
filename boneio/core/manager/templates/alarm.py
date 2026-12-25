@@ -79,19 +79,26 @@ class AlarmManager:
 
     # -- Configuration -------------------------------------------------------
 
-    def configure(self, config: dict[str, Any]) -> None:
+    def configure(self, config: dict[str, Any]) -> list[str]:
         """Configure an alarm panel from YAML config.
 
         Args:
-            config: Alarm panel configuration dictionary.
+            config: Alarm panel configuration dictionary. It holds the codes,
+                so neither a log line nor an error may quote it.
+
+        Returns:
+            What the alarm works without, though the configuration names it.
+
+        Raises:
+            ValueError: It cannot work; the text says why.
         """
+        missing: list[str] = []
         entity_id: str = config.get("id", "")
         name: str = config.get("name") or entity_id
         area = config.get("area")
 
         if not entity_id:
-            _LOGGER.error("Alarm panel config missing 'id': %s", config)
-            return
+            raise ValueError("no id")
 
         # Parse time periods
         arming_time_s = parse_time_to_seconds(config.get("arming_time"), 30.0)
@@ -106,6 +113,7 @@ class AlarmManager:
             output = self._manager.outputs.get_output(out_id)
             if output is None:
                 _LOGGER.error("Alarm %s: output '%s' not found", entity_id, out_id)
+                missing.append(f"output '{out_id}' not found")
                 continue
             alarm_outputs.append(AlarmOutput(output=output, output_type=out_type))
 
@@ -197,6 +205,7 @@ class AlarmManager:
             "Configured alarm panel '%s' (%d zones, %d outputs, %d PIN codes)",
             entity_id, len(zones), len(alarm_outputs), len(pin_codes),
         )
+        return missing
 
     # -- Initial state sync --------------------------------------------------
 

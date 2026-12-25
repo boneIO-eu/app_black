@@ -184,6 +184,7 @@ async def test_threshold_reloads_after_the_outputs_its_actions_target():
 
     manager = Manager.__new__(Manager)
     manager._pending_delayed_actions = {}
+    manager.failed_reloads = {}
     manager._reload_lock = asyncio.Lock()
     manager._config_helper = MagicMock()
     for name in ("outputs", "covers", "inputs", "modbus", "sensors", "irrigation", "display", "usage_history"):

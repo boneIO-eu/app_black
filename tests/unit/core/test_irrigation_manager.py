@@ -225,7 +225,7 @@ class TestZoneMinimumDuration:
     @staticmethod
     def _build(run_duration: str):
         mgr = _make_manager_with_controllers({})
-        return mgr._build_zone({"id": "z1", "valve_id": "OUT_27", "run_duration": run_duration})
+        return mgr._build_zone({"id": "z1", "valve_id": "OUT_27", "run_duration": run_duration}, [])
 
     def test_under_a_minute_runs_a_minute_and_the_log_says_so(self, caplog):
         with caplog.at_level(logging.WARNING, logger="boneio.core.manager.irrigation"):

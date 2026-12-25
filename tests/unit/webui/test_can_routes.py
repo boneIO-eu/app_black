@@ -117,7 +117,7 @@ def saved(monkeypatch):
 
     monkeypatch.setattr(proposal_routes, "_current", current)
     monkeypatch.setattr(remote_add, "_append_to_file", append)
-    monkeypatch.setattr(config_core, "reload_configuration", AsyncMock())
+    monkeypatch.setattr(config_core, "reload_after_save", AsyncMock(return_value=[]))
     monkeypatch.setattr(config_core, "_stored_boneio", stored_boneio)
     return sections
 

@@ -45,7 +45,7 @@ async def test_append_keeps_the_file_and_adds_only_the_entry(device):
     state, config_file = device
     before = config_file.read_text()
     reply = await config_core.append_section_entries("remote_outputs", [NEW])
-    assert reply == {"written": True, "reloaded": True}
+    assert reply == {"written": True, "reloaded": True, "applied": True}
     after = config_file.read_text()
     assert after.startswith(before)
     added = after[len(before):]
@@ -59,7 +59,7 @@ async def test_an_entry_already_there_as_it_is_is_skipped(device):
     existing = {"id": "gniazdko", "remote_source": "zigbee2mqtt", "device_id": "zigbee",
                 "output_id": "0x00158d0001a2b3c4/state", "output_type": "switch"}
     assert await config_core.append_section_entries("remote_outputs", [existing]) == {
-        "written": False, "reloaded": True}
+        "written": False, "reloaded": True, "applied": True}
     assert config_file.read_text() == before
     state.manager.reload_config.assert_not_awaited()
 

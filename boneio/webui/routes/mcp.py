@@ -475,6 +475,17 @@ def _zigbee_for_agent(element: dict, config: dict) -> dict:
     return element
 
 
+def _told(result: dict) -> dict:
+    """A save's answer; one not applied tells the model that it is stored, and what to do about it."""
+    if result.get("applied") is False:
+        why = "; ".join(f"{entry['section']}: {entry['error']}" for entry in result["not_applied"])
+        result["message"] = (
+            f"Saved, not applied: {why}. The change is stored: correct what is named here and save again, or put "
+            "back what was there before; tell the person where your key may not save."
+        )
+    return result
+
+
 async def _add_discovered(request: Request, args: dict) -> Any:
     from boneio.webui.routes import remote_add
 
@@ -482,7 +493,7 @@ async def _add_discovered(request: Request, args: dict) -> Any:
         body = remote_add.NewDevice(**{k: v for k, v in args.items() if k in remote_add.NewDevice.model_fields})
     except ValueError as err:
         raise _ToolError(str(err)) from err
-    return await remote_add.add_discovered_device(body, request)
+    return _told(await remote_add.add_discovered_device(body, request))
 
 
 async def _import_ropam(request: Request, args: dict) -> Any:
@@ -492,7 +503,7 @@ async def _import_ropam(request: Request, args: dict) -> Any:
         body = remote_add.RopamImport(**{k: v for k, v in args.items() if k in remote_add.RopamImport.model_fields})
     except ValueError as err:
         raise _ToolError(str(err)) from err
-    return await remote_add.import_ropam(body, request)
+    return _told(await remote_add.import_ropam(body, request))
 
 
 async def _usage_summary(request: Request, args: dict) -> Any:
@@ -626,8 +637,8 @@ async def _save(request: Request, args: dict) -> Any:
     data = await _section_data(request, section, args)
     result = await config_core.update_section_content(section, data, request)
     if not result.get("restart_required"):
-        await config_core.reload_configuration([section])
-    return result
+        result |= config_core.outcome(await config_core.reload_after_save([section], request))
+    return _told(result)
 
 
 TOOLS = (
@@ -793,7 +804,8 @@ TOOLS = (
          "Save a section without approval and apply it: 'changes' to some entries, or the whole "
          "section in 'data', which replaces what is there. Checked first (no boneio_validate "
          "needed): refused with every error, nothing written. Sections holding secrets or taking "
-         "effect after a restart are refused.",
+         "effect after a restart are refused. 'applied' says whether the controller runs what is "
+         "saved; if not, 'not_applied' says why.",
          {"section": _SECTION, "data": _DATA, "changes": _CHANGES}, ("section",),
          "PUT", "/api/config/{section}", _save,
          title="Save a section", destructive=True, idempotent=True),
