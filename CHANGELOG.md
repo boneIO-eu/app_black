@@ -25,6 +25,9 @@ All notable changes to boneIO Black are documented in this file.
   up, and everything after it was gone until a restart. Now all the others are
   reloaded, an output that failed keeps working as before the save, and the
   log names it.
+- **An output deleted while it waited to turn off stays off when it is added
+  back.** It was turned off with the deletion but remembered as on, so it came on
+  by itself and did not turn off again.
 - **An output that drives a cover opens that cover.** Its type and terminal are
   locked while the cover uses it, and the notice now has an "Open the cover"
   button. The lock also works for an output with its own ID; until now such an

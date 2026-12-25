@@ -1012,8 +1012,13 @@ class OutputManager:
             current = self._outputs.get(output_id)
             if current is None or getattr(current, "is_remote", False):
                 old._cancel_momentary()
+                goes_on = False
             else:
                 current.take_over_momentary(old)
+                goes_on = current.output_type != COVER
+            if to_turn_off and not goes_on:
+                # Saved as on, it would come on by itself when it is added back.
+                self._manager._state_manager.save_attribute(attr_type=OUTPUT, attribute=output_id, value=False)
             if to_turn_off and old.terminal not in kept:
                 try:
                     old.turn_off(timestamp=time.time())  # a time given: no turn on is armed after it

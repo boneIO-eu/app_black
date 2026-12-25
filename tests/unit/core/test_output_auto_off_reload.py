@@ -84,6 +84,7 @@ def controller(tmp_path, monkeypatch):
         _state_manager=SimpleNamespace(
             get=lambda attr_type, attr, default_value=None: saved.get(attr, default_value),
             del_attribute=lambda attr_type, attribute: saved.pop(attribute, None),
+            save_attribute=lambda attr_type, attribute, value: saved.__setitem__(attribute, value),
         ),
         publish_ha_discovery=MagicMock(),
         send_message=MagicMock(),
@@ -238,12 +239,31 @@ async def test_a_deleted_output_waiting_to_turn_off_turns_off_now(controller):
     assert controller.pins2[0] is True
 
 
+async def test_a_deleted_output_waiting_to_turn_off_is_off_when_it_is_added_back(controller):
+    """It would come on by itself, with no timer to turn it off."""
+    light, other = entry(momentary_turn_on="10s", restore_state=True), entry("other", 1)
+    await turned_on(controller.start(light, other))
+    await controller.reload(other)
+
+    stairs = await controller.reload(light, other)
+
+    assert controller.pins[0] is False and stairs.state == "OFF"
+
+
+async def test_an_output_that_drives_a_cover_now_is_not_remembered_as_on(controller):
+    """Made a light again, it would come on at the next start."""
+    await turned_on(controller.start(entry(momentary_turn_on="10s")))
+    await controller.reload(entry(output_type="cover"))
+
+    assert controller.pins[0] is False and controller.saved == {"stairs": False}
+
+
 async def test_an_output_moved_to_another_terminal_takes_its_timer_there(controller):
     await turned_on(controller.start(entry(momentary_turn_on="400ms")))
 
     stairs = await controller.reload(entry(pin=5, momentary_turn_on="400ms"))
 
-    assert controller.pins == {0: False, 5: True}
+    assert controller.pins == {0: False, 5: True} and controller.saved == {"stairs": True}
     await until(lambda: stairs.state == "OFF")
     assert controller.pins == {0: False, 5: False}
 
