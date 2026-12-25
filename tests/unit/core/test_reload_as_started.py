@@ -1,0 +1,214 @@
+"""What a save applies is what the next start would build from the same file.
+
+The real application runs on a config.yaml written as people write it:
+durations with a unit or as bare milliseconds, commands in any case, numbers
+for names, defaults left out. A reload reads that file without the section
+models, so whatever the running objects hold may not depend on them.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from boneio.core.manager.manager import _plain_actions
+from boneio.core.utils import TimePeriod
+from tests.unit.core.messaging import test_publish_own
+from tests.unit.core.messaging.test_publish_own import broker, running, until  # noqa: F401 - broker is a fixture
+
+HEAD = """
+boneio: {name: black, device_type: 32x10a, version: '1.1', serial_override: blk000001, config_version: 12}
+areas: [{id: 7, name: Attic}]
+location: {latitude: 52.4, longitude: 16.9}
+remote_devices: [{id: blk00000a, name: Garage, protocol: mqtt}]
+"""
+RELAYS = """
+  - {id: up, boneio_output: out_03, output_type: cover}
+  - {id: down, boneio_output: out_04, output_type: cover}
+  - {id: up2, boneio_output: out_05, output_type: cover}
+  - {id: down2, boneio_output: out_06, output_type: cover}
+  - {id: up3, boneio_output: out_07, output_type: cover}
+  - {id: down3, boneio_output: out_08, output_type: cover}
+"""
+WRITTEN = f"""{HEAD}
+output:
+  - {{id: 12, boneio_output: OUT_01, output_type: Light, area: '7', momentary_turn_off: 5000}}
+  - {{id: fan, boneio_output: out_02, output_type: switch, adjustable_duration: true, duration_default: 90000}}
+{RELAYS.strip(chr(10))}
+output_group: [{{id: 3, outputs: ['12', fan], output_type: Light}}]
+cover:
+  - {{id: 5, open_relay: up, close_relay: down, open_time: 1000, close_time: 1s}}
+  - {{id: slats, open_relay: up2, close_relay: down2, open_time: 10s, close_time: 11s, platform: venetian, tilt_duration: 2s}}
+cover_group: [{{id: 9, covers: ['5', slats]}}]
+event:
+  - id: btn
+    boneio_input: IN_01
+    actions:
+      single: [{{action: Output, boneio_output: fan, action_output: 'on', delay: 2000}}]
+      double: [{{action: COVER, boneio_cover: '5', action_cover: open}}]
+      long: [{{action: output, boneio_output: fan, repeat: true}}, {{action: output, boneio_output: '12', min_duration: 3000}}]
+  - {{id: slow, boneio_input: in_03, long_press_duration: 700, double_click_duration: 300ms}}
+binary_sensor:
+  - id: dusk
+    boneio_input: in_02
+    actions:
+      pressed:
+        - action: output
+          boneio_output: fan
+          conditions: {{list: [{{type: sun, after: sunset, after_offset: 30min}}, {{type: sun, phase: night}}]}}
+        - {{action: output, boneio_output: fan, condition: {{type: sun, before: sunrise, before_offset: -1h}}}}
+virtual_switch: [{{id: 6, name: Away, actions: {{on_turn_on: [{{action: Output, boneio_output: fan, delay: 1min}}]}}}}]
+schedule:
+  - {{id: eve, name: Eve, on_missed: run, trigger: {{event: sunset, offset: -30min, jitter: 10min}},
+      actions: [{{action: Output, boneio_output: fan, action_output: 'on'}}]}}
+threshold:
+  - {{id: 8, sensor_id: supply, above: 5, actions: {{pressed: [{{action: Output, boneio_output: fan, delay: 1500}}]}}}}
+remote_inputs:
+  - {{id: garage_btn, remote_source: mqtt, device_id: blk00000a, input_id: in_04, mode: event, mqtt_sequences: {{double_then_long: true}},
+      actions: {{single: [{{action: Output, boneio_output: fan, repeat: true}}]}}}}
+remote_outputs:
+  - {{id: 21, remote_source: mqtt, device_id: blk00000a, output_id: out_01, momentary_turn_off: 5000}}
+  - {{id: 22, remote_source: mqtt, device_id: blk00000a, output_id: cover_01, output_type: cover}}
+"""
+#: The same entries saying everything they can otherwise, and none of what is added.
+OTHERWISE = f"""{HEAD}
+output:
+  - {{id: fan, boneio_output: out_02, output_type: switch, adjustable_duration: true, duration_default: 5s, duration_min: 3s}}
+{RELAYS.strip(chr(10))}
+cover:
+  - {{id: slats, open_relay: up2, close_relay: down2, open_time: 5s, close_time: 5s, platform: venetian, tilt_duration: 1s,
+      tilt_restore_after_close: true, endstop_overrun: 50, direction_change_wait_time: 2s, facade_min_elevation: 9}}
+event:
+  - {{id: btn, boneio_input: in_01, device_class: doorbell, long_press_duration: 2s, double_click_duration: 1s, bounce_time: 90ms,
+      sequence_window_duration: 2s, max_long_press_duration: 9s, enable_triple_click: true, sequence_mode: immediate}}
+  - {{id: slow, boneio_input: in_03, sequence_mode: immediate}}
+binary_sensor: [{{id: dusk, boneio_input: in_02, bounce_time: 90ms, inverted: true}}]
+remote_inputs: [{{id: garage_btn, remote_source: mqtt, device_id: blk00000a, input_id: in_04, double_click_duration: 900}}]
+"""
+SECTIONS = ["output", "output_group", "cover", "cover_group", "event", "binary_sensor", "virtual_switch", "schedule",
+            "threshold", "remote_devices", "remote_inputs", "remote_outputs", "areas"]
+#: Attributes that change while the application runs.
+LIVE = ("state", "time", "timestamp", "momentary_due", "running", "next_fire", "history", "sent", "heard")
+
+
+def _plain(value: Any) -> Any:
+    """A setting as it can be compared; None for an object."""
+    if isinstance(value, TimePeriod):
+        return value.total_in_seconds
+    if isinstance(value, dict):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_plain(v) for v in value]
+    return value if isinstance(value, (str, int, float)) else None
+
+
+def settings(manager: Any) -> dict[str, dict[str, Any]]:
+    """What each entry's object holds, by entry."""
+    found = {}
+    for kind, things in (
+        ("output", manager.outputs._outputs), ("group", manager.outputs._configured_output_groups),
+        ("cover", manager.covers._covers), ("cover group", manager.covers._groups),
+        ("input", manager.inputs._inputs), ("flag", manager.virtual_switches._switches),
+        ("schedule", {entry.id: entry for entry in manager.scheduler._entries}),
+    ):
+        for key, thing in things.items():
+            names = {*getattr(thing, "__dict__", {}), *(n for c in type(thing).__mro__ for n in getattr(c, "__slots__", ()))}
+            found[f"{kind} {key!r}"] = {
+                name: _plain(_plain_actions(getattr(thing, name))) for name in sorted(names)
+                if hasattr(thing, name) and not name.lstrip("_").endswith(LIVE)
+            } | {"type": type(thing).__name__, "conditions": conditions(thing), "area name": area_name(manager, thing)}
+    return found
+
+
+def conditions(thing: Any) -> list[str]:
+    actions = getattr(thing, "_actions", None) or getattr(thing, "actions", None) or {}
+    listed = actions.values() if isinstance(actions, dict) else [actions]
+    return [repr(vars(c).get("items", c) if hasattr(c, "__dict__") else getattr(c, "items", c))
+            for each in listed for action in each if (c := action.get("_compiled_conditions"))]
+
+
+def area_name(manager: Any, thing: Any) -> str | None:
+    return manager._config_helper.get_area_name(getattr(thing, "area", None))
+
+
+@pytest.fixture
+def application(broker, tmp_path, monkeypatch):  # noqa: F811
+    """Starts the application from a configuration, in a directory of its own."""
+    count = iter(range(9))
+
+    def start(config: str):
+        monkeypatch.setattr(test_publish_own, "CONFIG", config)
+        path = tmp_path / str(next(count))
+        path.mkdir()
+        return running(broker, path, monkeypatch)
+
+    return start
+
+
+async def save(manager: Any, config: str) -> None:
+    path = Path(manager._config_helper._config_file_path)
+    path.write_text(f"mqtt: {{host: broker, username: u, password: p}}\n{config}", encoding="utf-8")
+    result = await manager.reload_config(SECTIONS)
+    assert not result["failed_sections"], result
+
+
+@pytest.mark.parametrize("before", [WRITTEN, OTHERWISE], ids=["nothing changed", "everything changed"])
+async def test_a_save_applies_what_a_start_would(application, before):
+    async with application(WRITTEN) as ctl:
+        started = settings(ctl.manager)
+    assert started["schedule 'eve'"]["catch_up"] == 900 and len(started["input 'dusk'"]["conditions"]) == 2
+    assert started["input 'btn'"]["_actions"]["long"][1]["min_duration"] == 3000
+    assert started["input 'garage_btn'"]["_mqtt_sequences"]["double_then_long"] is True
+
+    async with application(before) as ctl:
+        await save(ctl.manager, WRITTEN)
+        saved = settings(ctl.manager)
+
+    assert saved.keys() == started.keys()
+    different = {
+        f"{thing}: {name}": (value, saved[thing].get(name))
+        for thing, held in started.items() for name, value in held.items() if saved[thing].get(name) != value
+    }
+    assert different == {}
+
+
+async def test_a_cover_added_by_a_save_remembers_where_it_is(application):
+    async with application(OTHERWISE) as ctl:
+        await save(ctl.manager, WRITTEN.replace("open_time: 1000,", "open_time: 1000, restore_state: true,"))
+        cover = ctl.manager.covers.get_cover("5")
+        await cover.close()
+        await until(lambda: cover.state == "closed")
+        assert ctl.manager._state_manager.get(attr_type="cover", attr="5")["position"] == 0
+
+
+async def test_a_save_that_changes_nothing_leaves_a_delayed_step_waiting(application):
+    async with application(WRITTEN) as ctl:
+        await ctl.manager.virtual_switches.get("6").async_turn_on()
+        await asyncio.sleep(0.05)
+        waiting = {key: list(tasks) for key, tasks in ctl.manager._pending_delayed_actions.items()}
+        assert waiting
+
+        await save(ctl.manager, WRITTEN)
+
+        assert ctl.manager._pending_delayed_actions == waiting
+
+
+async def test_an_entry_that_does_not_read_leaves_what_it_configured_as_it_was(application):
+    """The panel refuses such an entry; a hand in the file does not."""
+    async with application(WRITTEN) as ctl:
+        manager = ctl.manager
+        before = settings(manager)
+        broken = (WRITTEN.replace("duration_default: 90000", "duration_default: 90000, restore_state: maybe")
+                  .replace("open_time: 1000,", "open_time: soon,")
+                  .replace("boneio_input: IN_01", "boneio_input: IN_01\n    area: elsewhere\n    device_class: kettle"))
+        Path(manager._config_helper._config_file_path).write_text(broken, encoding="utf-8")
+        result = await manager.reload_config(SECTIONS)
+        after = settings(manager)
+
+    why = {failed["section"]: failed["error"] for failed in result["failed_sections"]}
+    assert why.keys() == {"output", "output_group", "cover", "event", "binary_sensor"}  # inputs and outputs reload as one
+    assert "output 'fan': " in why["output"] and "cover '5': " in why["cover"] and "event 'btn': " in why["event"]
+    assert after == before

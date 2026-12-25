@@ -274,7 +274,8 @@ def test_showing_forgets_the_cause_of_a_change_made_while_hidden(bus):
 
 #: section -> (its entry, the entity's unique id, its discovery platform). The entry is hidden or shown.
 THINGS = {
-    "event": ({"id": "btn", "pin": "P8_30", "name": "Button", "area": "salon"}, f"{UID}inputbtn", "event"),
+    "event": ({"id": "btn", "pin": "P8_30", "name": "Button", "area": "salon",
+               "device_class": "motion"}, f"{UID}inputbtn", "event"),
     "binary_sensor": ({"id": "door", "pin": "P8_31", "name": "Door"}, f"{UID}inputdoor", "binary_sensor"),
     "cover": ({"id": "blind", "name": "Blind", "open_relay": "up", "close_relay": "down", "open_time": "10s",
                "close_time": "10s", "restore_state": False}, f"{UID}coverblind", "cover"),

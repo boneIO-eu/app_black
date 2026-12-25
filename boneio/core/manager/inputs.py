@@ -37,6 +37,7 @@ from boneio.const import (
     SHOW_HA,
 )
 from boneio.core.cause import caused, current, resumed
+from boneio.core.config.yaml_util import section_as_started
 from boneio.core.manager.remote_input_registrar import RemoteInputRegistrar
 from boneio.exceptions import EntriesFailed, GPIOInputException, NotApplied, reason_of
 from boneio.integration.homeassistant import (
@@ -171,7 +172,7 @@ class InputManager:
         """Configure inputs (events and binary sensors).
 
         Args:
-            reload_config: If True, reload configuration from file and update existing inputs
+            reload_config: If True, update existing inputs
             errors: What failed is added here, whatever it was, and the other
                 inputs are configured.
         """
@@ -265,21 +266,12 @@ class InputManager:
 
         configured: set[str] = set()  # by this reload
 
-        # Reload configuration if requested
-        if reload_config:
-            # Get config from ConfigHelper (already reloaded by Manager)
-            config = self._manager._config_helper.get_config()
-            if config:
-                self._event_pins = config.get(EVENT_ENTITY, [])
-                self._binary_pins = config.get(BINARY_SENSOR, [])
-                # The discovery cache is left alone: an input whose HA fields
-                # did not change is not re-published, so its entry must stay.
-                # The MQTT client deletes any discovery topic it receives that
-                # is not in the cache — including the echo of our own publish —
-                # and the cache is shared with entities that are not inputs
-                # (security events, the OLED button). Removed and hidden inputs
-                # take their own entries out.
-
+        # On a reload the discovery cache is left alone: an input whose HA
+        # fields did not change is not re-published, so its entry must stay.
+        # The MQTT client deletes any discovery topic it receives that is not
+        # in the cache — including the echo of our own publish — and the cache
+        # is shared with entities that are not inputs (security events, the
+        # OLED button). Removed and hidden inputs take their own entries out.
         for kind, pins, configure, expected_class in (
             (EVENT_ENTITY, self._event_pins, self._configure_event_sensor, GpioEventButton),
             (BINARY_SENSOR, self._binary_pins, self._configure_binary_sensor, GpioInputBinarySensor),
@@ -643,25 +635,26 @@ class InputManager:
         # Get config from ConfigHelper (already reloaded by Manager)
         config = self._manager._config_helper.get_config()
 
+        def input_id_of(gpio: dict) -> str:
+            """An input's ID (same logic as in _configure_event_sensor/_configure_binary_sensor), or ""."""
+            return str(gpio.get(ID) or str(gpio.get("boneio_input") or "").lower() or gpio.get(PIN) or "")
+
+        # as start-up would have read them
+        errors: list[str] = []
+        self._event_pins = section_as_started(config, EVENT_ENTITY, errors)
+        self._binary_pins = section_as_started(config, BINARY_SENSOR, errors)
+
         # Build map of new inputs from config (input_id -> {pin, area, ha_type})
-        # Note: boneio_input is normalized to lowercase to match yaml_util.py behavior
-        new_input_map: dict[str, dict] = {}
-        for ha_type, gpio_list in [
-            (EVENT_ENTITY, config.get(EVENT_ENTITY, [])),
-            (BINARY_SENSOR, config.get(BINARY_SENSOR, [])),
-        ]:
-            for gpio in gpio_list:
-                pin = gpio.get("pin")
-                # Determine input ID (same logic as in _configure_event_sensor/_configure_binary_sensor)
-                if "id" in gpio:
-                    input_id = gpio["id"]
-                elif "boneio_input" in gpio:
-                    input_id = gpio["boneio_input"].lower()
-                elif pin:
-                    input_id = pin
-                else:
-                    continue
-                new_input_map[input_id] = {"pin": pin, "area": gpio.get("area"), "ha_type": ha_type}
+        new_input_map: dict[str, dict] = {
+            input_id: {"pin": gpio.get(PIN), "area": gpio.get("area"), "ha_type": ha_type}
+            for ha_type, gpio_list in ((EVENT_ENTITY, self._event_pins), (BINARY_SENSOR, self._binary_pins))
+            for gpio in gpio_list
+            if (input_id := input_id_of(gpio))
+        }
+        # One whose entry does not read goes on as it was.
+        unread = {
+            input_id_of(gpio) for section in (EVENT_ENTITY, BINARY_SENSOR) for gpio in config.get(section) or []
+        } - new_input_map.keys()
 
         # Find inputs to remove (in current config but not in new config).
         # Only the inputs these two sections own: remote inputs and the OLED
@@ -670,7 +663,7 @@ class InputManager:
         current_input_ids = {
             input_id
             for input_id, device in self._inputs.items()
-            if input_id != "oled_button" and not isinstance(device, RemoteInputBase)
+            if input_id != "oled_button" and not isinstance(device, RemoteInputBase) and input_id not in unread
         }
         new_input_ids = set(new_input_map.keys())
 
@@ -731,7 +724,6 @@ class InputManager:
         # - Update existing inputs (actions, area, name)
         # - Create new inputs for type-changed entries (old objects removed above)
         # - Add new inputs if their GPIO pin is already registered
-        errors: list[str] = []
         self._configure_inputs(reload_config=True, errors=errors)
 
         # Broadcast all input states to WebSocket clients

@@ -9,7 +9,8 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from boneio.const import SHOW_HA
-from boneio.exceptions import GPIOInputException, I2CError, NotApplied
+from boneio.core.config.yaml_util import normalize_section
+from boneio.exceptions import EntriesFailed, GPIOInputException, I2CError, NotApplied
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
@@ -333,6 +334,12 @@ class DisplayManager:
                 self._oled.shutdown()
                 self._oled = None
                 return
+
+            # as start-up would have read it, but for ``enabled``: without it the display is on
+            errors: list[str] = []
+            oled_config = normalize_section("oled", oled_config, errors)
+            if errors:
+                raise EntriesFailed(errors)
 
             # Update screens
             new_screens = oled_config.get("screens", self._screens)

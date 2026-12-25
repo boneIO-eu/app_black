@@ -663,6 +663,8 @@ def normalize_section(section: str, data: Any, left_out: list[str] | None = None
         return _keep_secrets(data, value)
     _LOGGER.warning("Reloading %s: %s", section, "; ".join(errors))
     if not isinstance(data, list):
+        if left_out is not None:
+            left_out.append(joined(errors, section))
         return None
     kept = []
     for entry in data:
@@ -674,6 +676,19 @@ def normalize_section(section: str, data: Any, left_out: list[str] | None = None
             # The errors quote what was written, whatever it was.
             left_out.append(joined(errors, f"{section} '{name}'"))
     return kept
+
+
+def section_as_started(config: dict, section: str, left_out: list[str] | None = None) -> list:
+    """A section that is a list, from a configuration the fast reload read, as start-up would have built it.
+
+    :func:`normalize_section` and then the board mapping, which adds to an
+    input or output what is no field of its model. An entry that does not read
+    is missing: it is not a deleted one, and what it configured stays.
+    """
+    entries = normalize_section(section, config.get(section) or [], left_out) or []
+    if section not in ("output", "event", "binary_sensor") or "boneio" not in config:
+        return entries
+    return merge_board_config({"boneio": dict(config["boneio"]), section: entries})[section]
 
 
 def validate_section(section: str, data: Any, boneio_section: dict | None) -> list[str]:

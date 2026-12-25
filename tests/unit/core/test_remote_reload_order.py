@@ -29,7 +29,7 @@ from boneio.integration.interlock import SoftwareInterlockManager  # noqa: E402
 CONFIG = {
     "remote_outputs": [{"id": "slave_out_01", "name": "Slave OUT_01", "remote_source": "can",
                         "device_id": "can_5", "output_id": "0"}],
-    "remote_inputs": [{"id": "korytarz_przycisk_1", "device_id": "ein4", "input_id": "1",
+    "remote_inputs": [{"id": "korytarz_przycisk_1", "remote_source": "can", "device_id": "ein4", "input_id": "1",
                        "actions": {"single": [{"action": "output", "boneio_output": "slave_out_01",
                                                "action_output": "TOGGLE"}]}}],
 }

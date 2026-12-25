@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, Literal
 
 from boneio.components.output.basic import BasicOutput
@@ -44,6 +45,7 @@ from boneio.const import (
     output_actions,
 )
 from boneio.core.cause import caused
+from boneio.core.config.yaml_util import section_as_started
 from boneio.core.utils import TimePeriod, strip_accents
 from boneio.core.utils.util import registered_id
 from boneio.core.utils.util import sanitize_string
@@ -631,6 +633,7 @@ class OutputManager:
         reload_config: bool = False,
         preserved_states: dict[str, bool] | None = None,
         errors: list[str] | None = None,
+        unread: Iterable[str] = (),
     ) -> None:
         """Initialize outputs (relays, switches, lights, LEDs, valves).
         
@@ -641,13 +644,14 @@ class OutputManager:
             errors: What failed is added here and the other outputs are built;
                 an output that fails stays as it was. Without it the first
                 failure is raised.
+            unread: Outputs left out of ``relay_pins`` that stay as they were too.
         """
         # Remote outputs come from the remote_outputs section and are not
         # rebuilt here. They are kept as the same objects: a new one would
         # also mean a second state callback on the remote device.
         remote_outputs: dict[str, Any] = {}
         previous = dict(self._outputs)
-        failed: list[str] = []
+        failed: list[str] = [*unread]
         if reload_config:
             remote_outputs = {
                 output_id: output
@@ -693,6 +697,8 @@ class OutputManager:
                 _name = config_copy.get("boneio_output")
             else:
                 # Last resort fallback
+                if errors is not None:
+                    raise NotApplied("no id or name")
                 _name = "unknown_output"
 
             # 2. Determine MQTT ID (_id)
@@ -880,21 +886,19 @@ class OutputManager:
         # Get config from ConfigHelper (already reloaded by Manager)
         config = self._manager._config_helper.get_config()
         
-        # Get new relay pins and output groups
-        relay_pins = config.get(OUTPUT, [])
-        output_groups = config.get("output_group", [])
+        # Get new relay pins and output groups, as start-up would have read them
+        errors: list[str] = []
+        relay_pins = section_as_started(config, OUTPUT, errors)
+        output_groups = section_as_started(config, "output_group", errors)
         
         # Build map of new areas from config for outputs
-        new_output_areas: dict[str, str | None] = {}
-        for cfg in relay_pins:
-            # Determine output ID (same logic as in _initialize_outputs)
-            if "id" in cfg:
-                output_id = cfg["id"]
-            elif "boneio_output" in cfg:
-                output_id = cfg["boneio_output"]
-            else:
-                continue
-            new_output_areas[output_id] = cfg.get("area")
+        def output_id_of(cfg: dict) -> str:
+            """An output's ID (same logic as in _initialize_outputs)."""
+            return str(cfg.get(ID) or cfg.get("boneio_output") or strip_accents(str(cfg.get("name") or "")))
+
+        new_output_areas = {output_id_of(cfg): cfg.get("area") for cfg in relay_pins}
+        # An output whose entry does not read goes on as it was.
+        unread = {output_id_of(cfg) for cfg in config.get(OUTPUT) or []} - new_output_areas.keys()
         
         # Build map of new areas from config for groups
         new_group_areas: dict[str, str | None] = {}
@@ -909,7 +913,7 @@ class OutputManager:
         for output_id, output in self._outputs.items():
             # Remote outputs are not in this section, so they would always
             # look moved to no area; the remote devices reload owns them.
-            if getattr(output, "is_remote", False):
+            if getattr(output, "is_remote", False) or output_id in unread:
                 continue
             old_area = getattr(output, 'area', None)
             new_area = new_output_areas.get(output_id)
@@ -968,7 +972,6 @@ class OutputManager:
         
         # THIRD: Reload outputs (this clears old outputs and sends new HA discovery)
         # Pass preserved states to maintain current output states during reload
-        errors: list[str] = []
         announced_before = self._ha_topics
         self._ha_topics = set()
         replaced = dict(self._outputs)
@@ -977,6 +980,7 @@ class OutputManager:
             reload_config=True,
             preserved_states=current_states,
             errors=errors,
+            unread=unread,
         )
         self._take_over_timed_turns(replaced)
         

@@ -45,7 +45,8 @@ def test_cover_changing_platform_is_stopped_before_it_is_dropped():
     )
     cm._covers = {"salon": old}
     cm._config_covers = []
-    config = {"cover": [{"id": "salon", "open_relay": "o1", "close_relay": "o2", "platform": "venetian"}]}
+    config = {"cover": [{"id": "salon", "open_relay": "o1", "close_relay": "o2", "open_time": "10s", "close_time": "10s",
+                         "platform": "venetian"}]}
 
     with (
         patch.object(cm._manager._config_helper, "get_config", return_value=config),

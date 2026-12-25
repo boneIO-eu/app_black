@@ -58,6 +58,13 @@ All notable changes to boneIO Black are documented in this file.
   too**, and so do the click sequences a remote input sends over MQTT. The
   panel offered them, but a start left them out, so the action ran on every
   long press until the input was saved again.
+- **A save applies the same settings as a restart.** After saving the inputs,
+  an action with a condition such as "30 minutes after sunset" ran at any
+  time of day, and saving the schedules stopped those with an offset or a random
+  spread, until the next restart. Durations written in config.yaml without a
+  unit were read as seconds after a save instead of milliseconds: a cover could
+  keep its relay on for hours. A setting you take out goes back to its default,
+  and a save that changes nothing no longer cancels a delayed action.
 - **The panel says when not everything saved works, and why.** After saving a
   section, approving a proposal or adding a device, an entry that the
   controller could not apply is listed with the reason at the top of the panel,

@@ -472,14 +472,15 @@ def remote(house):
 
 async def test_a_remote_output_that_cannot_work_costs_no_other_and_one_without_its_device_waits(house, remote):
     house.config = {"remote_outputs": [
-        {"id": "fan", "device_id": "dev", "output_id": "1"}, {"id": "bad", "output_id": "1"},
-        {"id": "soon", "device_id": "dev", "output_id": "2", "momentary_turn_on": "soon"},
-        {"id": "good", "device_id": "removed", "output_id": "3"},
+        {"id": "fan", "device_id": "dev", "output_id": "1", "remote_source": "mqtt"},
+        {"id": "bad", "device_id": "", "output_id": "1", "remote_source": "mqtt"},
+        {"id": "soon", "device_id": "dev", "output_id": "2", "remote_source": "mqtt", "momentary_turn_on": "soon"},
+        {"id": "good", "device_id": "removed", "output_id": "3", "remote_source": "mqtt"},
     ]}
     why = await failed_async(remote._reload_remote_outputs())
     assert "remote output 'fan': another output has this id" in why
-    assert "remote output 'bad': no device_id or output_id" in why
-    assert "remote output 'soon': " in why and "'good'" not in why
+    assert "remote_outputs 'bad': remote_outputs[0].device_id: Field required" in why
+    assert "remote_outputs 'soon': " in why and "'good'" not in why
     assert set(remote.outputs._outputs) == {"fan", "good"}
 
 
@@ -516,7 +517,8 @@ async def test_schedules_added_to_a_controller_that_had_none_are_armed_and_the_w
     house.loop = asyncio.get_running_loop()
     monkeypatch.setattr(SunProvider, "clock_ready", lambda *_a: True)
     house.scheduler = Scheduler(house, [])  # never started
-    good = {"id": "good", "trigger": {"type": "time", "at": "23:00"}, "actions": ["go"]}
+    good = {"id": "good", "name": "Good", "trigger": {"type": "time", "at": "23:00"},
+            "actions": [{"action": "output", "boneio_output": "fan"}]}
     house.config = {"schedule": [
         {**good, "id": "odd", "catch_up": "soon"}, {**good, "id": "sun", "trigger": {"type": "sun", "event": "sunset"}}, good]}
     why = await failed_async(Manager._reload_schedule(house))
@@ -556,6 +558,21 @@ def test_a_display_that_cannot_be_reloaded_is_told_of(house):
     display._configure_screen_order = MagicMock(side_effect=ValueError("no such screen"))
     with pytest.raises(ValueError, match="no such screen"):
         display.reload_oled()
+
+
+def test_the_display_is_reloaded_as_a_start_would_set_it_up(house):
+    display = DisplayManager.__new__(DisplayManager)
+    display._manager, display._oled, display._screens, display._input_groups = house, MagicMock(), ["cpu"], []
+    house.outputs.grouped_outputs_by_expander = {}
+    # Milliseconds without a unit; the screens a file does not name are the default ones.
+    house.config = {"oled": {"screensaver_timeout": 90000}}
+    display.reload_oled()
+    assert display._oled._sleep_timeout.total_in_seconds == 90
+    assert display._screens == ["uptime", "network", "ina", "cpu", "disk", "memory", "swap", "outputs"]
+
+    house.config = {"oled": {"screensaver_timeout": "soon"}}
+    readable("oled: ", failed(display.reload_oled))
+    assert display._oled.shutdown.call_count == 0 and display._oled._sleep_timeout.total_in_seconds == 90
 
 
 # ── the manager ──────────────────────────────────────────────────────────

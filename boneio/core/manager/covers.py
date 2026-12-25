@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from boneio.const import COVER, DEVICE_CLASS, ID, NAME, RESTORE_STATE, SHOW_HA, cover_actions, filter_cover_extra_data
 from boneio.core.cause import caused
+from boneio.core.config.yaml_util import section_as_started
 from boneio.core.utils import TimePeriod, ensure_time_period, strip_accents
 from boneio.core.utils.util import registered_id
 from boneio.exceptions import CoverConfigurationException, Reason, raise_failed, reason_of
@@ -78,16 +79,17 @@ class CoverManager:
         if reload_config:
             # Get config from ConfigHelper (already reloaded by Manager)
             config = self._manager._config_helper.get_config()
-            self._config_covers = config.get(COVER, [])
+            self._config_covers = section_as_started(config, COVER, errors)
             # The discovery cache is not cleared: COVER is shared with gate
             # covers and remote covers, and the MQTT client deletes from HA
             # any discovery topic it sees that the cache does not hold.
 
-            # Remove covers that are no longer in config
+            # Remove covers that are no longer in config: as written, since one
+            # whose entry does not read goes on as it was.
             new_ids = set()
-            for _cfg in self._config_covers:
+            for _cfg in config.get(COVER) or []:
                 if _cfg.get(ID):
-                    new_ids.add(strip_accents(_cfg[ID]))
+                    new_ids.add(strip_accents(str(_cfg[ID])))
                 else:
                     _open = str(_cfg.get("open_relay", ""))
                     _close = str(_cfg.get("close_relay", ""))
@@ -260,7 +262,7 @@ class CoverManager:
             tilt_duration = ensure_time_period(tilt_duration)
 
         def state_save(value: dict[str, float]):
-            if config[RESTORE_STATE]:
+            if config.get(RESTORE_STATE):
                 self._manager._state_manager.save_attribute(
                     attr_type=COVER,
                     attribute=cover_id,
@@ -473,7 +475,7 @@ class CoverManager:
             if not entry.get(ID):
                 errors.append(Reason("cover group '': no id"))
                 continue
-            group_id = strip_accents(entry[ID])
+            group_id = strip_accents(str(entry[ID]))
             if group_id in self._covers:
                 _LOGGER.error("Cover group %s has the id of a cover. Omitting.", group_id)
                 errors.append(Reason(f"cover group '{group_id}': a cover has this id"))
@@ -481,7 +483,7 @@ class CoverManager:
             members = tuple(registered_id(member, self.get_cover) for member in entry.get("covers") or ())
             spec = (
                 members,
-                entry.get(NAME) or group_id,
+                str(entry.get(NAME) or group_id),
                 entry.get("area"),
                 entry.get(DEVICE_CLASS),
                 entry.get(SHOW_HA, True),
@@ -515,7 +517,7 @@ class CoverManager:
         for out in config.get("remote_outputs") or ():
             if str(out.get("output_type", "")).lower() == COVER:
                 derived = f"{out.get('device_id', '')}_{out.get('output_id', '')}".replace("-", "_")
-                ids.add((out.get("id") or "").strip() or derived)
+                ids.add(str(out.get("id") or "").strip() or derived)
         return ids
 
     def _create_group(self, group_id: str, spec: tuple) -> None:
@@ -585,7 +587,7 @@ class CoverManager:
             if native_api and group.announced_own != self._only_own_members(group):
                 self._announce_cover(group_id, group)
         config = self._manager._config_helper.get_config() or {}
-        configured = {strip_accents(entry[ID]) for entry in config.get("cover_group") or () if entry.get(ID)}
+        configured = {strip_accents(str(entry[ID])) for entry in config.get("cover_group") or () if entry.get(ID)}
         there = self._remote_cover_ids(config) | self._covers.keys()
         return [
             Reason(f"cover group '{group_id}': none of its covers exists: {', '.join(group.members)}")

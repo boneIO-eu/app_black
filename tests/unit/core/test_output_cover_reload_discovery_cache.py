@@ -96,7 +96,7 @@ def _output_manager(manager, announced: list[tuple[str, str]]) -> OutputManager:
 def _reload_outputs(outputs, manager, announce_now: list[tuple[str, str]]) -> None:
     """Run reload_outputs with an output init that announces ``announce_now``."""
 
-    def fake_init(relay_pins, reload_config=False, preserved_states=None, errors=None):
+    def fake_init(relay_pins, reload_config=False, preserved_states=None, errors=None, unread=()):
         for ha_type, entity_id in announce_now:
             outputs._publish_discovery(id=entity_id, ha_type=ha_type, payload={"name": entity_id})
 
@@ -227,7 +227,7 @@ def test_hiding_a_cover_removes_it(manager, config_helper):
     cm = _cover_manager(manager, {"salon": _cover("salon")})
 
     _reload_covers(
-        cm, manager, [{"id": "salon", "open_relay": "o1", "close_relay": "o2", "show_in_ha": False}]
+        cm, manager, [{"id": "salon", "open_relay": "o1", "close_relay": "o2", "open_time": "10s", "close_time": "10s", "show_in_ha": False}]
     )
 
     assert not _cached(config_helper, "cover", "salon")
@@ -249,7 +249,7 @@ def test_unchanged_cover_is_updated_in_place(manager, config_helper):
     """Removing before re-publishing makes HA delete and recreate the entity."""
     cm = _cover_manager(manager, {"salon": _cover("salon")})
 
-    _reload_covers(cm, manager, [{"id": "salon", "open_relay": "o1", "close_relay": "o2"}])
+    _reload_covers(cm, manager, [{"id": "salon", "open_relay": "o1", "close_relay": "o2", "open_time": "10s", "close_time": "10s"}])
 
     assert _removed(manager) == set()
     assert _cached(config_helper, "cover", "salon")
@@ -259,7 +259,7 @@ def test_unchanged_cover_is_updated_in_place(manager, config_helper):
 def test_cover_moved_to_another_area_leaves_the_old_device(manager, config_helper):
     cm = _cover_manager(manager, {"salon": _cover("salon")})
 
-    _reload_covers(cm, manager, [{"id": "salon", "open_relay": "o1", "close_relay": "o2", "area": "kuchnia"}])
+    _reload_covers(cm, manager, [{"id": "salon", "open_relay": "o1", "close_relay": "o2", "open_time": "10s", "close_time": "10s", "area": "kuchnia"}])
 
     assert _removed(manager) == {_topic("cover", "salon")}
     assert _cached(config_helper, "cover", "salon")

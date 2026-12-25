@@ -45,6 +45,7 @@ from boneio.const import (
 )
 from boneio.core.cause import caused
 from boneio.core.config import ConfigHelper
+from boneio.core.config.yaml_util import section_as_started
 from boneio.core.discovery import BlackDiscoveryPublisher
 from boneio.core.events import EventBus
 from boneio.core.manager.action_conditions import precompile_conditions, should_execute_action
@@ -1576,14 +1577,20 @@ class Manager:
     async def _reload_virtual_switches(self) -> None:
         """Adopt a new virtual_switch section, keeping the states that survive."""
         config = self._config_helper.get_config() or {}
-        await self.virtual_switches.reload(config.get("virtual_switch") or [])
+        errors: list[str] = []
+        try:
+            await self.virtual_switches.reload(section_as_started(config, "virtual_switch", errors))
+        except EntriesFailed as err:
+            errors.append(reason_of(err))
+        if errors:
+            raise EntriesFailed(errors)
 
     async def _reload_schedule(self) -> None:
         """Adopt a new schedule section, disarming whatever was armed before."""
         config = self._config_helper.get_config() or {}
         errors: list[str] = []
         try:
-            await self.scheduler.reload(config.get("schedule") or [])
+            await self.scheduler.reload(section_as_started(config, "schedule", errors))
         except Exception as err:
             _LOGGER.error("Schedules were not all reloaded: %s", err)
             errors.append(reason_of(err))
@@ -1722,7 +1729,8 @@ class Manager:
         """Rebuild the ``threshold`` section: old listeners off, new ones on."""
         self.inputs.unregister_thresholds()
         errors: list[str] = []
-        self.inputs.register_thresholds(self._config_helper.get_config().get("threshold"), errors)
+        config = self._config_helper.get_config() or {}
+        self.inputs.register_thresholds(section_as_started(config, "threshold", errors), errors)
         # Broadcast all input states so the panel picks up new/removed thresholds
         self.inputs._broadcast_all_input_states()
         if errors:
@@ -1745,7 +1753,10 @@ class Manager:
             if isinstance(entity, (RemoteOutputBase, RemoteCoverOutput)):
                 entity._resolve_device_manager()
         config = self._config_helper.get_config()
-        remote_inputs_config = config.get("remote_inputs", [])
+        # A start has it from the models already, and does not load them for this.
+        remote_inputs_config = (
+            config.get("remote_inputs", []) if errors is None else section_as_started(config, "remote_inputs", errors)
+        )
         if early_ids:
             remote_inputs_config = [
                 cfg for cfg in remote_inputs_config if (cfg.get("device_id") in early_ids) != remaining
@@ -1795,7 +1806,10 @@ class Manager:
                 whose device is not there: it follows the device once it is.
         """
         config = self._config_helper.get_config()
-        remote_outputs_config: list[dict] = config.get("remote_outputs", [])
+        # A start has it from the models already, and does not load them for this.
+        remote_outputs_config: list[dict] = (
+            config.get("remote_outputs", []) if errors is None else section_as_started(config, "remote_outputs", errors)
+        )
         replaced = replaced or {}
 
         for out_cfg in remote_outputs_config:

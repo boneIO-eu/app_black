@@ -146,12 +146,13 @@ async def test_an_output_turned_on_after_a_reload_turns_off_by_itself(controller
     assert controller.pins[0] is False
 
 
-async def test_a_duration_that_cannot_be_read_costs_the_timer_not_the_outputs(controller, caplog):
-    controller.start(entry())
-    stairs = await controller.reload(entry(momentary_turn_on="soon"), entry("hall", 1))
+async def test_an_output_with_a_duration_that_cannot_be_read_stays_as_it_was(controller):
+    stairs = controller.start(entry())
+    with pytest.raises(RuntimeError, match="output 'stairs': .*'soon'"):
+        await controller.reload(entry(momentary_turn_on="soon"), entry("hall", 1))
 
     assert set(controller.outputs.get_all_outputs()) == {"stairs", "hall"}
-    assert "stairs" in caplog.text and "soon" in caplog.text
+    assert controller.outputs.get_output("stairs") is stairs
     await stairs.async_turn_on()
     assert stairs.state == "ON"
 
@@ -477,7 +478,7 @@ async def test_a_group_that_cannot_be_built_costs_no_other(controller):
 @pytest.mark.parametrize(("bad", "why"), [
     ({"id": "", "kind": "mcp", "mcp_id": "mcp1", "pin": 3, "output_type": "light"}, "output '': no id or name"),
     (entry("far", mcp_id="mcp9"), "output 'far': its expander is not available: mcp 'mcp9'"),
-    (entry("odd", kind="smoke"), "output 'odd': its expander is not available: smoke"),
+    (entry("odd", kind="smoke"), "output 'odd': output[0].kind: "),
 ])
 async def test_an_output_left_out_is_told_of(controller, bad, why):
     controller.start(entry())

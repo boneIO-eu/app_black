@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import sys
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -64,8 +64,8 @@ def _existing(cls, input_id: str, name: str, *, show_in_ha: bool = True) -> Magi
 
 
 def _reload(inputs: InputManager, config: dict) -> None:
-    with patch.object(inputs._manager._config_helper, "get_config", return_value=config):
-        inputs._configure_inputs(reload_config=True)
+    inputs._event_pins, inputs._binary_pins = config["event"], config["binary_sensor"]
+    inputs._configure_inputs(reload_config=True)
 
 
 @pytest.fixture

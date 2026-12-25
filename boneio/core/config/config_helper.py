@@ -485,7 +485,7 @@ class ConfigHelper:
             area_id = area.get("id")
             area_name = area.get("name")
             if area_id and area_name:
-                self._areas[area_id] = area_name
+                self._areas[str(area_id)] = area_name
         _LOGGER.debug("Loaded %d areas: %s", len(self._areas), list(self._areas.keys()))
     
     def get_area_name(self, area_id: str | None) -> str | None:
