@@ -7,7 +7,7 @@ mode there is no detector here: the module's event codes map straight to
 click types. Sequences (``double_then_long`` ...) and periodic long-press
 events do not exist on the module. A slave Black sends a long press for as
 long as it is held, without its duration: a repeating action runs at every
-report, one with ``min_duration`` never.
+report, and ``min_duration`` and ``max_duration`` do not apply.
 """
 
 from __future__ import annotations

@@ -89,6 +89,7 @@ def _inputs(manager, *buttons: Button) -> InputManager:
     inputs._inputs = {button.id: button for button in buttons}
     inputs._long_press_mqtt_last_ts = {}
     inputs._holds = {}
+    inputs._held_sequences = {}
     inputs._muted_until = {}
     return inputs
 

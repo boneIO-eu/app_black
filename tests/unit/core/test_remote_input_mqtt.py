@@ -827,11 +827,12 @@ async def test_a_periodic_long_press_runs_a_plain_action_once(button):
 
 
 async def test_a_long_press_without_a_duration_runs_each_time(button):
+    """How long it is held is not known, so the action that waits for a second runs as well."""
     await button.told(None)
     await button.told(None)
     await button.remote.on_mqtt_message("peer/input/in_01", '{"event_type": "single"}')
     await button.told("x")
-    assert button.ran == ["gate", "gate", "single", "gate"]
+    assert button.ran == ["gate", "late", "gate", "late", "single", "gate", "late"]
 
 
 @pytest.mark.parametrize(("later", "runs"), [(19, 1), (21, 2)])

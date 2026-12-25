@@ -89,6 +89,9 @@ export interface ActionFieldsProps {
   preferredArea?: string;
   /** Offer a delay where there is no click type: a virtual switch's actions. */
   delayFor?: 'virtual_switch';
+  /** What the input is read from (`remote_source`), while its form is edited;
+   *  otherwise that of the remote input `excludeEntityId` names. */
+  inputSource?: string;
 }
 
 /**
@@ -121,6 +124,7 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
   excludeEntityId,
   preferredArea,
   delayFor,
+  inputSource = allRemoteInputs.find((i) => i.id === excludeEntityId)?.remote_source as string | undefined,
 }) => {
   const { t } = useTranslation();
   // The forms hold actions as plain records; every field they put there is
@@ -157,7 +161,9 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
   const showDelay = (!!clickType || delayFor === 'virtual_switch') && !(action.repeat && !action.delay);
   // A switch cancels its pending steps itself, on its next change of state.
   const delayCancelEvents = isBinary ? ['pressed', 'released'] : clickType ? ['single', 'double', 'triple', 'long'] : [];
-  const hasDurationThresholds = !!(action.min_duration || action.max_duration);
+  // A device on CAN tells of a hold without its time, so no limit applies there.
+  const holdTimeUnknown = inputSource === 'can';
+  const hasDurationThresholds = !holdTimeUnknown && !!(action.min_duration || action.max_duration);
   const hasRepeat = !!action.repeat;
 
   const validationError = showValidation ? validateAction(action, t) : null;
@@ -351,7 +357,10 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
       )}
 
       {/* Duration thresholds - only for long press actions, hidden when repeat is enabled */}
-      {isLongPress && !hasRepeat && (
+      {isLongPress && !hasRepeat && holdTimeUnknown && (
+        <p className="text-sm text-base-content/60 mb-3">{t('event_form.hold_time_unknown')}</p>
+      )}
+      {isLongPress && !hasRepeat && !holdTimeUnknown && (
         <div className="form-control mb-3">
           {/* Wraps: the hint is a sentence, and in a narrow column (Teach
               Mode, the quick action) it pushed the card into a sideways scroll. */}
@@ -377,6 +386,9 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
               />
             </div>
           </div>
+          {inputSource === 'mqtt' && (
+            <p className="text-sm text-base-content/60 mt-1">{t('event_form.hold_time_told')}</p>
+          )}
         </div>
       )}
 

@@ -100,6 +100,27 @@ class _Hold:
         return grown > 0 or (not grown and event.press is not None)
 
 
+#: Sequences that end with a hold.
+_ENDS_HELD = ("double_then_long", "single_then_long")
+
+
+@dataclass(slots=True)
+class _HeldSequence:
+    """A sequence whose last press may be held on. It is told once; the reports of its hold are long presses."""
+
+    event: InputEvent
+    #: Which of its actions have run.
+    executed: set[int]
+
+    def goes_on(self, event: InputEvent) -> bool:
+        """Whether a long press is the hold the sequence ended with."""
+        if event.began is not None and self.event.began is not None:
+            return event.began == self.event.began
+        # From elsewhere the two carry no common number, but they began at one moment.
+        held, before = event.duration or 0.0, self.event.duration or 0.0
+        return held >= before and abs((event.made - held) - (self.event.made - before)) < NEW_PRESS
+
+
 class InputManager:
     """Manages all inputs (event buttons, binary sensors).
 
@@ -141,6 +162,8 @@ class InputManager:
 
         # The hold an input's button is in, by input id.
         self._holds: dict[str, _Hold] = {}
+        # The sequence it was in just before, whose actions may wait for a longer hold.
+        self._held_sequences: dict[str, _HeldSequence] = {}
 
         # Inputs whose presses run nothing for a while (learning mode), by id
         # -> monotonic deadline. Kept apart from _inputs so a reload keeps it.
@@ -1012,6 +1035,11 @@ class InputManager:
         if not continued_hold:
             self._cancel_delayed_if_matching(input_instance, event.entity_id, event.click_type)
 
+        sequence = self._held_sequences.pop(event.entity_id, None)
+        if sequence is not None and event.click_type == LONG and sequence.goes_on(event):
+            self._held_sequences[event.entity_id] = sequence
+            await self._go_on_with_sequence(input_instance, sequence, event.duration)
+
         # Execute actions with duration threshold support
         if actions and event.click_type == LONG:
             # What this hold has run already: kept by the detector, or with the
@@ -1073,9 +1101,28 @@ class InputManager:
                 elif detector:
                     detector._state.executed_long_actions = new_executed
                     detector._state.last_repeat_times = last_repeat_times
+        elif actions and event.click_type in _ENDS_HELD:
+            executed = await self._manager.execute_actions(
+                actions=actions, duration=event.duration, input_id=event.entity_id
+            )
+            if event.duration is not None:
+                self._held_sequences[event.entity_id] = _HeldSequence(event, executed)
         elif actions:
             # Non-long events - execute all actions normally
             await self._manager.execute_actions(actions=actions, input_id=event.entity_id)
+
+    async def _go_on_with_sequence(
+        self,
+        input_instance: GpioEventButton | GpioInputBinarySensor | RemoteInputBase,
+        sequence: _HeldSequence,
+        duration: float | None,
+    ) -> None:
+        """Run what a sequence's actions still wait for, now that its last press has been held for ``duration``."""
+        for idx, action in enumerate(input_instance.get_actions_of_click(sequence.event.click_type)):
+            if not action.get("min_duration") or idx in sequence.executed:
+                continue
+            if await self._manager.execute_actions([action], duration=duration, input_id=sequence.event.entity_id):
+                sequence.executed.add(idx)
 
     def _handle_late(self, event: InputEvent) -> None:
         """What was told too late to act on: no action runs, but what follows the input's state hears of it.

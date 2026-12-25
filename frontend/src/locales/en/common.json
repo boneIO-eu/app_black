@@ -1556,6 +1556,8 @@
     "validation_esphome_device_required": "ESPHome device is required",
     "duration_thresholds": "Duration Thresholds",
     "duration_thresholds_hint": "Optional: Execute this action only when long press duration is within specified range (in milliseconds)",
+    "hold_time_unknown": "This device does not tell how long the button is held, so hold times do not apply.",
+    "hold_time_told": "If the device sends clicks itself, this works only when it keeps sending the hold time.",
     "min_duration_ms": "Min Duration (ms)",
     "max_duration_ms": "Max Duration (ms)",
     "repeat_on_hold": "Repeat on Hold",

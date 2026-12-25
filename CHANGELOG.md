@@ -57,7 +57,12 @@ All notable changes to boneIO Black are documented in this file.
 - **The shortest and longest hold of a long press action work after a restart
   too**, and so do the click sequences a remote input sends over MQTT. The
   panel offered them, but a start left them out, so the action ran on every
-  long press until the input was saved again.
+  long press until the input was saved again. After a double or single click
+  the hold that follows counts, and 0 is no limit. For a button on a CAN module
+  or on another boneIO Black over CAN the time of a hold is not known: the
+  action runs on every long press, and the panel says so instead of offering
+  the limits. A value in config.yaml that is no time is left out with a warning
+  in the log.
 - **A save applies the same settings as a restart.** After saving the inputs,
   an action with a condition such as "30 minutes after sunset" ran at any
   time of day, and saving the schedules stopped those with an offset or a random

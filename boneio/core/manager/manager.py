@@ -881,8 +881,8 @@ class Manager:
         def _copy_long_press_meta(parsed_action: dict, action_definition: dict) -> None:
             """Copy long press meta fields (duration thresholds, repeat), delay, and conditions to parsed action."""
             for key in ("min_duration", "max_duration"):
-                if action_definition.get(key) is not None:
-                    parsed_action[key] = parse_time_to_ms(action_definition[key], None)
+                if limit := parse_time_to_ms(action_definition.get(key), None):  # 0 is no limit
+                    parsed_action[key] = limit
             if action_definition.get("repeat"):
                 parsed_action["repeat"] = True
                 ri = action_definition.get("repeat_interval", 1000)
@@ -1091,7 +1091,8 @@ class Manager:
 
         Args:
             actions: List of actions to execute
-            duration: Current duration in seconds (for long press threshold checking)
+            duration: How long the button has been held, in seconds. None when that is not known, or nothing is
+                held: the actions' min_duration and max_duration do not apply then.
             executed_actions: Set of action indices already executed (for long press)
             last_repeat_times: Dict mapping action index to last execution duration_ms (for repeat throttling)
             input_id: Optional input entity ID (used for delay cancel tracking)
@@ -1122,8 +1123,8 @@ class Manager:
                 continue
 
             # Check duration thresholds
-            min_dur = action_definition.get("min_duration")  # ms
-            max_dur = action_definition.get("max_duration")  # ms
+            min_dur = action_definition.get("min_duration") if duration is not None else None  # ms
+            max_dur = action_definition.get("max_duration") if duration is not None else None  # ms
 
             if min_dur is not None or max_dur is not None:
                 # Action has duration thresholds

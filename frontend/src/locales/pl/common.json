@@ -1556,6 +1556,8 @@
     "validation_position_required": "Pozycja jest wymagana dla akcji Ustaw pozycję (0-100)",
     "duration_thresholds": "Progi Czasowe",
     "duration_thresholds_hint": "Opcjonalnie: Wykonaj tę akcję tylko gdy czas długiego naciśnięcia jest w określonym zakresie (w milisekundach)",
+    "hold_time_unknown": "To urządzenie nie podaje, jak długo przycisk jest trzymany, więc czasy trzymania nie działają.",
+    "hold_time_told": "Jeśli urządzenie samo wysyła kliknięcia, zadziała to tylko wtedy, gdy podczas trzymania wysyła też jego czas.",
     "min_duration_ms": "Min. Czas (ms)",
     "max_duration_ms": "Maks. Czas (ms)",
     "repeat_on_hold": "Powtarzaj przy trzymaniu",

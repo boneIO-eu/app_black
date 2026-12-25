@@ -93,6 +93,7 @@ class TestInputManagerMQTTPublish:
                 im._binary_pins = []
                 im._long_press_mqtt_last_ts = {}
                 im._holds = {}
+                im._held_sequences = {}
                 im._muted_until = {}
                 return im
 
@@ -339,6 +340,7 @@ class TestInputManagerHandleEvent:
                 im._binary_pins = []
                 im._long_press_mqtt_last_ts = {}
                 im._holds = {}
+                im._held_sequences = {}
                 im._muted_until = {}
                 return im
 

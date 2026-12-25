@@ -286,6 +286,7 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
       allRemoteInputs={allRemoteInputs}
       allVirtualSwitches={allVirtualSwitches}
       excludeEntityId={data.id}
+      inputSource={data.remote_source}
       preferredArea={data.area}
     />
   );

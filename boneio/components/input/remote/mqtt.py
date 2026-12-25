@@ -226,14 +226,13 @@ class MqttBinarySensorInput(RemoteInputBase):
                 event = {}
             event_type = event.get("event_type")
             if event_type:
-                if self._mode == "event" and event_type == LONG:
-                    # The reports of one hold are told by the duration: the topic gives them no number.
+                if self._mode == "event":
                     duration = event.get("duration")
+                    # The reports of one hold are told by the duration: the topic gives them no number.
+                    number = {"press": 0} if event_type == LONG else {}
                     self.press_callback(
-                        click_type=LONG, duration=duration if isinstance(duration, int | float) else None, press=0
+                        click_type=event_type, duration=duration if isinstance(duration, int | float) else None, **number
                     )
-                elif self._mode == "event":
-                    self.press_callback(click_type=event_type, duration=None)
                 else:
                     _LOGGER.debug(
                         "Input %s got a click event but is in binary_sensor mode; "

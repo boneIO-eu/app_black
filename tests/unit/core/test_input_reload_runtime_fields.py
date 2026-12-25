@@ -369,6 +369,7 @@ class TestBinarySensorReloadAppliesInverted:
         im._inputs = {}
         im._long_press_mqtt_last_ts = {}
         im._holds = {}
+        im._held_sequences = {}
         return im
 
     def _existing(self, changed: bool):
