@@ -2,6 +2,7 @@
  * SectionContent - Renders the appropriate form/widget for a configuration section.
  * Handles both array sections (ArrayTableWidget) and custom form sections.
  */
+import { CONFIG_SAVED_ELSEWHERE, type SavedSections } from '@/components/canNodes';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useMemo, useState, type ComponentProps } from 'react';
 import { FaWandMagicSparkles } from 'react-icons/fa6';
@@ -143,7 +144,10 @@ function ArraySectionContent({
           open
           onOpenChange={setWizardOpen}
           formData={formData}
-          onDone={() => window.location.reload()}
+          // In place: the page keeps its unsaved edits and what did not work.
+          onDone={() => window.dispatchEvent(new CustomEvent<SavedSections>(
+            CONFIG_SAVED_ELSEWHERE, { detail: { sections: ['virtual_switch', 'schedule'] } },
+          ))}
         />
       )}
     </>

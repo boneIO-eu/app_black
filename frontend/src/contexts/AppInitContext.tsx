@@ -10,6 +10,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
 import axios from '@/api/axios';
 import { prefetchConfig } from '@/api/configCache';
+import { forgetNotApplied } from '@/api/notApplied';
 import { writeProvisioningHint } from '@/utils/provisioning';
 import {
   clearUpdateMark,
@@ -220,6 +221,8 @@ export function AppInitProvider({ children }: { children: ReactNode }) {
     }
     // All retries exhausted
     updatePanelState(false, null);
+    // It may come back restarted: what did not work before is not known to.
+    forgetNotApplied();
     setIsApiAvailable(false);
     setIsLoading(false);
   }, [updatePanelState]);

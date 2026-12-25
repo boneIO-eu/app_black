@@ -1,7 +1,8 @@
 /**
  * What was saved and does not run: the reasons the controller gives for a
- * reload that failed, kept until their section is saved well or they are
- * closed (shown by `NotAppliedNotice`).
+ * reload that failed, kept until their section is saved well, they are
+ * closed, or the session or the controller they came from is gone (shown by
+ * `NotAppliedNotice`).
  */
 import { useSyncExternalStore } from 'react';
 import axios from '@/api/axios';
@@ -10,7 +11,7 @@ import { ALL_SECTIONS } from '@/components/UISettings/constants/sectionDefinitio
 
 export interface NotApplied {
   section: string;
-  /** The server's words; empty when it did not answer. */
+  /** The controller's words; empty when it gave none. */
   error: string;
 }
 
@@ -41,7 +42,10 @@ export function notApplied(asked: string[], answer: unknown): NotApplied[] {
     if (body?.applied === false) return body.not_applied ?? [];
     return body?.status === 'partial' || body?.status === 'error' ? body.failed_sections ?? [] : [];
   }
-  if (!body?.response) return asked.map((section) => ({ section, error: '' }));
+  // Silence, or a proxy's own page: nothing the controller said.
+  if (!(body?.response as { data?: { detail?: unknown } } | undefined)?.data?.detail) {
+    return asked.map((section) => ({ section, error: '' }));
+  }
   const text = apiErrorMessage(answer).replace(/^(Reload|Error reloading config): /, '');
   const parts = text.split(NEXT_SECTION).map((part) => part.match(new RegExp(`^(${KNOWN}): ([\\s\\S]*)$`)));
   return parts.every(Boolean)
@@ -61,17 +65,41 @@ const changed = (next: Item[]) => {
 
 /**
  * A save of `asked` found `failed`: what an earlier save of them found is
- * gone, as each reload tells every failure of its sections again.
+ * gone, as each reload tells every failure of its sections again, and so is
+ * what the reload put right beside them (`cleared`).
  */
-export function recordNotApplied(asked: string[], failed: NotApplied[]): void {
+export function recordNotApplied(asked: string[], failed: NotApplied[], cleared: string[] = []): void {
   const names = asked.map(reloadName);
-  const told = [...names, ...failed.map((f) => reloadName(f.section))];
+  const told = [...names, ...cleared.map(reloadName), ...failed.map((f) => reloadName(f.section))];
   const kept = items.filter((i) => !told.includes(reloadName(i.section)) && !i.by.every((s) => names.includes(s)));
   if (kept.length === items.length && failed.length === 0) return;
   changed([...kept, ...failed.map((f) => ({ ...f, by: names }))]);
 }
 
+/** The notice was closed. */
 export const clearNotApplied = (): void => changed([]);
+
+let session = 0;
+/** The session ended or the controller went away: nothing told before holds. */
+export function forgetNotApplied(): void {
+  session += 1;
+  clearNotApplied();
+}
+
+/**
+ * Call before a request that applies `asked`; give the answer, or the error of
+ * a reload, to what it returns. One that comes after the session ended is not
+ * recorded.
+ */
+export function recorder(asked: string[]): (answer: unknown) => NotApplied[] {
+  const at = session;
+  return (answer) => {
+    const failed = notApplied(asked, answer);
+    const cleared = (answer as { cleared_sections?: string[] } | null | undefined)?.cleared_sections;
+    if (at === session) recordNotApplied(asked, failed, cleared);
+    return failed;
+  };
+}
 
 export const notAppliedList = (): NotApplied[] => items;
 
@@ -87,14 +115,12 @@ export function useNotApplied(): NotApplied[] {
 
 /** Reload `sections`, which are saved already. Never throws: a failure is recorded and returned. */
 export async function reloadSections(sections: string[]): Promise<NotApplied[]> {
-  let failed: NotApplied[];
+  const record = recorder(sections);
   try {
     const { data } = await axios.post('/api/config/reload', sections, { timeout: 30_000 });
-    failed = notApplied(sections, data);
+    return record(data);
   } catch (error) {
     console.warn('Saved, but not applied:', sections, error);
-    failed = notApplied(sections, error);
+    return record(error);
   }
-  recordNotApplied(sections, failed);
-  return failed;
 }

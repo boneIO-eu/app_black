@@ -685,3 +685,21 @@ async def test_a_reload_button_with_a_wrong_entry_logs_it_and_nothing_more(manag
     for _ in range(5):
         await asyncio.sleep(0)
     assert manager.failed_reloads == {}
+
+
+async def test_a_clean_reload_names_what_it_put_right_beside_what_was_asked(house, remote):
+    remote._reload_lock, remote._pending_delayed_actions = asyncio.Lock(), {}
+    remote._config_helper.reload_config = lambda: house.config
+    remote._publish_discovery_for_sections = AsyncMock()
+    remote.modbus = remote.sensors = remote.irrigation = remote.display = remote.usage_history = MagicMock()
+    remote.canopen = None
+    remote.inputs = MagicMock(_inputs={})
+    remote.inputs._remote_registrar.stop = remote.inputs._remote_registrar.start = AsyncMock()
+    remote.remote_devices._warm_backends = AsyncMock()
+    remote.remote_devices.reload = AsyncMock()
+    house.config = {"remote_devices": [], "remote_outputs": [{"name": "no id"}]}
+    await remote.reload_config(["remote_outputs"])
+    assert set(remote.failed_reloads) == {"remote_outputs"}
+    house.config = {"remote_devices": [], "remote_outputs": []}
+    result = await remote.reload_config(["remote_devices"])
+    assert result["cleared_sections"] == ["remote_outputs"]

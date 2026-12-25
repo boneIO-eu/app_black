@@ -32,10 +32,10 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 const failed = { applied: false, not_applied: [{ section: 'output', error: "output 'a': no expander" }] };
 
-it('says why, without calling it done', async () => {
+it('says why beside the approval', async () => {
   await approve(failed);
   expect(screen.getByRole('alert').textContent).toContain("output 'a': no expander");
-  expect(screen.queryByText('proposals.approved')).toBeNull();
+  expect(screen.getByText('proposals.approved')).toBeTruthy();
 });
 
 it('leaves a restart to the restart notice', async () => {

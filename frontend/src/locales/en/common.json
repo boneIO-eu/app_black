@@ -812,7 +812,7 @@
     "name_hint": "Display name shown in Home Assistant. If you change this in HA, you have change it here!"
   },
   "not_applied": {
-    "title": "Saved, but not working yet",
+    "title": "Saved, but not everything works",
     "no_answer": "the controller did not answer"
   },
   "sections": {

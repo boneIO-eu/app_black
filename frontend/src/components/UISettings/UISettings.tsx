@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
-import { CONFIG_RELOAD_ASK, CONFIG_SAVED_ELSEWHERE, type ReloadAsk, type SavedEntries } from '@/components/canNodes';
+import { CONFIG_RELOAD_ASK, CONFIG_SAVED_ELSEWHERE, type ReloadAsk, type SavedEntries, type SavedSections } from '@/components/canNodes';
 import { ThresholdsContext } from '@/components/UISettings/ActionFields/thresholdsContext';
 import axios from '@/api/axios';
 import { fetchConfig, invalidateConfigCache } from '@/api/configCache';
@@ -756,7 +756,7 @@ export default function UISettings() {
     try {
       read = await readStoredSections(names, () => latest().length > 0);
     } catch {
-      tell(edited(latest()));
+      tell(edited(latest().filter(s => !known.has(s))));
       return [];
     }
     if (!read) return [];
@@ -1483,9 +1483,14 @@ export default function UISettings() {
   // section are only taken into it: the edits elsewhere stay.
   useEffect(() => {
     const reload = (ev: Event) => {
-      const saved = (ev as CustomEvent<SavedEntries | undefined>).detail;
+      const saved = (ev as CustomEvent<Partial<SavedEntries & SavedSections> | undefined>).detail;
+      if (saved?.sections) {
+        invalidateConfigCache();
+        void followStoredSections(saved.sections);
+        return;
+      }
       if (saved?.section && Array.isArray(saved.entries)) {
-        mergeWrittenEntries(saved);
+        mergeWrittenEntries(saved as SavedEntries);
         return;
       }
       // The cached copy is from before that save.
@@ -1494,7 +1499,7 @@ export default function UISettings() {
     };
     window.addEventListener(CONFIG_SAVED_ELSEWHERE, reload);
     return () => window.removeEventListener(CONFIG_SAVED_ELSEWHERE, reload);
-  }, [loadConfiguration, mergeWrittenEntries]);
+  }, [loadConfiguration, mergeWrittenEntries, followStoredSections]);
 
   // It may have been repaired since, in the file editor or elsewhere.
   const configLoadErrorRef = useRef(configLoadError);

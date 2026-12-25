@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import axios, { UNAUTHORIZED_EVENT } from '@/api/axios';
-import { clearNotApplied } from '@/api/notApplied';
+import { forgetNotApplied } from '@/api/notApplied';
 import { closeWebSocket } from './useWebSocket';
 import { useAppInit } from '@/contexts/AppInitContext';
 
@@ -156,7 +156,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       stopIdentityRetry();
       closeWebSocket();
       // Told to an administrator: not for whoever signs in next.
-      clearNotApplied();
+      forgetNotApplied();
       setIsAuthenticated(false);
       setUsername(null);
       setRole(null);
@@ -170,7 +170,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     stopIdentityRetry();
     // Token removal from localStorage is enough - interceptor reads from localStorage
     closeWebSocket(); // Close WebSocket connection
-    clearNotApplied();
+    forgetNotApplied();
     setIsAuthenticated(false);
     setUsername(null);
     setRole(null);

@@ -47,6 +47,11 @@ export interface SavedEntries {
   entries: Record<string, unknown>[];
 }
 
+/** Sections written on the server, to be read again beside what is unsaved. */
+export interface SavedSections {
+  sections: string[];
+}
+
 /**
  * Asked before a save on the server that makes the settings page reload all of
  * it. A listener says no with preventDefault(), or puts its later answer in

@@ -1,5 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { clearNotApplied, notApplied, notAppliedList, recordNotApplied } from './notApplied';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearNotApplied, forgetNotApplied, notApplied, notAppliedList, recorder, recordNotApplied, reloadSections } from './notApplied';
+
+const net = vi.hoisted(() => ({ post: vi.fn() }));
+vi.mock('@/api/axios', () => ({ default: { post: net.post } }));
 
 const refused = (detail: string) => ({ response: { status: 500, data: { detail } } });
 
@@ -47,4 +50,32 @@ it('replaces what another save said of a section it names again', () => {
   recordNotApplied(['remote_outputs'], [{ section: 'remote_outputs', error: 'old' }]);
   recordNotApplied(['remote_devices'], [{ section: 'remote_outputs', error: 'new' }]);
   expect(notAppliedList().map((e) => e.error)).toEqual(['new']);
+});
+
+it('reads an answer the controller did not write as no answer', () => {
+  const proxy = { response: { status: 502, data: '<html>Bad Gateway</html>' }, message: 'Request failed with status code 502' };
+  expect(notApplied(['output'], proxy)).toEqual([{ section: 'output', error: '' }]);
+});
+
+it('drops what the answer says was put right beside what was asked', () => {
+  recordNotApplied(['remote_outputs'], [{ section: 'remote_outputs', error: 'old' }]);
+  recorder(['remote_devices'])({ status: 'success', failed_sections: [], cleared_sections: ['remote_outputs'] });
+  expect(notAppliedList()).toEqual([]);
+});
+
+it('keeps what another save is told while one notice is closed', () => {
+  const record = recorder(['output']);
+  clearNotApplied();
+  record({ applied: false, not_applied: [{ section: 'output', error: 'no' }] });
+  expect(notAppliedList()).toHaveLength(1);
+});
+
+it.each([
+  ['an answer', () => Promise.resolve({ data: { status: 'partial', failed_sections: [{ section: 'output', error: 'whole' }] } })],
+  ['an error', () => Promise.reject({ response: { status: 401, data: { detail: 'Not authenticated' } } })],
+])('does not record %s to a request from before the session ended', async (_, answer) => {
+  // As the interceptor does on a 401: the session is over before the request settles.
+  net.post.mockImplementationOnce(() => { forgetNotApplied(); return answer(); });
+  await reloadSections(['output']);
+  expect(notAppliedList()).toEqual([]);
 });

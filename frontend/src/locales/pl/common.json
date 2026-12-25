@@ -752,7 +752,7 @@
     "name_hint": "Nazwa wyświetlana w Home Assistant. Jeśli zmienisz ją w HA, musisz ją też zmienić tutaj!"
   },
   "not_applied": {
-    "title": "Zapisano, ale nie działa jeszcze",
+    "title": "Zapisano, ale nie wszystko działa",
     "no_answer": "sterownik nie odpowiedział"
   },
   "sections": {

@@ -2,14 +2,15 @@
 /** A save that is stored but not applied says so, and why, until it is closed or saved well. */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 
-const net = vi.hoisted(() => ({ config: {} as Record<string, unknown>, reads: 0, reload: [] as (() => Promise<unknown>)[] }));
+const net = vi.hoisted(() => ({ config: {} as Record<string, unknown>, reads: 0, reload: [] as (() => Promise<unknown>)[], down: false }));
 vi.mock('@/api/axios', () => ({
   default: {
     get: vi.fn((url: string) => {
       if (url !== '/api/config') return Promise.resolve({ data: {} });
       net.reads += 1;
+      if (net.down) return Promise.reject(new Error('no answer'));
       return Promise.resolve({ data: JSON.parse(JSON.stringify({ config: net.config })) });
     }),
     post: vi.fn(() => (net.reload.shift() ?? (() => Promise.resolve({ status: 200, data: {} })))()),
@@ -20,7 +21,7 @@ vi.mock('@/api/axios', () => ({
   },
 }));
 vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }) }));
-vi.mock('@/contexts/ConfigContext', () => ({ useConfig: () => ({ refreshConfig: vi.fn() }) }));
+vi.mock('@/contexts/ConfigContext', () => ({ useConfig: () => ({ refreshConfig: vi.fn(), hasLocation: true }) }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ isAdmin: true }) }));
 vi.mock('./hooks/useOverlayCheck', () => ({
   useOverlayCheck: () => ({
@@ -34,7 +35,7 @@ vi.mock('@/hooks/usePendingProposals', () => ({ usePendingProposals: () => 0 }))
 vi.mock('@/api/schemaCache', () => ({
   fetchSchema: vi.fn(async () => ({
     type: 'object',
-    properties: Object.fromEntries(['remote_devices', 'event', 'binary_sensor'].map(
+    properties: Object.fromEntries(['remote_devices', 'event', 'binary_sensor', 'output', 'virtual_switch', 'schedule'].map(
       (name) => [name, { type: 'array', items: { type: 'object', properties: {} } }],
     )),
   })),
@@ -58,10 +59,17 @@ const partial = () => Promise.resolve({
   status: 200, data: { status: 'partial', failed_sections: [{ section: 'remote_devices', error: "device 'cellar': id taken" }] },
 });
 
+let goTo!: (path: string) => void;
+function Navigator() {
+  goTo = useNavigate();
+  return null;
+}
+
 async function open(section: string, shown: string) {
   render(
     <MemoryRouter initialEntries={[`/settings/${section}`]}>
       <NotAppliedNotice />
+      <Navigator />
       <Routes><Route path="/settings/:section?" element={<UISettings />} /></Routes>
     </MemoryRouter>,
   );
@@ -82,6 +90,7 @@ beforeEach(() => {
   forgetConfig();
   clearNotApplied();
   net.reload = [];
+  net.down = false;
   net.config = {
     boneio: { name: 't', version: '1.1', device_type: '32x10A' },
     remote_devices: [device('attic', 'Attic'), device('cellar', 'Cellar')],
@@ -120,4 +129,44 @@ it('says why for the local inputs, too', async () => {
   await deleteAndSave('array_table_widget.delete_item');
   expect(screen.getByRole('alert').textContent).toContain("input 'in_01': restart needed");
   expect(saveButton().disabled).toBe(true);
+});
+
+it('says nothing of other sections when the read after a failed reload gets no answer', async () => {
+  await open('local_inputs', 'Hall');
+  fireEvent.click(screen.getAllByTitle('array_table_widget.delete_item')[0]);
+  const confirm = screen.queryByRole('alertdialog');
+  if (confirm) fireEvent.click(within(confirm).getAllByRole('button').slice(-1)[0]);
+  act(() => goTo('/settings/remote_devices'));
+  await pause(100);
+  net.reload = [() => { net.down = true; return fails500(); }];
+  await deleteAndSave('remote_devices.delete');
+  act(() => goTo('/settings/local_inputs'));
+  await pause(100);
+  expect(screen.getByRole('alert').textContent).toContain('not_applied.title');
+  expect(screen.queryByText('settings.changed_elsewhere')).toBeNull();
+});
+
+it('keeps the reason and unsaved edits after the presence wizard', async () => {
+  net.config = { ...net.config, output: [{ id: 'lamp', name: 'Lamp', boneio_output: 'out_01', output_type: 'light' }] };
+  await open('local_inputs', 'Hall');
+  fireEvent.click(screen.getAllByTitle('array_table_widget.delete_item')[0]);
+  const confirm = screen.queryByRole('alertdialog');
+  if (confirm) fireEvent.click(within(confirm).getAllByRole('button').slice(-1)[0]);
+  act(() => goTo('/settings/schedule'));
+  await pause(100);
+  fireEvent.click(screen.getAllByTitle('presence.button')[0]);
+  fireEvent.click(within(screen.getByRole('dialog')).getByText('Lamp'));
+  for (let i = 0; i < 3; i++) fireEvent.click(screen.getByRole('button', { name: /presence.next/ }));
+  net.reload = [() => Promise.reject({ response: { status: 500, data: { detail: "Reload: schedule: schedule 'x': no location" } } })];
+  fireEvent.click(screen.getByRole('button', { name: /presence.create/ }));
+  await pause(400);
+  expect(screen.getByRole('alert').textContent).toContain("schedule 'x': no location");
+  expect(screen.getAllByText(/presence.name_prefix/).length).toBeGreaterThan(0);
+  act(() => goTo('/settings/virtual_switch'));
+  await pause(100);
+  expect(screen.getAllByText('presence.flag_name').length).toBeGreaterThan(0);
+  act(() => goTo('/settings/local_inputs'));
+  await pause(100);
+  expect(screen.queryByText('Hall')).toBeNull();
+  expect(saveButton().disabled).toBe(false);
 });

@@ -2163,6 +2163,8 @@ class Manager:
                   asked for is there when what was asked for rebuilds it too.
                   Empty when the files do not load: ``message`` says so
                   then, and ``reason`` for an administrator.
+                - cleared_sections: Sections that had a reason before this
+                  reload and have none after it.
         """
         # What a reload builds (outputs, covers, timers, connections) outlives
         # whatever asked for it, and what it republishes is no change of its
@@ -2361,6 +2363,7 @@ class Manager:
         ))
 
         delayed_before = self._actions_of_inputs_with_delays()
+        failed_before = set(self.failed_reloads)
 
         # Execute reloads (handle both sync and async functions)
         ran: set[str] = set()
@@ -2392,6 +2395,8 @@ class Manager:
             "status": status,
             "reloaded_sections": reloaded_sections,
             "failed_sections": failed_sections,
+            # Also what was not asked for: names only, so anyone may read it.
+            "cleared_sections": sorted(failed_before - set(self.failed_reloads)),
         }
 
         if status == "success":

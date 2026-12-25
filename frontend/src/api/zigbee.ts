@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react';
 import axios from '@/api/axios';
 import { invalidateConfigCache } from '@/api/configCache';
-import { notApplied, recordNotApplied, type NotApplied } from '@/api/notApplied';
+import { recorder, type NotApplied } from '@/api/notApplied';
 import { zigbeeBridgesOf, type ZigbeeBridge } from '@/components/UISettings/helpers/zigbeeEntries';
 
 /** One element of `/api/remote-devices/all`; Zigbee bridges carry more (see ZigbeeBridge). */
@@ -102,11 +102,12 @@ export async function appendSectionEntries(
   section: 'remote_outputs' | 'remote_inputs',
   entries: Record<string, unknown>[],
 ): Promise<boolean> {
+  const record = recorder([section]);
   try {
     const { data } = await axios.post<{ written: boolean; reloaded: boolean; applied?: boolean; not_applied?: NotApplied[] }>(
       `/api/config/${section}/append`, entries, { timeout: 30_000 },
     );
-    recordNotApplied([section], notApplied([section], data));
+    record(data);
     return data.reloaded;
   } catch (err) {
     const detail = (err as { response?: { status?: number; data?: { detail?: { code?: string; id?: string } } } })

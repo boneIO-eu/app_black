@@ -6,7 +6,7 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
-- **The panel says when a save does not work yet, and why.** After saving a
+- **The panel says when not everything saved works, and why.** After saving a
   section, approving a proposal or adding a device, an entry that the
   controller could not apply is listed with the reason at the top of the panel,
   until you close it or save that section again without errors. Before, the
