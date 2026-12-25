@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from boneio.components.template.gate_cover import BoneIOGateCover
 from boneio.const import COVER
 from boneio.core.utils.timeperiod import parse_time_to_ms
+from boneio.exceptions import NotApplied, Reason
 
 if TYPE_CHECKING:
     from boneio.core.manager.manager import Manager
@@ -72,7 +73,7 @@ class GateCoverManager:
         control_mode = config.get("control_mode", "cycle")
 
         if not entity_id:
-            raise ValueError("no id")
+            raise NotApplied("no id")
 
         # Parse pulse_duration (optional for open_only)
         pulse_duration_ms = parse_time_to_ms(
@@ -91,9 +92,9 @@ class GateCoverManager:
             if pulse_id:
                 pulse_output = self._manager.outputs.get_output(pulse_id)
                 if pulse_output is None:
-                    raise ValueError(f"pulse_output '{pulse_id}' not found")
+                    raise NotApplied(f"pulse_output '{pulse_id}' not found")
             else:
-                raise ValueError(f"pulse_output is required for mode '{control_mode}'")
+                raise NotApplied(f"pulse_output is required for mode '{control_mode}'")
         elif control_mode == "separate":
             open_id = config.get("open_output", "")
             close_id = config.get("close_output", "")
@@ -101,18 +102,18 @@ class GateCoverManager:
             if open_id:
                 open_output = self._manager.outputs.get_output(open_id)
                 if open_output is None:
-                    raise ValueError(f"open_output '{open_id}' not found")
+                    raise NotApplied(f"open_output '{open_id}' not found")
             if close_id:
                 close_output = self._manager.outputs.get_output(close_id)
                 if close_output is None:
-                    raise ValueError(f"close_output '{close_id}' not found")
+                    raise NotApplied(f"close_output '{close_id}' not found")
             if stop_id:
                 stop_output = self._manager.outputs.get_output(stop_id)
                 if stop_output is None:
                     _LOGGER.warning("Gate %s: stop_output '%s' not found", entity_id, stop_id)
-                    missing.append(f"stop_output '{stop_id}' not found")
+                    missing.append(Reason(f"stop_output '{stop_id}' not found"))
             if not open_id and not close_id:
-                raise ValueError("open_output or close_output is required for mode 'separate'")
+                raise NotApplied("open_output or close_output is required for mode 'separate'")
 
         # Contact sensors
         closed_sensor_id = config.get("closed_sensor")

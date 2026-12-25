@@ -475,14 +475,26 @@ def _zigbee_for_agent(element: dict, config: dict) -> dict:
     return element
 
 
-def _told(result: dict) -> dict:
-    """A save's answer; one not applied tells the model that it is stored, and what to do about it."""
-    if result.get("applied") is False:
-        why = "; ".join(f"{entry['section']}: {entry['error']}" for entry in result["not_applied"])
-        result["message"] = (
-            f"Saved, not applied: {why}. The change is stored: correct what is named here and save again, or put "
-            "back what was there before; tell the person where your key may not save."
-        )
+def _told(result: dict, *saved: str) -> dict:
+    """The answer to a save of the sections ``saved``; one not applied says that it is stored, and what to do."""
+    if result.get("applied") is not False:
+        return result
+    waiting, own, other = [], [], []
+    for entry in result["not_applied"]:
+        waits = getattr(entry["error"], "restart", False)
+        (waiting if waits else own if entry["section"] in saved else other).append(entry)
+    advice = []
+    if own:
+        advice.append("The change is stored: correct the entry named and save again, or put back what was there "
+                      "before; tell the person where your key may not save.")
+    if other:
+        names = ", ".join(f"'{entry['section']}'" for entry in other)
+        advice.append(f"What is named in {names} is not part of what you saved: tell the person of it, or correct it "
+                      "there.")
+    if waiting:
+        advice.append("What waits for a restart is stored and needs no other change: the person restarts the "
+                      "controller in the panel.")
+    result["message"] = f"Saved, not applied: {config_core.listed(result['not_applied'])}. {' '.join(advice)}"
     return result
 
 
@@ -493,7 +505,7 @@ async def _add_discovered(request: Request, args: dict) -> Any:
         body = remote_add.NewDevice(**{k: v for k, v in args.items() if k in remote_add.NewDevice.model_fields})
     except ValueError as err:
         raise _ToolError(str(err)) from err
-    return _told(await remote_add.add_discovered_device(body, request))
+    return _told(await remote_add.add_discovered_device(body, request), "remote_devices", "remote_inputs")
 
 
 async def _import_ropam(request: Request, args: dict) -> Any:
@@ -503,7 +515,7 @@ async def _import_ropam(request: Request, args: dict) -> Any:
         body = remote_add.RopamImport(**{k: v for k, v in args.items() if k in remote_add.RopamImport.model_fields})
     except ValueError as err:
         raise _ToolError(str(err)) from err
-    return _told(await remote_add.import_ropam(body, request))
+    return _told(await remote_add.import_ropam(body, request), "remote_devices", "remote_inputs")
 
 
 async def _usage_summary(request: Request, args: dict) -> Any:
@@ -636,9 +648,7 @@ async def _save(request: Request, args: dict) -> Any:
     section = _section(args)
     data = await _section_data(request, section, args)
     result = await config_core.update_section_content(section, data, request)
-    if not result.get("restart_required"):
-        result |= config_core.outcome(await config_core.reload_after_save([section], request))
-    return _told(result)
+    return _told(result | await config_core.apply_saved(section, result, request), section)
 
 
 TOOLS = (

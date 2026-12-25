@@ -34,8 +34,9 @@ All notable changes to boneIO Black are documented in this file.
   named too. A device that is offline is not an error, as before.
 - **An AI agent is told when its save is stored but not applied.** The MCP tools
   that save, and the approval of a proposal, answer with `applied` and, when it
-  is false, with the reason for each section. Passwords, encryption keys and
-  alarm codes are kept out of the reasons a key or a read-only account gets.
+  is false, with the reason for each section - a restart it waits for, too. A
+  key and a read-only account read which entry does not work and why; the text
+  of an unexpected error, which may quote anything, only an administrator reads.
 - **An alarm panel entry without an ID no longer writes its codes to the log.**
 - **An output deleted while it waited to turn off stays off when it is added
   back.** It was turned off with the deletion but remembered as on, so it came on

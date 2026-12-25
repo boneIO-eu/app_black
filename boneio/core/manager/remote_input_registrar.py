@@ -34,7 +34,7 @@ from boneio.components.input import (
 from boneio.components.input.threshold import ThresholdInput
 from boneio.const import BINARY_SENSOR, EVENT_ENTITY, RELEASED
 from boneio.core.remote.base import RemoteDeviceProtocol
-from boneio.exceptions import reason_of
+from boneio.exceptions import NotApplied, Reason, reason_of
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
@@ -131,7 +131,7 @@ class RemoteInputRegistrar:
                 input_id = ri_cfg.get("id") or "_".join(filter(None, (ri_cfg.get("device_id"), ri_cfg.get("input_id"))))
                 _LOGGER.error("Remote input '%s' skipped: %s", input_id, reason_of(err))
                 if errors is not None:
-                    errors.append(f"remote input '{input_id}': {reason_of(err)}")
+                    errors.append(reason_of(err, f"remote input '{input_id}'"))
             yield
         # What a removed entry knew is not kept for a later reload.
         self._previous = {}
@@ -194,14 +194,14 @@ class RemoteInputRegistrar:
         remote_source = ri_cfg.get("remote_source", "esphome_api")
 
         if not device_id or not input_id:
-            raise ValueError("no device_id or input_id")
+            raise NotApplied("no device_id or input_id")
 
         # Build input ID: custom id or auto-generated
         custom_id = ri_cfg.get("id") or f"{device_id}_{input_id}"
         if (used := inputs_dict.get(custom_id)) is not None:
             if (getattr(used, "_device_id", None), getattr(used, "_sensor_id", None)) == (device_id, input_id):
                 return False  # this very entry, registered by a reload meanwhile
-            raise ValueError("another input has this id")
+            raise NotApplied("another input has this id")
 
         # Resolve device from remote device manager
         device = remote_device_manager.get_device(device_id)
@@ -267,11 +267,11 @@ class RemoteInputRegistrar:
 
             canopen = getattr(self._manager, "canopen", None)
             if canopen is None or not canopen.handles_modules:
-                raise ValueError("only a CAN master takes CAN inputs, and CAN is off or in slave mode")
+                raise NotApplied("only a CAN master takes CAN inputs, and CAN is off or in slave mode")
             if not isinstance(device, CANInputDevice):
-                raise ValueError(f"its remote_source is 'can', but device '{device_id}' is not on CAN (protocol: can)")
+                raise NotApplied(f"its remote_source is 'can', but device '{device_id}' is not on CAN (protocol: can)")
             if not str(input_id).isdigit() or not 1 <= int(input_id) <= device.INPUTS:
-                raise ValueError(f"device '{device_id}' has inputs 1-{device.INPUTS}, not '{input_id}'")
+                raise NotApplied(f"device '{device_id}' has inputs 1-{device.INPUTS}, not '{input_id}'")
             input_id = str(int(input_id))
             # The module detects clicks itself: none of the timing settings apply.
             for key in ("double_click_duration", "long_press_duration", "mqtt_sequences", "sequence_mode",
@@ -289,7 +289,7 @@ class RemoteInputRegistrar:
             from boneio.core.remote.zigbee2mqtt import Zigbee2MQTTDevice
 
             if not isinstance(device, Zigbee2MQTTDevice):
-                raise ValueError(
+                raise NotApplied(
                     f"its remote_source is 'zigbee2mqtt', but device '{device_id}' is not a "
                     "Zigbee2MQTT bridge (protocol: zigbee2mqtt)"
                 )
@@ -300,12 +300,12 @@ class RemoteInputRegistrar:
         elif remote_source == "boneio_api":
             # By protocol, not by class: that would import the client library.
             if device.protocol is not RemoteDeviceProtocol.BONEIO_API:
-                raise ValueError(
+                raise NotApplied(
                     f"its remote_source is 'boneio_api', but device '{device_id}' is not a boneIO Black "
                     "over its native API (protocol: boneio_api)"
                 )
             if (used := self._boneio_api_inputs.get((device, input_id))) is not None:
-                raise ValueError(
+                raise NotApplied(
                     f"input '{input_id}' of '{device_id}' is already used by '{used.id}'; put the actions there"
                 )
             remote_input = BoneioApiInput(**common)
@@ -324,7 +324,7 @@ class RemoteInputRegistrar:
             # Refused rather than created: an input nothing ever updates would
             # appear in Home Assistant as an entity frozen at "released", which
             # looks like a wiring fault rather than a missing feature.
-            raise ValueError(
+            raise NotApplied(
                 f"its remote_source '{remote_source}' is not implemented. "
                 "Use 'esphome_api', 'mqtt', 'can', 'zigbee2mqtt' or 'boneio_api'"
             )
@@ -386,7 +386,7 @@ class RemoteInputRegistrar:
             if threshold_id in inputs_dict:
                 _LOGGER.warning("Threshold '%s': an input with this id already exists. Skipping.", threshold_id)
                 if errors is not None:
-                    errors.append(f"threshold '{threshold_id}': an input has this id")
+                    errors.append(Reason(f"threshold '{threshold_id}': an input has this id"))
                 continue
             try:
                 self._register_threshold(inputs_dict, cfg)
@@ -394,7 +394,7 @@ class RemoteInputRegistrar:
                 if errors is None:
                     raise
                 _LOGGER.exception("Could not set up threshold '%s'", threshold_id)
-                errors.append(f"threshold '{threshold_id}': {reason_of(err)}")
+                errors.append(reason_of(err, f"threshold '{threshold_id}'"))
 
     def _register_threshold(self, inputs_dict: dict[str, Any], cfg: dict[str, Any]) -> None:
         """Register one entry of the ``threshold`` section."""

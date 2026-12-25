@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from boneio.components.template.thermostat import BoneIOThermostat
 from boneio.const import CLIMATE
 from boneio.core.utils.timeperiod import parse_time_to_seconds
+from boneio.exceptions import NotApplied
 
 if TYPE_CHECKING:
     from boneio.core.manager.manager import Manager
@@ -84,14 +85,14 @@ class ThermostatManager:
         max_temp = config.get("max_temperature", 35.0)
 
         if not entity_id or not sensor_ids or not output_id:
-            raise ValueError("id, sensor_id(s) and output_id are required")
+            raise NotApplied("id, sensor_id(s) and output_id are required")
 
         # Resolve output
         output = self._manager.outputs.get_output(output_id)
         if output is None:
             output = self._manager.outputs.get_output_group(output_id)
         if output is None:
-            raise ValueError(f"output '{output_id}' not found")
+            raise NotApplied(f"output '{output_id}' not found")
 
         thermostat = BoneIOThermostat(
             id=entity_id,

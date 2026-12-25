@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from datetime import datetime
 from types import SimpleNamespace
+from functools import partial
 from unittest.mock import AsyncMock, MagicMock
 
 mock_gpiod = MagicMock()
@@ -19,12 +20,20 @@ from boneio.modbus.coordinator import ModbusCoordinator
 _AREA_CARRIERS = ("outputs", "inputs", "covers", "sensors", "templates", "irrigation", "modbus")
 
 
+def _reloads(fake) -> None:
+    """The parts of a manager that run a section's reload and keep what failed."""
+    fake._reload_reasons = {}
+    fake._reload_section = partial(Manager._reload_section, fake)
+    fake._reasons_by_section = Manager._reasons_by_section
+
+
 async def test_reloading_areas_reannounces():
     fake = MagicMock()
     fake.refresh_area_discovery = AsyncMock()
     fake._publish_discovery_for_sections = AsyncMock()
     fake._config_helper.reload_config.return_value = {"areas": [{"id": "salon", "name": "Salon 2"}]}
 
+    _reloads(fake)
     result = await Manager._reload_config_locked(fake, ["areas"])
 
     assert result["status"] == "success"
@@ -90,6 +99,7 @@ async def test_reloading_the_client_permissions_is_a_quiet_no_op(caplog):
     fake._publish_discovery_for_sections = AsyncMock()
     fake._config_helper.reload_config.return_value = {}
 
+    _reloads(fake)
     result = await Manager._reload_config_locked(fake, ["client_permissions"])
 
     assert result["reloaded_sections"] == ["client_permissions"]

@@ -20,7 +20,7 @@ from boneio.core.remote.base import (
 )
 from boneio.core.remote.mqtt import MQTTRemoteDevice
 from boneio.core.utils.naming import is_serial
-from boneio.exceptions import reason_of
+from boneio.exceptions import EntriesFailed, NotApplied, Reason, reason_of
 
 if TYPE_CHECKING:
     from boneio.core.events import EventBus
@@ -192,10 +192,10 @@ class RemoteDeviceManager:
                         "Two remote devices have the id '%s': '%s' is used, not '%s'",
                         device.id, name, used[device.id],
                     )
-                    errors.append(
+                    errors.append(Reason(
                         f"remote device '{device.id}': two devices have this id; "
                         f"'{name}' is used, not '{used[device.id]}'"
-                    )
+                    ))
                 used[device.id] = name
                 self._devices[device.id] = device
                 _LOGGER.info("Configured remote device '%s' (protocol=%s)", device.name, device.protocol.value)
@@ -203,7 +203,7 @@ class RemoteDeviceManager:
                 self._publish_managed_by(device)
             except Exception as e:
                 _LOGGER.error("Failed to configure remote device '%s': %s", device_config.get("id", "unknown"), e)
-                errors.append(f"remote device '{device_config.get('id') or ''}': {reason_of(e)}")
+                errors.append(reason_of(e, f"remote device '{device_config.get('id') or ''}'"))
         return errors
 
     def _publish_managed_by(self, device: RemoteDevice) -> None:
@@ -263,12 +263,12 @@ class RemoteDeviceManager:
         device_type_str = config.get("device_type", "boneio_black")  # the schema default
 
         if not device_id:
-            raise ValueError("no id")
+            raise NotApplied("no id")
 
         try:
             protocol = RemoteDeviceProtocol(protocol_str)
         except ValueError:
-            raise ValueError(f"unknown protocol '{protocol_str}'") from None
+            raise NotApplied(f"unknown protocol '{protocol_str}'") from None
 
         try:
             device_type = RemoteDeviceType(device_type_str)
@@ -285,13 +285,13 @@ class RemoteDeviceManager:
             try:
                 serial = int((config.get("can") or {})["serial"], 16)
             except (KeyError, TypeError, ValueError):
-                raise ValueError("no valid can.serial") from None
+                raise NotApplied("no valid can.serial") from None
             cls = BlackDevice if device_type is RemoteDeviceType.BONEIO_BLACK else EdgeInput4Device
             return cls(id=device_id, name=name, serial=serial)
         elif protocol == RemoteDeviceProtocol.LOX:
-            raise ValueError("the lox protocol is not implemented yet")
+            raise NotApplied("the lox protocol is not implemented yet")
         elif protocol == RemoteDeviceProtocol.ESPHOME_UDP:
-            raise ValueError("the ESPHome UDP protocol is not implemented yet")
+            raise NotApplied("the ESPHome UDP protocol is not implemented yet")
         elif protocol == RemoteDeviceProtocol.ESPHOME_API:
             return self._create_esphome_device(device_id, name, config)
         elif protocol == RemoteDeviceProtocol.WLED:
@@ -309,7 +309,7 @@ class RemoteDeviceManager:
         elif protocol == RemoteDeviceProtocol.BONEIO_API:
             return self._create_boneio_api_device(device_id, name, config)
         else:
-            raise ValueError(f"unsupported protocol '{protocol}'")
+            raise NotApplied(f"unsupported protocol '{protocol}'")
 
     @staticmethod
     def _boneio_api_address(config: dict[str, Any]) -> tuple[str, int, str]:
@@ -328,11 +328,11 @@ class RemoteDeviceManager:
         from boneio.core.remote.boneio_api import BoneioApiDevice
 
         if self.controllers is None:
-            raise ValueError("no store of paired controllers")
+            raise NotApplied("no store of paired controllers")
         try:
             host, port, serial = self._boneio_api_address(config)
         except (KeyError, TypeError, ValueError):
-            raise ValueError("no valid host, port and serial in boneio_api") from None
+            raise NotApplied("no valid host, port and serial in boneio_api") from None
         return BoneioApiDevice(device_id, name, host, port, serial, self.controllers)
 
     def _create_mqtt_device(
@@ -394,13 +394,13 @@ class RemoteDeviceManager:
         from boneio.core.remote.esphome import ESPHOME_API_AVAILABLE, ESPHomeRemoteDevice
 
         if not ESPHOME_API_AVAILABLE:
-            raise ValueError("aioesphomeapi is not installed")
+            raise NotApplied("aioesphomeapi is not installed")
 
         esphome_config = config.get("esphome_api", {})
         host = esphome_config.get("host")
 
         if not host:
-            raise ValueError("no host in esphome_api")
+            raise NotApplied("no host in esphome_api")
 
         port = esphome_config.get("port", 6053)
         password = esphome_config.get("password", "")
@@ -443,7 +443,7 @@ class RemoteDeviceManager:
         host = wled_config.get("host")
 
         if not host:
-            raise ValueError("no host in wled")
+            raise NotApplied("no host in wled")
 
         port = wled_config.get("port", 80)
         segments = wled_config.get("segments", [])
@@ -547,7 +547,7 @@ class RemoteDeviceManager:
                 cast(Any, device).start_ws_listener()
             except Exception as e:
                 _LOGGER.error("Failed to start WLED WS for '%s': %s", device_id, e)
-                errors.append(f"remote device '{device_id}': {reason_of(e)}")
+                errors.append(reason_of(e, f"remote device '{device_id}'"))
         return errors
 
     async def _start_boneio_api_connections(self) -> list[str]:
@@ -563,7 +563,7 @@ class RemoteDeviceManager:
                 await cast(Any, device).start_connection()
             except Exception as e:
                 _LOGGER.error("Failed to start the connection to '%s': %s", device_id, e)
-                errors.append(f"remote device '{device_id}': {reason_of(e)}")
+                errors.append(reason_of(e, f"remote device '{device_id}'"))
         return errors
 
     async def _start_zigbee2mqtt(self) -> list[str]:
@@ -578,7 +578,7 @@ class RemoteDeviceManager:
                 await cast(Any, device).start(self._message_bus)
             except Exception as e:
                 _LOGGER.error("Failed to start Zigbee2MQTT bridge '%s': %s", device_id, e)
-                errors.append(f"remote device '{device_id}': {reason_of(e)}")
+                errors.append(reason_of(e, f"remote device '{device_id}'"))
         return errors
 
     async def _listen_for_zigbee2mqtt_bridges(self) -> None:
@@ -1036,7 +1036,7 @@ class RemoteDeviceManager:
 
         _LOGGER.info("Reloaded %d remote devices", len(self._devices))
         if errors:
-            raise RuntimeError("; ".join(errors))
+            raise EntriesFailed(errors)
 
     def _kept_connections(self, config: list[dict[str, Any]]) -> dict[str, RemoteDevice]:
         """The controllers whose connection goes on, at the address they have in ``config`` too, by id.
@@ -1085,7 +1085,7 @@ class RemoteDeviceManager:
                 _LOGGER.info("Started connection for ESPHome device '%s'", device_id)
             except Exception as e:
                 _LOGGER.error("Failed to start connection for ESPHome device '%s': %s", device_id, e)
-                errors.append(f"remote device '{device_id}': {reason_of(e)}")
+                errors.append(reason_of(e, f"remote device '{device_id}'"))
         return errors
 
     def to_dict(self) -> dict[str, Any]:

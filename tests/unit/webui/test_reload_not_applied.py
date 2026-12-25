@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from boneio.core.auth.api_keys import KeyScope
 from boneio.core.auth.models import Role
+from boneio.exceptions import HIDDEN, NEEDS_RESTART, Reason, joined, reason_of
 from boneio.webui.routes import config_core
 from boneio.webui.routes import proposals as proposal_routes
 from tests.unit.webui.test_mcp import OUTPUTS, _call, _key, _text
@@ -18,14 +19,8 @@ from tests.unit.webui.test_remote_import_ropam import FILE
 
 ADMIN = SimpleNamespace(state=SimpleNamespace(role=Role.ADMIN, api_key=None))
 VIEWER = SimpleNamespace(state=SimpleNamespace(role=Role.VIEWER, api_key=None))
-WRONG = {"section": "output", "error": "output 'far': its expander is not available"}
+WRONG = {"section": "output", "error": Reason("output 'far': its expander is not available")}
 ERROR = {"status": "error", "reloaded_sections": [], "failed_sections": [WRONG]}
-SECRETS = {
-    "remote_devices": [{"id": "esp", "esphome_api": {"password": "hunter22", "encryption_key": "c2VrcmV0bnk="}}],
-    "template": [{"id": "alarm", "codes": [{"name": "a", "code": 975}, {"name": "b", "code": "864213"}]}],
-}
-
-
 @pytest.fixture
 def reload(device):  # noqa: F811
     """Sets what the manager's reload answers."""
@@ -76,36 +71,26 @@ def test_a_partial_reload_is_answered_with_what_failed(panel, reload):
 
 
 @pytest.mark.parametrize("status", ["error", "partial"])
-@pytest.mark.parametrize(("reason", "secret"), [
-    ("login with hunter22 refused", "hunter22"),
-    ("bad key c2VrcmV0bnk=", "c2VrcmV0bnk="),
-    ("code 975 is short", "975"),
-    ("code 864213 is short", "864213"),
-])
-def test_only_an_administrator_reads_a_secret_in_the_reason(panel, reload, status, reason, secret):
-    config_core._config_cache["data"].update(SECRETS)
-    reload(_failing(reason, status))
-    assert reason in panel(Role.ADMIN).text
+@pytest.mark.parametrize("text", ["login with hunter22 refused", "code 975", "nothing secret at all"])
+def test_a_reader_is_told_the_same_whatever_a_foreign_error_holds(panel, reload, device, status, text):  # noqa: F811
+    config_core._config_cache["data"].update({
+        "mqtt": {"password": "hunter22"}, "template": [{"id": "alarm", "codes": [{"name": "a", "code": 975}]}]})
+    reload(_failing(joined([reason_of(ValueError(text))], "output 'a'"), status))
+    assert text in panel(Role.ADMIN).text
     for reader in (panel(Role.VIEWER), panel(Role.VIEWER, SimpleNamespace(name="agent"))):
-        assert secret not in reader.text and "output" in reader.text
+        assert text not in reader.text and f"output 'a': {HIDDEN}" in reader.text
 
 
-def test_a_reader_is_told_no_reason_while_the_secrets_are_not_known(panel, reload, monkeypatch):
-    async def unreadable():
-        raise ValueError("does not load")
-
-    monkeypatch.setattr(config_core, "current_config", unreadable)
+def test_a_text_without_its_version_for_readers_is_hidden_from_them(panel, reload):
     reload(_failing("login with hunter22 refused"))
-    answer = panel(Role.VIEWER)
-    assert "hunter22" not in answer.text and "administrator" in answer.json()["detail"]
+    assert panel(Role.VIEWER).json()["detail"] == f"Reload: output: {HIDDEN}"
 
 
-def test_a_reload_that_breaks_off_shows_a_reader_no_secret(panel, reload):
-    config_core._config_cache["data"].update(SECRETS)
+def test_a_reload_that_breaks_off_shows_a_reader_no_text_of_the_error(panel, reload):
     reload(RuntimeError("login with hunter22 refused"))
     assert "hunter22" in panel(Role.ADMIN).json()["detail"]
     viewer = panel(Role.VIEWER)
-    assert viewer.status_code == 500 and "hunter22" not in viewer.text
+    assert viewer.status_code == 500 and viewer.json()["detail"] == f"Error reloading config: {HIDDEN}"
 
 
 # ── what was stored before ───────────────────────────────────────────────
@@ -119,7 +104,8 @@ async def test_reload_after_save_never_raises_and_says_what_is_not_applied(devic
         assert await config_core.reload_after_save(["output"]) == [WRONG]
     reload(RuntimeError("bus gone"))
     assert await config_core.reload_after_save(["output", "cover"]) == [
-        {"section": "output", "error": "bus gone"}, {"section": "cover", "error": "bus gone"}]
+        {"section": "output", "error": HIDDEN}, {"section": "cover", "error": HIDDEN}]
+    assert {f["error"] for f in await config_core.reload_after_save(["output", "cover"], ADMIN)} == {"bus gone"}
 
 
 async def test_files_that_do_not_load_are_not_taken_for_applied(device, reload):  # noqa: F811
@@ -131,12 +117,11 @@ async def test_files_that_do_not_load_are_not_taken_for_applied(device, reload):
     assert "hunter2" in told["error"]
 
 
-async def test_reload_after_save_shows_a_secret_only_to_a_known_administrator(device, reload):  # noqa: F811
-    config_core._config_cache["data"].update(SECRETS)
-    reload(_failing("login with hunter22 refused"))
+async def test_reload_after_save_shows_a_foreign_error_only_to_a_known_administrator(device, reload):  # noqa: F811
+    reload(_failing(reason_of(ValueError("login with hunter22 refused"))))
     assert "hunter22" in (await config_core.reload_after_save(["output"], ADMIN))[0]["error"]
     for request in (None, VIEWER):
-        assert "hunter22" not in (await config_core.reload_after_save(["output"], request))[0]["error"]
+        assert await config_core.reload_after_save(["output"], request) == [{"section": "output", "error": HIDDEN}]
 
 
 @pytest.mark.parametrize("status", ["error", "partial"])
@@ -150,6 +135,23 @@ def test_a_key_is_told_that_its_save_is_stored_and_not_applied(device, reload, s
     assert "OUT 01" in device.config_file.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize(("entries", "says", "not_says"), [
+    ([WRONG], ["correct the entry named"], ["restarts the controller", "not part of what you saved"]),
+    ([{"section": "cover_group", "error": Reason("cover group 'g': no")}],
+     ["'cover_group' is not part of what you saved"], ["correct the entry named", "restarts the controller"]),
+    ([{"section": "output", "error": NEEDS_RESTART}], ["restarts the controller"], ["correct the entry named"]),
+    ([WRONG, {"section": "cover_group", "error": Reason("cover group 'g': no")}],
+     ["correct the entry named", "'cover_group' is not part"], ["restarts the controller"]),
+])
+def test_the_advice_goes_with_the_cause(device, reload, entries, says, not_says):  # noqa: F811
+    reload({"status": "error", "reloaded_sections": [], "failed_sections": entries})
+    text = _text(_call(device, _key(device, KeyScope.WRITE), "boneio_save", section="output", data=OUTPUTS))
+    for words in says:
+        assert words in text
+    for words in not_says:
+        assert words not in text
+
+
 def test_a_key_is_told_that_its_save_is_applied(device):  # noqa: F811
     text = _text(_call(device, _key(device, KeyScope.WRITE), "boneio_save", section="output", data=OUTPUTS))
     assert '"applied":true' in text and "not_applied" not in text
@@ -157,7 +159,7 @@ def test_a_key_is_told_that_its_save_is_applied(device):  # noqa: F811
 
 def test_an_import_that_is_not_applied_is_saved(device, reload):  # noqa: F811
     reload({"status": "partial", "reloaded_sections": ["remote_inputs"],
-            "failed_sections": [{"section": "remote_devices", "error": "remote device 'x': no"}]})
+            "failed_sections": [{"section": "remote_devices", "error": Reason("remote device 'x': no")}]})
     text = _text(_call(device, _key(device, KeyScope.WRITE), "boneio_import_ropam", content=FILE))
     assert '"saved":true' in text and '"applied":false' in text and "Saved, not applied: remote_devices: " in text
 
@@ -171,6 +173,15 @@ async def test_an_approved_proposal_that_is_not_applied_is_stored_and_out_of_the
     assert answer["applied"] is False and answer["not_applied"] == [WRONG]
     assert "OUT 01" in device.config_file.read_text(encoding="utf-8")
     assert (await proposal_routes.list_proposals())["proposals"] == []
+
+
+async def test_a_section_that_waits_for_a_restart_is_not_applied(device):  # noqa: F811
+    made = await proposal_routes.propose_section(
+        "modbus", proposal_routes.NewProposal(data=[{"id": "rs485", "port": "uart1"}], rationale=""), ADMIN)
+    answer = await proposal_routes.approve_proposal(made["proposal"]["id"], ADMIN, None)
+    assert answer["restart_required"] is True and answer["applied"] is False
+    assert answer["not_applied"] == [{"section": "modbus", "error": NEEDS_RESTART}]
+    device.state.manager.reload_config.assert_not_awaited()
 
 
 async def test_a_restart_section_put_back_as_it_runs_is_applied_without_a_reload(device, monkeypatch):  # noqa: F811

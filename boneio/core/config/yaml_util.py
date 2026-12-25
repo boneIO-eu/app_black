@@ -23,7 +23,7 @@ from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
 from boneio.core.config.yaml_compat import FastSafeDumper, FastSafeLoader
 from boneio.core.utils import TimePeriod
 from boneio.core.utils.naming import resolve_id
-from boneio.exceptions import ConfigurationException
+from boneio.exceptions import ConfigurationException, joined
 from boneio.version import __version__
 
 _LOGGER = logging.getLogger(__name__)
@@ -671,7 +671,8 @@ def normalize_section(section: str, data: Any, left_out: list[str] | None = None
             kept += _keep_secrets([entry], value)
         elif left_out is not None:
             name = (entry.get("id") or entry.get("name") or "") if isinstance(entry, dict) else ""
-            left_out.append(f"{section} '{name}': {'; '.join(errors)}")
+            # The errors quote what was written, whatever it was.
+            left_out.append(joined(errors, f"{section} '{name}'"))
     return kept
 
 

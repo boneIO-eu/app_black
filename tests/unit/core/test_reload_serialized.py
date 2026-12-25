@@ -20,6 +20,7 @@ from boneio.core.manager.manager import Manager  # noqa: E402
 async def test_concurrent_reloads_do_not_overlap():
     manager = Manager.__new__(Manager)
     manager._reload_lock = asyncio.Lock()
+    manager._reload_reasons = {}
     running = 0
     peak = 0
 
@@ -42,7 +43,7 @@ async def test_concurrent_reloads_do_not_overlap():
     results = await asyncio.gather(
         manager.reload_config(["event"]),
         manager.reload_config(["binary_sensor"]),
-        manager.reload_inputs_serialized(),
+        manager._reload_by_button("input", manager.inputs.reload_inputs),
     )
 
     assert peak == 1

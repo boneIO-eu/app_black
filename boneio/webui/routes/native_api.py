@@ -869,7 +869,7 @@ async def _rename(state: Any, key: ApiKey, old: str, new: str) -> str | None:
         return "internal"
     if result.get("status") != "success":
         _LOGGER.error("Area '%s' is renamed in the file but not on the controller: %s", old,
-                      result.get("message") or result.get("failed_sections"))
+                      result.get("reason") or result.get("failed_sections"))
         return "internal"
     _LOGGER.info("API key '%s' renamed area '%s' to '%s'", key.name, old, new)
     await config_core.tell_panels(["areas"])
@@ -964,7 +964,7 @@ async def _name(state: Any, key: ApiKey, device: str, target: tuple[str, str, st
         _LOGGER.exception("%s is renamed in the file but not on the controller", device)
         return "internal"
     if result.get("status") != "success":
-        why = result.get("message") or result.get("failed_sections")
+        why = result.get("reason") or result.get("failed_sections")
         # Another entry of the section that cannot work is no failure of this one.
         if getattr(manager.live_item(source, item_id), "name", None) != name:
             _LOGGER.error("%s is renamed in the file but not on the controller: %s", device, why)

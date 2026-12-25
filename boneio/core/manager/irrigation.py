@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from boneio.const import NEXT_VALVE, ON, PAUSE, RESUME
 from boneio.core.utils.timeperiod import parse_time_to_seconds
-from boneio.exceptions import ReloadFailed, reason_of
+from boneio.exceptions import Reason, joined, raise_failed, reason_of
 from boneio.integration.homeassistant import (
     _ha_irrigation_device,
     ha_irrigation_button_message,
@@ -60,7 +60,7 @@ class IrrigationManager:
         ctrl_id = str(cfg.get("id", "")).strip()
         if not ctrl_id:
             _LOGGER.error("Irrigation controller missing required field 'id': %s", cfg)
-            problems.append("no id")
+            problems.append(Reason("no id"))
             return None
 
         name = str(cfg.get("name", ctrl_id)).strip() or ctrl_id
@@ -73,7 +73,7 @@ class IrrigationManager:
 
         if not zones:
             _LOGGER.warning("Irrigation controller '%s' has no valid zones", ctrl_id)
-            problems.append("no zone is left")
+            problems.append(Reason("no zone is left"))
             return None
 
         # Build water sources
@@ -116,13 +116,13 @@ class IrrigationManager:
 
         if not zone_id or not valve_id:
             _LOGGER.error("Irrigation zone missing required fields 'id' or 'valve_id': %s", zone_cfg)
-            problems.append(f"zone '{zone_id}': no id or valve_id")
+            problems.append(Reason(f"zone '{zone_id}': no id or valve_id"))
             return None
 
         valve: BasicOutput | None = self._manager.outputs.get_output(valve_id)
         if valve is None:
             _LOGGER.error("Irrigation zone '%s': valve '%s' not found", zone_id, valve_id)
-            problems.append(f"zone '{zone_id}': valve '{valve_id}' not found")
+            problems.append(Reason(f"zone '{zone_id}': valve '{valve_id}' not found"))
             return None
 
         # Home Assistant, the panel and the MCP tools set durations in whole
@@ -163,7 +163,7 @@ class IrrigationManager:
         ws_id = str(ws_cfg.get("id", "")).strip()
         if not ws_id:
             _LOGGER.error("Water source missing required field 'id': %s", ws_cfg)
-            problems.append("water source '': no id")
+            problems.append(Reason("water source '': no id"))
             return None
 
         name = str(ws_cfg.get("name", ws_id)).strip() or ws_id
@@ -171,7 +171,7 @@ class IrrigationManager:
         output_ids = ws_cfg.get("outputs", [])
         if not isinstance(output_ids, list) or not output_ids:
             _LOGGER.error("Water source '%s' must have at least one output", ws_id)
-            problems.append(f"water source '{ws_id}': no outputs")
+            problems.append(Reason(f"water source '{ws_id}': no outputs"))
             return None
 
         outputs = []
@@ -179,7 +179,7 @@ class IrrigationManager:
             output = self._manager.outputs.get_output(str(oid))
             if output is None:
                 _LOGGER.error("Water source '%s': output '%s' not found", ws_id, oid)
-                problems.append(f"water source '{ws_id}': output '{oid}' not found")
+                problems.append(Reason(f"water source '{ws_id}': output '{oid}' not found"))
                 return None
             outputs.append(output)
 
@@ -282,7 +282,7 @@ class IrrigationManager:
         for entry in config.get("template") or []:
             if entry.get("platform") == "irrigation":
                 new_irrigation_config.append(("template", entry))
-        failed: dict[str, list[str]] = {}
+        failed: dict[tuple[str, str], list[str]] = {}
         built: set[str] = set()
 
         new_ids = set()
@@ -311,7 +311,7 @@ class IrrigationManager:
             ctrl_id = str(cfg.get("id", "")).strip()
             problems: list[str] = []
             if ctrl_id in built:
-                problems.append("two controllers have this id; the last one is used")
+                problems.append(Reason("two controllers have this id; the last one is used"))
             built.add(ctrl_id)
             try:
                 # Remove existing controller (will be re-created)
@@ -336,7 +336,7 @@ class IrrigationManager:
                 _LOGGER.exception("Failed to rebuild irrigation controller '%s'", ctrl_id)
                 problems.append(reason_of(err))
             if problems:
-                failed.setdefault(section, []).append(f"irrigation '{ctrl_id}': {'; '.join(problems)}")
+                failed.setdefault((section, "irrigation"), []).append(joined(problems, f"irrigation '{ctrl_id}'"))
 
         # Unsubscribe topics of controllers, zones and schedules that are gone
         stale_topics = self._subscribed_topics - self._topic_handlers.keys()
@@ -349,8 +349,7 @@ class IrrigationManager:
             "Irrigation reload complete: %d controllers active",
             len(self._controllers),
         )
-        if failed:
-            raise ReloadFailed({section: "; ".join(errors) for section, errors in failed.items()})
+        raise_failed(failed)
 
     def _remove_discovery(self, ctrl: IrrigationController) -> None:
         """Remove HA discovery messages for an irrigation controller.

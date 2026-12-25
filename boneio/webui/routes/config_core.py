@@ -33,7 +33,7 @@ from boneio.core.config.models.remote_devices import (
     entry_scope,
     zigbee2mqtt_topic_errors,
 )
-from boneio.core.config.secret_masking import collect_secrets, mask_secrets, restore_secrets, text_for_readers
+from boneio.core.config.secret_masking import mask_secrets, restore_secrets
 from boneio.core.config.sections import ACCESS_SECTIONS, AGENT_SECRET_KEYS, RESTART_REQUIRED_SECTIONS
 from boneio.core.config.yaml_util import (
     _strip_empty_strings_deep,
@@ -48,7 +48,7 @@ from boneio.core.config.yaml_util import (
 )
 from boneio.core.manager import Manager
 from boneio.core.utils.timeperiod import plain_time_periods
-from boneio.exceptions import ConfigurationException, reason_of
+from boneio.exceptions import HIDDEN, NEEDS_RESTART, ConfigurationException, Reason, as_reason, reason_of
 from boneio.webui import security_events
 from boneio.webui.action_validation import target_check, unknown_cover_group_members, unknown_targets
 from boneio.webui.action_validation import validate_section_actions as _validate_section_actions
@@ -1335,13 +1335,9 @@ async def _reload(sections: list[str] | None) -> dict:
         await asyncio.shield(tell_panels(sections or ["all"]))
 
 
-async def _for_readers(failed: list[dict]) -> list[dict]:
-    """``failed_sections`` with the secrets out of the reasons."""
-    try:
-        secrets = collect_secrets(await current_config(), AGENT_SECRET_KEYS)
-    except Exception:  # noqa: BLE001 - not known, so nothing they may stand in is told
-        secrets = None
-    return [{**entry, "error": text_for_readers(entry["error"], secrets)} for entry in failed]
+def _for_readers(failed: list[dict]) -> list[dict]:
+    """``failed_sections`` with each reason as a reader is told it (see :class:`Reason`)."""
+    return [{**entry, "error": as_reason(entry["error"]).told()} for entry in failed]
 
 
 @router.post("/config/reload")
@@ -1359,11 +1355,12 @@ async def reload_configuration(
         result = await _reload(sections)
         failed = result.get("failed_sections") if result.get("status") in ("error", "partial") else None
         if failed:
-            told = await _for_readers(failed)
+            told = _for_readers(failed)
             if result["status"] == "partial":
                 return result if _is_administrator(request) else {**result, "failed_sections": told}
-            raise ReasonError("Reload", ConfigurationException(_listed(told), reason=_listed(failed)))
+            raise ReasonError("Reload", ConfigurationException(listed(told), reason=listed(failed)))
         if result.get("status") == "error":
+            # Fixed words, or the place in the files that does not load.
             message = result.get("message", "Failed to reload configuration")
             raise ReasonError("Reload", ConfigurationException(message, reason=result.get("reason")))
         return result
@@ -1372,16 +1369,16 @@ async def reload_configuration(
         raise
     except Exception as e:
         _LOGGER.error(f"Error reloading config: {str(e)}", exc_info=True)
-        (told,) = await _for_readers([{"error": reason_of(e)}])
-        raise ReasonError("Error reloading config", ConfigurationException(told["error"], reason=reason_of(e))) from e
+        why = reason_of(e)
+        raise ReasonError("Error reloading config", ConfigurationException(why.for_readers, reason=why)) from e
 
 
 async def reload_after_save(sections: list[str], request: Request | None = None) -> list[dict]:
     """Apply ``sections``, which are stored already; what is not applied, as ``[{"section", "error"}]``.
 
     Never raises for a reload that failed: the change is stored either way,
-    and an error would say that it is not. The reasons are without secrets
-    unless ``request`` is an administrator's.
+    and an error would say that it is not. The reasons are those a reader is
+    told unless ``request`` is an administrator's.
     """
     try:
         result = await _reload(sections)
@@ -1393,12 +1390,20 @@ async def reload_after_save(sections: list[str], request: Request | None = None)
             return []
         failed = result.get("failed_sections") or []
         if not failed:
-            # The files do not load; ``message`` names the place and quotes nothing.
-            why = result.get("message") or "the reload failed"
-            if _is_administrator(request):
-                why = result.get("reason") or why
-            return [{"section": section, "error": why} for section in sections]
-    return failed if _is_administrator(request) else await _for_readers(failed)
+            # The files do not load. For a reader ``message`` names the place.
+            told = result.get("message") or HIDDEN
+            why = Reason(result.get("reason") or told, told)
+            failed = [{"section": section, "error": why} for section in sections]
+    return failed if _is_administrator(request) else _for_readers(failed)
+
+
+async def apply_saved(section: str, saved: dict, request: Request | None) -> dict:
+    """Apply a section that :func:`update_section_content` answered ``saved`` for; :func:`outcome` of it."""
+    if saved.get("restart_required"):
+        return outcome([{"section": section, "error": NEEDS_RESTART}])
+    if section in RESTART_REQUIRED_SECTIONS:
+        return outcome([])  # what runs is what is stored: put back so, or adopted by the save
+    return outcome(await reload_after_save([section], request))
 
 
 def _is_administrator(request: Request | None) -> bool:
@@ -1406,7 +1411,8 @@ def _is_administrator(request: Request | None) -> bool:
     return request is not None and not reads_only(request)
 
 
-def _listed(failed: list[dict]) -> str:
+def listed(failed: list[dict]) -> str:
+    """The sections and their reasons in one line."""
     return "; ".join(f"{entry['section']}: {entry['error']}" for entry in failed)
 
 

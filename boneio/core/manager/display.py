@@ -9,7 +9,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from boneio.const import SHOW_HA
-from boneio.exceptions import GPIOInputException, I2CError
+from boneio.exceptions import GPIOInputException, I2CError, NotApplied
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
@@ -321,7 +321,7 @@ class DisplayManager:
             _LOGGER.warning("Cannot reload OLED: display not initialized")
             oled_config = self._manager._config_helper.get_config().get("oled")
             if oled_config and oled_config.get("enabled") is not False:
-                raise RuntimeError("the display is not running; it is started with the controller, so restart it")
+                raise NotApplied("the display is not running; it is started with the controller", restart=True)
             return
 
         try:

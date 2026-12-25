@@ -19,7 +19,7 @@ from boneio.components.virtual_switch import VirtualSwitch
 from boneio.const import VIRTUAL_SWITCH
 from boneio.core.messaging.dispatch import PRIVATE_META_KEY
 from boneio.core.utils.naming import resolve_id
-from boneio.exceptions import reason_of
+from boneio.exceptions import EntriesFailed, Reason, reason_of
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
@@ -67,11 +67,11 @@ class VirtualSwitchManager:
                 _LOGGER.error(
                     "Virtual switch with no name to make an id from, skipping: %s", entry
                 )
-                errors.append("virtual switch '': no id or name")
+                errors.append(Reason("virtual switch '': no id or name"))
                 continue
             if switch_id in self._switches:
                 _LOGGER.error("Duplicate virtual switch id '%s', skipping.", switch_id)
-                errors.append(f"virtual switch '{switch_id}': another one has this id")
+                errors.append(Reason(f"virtual switch '{switch_id}': another one has this id"))
                 continue
 
             restore = entry.get("restore_state", True)
@@ -120,7 +120,7 @@ class VirtualSwitchManager:
                 if not reloading:
                     raise
                 _LOGGER.exception("Could not set the actions of virtual switch '%s'", switch.id)
-                errors.append(f"virtual switch '{switch.id}': its actions: {reason_of(err)}")
+                errors.append(reason_of(err, f"virtual switch '{switch.id}': its actions"))
 
         if self._switches:
             _LOGGER.info(
@@ -280,4 +280,4 @@ class VirtualSwitchManager:
         self.publish_discovery()
         await self.republish_states()
         if errors:
-            raise RuntimeError("; ".join(errors))
+            raise EntriesFailed(errors)

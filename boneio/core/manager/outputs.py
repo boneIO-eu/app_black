@@ -47,7 +47,7 @@ from boneio.core.cause import caused
 from boneio.core.utils import TimePeriod, strip_accents
 from boneio.core.utils.util import registered_id
 from boneio.core.utils.util import sanitize_string
-from boneio.exceptions import reason_of
+from boneio.exceptions import EntriesFailed, NotApplied, Reason, joined, reason_of
 from boneio.hardware.gpio.expanders import MCP23017, PCA9685, PCF8575
 from boneio.integration.homeassistant import (
     ha_group_availabilty_message,
@@ -289,16 +289,16 @@ class OutputManager:
                     output = self._outputs[x]
                     if output.output_type == COVER:
                         _LOGGER.warning("You can't add cover output to group.")
-                        left_out.append(f"output '{x}' drives a cover")
+                        left_out.append(Reason(f"output '{x}' drives a cover"))
                     else:
                         outputs.append(output)
                         _LOGGER.debug("Found output '%s' -> %s", x, output.id)
                 else:
                     _LOGGER.warning("Output '%s' not found in _outputs. Available keys: %s", 
                                    x, list(self._outputs.keys())[:10])
-                    left_out.append(f"output '{x}' not found")
+                    left_out.append(Reason(f"output '{x}' not found"))
             if errors is not None:
-                errors.extend(f"output group '{group_id}': {why}" for why in left_out)
+                errors.extend(joined([why], f"output group '{group_id}'") for why in left_out)
             return outputs
 
         def configure(group: dict) -> None:
@@ -312,7 +312,7 @@ class OutputManager:
                     "Output group %s doesn't have any members. Omitting.", group_copy.get(ID)
                 )
                 if errors is not None:
-                    raise ValueError("no output is left in it")
+                    raise NotApplied("no output is left in it")
                 return
             
             _id = sanitize_string(group_copy.pop(ID))
@@ -348,7 +348,7 @@ class OutputManager:
                 if errors is None:
                     raise
                 _LOGGER.exception("Could not set up output group '%s'", group.get(ID))
-                errors.append(f"output group '{group.get(ID)}': {reason_of(err)}")
+                errors.append(reason_of(err, f"output group '{group.get(ID)}'"))
 
     def _create_output_group(self, id: str, name: str, members: list, **kwargs) -> Any:
         """Create an output group instance.
@@ -708,7 +708,7 @@ class OutputManager:
             if not _id or not _name:
                 _LOGGER.warning("Skipping output with missing id or name: %s", config_copy)
                 if errors is not None:
-                    raise ValueError("no id or name")
+                    raise NotApplied("no id or name")
                 return
 
             restore_state = config_copy.pop(RESTORE_STATE, False)
@@ -744,7 +744,7 @@ class OutputManager:
                 })
                 if errors is not None:
                     kind = _config.get(KIND)
-                    raise RuntimeError(f"its expander is not available: {kind} '{_config.get(f'{kind}_id')}'")
+                    raise NotApplied(f"its expander is not available: {kind} '{_config.get(f'{kind}_id')}'")
                 return
             
             # Store area on output object for later use
@@ -811,7 +811,7 @@ class OutputManager:
                     raise
                 output_id = _config.get(ID) or _config.get("boneio_output") or strip_accents(_config.get("name") or "")
                 _LOGGER.exception("Could not set up output '%s'", output_id)
-                errors.append(f"output '{output_id}': {reason_of(err)}")
+                errors.append(reason_of(err, f"output '{output_id}'"))
                 failed.append(output_id)
 
         self._keep_replaced(previous, failed)
@@ -1004,7 +1004,7 @@ class OutputManager:
         self._broadcast_all_states()
 
         if errors:  # all the rest works; whoever asked for the reload is told
-            raise RuntimeError("; ".join(errors))
+            raise EntriesFailed(errors)
     
     def _take_over_timed_turns(self, replaced: dict[str, BasicOutput]) -> None:
         """Hand the timed turns the ``replaced`` outputs still had to do to the current ones.
@@ -1094,7 +1094,7 @@ class OutputManager:
                 )
             except Exception as err:
                 _LOGGER.exception("Could not rebind outputs in output group %s", group.id)
-                errors.append(f"output group '{group.id}': {reason_of(err)}")
+                errors.append(reason_of(err, f"output group '{group.id}'"))
         for name in ("covers", "irrigation", "templates", "sensors"):
             owner = getattr(self._manager, name, None)
             rebind = getattr(owner, "rebind_outputs", None)
@@ -1104,7 +1104,7 @@ class OutputManager:
                 rebind()
             except Exception as err:
                 _LOGGER.exception("Could not rebind outputs in %s", name)
-                errors.append(f"{name}: {reason_of(err)}")
+                errors.append(reason_of(err, name))
         return errors
 
     def _publish_discovery(

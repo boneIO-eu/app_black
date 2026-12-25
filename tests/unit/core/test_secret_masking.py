@@ -11,8 +11,6 @@ from boneio.core.config.secret_masking import (
     mask_secrets,
     restore_secrets,
     scrub_text,
-    text_for_readers,
-    WITHHELD,
 )
 
 
@@ -184,23 +182,3 @@ def test_very_short_secrets_are_skipped():
 def test_nothing_to_scrub_is_a_no_op():
     assert scrub_text("zwykła linia", set()) == "zwykła linia"
     assert scrub_text("", {"boneio123"}) == ""
-
-
-def test_keys_of_one_kind_of_reader_are_collected_on_request_numbers_included():
-    """``code: 1234`` without quotes is a number in YAML."""
-    config = {"mqtt": {"password": "haslo"}, "template": [{"codes": [{"code": 1234}, {"code": "00ab"}, {"code": True}]}]}
-    assert collect_secrets(config) == {"haslo"}
-    assert collect_secrets(config, frozenset({"code"})) == {"haslo", "1234", "00ab"}
-
-
-@pytest.mark.parametrize(("text", "secrets", "expected"), [
-    ("login with hunter22 refused", {"hunter22"}, f"login with {MASK} refused"),
-    ("output 'out_12' not found", {"12"}, WITHHELD),
-    ("code 1234 is short", {"1234"}, WITHHELD),
-    # Cut out, a longer code would tell where it stood in a text of many numbers.
-    ("cover '864213'", {"864213"}, WITHHELD),
-    ("output 'fan' not found", {"12", "hunter22"}, "output 'fan' not found"),
-    ("output 'fan' not found", None, WITHHELD),
-])
-def test_a_reader_gets_a_text_without_its_secrets_or_none(text, secrets, expected):
-    assert text_for_readers(text, secrets) == expected

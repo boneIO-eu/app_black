@@ -38,7 +38,7 @@ from boneio.const import (
 )
 from boneio.core.cause import caused, current, resumed
 from boneio.core.manager.remote_input_registrar import RemoteInputRegistrar
-from boneio.exceptions import GPIOInputException, reason_of
+from boneio.exceptions import EntriesFailed, GPIOInputException, NotApplied, reason_of
 from boneio.integration.homeassistant import (
     ha_binary_sensor_availabilty_message,
     ha_event_availabilty_message,
@@ -216,7 +216,7 @@ class InputManager:
             except (AttributeError, KeyError) as err:
                 _LOGGER.error("PIN is required for input configuration: %s", err)
                 if errors is not None:
-                    raise ValueError("no pin") from err
+                    raise NotApplied("no pin") from err
                 return
 
             # Get input_id to check if already configured (uses same logic as _configure_*_sensor)
@@ -224,6 +224,10 @@ class InputManager:
 
             if check_if_input_configured(input_id):
                 return
+            if errors is not None:
+                if input_id in configured:
+                    raise NotApplied("two inputs have this id; the first one is used")
+                configured.add(input_id)
 
             existing_input = self._inputs.get(input_id, None) if reload_config else None
 
@@ -253,9 +257,13 @@ class InputManager:
 
                     # The lines are requested once, at the start, and an input stays on the one it was made for.
                     if existing_input is not None and existing_input.pin != pin:
-                        raise ValueError(f"it stays on pin {existing_input.pin}; it moves to {pin} after a restart")
+                        raise NotApplied(
+                            f"it stays on pin {existing_input.pin}; it moves to {pin} after a restart", restart=True)
                     if not get_gpio_manager().is_pin_registered(pin):
-                        raise ValueError(f"its pin {pin} was not in use at the start; it works after a restart")
+                        raise NotApplied(
+                            f"its pin {pin} was not in use at the start; it works after a restart", restart=True)
+
+        configured: set[str] = set()  # by this reload
 
         # Reload configuration if requested
         if reload_config:
@@ -284,7 +292,7 @@ class InputManager:
                         raise
                     _LOGGER.error("Failed to configure %s input: %s", kind, err)
                     if errors is not None:
-                        errors.append(f"{kind} '{get_input_id_from_gpio(gpio, gpio.get(PIN, ''))}': {reason_of(err)}")
+                        errors.append(reason_of(err, f"{kind} '{get_input_id_from_gpio(gpio, gpio.get(PIN, ''))}'"))
 
     def _configure_event_sensor(
         self,
@@ -730,7 +738,7 @@ class InputManager:
         # Global listeners will receive these events for all inputs (including new ones)
         self._broadcast_all_input_states()
         if errors:
-            raise RuntimeError("; ".join(errors))
+            raise EntriesFailed(errors)
 
     def resend_binary_sensor_states(self) -> None:
         """Publish the pin state of every GPIO binary sensor, MQTT only.

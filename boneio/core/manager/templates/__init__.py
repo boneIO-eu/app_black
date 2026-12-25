@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from boneio.core.manager.templates.alarm import AlarmManager
 from boneio.core.manager.templates.gate_cover import GateCoverManager
 from boneio.core.manager.templates.thermostat import ThermostatManager
-from boneio.exceptions import reason_of
+from boneio.exceptions import EntriesFailed, Reason, joined, reason_of
 
 if TYPE_CHECKING:
     from boneio.core.manager.manager import Manager
@@ -214,12 +214,12 @@ class TemplateManager:
             if platform == "irrigation":
                 continue  # IrrigationManager's, though it stands in this section
             if platform not in kinds:
-                errors.append(f"template '{eid}': unknown platform '{platform}'")
+                errors.append(Reason(f"template '{eid}': unknown platform '{platform}'"))
             elif not eid:
-                errors.append(f"{kinds[platform][0]} '': no id")
+                errors.append(Reason(f"{kinds[platform][0]} '': no id"))
             else:
                 if eid in new[platform]:
-                    errors.append(f"{kinds[platform][0]} '{eid}': two entries have this id; the last one is used")
+                    errors.append(Reason(f"{kinds[platform][0]} '{eid}': two entries have this id; the last one is used"))
                 new[platform][eid] = entry
 
         # --- Remove deleted ---
@@ -232,14 +232,14 @@ class TemplateManager:
             for eid, entry in new[platform].items():
                 try:
                     await manager.remove(eid)
-                    errors += [f"{kind} '{eid}': {what}" for what in manager.configure(entry) or ()]
+                    errors += [joined([what], f"{kind} '{eid}'") for what in manager.configure(entry) or ()]
                     item = manager.get(eid)
                     if manager is self._gates:
                         self._gates.sync_initial_state(item)
                     await item.start()
                 except Exception as err:
                     _LOGGER.error("Failed to configure %s '%s': %s", kind, eid, err)
-                    errors.append(f"{kind} '{eid}': {reason_of(err)}")
+                    errors.append(reason_of(err, f"{kind} '{eid}'"))
 
         # Re-register all sensor EventBus listeners (clean slate)
         self._register_sensor_listeners()
@@ -251,7 +251,7 @@ class TemplateManager:
             len(self._gates.items),
         )
         if errors:
-            raise RuntimeError("; ".join(errors))
+            raise EntriesFailed(errors)
 
     # -- Internal helpers ----------------------------------------------------
 

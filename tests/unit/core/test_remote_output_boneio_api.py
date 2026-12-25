@@ -71,7 +71,7 @@ def _controller(config: dict, store) -> Manager:
     outputs._interlock_manager = SoftwareInterlockManager()
     covers: dict = {}
     manager.covers = SimpleNamespace(_covers=covers, get_cover=covers.get, get_controllable=covers.get,
-                                     refresh_cover_groups=lambda: None)
+                                     refresh_cover_groups=lambda: [])
     manager.inputs = MagicMock()
     manager._message_bus.subscribe_and_listen = AsyncMock()
     manager.inputs.register_startup_inputs = AsyncMock()

@@ -592,7 +592,8 @@ async def test_a_cover_replaced_by_a_remote_one_takes_its_group_out_of_view(make
     """The group's own entry did not change, so its reload keeps it as it is."""
     house = await _cover_group(make)
     house.config["cover"].clear()
-    house.mgr.covers.reload_covers()
+    with pytest.raises(RuntimeError, match="cover group 'all': none of its covers exists"):
+        house.mgr.covers.reload_covers()
     assert _of(received(house.other), house.uid)[0] == "entity_removed"
     house.mgr.covers._covers["blind"] = _remote_cover("blind", "mqtt")
     house.mgr.covers.refresh_cover_groups()

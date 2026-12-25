@@ -13,6 +13,7 @@ from boneio.components.template.alarm_panel import (
 )
 from boneio.const import ALARM_CONTROL_PANEL
 from boneio.core.utils.timeperiod import parse_time_to_seconds
+from boneio.exceptions import NotApplied, Reason
 
 if TYPE_CHECKING:
     from boneio.core.manager.manager import Manager
@@ -98,7 +99,7 @@ class AlarmManager:
         area = config.get("area")
 
         if not entity_id:
-            raise ValueError("no id")
+            raise NotApplied("no id")
 
         # Parse time periods
         arming_time_s = parse_time_to_seconds(config.get("arming_time"), 30.0)
@@ -113,7 +114,7 @@ class AlarmManager:
             output = self._manager.outputs.get_output(out_id)
             if output is None:
                 _LOGGER.error("Alarm %s: output '%s' not found", entity_id, out_id)
-                missing.append(f"output '{out_id}' not found")
+                missing.append(Reason(f"output '{out_id}' not found", "an output it names is not found"))
                 continue
             alarm_outputs.append(AlarmOutput(output=output, output_type=out_type))
 

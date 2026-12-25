@@ -17,7 +17,7 @@ from boneio.const import COVER, DEVICE_CLASS, ID, NAME, RESTORE_STATE, SHOW_HA, 
 from boneio.core.cause import caused
 from boneio.core.utils import TimePeriod, ensure_time_period, strip_accents
 from boneio.core.utils.util import registered_id
-from boneio.exceptions import CoverConfigurationException, reason_of
+from boneio.exceptions import CoverConfigurationException, Reason, raise_failed, reason_of
 from boneio.integration import ha_cover_availabilty_message
 from boneio.integration.homeassistant import ha_cover_with_tilt_availabilty_message, set_meta
 
@@ -127,13 +127,13 @@ class CoverManager:
             if not open_relay:
                 _LOGGER.error("Can't configure cover %s. Open relay doesn't exist.", _id)
                 if errors is not None:
-                    errors.append(f"cover '{_id}': open relay '{open_relay_id}' not found")
+                    errors.append(Reason(f"cover '{_id}': open relay '{open_relay_id}' not found"))
                 continue
 
             if not close_relay:
                 _LOGGER.error("Can't configure cover %s. Close relay doesn't exist.", _id)
                 if errors is not None:
-                    errors.append(f"cover '{_id}': close relay '{close_relay_id}' not found")
+                    errors.append(Reason(f"cover '{_id}': close relay '{close_relay_id}' not found"))
                 continue
 
             try:
@@ -206,7 +206,7 @@ class CoverManager:
                     raise
                 _LOGGER.error("Failed to configure cover %s: %s", _id, err)
                 if errors is not None:
-                    errors.append(f"cover '{_id}': {reason_of(err)}")
+                    errors.append(reason_of(err, f"cover '{_id}'"))
 
     def _configure_cover(
         self,
@@ -464,20 +464,19 @@ class CoverManager:
 
         Members are resolved by id at each use, so a member that registers
         later (a remote cover) is counted from the next ``refresh_cover_groups``.
-        A group that cannot work is added to ``errors``; one with some of its
-        covers works with those.
+        A group that cannot be made is added to ``errors``.
         """
         errors = [] if errors is None else errors
         config = self._manager._config_helper.get_config() or {}
         specs: dict[str, tuple[tuple, dict]] = {}
         for entry in config.get("cover_group") or []:
             if not entry.get(ID):
-                errors.append("cover group '': no id")
+                errors.append(Reason("cover group '': no id"))
                 continue
             group_id = strip_accents(entry[ID])
             if group_id in self._covers:
                 _LOGGER.error("Cover group %s has the id of a cover. Omitting.", group_id)
-                errors.append(f"cover group '{group_id}': a cover has this id")
+                errors.append(Reason(f"cover group '{group_id}': a cover has this id"))
                 continue
             members = tuple(registered_id(member, self.get_cover) for member in entry.get("covers") or ())
             spec = (
@@ -496,9 +495,6 @@ class CoverManager:
 
         remote_covers = self._remote_cover_ids(config)
         for group_id, spec in specs.items():
-            unknown = [m for m in spec[0] if m not in self._covers and m not in remote_covers]
-            if len(unknown) == len(spec[0]):
-                errors.append(f"cover group '{group_id}': none of its covers exists: {', '.join(unknown)}")
             old = self._group_specs.get(group_id)
             if old == spec and group_id in self._groups:
                 continue
@@ -507,6 +503,7 @@ class CoverManager:
                 # old entity off. Otherwise the new payload replaces it in place.
                 moved = old[2] != spec[2] or (old[4] and not spec[4])
                 self._drop_group(group_id, remove_discovery=moved)
+            unknown = [m for m in spec[0] if m not in self._covers and m not in remote_covers]
             if unknown:
                 _LOGGER.warning("Cover group %s lists covers that are not configured: %s", group_id, ", ".join(unknown))
             self._create_group(group_id, spec)
@@ -561,29 +558,40 @@ class CoverManager:
         """Reload the ``cover_group`` section: drop, rebuild or keep each group, then send states.
 
         Raises:
-            RuntimeError: Some groups cannot work. Raised at the end: the others are reloaded.
+            ReloadFailed: Some groups cannot work. Raised at the end: the others are reloaded.
         """
         _LOGGER.info("Reloading cover groups")
         errors: list[str] = []
         self._configure_cover_groups(reload_config=True, errors=errors)
-        self.refresh_cover_groups()
+        without = self.refresh_cover_groups()
         # Kept groups send nothing on recompute; the panel drops what it is not sent again.
         with caused(None):
             self._broadcast_group_states()
-        if errors:
-            raise RuntimeError("; ".join(errors))
+        raise_failed({("cover_group", "cover_group"): errors, ("cover_group", "group_members"): without})
 
-    def refresh_cover_groups(self) -> None:
+    def refresh_cover_groups(self) -> list[Reason]:
         """Recompute every group, after covers were added, removed or replaced.
 
         One whose members became, or stopped being, all this controller's own
         is announced again: the native API passes on only those that are.
+
+        Returns:
+            The groups left with no cover at all. A remote cover counts while
+            it is configured, and one with some of its covers works with those.
         """
         native_api = self._manager._config_helper.native_api_enabled is True
         for group_id, group in self._groups.items():
             group.recompute()
             if native_api and group.announced_own != self._only_own_members(group):
                 self._announce_cover(group_id, group)
+        config = self._manager._config_helper.get_config() or {}
+        configured = {strip_accents(entry[ID]) for entry in config.get("cover_group") or () if entry.get(ID)}
+        there = self._remote_cover_ids(config) | self._covers.keys()
+        return [
+            Reason(f"cover group '{group_id}': none of its covers exists: {', '.join(group.members)}")
+            for group_id, group in self._groups.items()
+            if group_id in configured and there.isdisjoint(group.members)
+        ]
 
     def _only_own_members(self, group: CoverGroup) -> bool:
         """Whether every member is registered now and is a cover of this controller, not a remote one."""
@@ -634,22 +642,21 @@ class CoverManager:
         After reload, broadcasts all cover states to WebSocket clients.
 
         Raises:
-            RuntimeError: Some covers could not be set up. Raised at the end:
-                the others are reloaded, and one that was there stays unless
-                its platform changed.
+            ReloadFailed: Some covers could not be set up, or a cover group is
+                left with none. Raised at the end: the others are reloaded,
+                and one that was there stays unless its platform changed.
         """
         _LOGGER.info("Reloading cover configuration")
         errors: list[str] = []
         self._configure_covers(reload_config=True, errors=errors)
-        self.refresh_cover_groups()
+        without = self.refresh_cover_groups()
         facade_sun = getattr(self._manager, "facade_sun", None)
         if facade_sun is not None:
             facade_sun.publish_discovery()
 
         # Broadcast updated states to WebSocket clients
         self._broadcast_all_states()
-        if errors:
-            raise RuntimeError("; ".join(errors))
+        raise_failed({("cover", "cover"): errors, ("cover_group", "group_members"): without})
 
     async def handle_cover_action(self, cover_id: str, action: str, extra_data: dict[str, Any] | None = None) -> None:
         """Handle cover action.

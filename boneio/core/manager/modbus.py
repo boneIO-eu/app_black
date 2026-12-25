@@ -16,7 +16,7 @@ from boneio.core.config.modbus_buses import device_bus, serial_device
 from boneio.core.config.modbus_buses import device_id as modbus_device_id
 from boneio.core.config.yaml_util import normalize_section
 from boneio.core.utils.timeperiod import TimePeriod, parse_time_to_ms, parse_time_to_seconds
-from boneio.exceptions import reason_of
+from boneio.exceptions import EntriesFailed, Reason, reason_of
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
@@ -116,7 +116,7 @@ class ModbusManager:
             if device_id in unique:
                 _LOGGER.error("Modbus device %r skipped: another device has the same id.", device_id)
                 if errors is not None:
-                    errors.append(f"modbus device '{device_id}': another one has this id; the first one is used")
+                    errors.append(Reason(f"modbus device '{device_id}': another one has this id; the first one is used"))
                 continue
             unique[device_id] = device_config
         return unique
@@ -157,10 +157,10 @@ class ModbusManager:
                         _LOGGER.error(
                             "Modbus device %r skipped: its bus %r is not running.", device_id, inputs["bus"]
                         )
-                        errors.append(
+                        errors.append(Reason(
                             f"modbus device '{device_id}': its bus '{inputs['bus']}' is not running; "
-                            "a bus is started with the controller"
-                        )
+                            "a bus is started with the controller", restart=True,
+                        ))
                         continue
                     _LOGGER.debug("Configuring Modbus coordinator: %s (address: %s, model: %s, bus: %s)",
                                   inputs["name"], inputs["address"], inputs["model"], inputs["bus"])
@@ -183,11 +183,11 @@ class ModbusManager:
                         err,
                         exc_info=True  # This will log the full traceback
                     )
-                    errors.append(f"modbus device '{self._get_device_id_from_config(device_config)}': {reason_of(err)}")
+                    errors.append(reason_of(err, f"modbus device '{self._get_device_id_from_config(device_config)}'"))
 
         except ImportError as err:
             _LOGGER.error("Failed to import ModbusCoordinator: %s", err)
-            errors.append(f"modbus: {err}")
+            errors.append(reason_of(err, "modbus"))
 
         return coordinators
 
@@ -386,7 +386,8 @@ class ModbusManager:
         devices_to_create = devices_to_add | devices_to_recreate
         if devices_to_create and not self._clients():
             errors += [
-                f"modbus device '{device_id}': no Modbus bus is running; a bus is started with the controller"
+                Reason(f"modbus device '{device_id}': no Modbus bus is running; a bus is started with the controller",
+                       restart=True)
                 for device_id in new_device_configs
                 if device_id in devices_to_create
             ]
@@ -418,4 +419,4 @@ class ModbusManager:
             len(devices_to_recreate)
         )
         if errors:
-            raise RuntimeError("; ".join(errors))
+            raise EntriesFailed(errors)

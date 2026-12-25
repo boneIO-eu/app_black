@@ -41,7 +41,7 @@ from boneio.core.manager.action_conditions import (
 )
 from boneio.core.utils.naming import resolve_id
 from boneio.core.utils.sun import FACADE_EVENTS
-from boneio.exceptions import reason_of
+from boneio.exceptions import EntriesFailed, NotApplied, Reason, reason_of
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
@@ -297,7 +297,7 @@ class Scheduler:
                     raise
                 schedule_id = config.get("id") or config.get("name") or ""
                 _LOGGER.exception("Could not set up schedule '%s'", schedule_id)
-                errors.append(f"schedule '{schedule_id}': {reason_of(err)}")
+                errors.append(reason_of(err, f"schedule '{schedule_id}'"))
 
         if self._entries:
             _LOGGER.info(
@@ -319,7 +319,7 @@ class Scheduler:
                 "Schedule '%s' has no usable actions; it will not be armed.", entry.id
             )
             if errors is not None and entry.config_enabled and config.get("actions"):
-                errors.append(f"schedule '{entry.id}': none of its actions can run")
+                errors.append(Reason(f"schedule '{entry.id}': none of its actions can run"))
             # After the restore, deliberately: a schedule with nothing to
             # do stays unarmed no matter what anyone switched on.
             entry.enabled = False
@@ -554,7 +554,7 @@ class Scheduler:
             self.publish_discovery()
             self.announce_all()
         if errors:
-            raise RuntimeError("; ".join(errors))
+            raise EntriesFailed(errors)
 
     # ── lifecycle ────────────────────────────────────────────────────────
 
@@ -652,7 +652,7 @@ class Scheduler:
                 entry.last_error = str(err)
                 _LOGGER.error("Schedule '%s': cannot compute next firing: %s", entry.id, err)
                 if errors is not None:
-                    errors.append(f"schedule '{entry.id}': {reason_of(err)}")
+                    errors.append(reason_of(err, f"schedule '{entry.id}'"))
                 entry.disarm()
                 continue
 
@@ -718,7 +718,7 @@ class Scheduler:
             base = _local_instant(day, dt_time(hour, minute), tz)
         else:
             if not provider.configured:
-                raise ValueError(
+                raise NotApplied(
                     "a sun trigger needs the location: section, which is not configured"
                 )
             event = trigger.get("event", "")

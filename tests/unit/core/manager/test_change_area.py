@@ -120,7 +120,7 @@ async def test_clearing_the_area_moves_it_to_none(ctl):
 
 
 async def test_no_section_is_reloaded(ctl, monkeypatch):
-    reloads = {name: AsyncMock() for name in ("reload_config", "_reload_config_locked", "reload_inputs_serialized")}
+    reloads = {name: AsyncMock() for name in ("reload_config", "_reload_config_locked")}
     for name, mock in reloads.items():
         monkeypatch.setattr(ctl.mgr, name, mock)
     for owner, name in ((ctl.mgr.outputs, "reload_outputs"), (ctl.mgr.covers, "reload_covers"),
@@ -159,6 +159,27 @@ async def test_a_failed_move_and_reload_is_an_error(ctl, monkeypatch):
     monkeypatch.setattr(ctl.mgr.inputs, "move_to_area", AsyncMock(side_effect=RuntimeError("broken")))
 
     with pytest.raises(RuntimeError):
+        await ctl.mgr.change_area("input", "btn", "kuchnia", AsyncMock())
+
+
+async def test_a_move_the_reload_made_is_no_error_though_another_entry_failed(ctl, monkeypatch):
+    async def partly(_sections):
+        ctl.mgr.inputs.get_input("btn").area = "kuchnia"
+        return {"status": "error", "failed_sections": [{"section": "input", "error": "event 'x': no pin"}]}
+
+    monkeypatch.setattr(ctl.mgr, "_reload_config_locked", partly)
+    monkeypatch.setattr(ctl.mgr.inputs, "move_to_area", AsyncMock(side_effect=RuntimeError("broken")))
+    assert await ctl.mgr.change_area("input", "btn", "kuchnia", AsyncMock()) is True
+
+
+async def test_a_failed_reload_of_the_files_is_an_error_though_the_move_began(ctl, monkeypatch):
+    async def began(_id, area):
+        ctl.mgr.inputs.get_input("btn").area = area
+        raise RuntimeError("not announced")
+
+    monkeypatch.setattr(ctl.mgr, "_reload_config_locked", AsyncMock(return_value={"status": "error", "failed_sections": []}))
+    monkeypatch.setattr(ctl.mgr.inputs, "move_to_area", began)
+    with pytest.raises(RuntimeError, match="not moved"):
         await ctl.mgr.change_area("input", "btn", "kuchnia", AsyncMock())
 
 

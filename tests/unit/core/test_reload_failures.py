@@ -32,7 +32,7 @@ from boneio.core.manager.sensors import SensorManager  # noqa: E402
 from boneio.core.manager.sun import SunProvider  # noqa: E402
 from boneio.core.manager.templates import TemplateManager  # noqa: E402
 from boneio.core.manager.virtual_switches import VirtualSwitchManager  # noqa: E402
-from boneio.exceptions import ReloadFailed  # noqa: E402
+from boneio.exceptions import HIDDEN, ConfigurationException, ReloadFailed  # noqa: E402
 
 THERMOSTAT = {"id": "heating", "platform": "thermostat", "sensor_id": "t1", "output_id": "fan"}
 GATE = {"id": "gate", "platform": "gate_cover", "pulse_output": "fan"}
@@ -69,13 +69,19 @@ def failed(call) -> str:
     """The reason a synchronous reload ends with."""
     with pytest.raises((RuntimeError, ValueError)) as err:
         call()
-    return str(err.value)
+    return err.value.reason
+
+
+def readable(why: str, reason) -> None:
+    """The reason says ``why``, to a reader as well - unless it ends where somebody else's error begins."""
+    assert why in reason
+    assert (f"{why}{HIDDEN}" if why.endswith(": ") else why) in reason.for_readers
 
 
 async def failed_async(reload) -> str:
     with pytest.raises(RuntimeError) as err:
         await reload
-    return str(err.value)
+    return err.value.reason
 
 
 # ── templates ────────────────────────────────────────────────────────────
@@ -83,7 +89,7 @@ async def failed_async(reload) -> str:
 
 @pytest.mark.parametrize(("bad", "why"), [
     ({**THERMOSTAT, "id": "bad", "output_id": "gone"}, "thermostat 'bad': output 'gone' not found"),
-    ({**THERMOSTAT, "id": "bad", "sensor_id": ""}, "thermostat 'bad': "),
+    ({**THERMOSTAT, "id": "bad", "sensor_id": ""}, "thermostat 'bad': id, sensor_id(s)"),
     ({**GATE, "id": "bad", "pulse_output": "gone"}, "gate cover 'bad': pulse_output 'gone' not found"),
     ({**GATE, "id": "bad", "control_mode": "separate"}, "gate cover 'bad': open_output or close_output"),
     ({"id": "bad", "platform": "kettle"}, "template 'bad': unknown platform 'kettle'"),
@@ -93,7 +99,7 @@ async def test_a_template_that_cannot_work_costs_no_other(house, bad, why):
     templates = TemplateManager(house, [])
     house.config = {"template": [bad, THERMOSTAT, ALARM, GATE, {"id": "garden", "platform": "irrigation"}]}
 
-    assert why in await failed_async(templates.reload_templates())
+    readable(why, await failed_async(templates.reload_templates()))
 
     assert [t.id for t in templates.thermostat_manager.items] == ["heating"]
     assert [a.id for a in templates.alarm_manager.items] == ["alarm"]
@@ -117,7 +123,10 @@ async def test_an_alarm_without_one_of_its_sirens_runs_and_is_told_of(house):
     templates = TemplateManager(house, [])
     house.config = {"template": [{**ALARM, "outputs": [{"id": "siren"}, {"id": "fan"}]}]}
 
-    assert await failed_async(templates.reload_templates()) == "alarm panel 'alarm': output 'siren' not found"
+    why = await failed_async(templates.reload_templates())
+    assert why == "alarm panel 'alarm': output 'siren' not found"
+    # Of an alarm a reader is told nothing but its id.
+    assert why.for_readers == "alarm panel 'alarm': an output it names is not found"
 
     (alarm,) = templates.alarm_manager.items
     assert len(alarm._outputs) == 1
@@ -158,7 +167,7 @@ async def test_an_irrigation_controller_that_cannot_work_costs_no_other(house, b
     irrigation = IrrigationManager(house, [])
     house.config = {"irrigation": [bad, GARDEN]}
 
-    assert why in await failed_async(irrigation.reload_irrigation())
+    readable(why, await failed_async(irrigation.reload_irrigation()))
 
     assert list(irrigation.controllers) == ["garden"]
 
@@ -182,7 +191,7 @@ async def test_irrigation_says_which_section_the_entry_is_in(house):
     house.config = {"irrigation": [GARDEN], "template": [{**bad, "platform": "irrigation"}]}
     with pytest.raises(ReloadFailed) as err:
         await irrigation.reload_irrigation()
-    assert err.value.failed == {"template": "irrigation 'bad': no zone is left"}
+    assert err.value.failed == {("template", "irrigation"): "irrigation 'bad': no zone is left"}
 
 
 def test_irrigation_that_cannot_work_does_not_stop_the_start(house):
@@ -204,7 +213,7 @@ BLIND = {"id": "blind", "open_relay": "up", "close_relay": "down", "open_time": 
 async def test_a_cover_that_cannot_work_costs_no_other(house, bad, why):
     covers = CoverManager(house, [])
     house.config = {"cover": [bad, BLIND]}
-    assert why in failed(covers.reload_covers)
+    readable(why, failed(covers.reload_covers))
     assert list(covers.get_all_covers()) == ["blind"]
 
 
@@ -220,6 +229,27 @@ async def test_a_cover_group_that_cannot_work_costs_no_other(house, bad, why):
     house.config = {"cover_group": [bad, {"id": "all", "covers": ["blind"]}]}
     assert failed(covers.reload_cover_groups) == why
     assert "all" in covers.get_all_cover_groups()
+
+
+async def test_a_cover_group_is_looked_at_again_when_covers_change(house, manager):
+    covers = manager.covers = CoverManager(house, [])
+    group = {"id": "all", "covers": ["blind"]}
+    house.config = {"cover_group": [group], "cover": []}
+    result = await manager.reload_config(["cover_group"])
+    why = "cover group 'all': none of its covers exists: blind"
+    assert result["failed_sections"] == [{"section": "cover_group", "error": why}]
+
+    house.config = {"cover_group": [group], "cover": [BLIND]}
+    assert (await manager.reload_config(["cover"]))["status"] == "success"
+    assert manager.failed_reloads == {} and covers.get_cover_group("all") is not None
+
+    house.config = {"cover_group": [group], "cover": []}
+    result = await manager.reload_config(["cover"])
+    assert result["reloaded_sections"] == ["cover"]
+    assert result["failed_sections"] == [{"section": "cover_group", "error": why}]
+
+    house.config = {"cover_group": [], "cover": []}  # one deleted with its cover is not missed
+    assert (await manager.reload_config(["cover"]))["status"] == "success"
 
 
 async def test_a_cover_group_waits_for_a_remote_cover(house):
@@ -255,11 +285,44 @@ async def test_an_input_that_cannot_work_costs_no_other(house, monkeypatch):
     assert "binary_sensor 'wrong': " in why
     assert inputs.get_input("in_01").name == "Doorbell"
 
+    # Two of one id: a restart helps neither.
+    twice = {"id": "in_01", "pin": "P8_7", "name": "One"}
+    house.config = {"event": [twice, {**twice, "pin": "P8_10", "name": "Two"}]}
+    why = await failed_async(inputs.reload_inputs())
+    assert why == "event 'in_01': two inputs have this id; the first one is used" and not why.restart
+    assert inputs.get_input("in_01").name == "One"
+
     # Still so until the restart, whatever is saved meanwhile.
     house.config = {"event": [{"id": "in_01", "pin": "P8_10"}], "binary_sensor": [{"id": "new", "pin": "P8_8"}]}
     assert await failed_async(inputs.reload_inputs()) == (
         "event 'in_01': it stays on pin P8_7; it moves to P8_10 after a restart; "
         "binary_sensor 'new': its pin P8_8 was not in use at the start; it works after a restart")
+
+
+#: Entries of which one names what is not there, one fails on an error of somebody else's.
+READ_BY_A_KEY = {
+    "zones": lambda text: ("irrigation", {"irrigation": [{"id": "g", "zones": [{"id": text, "valve_id": "gone"}]}]}),
+    "foreign": lambda text: ("irrigation", {"irrigation": [
+        {"id": "g", "zones": [{"id": "z", "valve_id": "fan"}], "multiplier": f"x{text}"}]}),
+    "alarm": lambda text: ("template", {"template": [{**ALARM, "outputs": [{"id": text}]}]}),
+}
+
+
+@pytest.mark.parametrize("secret", ["9753", "hunter22", "a" * 64])
+@pytest.mark.parametrize("kind", list(READ_BY_A_KEY))
+async def test_a_reader_learns_nothing_of_a_secret_by_writing_it_into_an_entry(house, kind, secret):
+    """The reason is the same as for any other text there: nothing is masked or withheld for what it holds."""
+    told = {}
+    for text in (secret, "0000"):
+        section, house.config = READ_BY_A_KEY[kind](text)
+        owner = TemplateManager(house, []) if section == "template" else IrrigationManager(house, [])
+        why = await failed_async(owner.reload_templates() if section == "template" else owner.reload_irrigation())
+        assert text in why  # an administrator reads it
+        told[text] = why.for_readers.replace(text, "<what I wrote>")
+    assert told[secret] == told["0000"]
+    assert HIDDEN in told[secret] or kind != "foreign"
+    if kind != "zones":
+        assert "<what I wrote>" not in told[secret]
 
 
 # ── sensors ──────────────────────────────────────────────────────────────
@@ -286,6 +349,7 @@ async def test_a_one_wire_sensor_that_cannot_work_costs_no_other(house, sensors,
     house.config = {"sensor": [{"id": "a", "address": "bad"}, {"id": "b"}, {"id": "c", "address": "28-1"}]}
     why = await failed_async(sensors.reload_dallas_sensors())
     assert why == "sensor 'b': no address; sensor 'a': not an address"
+    assert why.for_readers == f"sensor 'b': no address; sensor 'a': {HIDDEN}"
     assert [s.id for s in sensors.get_dallas_sensors()] == ["c"]
 
 
@@ -381,7 +445,7 @@ def remote(house):
     manager.outputs._configured_output_groups = {}
     manager.outputs._interlock_manager = MagicMock(groups={})
     manager.covers = MagicMock(_covers={}, get_controllable=lambda _id: None)
-    manager.failed_reloads = {}
+    manager._reload_reasons = {}
     return manager
 
 
@@ -466,7 +530,7 @@ def test_a_display_that_cannot_be_reloaded_is_told_of(house):
     house.config = {}
     display.reload_oled()
     house.config = {"oled": {"enabled": True}}
-    assert "restart" in failed(display.reload_oled)
+    assert failed(display.reload_oled).restart
     display._oled = MagicMock()
     display._configure_screen_order = MagicMock(side_effect=ValueError("no such screen"))
     with pytest.raises(ValueError, match="no such screen"):
@@ -483,7 +547,7 @@ def manager(house):
     m._reload_lock = asyncio.Lock()
     m._config_helper = house._config_helper
     m._config_helper.reload_config = lambda: house.config
-    m.failed_reloads = {}
+    m._reload_reasons = {}
     for name in ("outputs", "covers", "inputs", "modbus", "sensors", "display", "usage_history", "templates", "irrigation"):
         setattr(m, name, MagicMock())
     m.templates.reload_templates = AsyncMock()
@@ -513,7 +577,7 @@ async def test_what_failed_is_kept_until_the_section_is_reloaded(manager):
 async def test_irrigation_is_reloaded_when_a_template_fails_and_each_is_told_of(manager):
     manager.templates.reload_templates.side_effect = RuntimeError("thermostat 'a': no")
     manager.irrigation.reload_irrigation.side_effect = ReloadFailed(
-        {"template": "irrigation 'b': no", "irrigation": "irrigation 'c': no"})
+        {("template", "irrigation"): "irrigation 'b': no", ("irrigation", "irrigation"): "irrigation 'c': no"})
     result = await manager.reload_config(["template"])
     assert result["status"] == "error"
     assert manager.failed_reloads == {"template": "thermostat 'a': no; irrigation 'b': no", "irrigation": "irrigation 'c': no"}
@@ -522,6 +586,24 @@ async def test_irrigation_is_reloaded_when_a_template_fails_and_each_is_told_of(
     manager.templates.reload_templates.side_effect = manager.irrigation.reload_irrigation.side_effect = None
     await manager.reload_config(["template"])
     assert manager.failed_reloads == {}
+
+
+async def test_the_reasons_of_two_reloads_in_one_call_are_all_told(manager):
+    manager.templates.reload_templates.side_effect = RuntimeError("thermostat 'a': no")
+    manager.irrigation.reload_irrigation.side_effect = ReloadFailed({("template", "irrigation"): "irrigation 'b': no"})
+    result = await manager.reload_config(["template", "irrigation"])
+    assert result["failed_sections"] == [
+        {"section": "template", "error": "thermostat 'a': no; irrigation 'b': no"}]
+    assert result["reloaded_sections"] == ["irrigation"]
+
+
+async def test_irrigation_in_the_template_section_put_right_by_its_own_reload_is_dropped(manager):
+    manager.templates.reload_templates.side_effect = RuntimeError("thermostat 'a': no")
+    manager.irrigation.reload_irrigation.side_effect = ReloadFailed({("template", "irrigation"): "irrigation 'b': no"})
+    await manager.reload_config(["template"])
+    manager.irrigation.reload_irrigation.side_effect = None
+    assert (await manager.reload_config(["irrigation"]))["status"] == "success"
+    assert manager.failed_reloads == {"template": "thermostat 'a': no"}
 
 
 async def test_a_device_reload_blames_the_section_an_entry_is_in(house, remote):
@@ -548,18 +630,32 @@ async def test_a_device_reload_blames_the_section_an_entry_is_in(house, remote):
 async def test_a_section_no_reload_applies_is_not_said_to_be_applied(manager):
     result = await manager.reload_config(["pca9685", "cover"])
     assert result["status"] == "partial" and result["reloaded_sections"] == ["cover"]
-    assert "restart" in result["failed_sections"][0]["error"]
+    assert "restart" in result["failed_sections"][0]["error"] and result["failed_sections"][0]["error"].restart
     assert (await manager.reload_config(["mcp"]))["status"] == "success"
 
 
-async def test_files_that_do_not_load_fail_every_section_asked_for(manager):
+@pytest.mark.parametrize(("asked", "sections"), [
+    (["output", "event"], {"output", "input"}),
+    (None, {"output", "cover", "input", "modbus_devices", "sensor", "cover_group"}),
+])
+async def test_files_that_do_not_load_fail_every_section_asked_for(manager, asked, sections):
     def broken():
-        raise ValueError("config.yaml, line 9")
+        raise ConfigurationException("config.yaml, line 9", reason="config.yaml, line 9: !!hunter2")
 
     manager._config_helper.reload_config = broken
-    result = await manager.reload_config(["output", "event"])
+    result = await manager.reload_config(asked)
     assert result["status"] == "error" and result["failed_sections"] == []
-    assert manager.failed_reloads == {"output": "config.yaml, line 9", "input": "config.yaml, line 9"}
+    assert result["message"] == "config.yaml, line 9" and "hunter2" in result["reason"]
+    assert set(manager.failed_reloads) == sections
+    for why in manager.failed_reloads.values():
+        assert "hunter2" in why and why.for_readers == "config.yaml, line 9"
+
+
+async def test_an_error_nobody_worded_for_readers_is_not_the_message_of_a_failed_load(manager):
+    manager._config_helper.reload_config = MagicMock(side_effect=ValueError("password hunter2"))
+    result = await manager.reload_config(["output"])
+    assert result["message"] == HIDDEN and "hunter2" in result["reason"]
+    assert manager.failed_reloads["output"].for_readers == HIDDEN
 
 
 @pytest.mark.parametrize("button", ["inputs_reload", "cover_reload", "outputs_reload"])
@@ -580,3 +676,12 @@ async def test_a_reload_button_with_a_wrong_entry_logs_it_and_nothing_more(manag
     gc.collect()
 
     assert "entry 'a': no" in caplog.text and unhandled == []
+    # As any reload: kept, until one of the section succeeds.
+    section = {"inputs_reload": "input", "cover_reload": "cover", "outputs_reload": "output"}[button]
+    assert manager.failed_reloads == {section: "entry 'a': no"}
+    manager.inputs.reload_inputs.side_effect = manager.outputs.reload_outputs.side_effect = None
+    manager.covers.reload_covers.side_effect = None
+    await manager.receive_message(f"boneio/test/cmd/button/{button}/set", button)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert manager.failed_reloads == {}
