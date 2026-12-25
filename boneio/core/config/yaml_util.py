@@ -595,21 +595,27 @@ def merge_board_config(config: dict) -> dict:
     return config
 
 
-def _run_config_migrations(doc: dict, config_file: str | None = None) -> tuple[dict, bool]:
+def _run_config_migrations(
+    doc: dict, config_file: str | None = None, left_out: list | None = None
+) -> tuple[dict, bool]:
     """Run versioned config migrations via the migrations module.
 
     Migrations are only applied if config_version < CURRENT_SCHEMA_VERSION.
     When config_file is provided, changes are persisted to the YAML file
     and config_version is updated so migrations won't run again.
 
-    What no section model takes - legacy remote action types, a single modbus
-    section, entries that never ran - is rewritten in memory whatever the
-    version and ``migrations_left`` say: a file that already claims the
-    current version but still holds it must load.
+    Legacy remote action types and a single modbus section are rewritten in
+    memory whatever the version and ``migrations_left`` say: no section model
+    takes them, and a file that already claims the current version but still
+    holds them must load.
 
     Args:
         doc: Raw configuration dict (mutated in place).
         config_file: Optional path to config file for persistence.
+        left_out: Given by a start: an action that lacks a field, and what else
+            :func:`left_out_at_start` knows, is taken out and told of here.
+            Without it such an entry stays as written, for the models to
+            refuse where a person asked.
 
     Returns:
         Tuple of (migrated dict, whether the files may have changed).
@@ -622,7 +628,7 @@ def _run_config_migrations(doc: dict, config_file: str | None = None) -> tuple[d
         migrations_left,
         run_migrations,
     )
-    from boneio.core.config.migrations.v8_dead_entries import migrate_v8_dead_entries
+    from boneio.core.config.migrations.v8_dead_entries import left_out_at_start
     from boneio.core.config.migrations.v9_modbus_buses import migrate_v9_modbus_buses
     from boneio.core.config.migrations.v11_remote_actions import (
         has_legacy_actions,
@@ -638,7 +644,9 @@ def _run_config_migrations(doc: dict, config_file: str | None = None) -> tuple[d
     if left or current_version < CURRENT_SCHEMA_VERSION:
         doc, new_version = run_migrations(doc, current_version, config_file)
         changed = new_version > current_version or migrations_left(doc) != left
-    doc = migrate_v9_modbus_buses(migrate_v8_dead_entries(doc))
+    if left_out is not None:
+        left_out += left_out_at_start(doc)
+    doc = migrate_v9_modbus_buses(doc)
     if has_legacy_actions(doc):
         doc = migrate_v11_remote_actions(doc)
     return doc, changed
@@ -954,7 +962,7 @@ def _load_secrets_for(config_file: str) -> dict:
     return secrets if isinstance(secrets, dict) else {}
 
 
-def _try_load_cached_config(config_file: str) -> dict | None:
+def _try_load_cached_config(config_file: str, left_out: list | None = None) -> dict | None:
     """Try to load validated config from cache.
 
     Returns the cached config dict if the cache is valid: written by this
@@ -967,6 +975,9 @@ def _try_load_cached_config(config_file: str) -> dict | None:
     the payload. The version is checked against the header alone, so a cache
     from another build is rejected without ever unpickling boneIO objects that
     build may no longer define.
+
+    What a start went on without is in the header: only another start, which
+    is told of it in ``left_out``, takes such a config.
     """
     import pickle
 
@@ -1016,6 +1027,9 @@ def _try_load_cached_config(config_file: str) -> dict | None:
                 _LOGGER.debug("Config files changed, cache invalidated")
                 return None
 
+            if header.get("left_out") and left_out is None:
+                return None
+
             # Verify what validated it has not changed
             if header["schema_hash"] != _validation_hash():
                 _LOGGER.debug("Section models changed, cache invalidated")
@@ -1046,6 +1060,8 @@ def _try_load_cached_config(config_file: str) -> dict | None:
             )
             return None
 
+        if left_out is not None:
+            left_out += header.get("left_out", [])
         _LOGGER.debug("Loading validated config from cache (skipping validation)")
         return data
     except FileNotFoundError:
@@ -1066,7 +1082,8 @@ def _try_load_cached_config(config_file: str) -> dict | None:
 
 
 def _save_config_cache(
-    config_file: str, validated_config: dict, config_hash: str | None = None, secrets: dict | None = None
+    config_file: str, validated_config: dict, config_hash: str | None = None, secrets: dict | None = None,
+    left_out: list | None = None,
 ) -> None:
     """Save validated config to cache file.
 
@@ -1077,6 +1094,7 @@ def _save_config_cache(
 
     ``config_hash`` and ``secrets`` are of the files from before they were
     read: what was written during the validation is not in ``validated_config``.
+    ``left_out`` is what a start took out of it.
     """
     import pickle
 
@@ -1100,6 +1118,7 @@ def _save_config_cache(
             "schema_hash": _validation_hash(),
             "secret_refs": sorted(as_refs),
             "baked_secrets": baked,
+            "left_out": left_out or [],
         }
         with open(cache_path, "wb") as f:
             # Header first, payload second, so the reader can reject a cache
@@ -1335,6 +1354,7 @@ def _full_config_validation(
     progress_callback: "Callable[[str], None] | None" = None,
     config_hash: str | None = None,
     secrets: dict | None = None,
+    left_out: list | None = None,
 ) -> dict:
     """Validate config.yaml section by section with the section models.
 
@@ -1349,6 +1369,7 @@ def _full_config_validation(
             major step so the caller can update OLED / logs.
         config_hash: Of the config files, from before ``config_yaml`` was read.
         secrets: What secrets.yaml held then.
+        left_out: See :func:`load_config_from_file`.
     """
     import time as _time
 
@@ -1379,7 +1400,7 @@ def _full_config_validation(
     # Apply migrations on raw dict BEFORE normalization/coercion
     _progress("Applying migrations...")
     _t3 = _time.monotonic()
-    config_yaml, migrations_applied = _run_config_migrations(config_yaml, config_file=config_file)
+    config_yaml, migrations_applied = _run_config_migrations(config_yaml, config_file, left_out)
     _LOGGER.debug("[STARTUP TIMING] migrations: %.2fs", _time.monotonic() - _t3)
 
     # Strip empty string values that may have been saved by the frontend
@@ -1414,7 +1435,7 @@ def _full_config_validation(
         _LOGGER.info("Config migrated; the cache is written on the next start")
     else:
         _progress("Saving cache...")
-        _save_config_cache(config_file, merged_doc, config_hash, secrets)
+        _save_config_cache(config_file, merged_doc, config_hash, secrets, left_out)
 
     return merged_doc
 
@@ -1422,6 +1443,7 @@ def _full_config_validation(
 def load_config_from_file(
     config_file: str,
     progress_callback: "Callable[[str], None] | None" = None,
+    left_out: list[dict] | None = None,
 ):
     """Load and validate config from YAML file.
 
@@ -1432,13 +1454,16 @@ def load_config_from_file(
         config_file: Path to config YAML file.
         progress_callback: Optional callable(msg: str) invoked during
             validation steps so the caller can update OLED / UI.
+        left_out: Given by a start, which goes on without an action that lacks
+            a field; gets each (see ``left_out_at_start``). Without it, as for
+            a check of the file, such an action is an error.
     """
     import time as _time
 
     _t0 = _time.monotonic()
 
     # Try loading from cache first (fast path: ~0.5s vs ~20s)
-    cached = _try_load_cached_config(config_file)
+    cached = _try_load_cached_config(config_file, left_out)
     if cached is not None:
         _LOGGER.debug("[STARTUP TIMING] load_config_from_file TOTAL (cached): %.2fs", _time.monotonic() - _t0)
         return cached
@@ -1467,6 +1492,7 @@ def load_config_from_file(
         progress_callback=progress_callback,
         config_hash=config_hash,
         secrets=secrets,
+        left_out=left_out,
     )
     _LOGGER.debug("[STARTUP TIMING] load_config_from_file TOTAL: %.2fs", _time.monotonic() - _t0)
 

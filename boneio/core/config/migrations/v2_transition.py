@@ -33,7 +33,7 @@ def _persist_transition(config_file: str) -> bool:
     for name, (file, _) in _section_roots(Path(config_file)).items():
         if name not in _SECTIONS:
             continue
-        lines = file.read_text(encoding="utf-8").splitlines(keepends=True)
+        lines = file.read_text(encoding="utf-8-sig").splitlines(keepends=True)
         kept = [line for line in lines if not re.match(r"^\s*transition:\s*0+(?:\.0+)?\s*(?:#.*)?$", line)]
         if len(kept) < len(lines):
             done &= rewrite(file, "".join(kept), migrate, None if file == Path(config_file) else name)

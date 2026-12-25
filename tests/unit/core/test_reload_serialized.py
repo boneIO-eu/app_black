@@ -21,6 +21,7 @@ async def test_concurrent_reloads_do_not_overlap():
     manager = Manager.__new__(Manager)
     manager._reload_lock = asyncio.Lock()
     manager._reload_reasons = {}
+    manager._hardware_errors = []
     running = 0
     peak = 0
 

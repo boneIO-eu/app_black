@@ -89,6 +89,7 @@ async def test_a_reload_of_several_sections_brings_the_targets_back_first() -> N
     manager = Manager.__new__(Manager)
     manager._pending_delayed_actions = {}
     manager._reload_reasons = {}
+    manager._hardware_errors = []
     manager._reload_lock = asyncio.Lock()
     manager._config_helper = MagicMock()
     for name in ("outputs", "covers", "inputs", "modbus", "sensors", "irrigation", "display", "usage_history"):
@@ -459,6 +460,7 @@ async def test_a_reload_without_sections_includes_cover_groups() -> None:
     manager = Manager.__new__(Manager)
     manager._pending_delayed_actions = {}
     manager._reload_reasons = {}
+    manager._hardware_errors = []
     manager._reload_lock = asyncio.Lock()
     manager._config_helper = MagicMock()
     for name in ("outputs", "covers", "inputs", "modbus", "sensors", "irrigation", "display", "usage_history"):

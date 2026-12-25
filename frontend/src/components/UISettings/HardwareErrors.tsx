@@ -10,10 +10,15 @@ interface HardwareError {
   id: string;
   name?: string;
   address?: number;
-  error: string;
+  error?: string;
   message: string;
   voltage?: number;
   threshold?: number;
+  /** Of type `config`: what the start went on without, and where in config.yaml it is. */
+  kind?: 'action' | 'interval';
+  section?: string;
+  place?: string;
+  missing?: string;
 }
 
 interface HardwareErrorsProps {
@@ -58,6 +63,10 @@ const HardwareErrors: React.FC<HardwareErrorsProps> = ({ errors }) => {
                 t('system_update.supply_voltage_low', {
                   voltage: err.voltage?.toFixed(1) ?? '?',
                   threshold: err.threshold ?? '?',
+                })
+              ) : err.type === 'config' && err.kind ? (
+                t(`system_update.config_left_out.${err.kind}`, {
+                  section: err.section ?? '', id: err.id, place: err.place ?? '', missing: err.missing ?? '',
                 })
               ) : err.type === 'display' ? (
                 <>

@@ -61,8 +61,8 @@ def _action_adapter() -> Any:
     return TypeAdapter(Action)
 
 
-def _dead_action(action: Any) -> bool:
-    """An action the model refuses only for a field of its own it lacks.
+def _missing_field(action: Any) -> str | None:
+    """The field of its own that is all the model refuses an action for, which makes it a dead one.
 
     A gap deeper down — a condition without its ``type`` — is not one: the
     action itself ran, so the recovery panel reports it instead.
@@ -70,14 +70,15 @@ def _dead_action(action: Any) -> bool:
     from pydantic import ValidationError
 
     if not isinstance(action, dict):
-        return False
+        return None
     try:
         _action_adapter().validate_python(action)
     except ValidationError as err:
         # (type tag, field) is a field of the action itself.
-        return all(e["type"] == "union_tag_not_found" or (e["type"] == "missing" and len(e["loc"]) == 2)
-                   for e in err.errors())
-    return False
+        errors = err.errors()
+        if all(e["type"] == "union_tag_not_found" or (e["type"] == "missing" and len(e["loc"]) == 2) for e in errors):
+            return "action" if errors[0]["type"] == "union_tag_not_found" else str(errors[0]["loc"][1])
+    return None
 
 
 def _under_a_second(value: Any) -> bool:
@@ -109,7 +110,7 @@ def _fixes(doc: dict) -> list[tuple[tuple, Any]]:
             for key, entries in lists:
                 if not isinstance(entries, list):
                     continue
-                dead = [j for j, action in enumerate(entries) if _dead_action(action)]
+                dead = [j for j, action in enumerate(entries) if _missing_field(action)]
                 at = (section, i, "actions", *key)
                 if dead and len(dead) == len(entries):
                     fixes.append((at, []))
@@ -123,6 +124,49 @@ def _fixes(doc: dict) -> list[tuple[tuple, Any]]:
         if isinstance(device, dict) and "update_interval" in device and _under_a_second(device["update_interval"]):
             fixes.append((("modbus_devices", i, "update_interval"), "1s"))
     return fixes
+
+
+def refused(doc: dict) -> list[tuple[tuple, Any]]:
+    """Those of the fixes without which a start refuses the config; a ``pin`` too many it reads."""
+    return [fix for fix in _fixes(doc) if fix[0][-1] != "pin"]
+
+
+def left_out_at_start(doc: dict) -> list[dict[str, str]]:
+    """Do to a config that says it is past this migration what the models need to read it, in memory only.
+
+    Something mistyped since then has the same shape as what never ran, so a
+    start goes on without it, and each is told of.
+
+    Returns:
+        What the panel shows of each: the ``kind`` (``action`` or
+        ``interval``), ``section``, entry ``id``, ``place`` in the entry,
+        ``missing`` field of an action, and an English ``message``. No value
+        is quoted but the id.
+    """
+    fixes = refused(doc)
+    told = []
+    for path, value in fixes:
+        section, i, *place = path
+        entry = doc[section][i]
+        name = str(entry.get("id") or entry.get("name") or entry.get("boneio_input") or i)
+        if place[0] == "actions":
+            # A list whose every action goes is one fix, any other one per action.
+            at = place if value == [] else place[:-1]
+            actions = functools.reduce(lambda held, part: held[part], at, entry)
+            where = ".".join(map(str, at))
+            for j in range(len(actions)) if value == [] else place[-1:]:
+                missing = _missing_field(actions[j])
+                told.append({
+                    "kind": "action", "section": section, "id": name, "place": f"{where}[{j}]", "missing": missing,
+                    "message": f"{section} '{name}', {where}[{j}]: the action is left out, it has no '{missing}'; "
+                               "is a key misspelt?"})
+        else:
+            told.append({"kind": "interval", "section": section, "id": name, "place": place[0],
+                         "message": f"{section} '{name}', {place[0]}: under a second, {value} is used"})
+    _apply(doc, fixes)
+    for item in told:
+        _LOGGER.warning("config.yaml: %s", item["message"])
+    return [{"type": "config", **item} for item in told]
 
 
 def _apply(doc: dict, fixes: list[tuple[tuple, Any]]) -> None:
@@ -232,11 +276,11 @@ def _section_roots(main: Path) -> dict[str, tuple[Path, yaml.Node]]:
     A section behind any other tag is left out.
     """
     roots: dict[str, tuple[Path, yaml.Node]] = {}
-    main_root = yaml.compose(main.read_text(encoding="utf-8"), Loader=FastSafeLoader)
+    main_root = yaml.compose(main.read_text(encoding="utf-8-sig"), Loader=FastSafeLoader)
     for key, value in main_root.value if isinstance(main_root, yaml.MappingNode) else []:
         if value.tag == "!include" and (main.parent / value.value).is_file():
             path = main.parent / value.value
-            roots[key.value] = (path, yaml.compose(path.read_text(encoding="utf-8"), Loader=FastSafeLoader))
+            roots[key.value] = (path, yaml.compose(path.read_text(encoding="utf-8-sig"), Loader=FastSafeLoader))
         elif not value.tag.startswith("!"):
             roots[key.value] = (main, value)
     return roots
@@ -270,7 +314,7 @@ def _persist(config_file: str) -> bool | None:
     texts: dict[Path, str] = {}
     applied: list[tuple[tuple, Any]] = []
     for file, file_fixes in planned.items():
-        lines = file.read_text(encoding="utf-8").splitlines(keepends=True)
+        lines = file.read_text(encoding="utf-8-sig").splitlines(keepends=True)
         # Every range read off the file as it is, then applied bottom-up.
         changes = [_change(lines, node, key, value) for _, node, key, value in file_fixes]
         ranges = sorted((c[0], c[1]) for c in changes if c is not None)

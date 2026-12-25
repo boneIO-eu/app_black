@@ -79,6 +79,10 @@ All notable changes to boneIO Black are documented in this file.
   later start writes the rest. What is still to be written is not lost when you
   save a section, and going back to an older 1.7 warns you when that version
   would not start on the files as they are.
+- **An action with a misspelt key in config.yaml no longer ends in recovery
+  mode.** The controller starts without that one action and says under Settings
+  > Hardware errors which it is. The configuration check and a reload name it
+  too, and a reload leaves the input doing what it did before.
 - **Saving a section kept in config.yaml keeps the comments at the left margin
   inside it**, above the section. Such a comment used to end the section, and
   the rest of it was left in the file. A form that cannot be saved is refused

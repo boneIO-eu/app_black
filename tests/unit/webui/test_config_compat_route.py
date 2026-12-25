@@ -15,6 +15,7 @@ DEAD_ACTION = "event: [{id: a, boneio_input: in_01, actions: {single: [{action: 
     (BUS_AS_LIST, "1.7.0.dev7", True, None),
     ("modbus: {uart: uart4}\n", "1.7.0.dev7", False, LEFT_APP_VERSION),
     (DEAD_ACTION, "1.7.0.dev7", False, LEFT_APP_VERSION),
+    ("event: [{id: a, boneio_input: in_01, pin: P8_37}]\n", "1.7.0.dev7", True, None),
     ("modbus: {uart: uart4}\n", "1.7.0", True, None),
     ("modbus: {uart: uart4}\n", LEFT_APP_VERSION, True, None),
     ("modbus: {uart: uart4}\n", "1.6.7", False, "1.7.0dev1"),

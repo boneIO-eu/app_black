@@ -317,3 +317,39 @@ async def test_an_entry_that_does_not_read_leaves_what_it_configured_as_it_was(a
     assert {message["topic"] for message in manager._config_helper.autodiscovery_msgs} == announced
     # The group switches the outputs there are now.
     assert group.group_members == [manager.outputs.get_output("12"), manager.outputs.get_output("fan")]
+
+
+MISTYPED = WRITTEN.replace("{action: Output, boneio_output: fan, action_output: 'on', delay: 2000}",
+                           "{action: Output, boneio_ouput: fan, action_output: 'on', delay: 2000}")
+
+
+async def reload(manager: Any, config: str) -> dict[str, str]:
+    """Why each section is not applied, after a hand changed the file."""
+    path = Path(manager._config_helper._config_file_path)
+    path.write_text(f"mqtt: {{host: broker, username: u, password: p}}\n{config}", encoding="utf-8")
+    result = await manager.reload_config(SECTIONS)
+    return {failed["section"]: failed["error"] for failed in result["failed_sections"]}
+
+
+async def test_a_mistyped_action_is_told_by_a_reload_and_the_old_one_goes_on(application):
+    async with application(WRITTEN) as ctl:
+        before = settings(ctl.manager)
+        why = await reload(ctl.manager, MISTYPED)
+        assert "event 'btn': " in why["event"] and "boneio_output" in why["event"]
+        assert settings(ctl.manager) == before and ctl.manager._hardware_errors == []
+
+
+async def test_a_mistyped_action_left_out_at_a_start_is_shown_until_it_is_put_right(application):
+    async with application(MISTYPED) as ctl:
+        manager = ctl.manager
+        held = settings(manager)["input 'btn'"]["_actions"]
+        assert held["single"] == [] and held["double"]
+        shown = [(e["section"], e["id"], e["place"]) for e in manager._hardware_errors]
+        assert shown == [("event", "btn", "actions.single[0]")]
+
+        assert "event" in await reload(manager, MISTYPED)
+        assert len(manager._hardware_errors) == 1
+
+        assert await reload(manager, WRITTEN) == {}
+        assert manager._hardware_errors == []
+        assert settings(manager)["input 'btn'"]["_actions"]["single"]

@@ -339,7 +339,7 @@ def _where(path: tuple) -> str:
 def _file_edits(main: Path, doc: dict, plan: _Plan) -> dict[Path, _Edits] | str:
     """Every edit the plan needs, by file; why not, when one cannot be made safely."""
     roots = _section_roots(main)
-    edits = {file: _Edits(file.read_text(encoding="utf-8").splitlines(keepends=True))
+    edits = {file: _Edits(file.read_text(encoding="utf-8-sig").splitlines(keepends=True))
              for file in {main, *(f for f, _ in roots.values())}}
 
     dropped: dict[tuple, int] = {}

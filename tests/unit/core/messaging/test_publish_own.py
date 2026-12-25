@@ -251,7 +251,7 @@ async def running(broker: Broker, tmp_path, monkeypatch, mqtt: str = ""):
             lambda self, topic, payload, retain=False, qos=0:
                 native.append((topic, payload, retain)) or send(self, topic, payload, retain, qos),
         )
-        app = asyncio.create_task(runner.async_run(load_config_from_file(str(config_file)), str(config_file)))
+        app = asyncio.create_task(runner.async_run(load_config_from_file(str(config_file), left_out=[]), str(config_file)))
         try:
             await until(lambda: app.done() or (built and getattr(built[0], "_startup_complete", False)), 20)
             assert not app.done(), app.exception()

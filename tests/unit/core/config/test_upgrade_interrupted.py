@@ -136,7 +136,7 @@ class Disk:
         """One start; None when the power was cut."""
         self.how, self.at, self.count = how, at, 0
         try:
-            return _said(load_config_from_file(str(folder / "config.yaml")))
+            return _said(load_config_from_file(str(folder / "config.yaml"), left_out=[]))
         except PowerCut:
             return None
         finally:
@@ -340,6 +340,20 @@ def test_what_is_left_spoilt_by_hand_does_not_stop_a_start(tmp_path, disk, caplo
     assert started["modbus"][0]["port"] == "uart4" and started["event"][0]["actions"]["long"] == []
     assert len([r for r in caplog.records if "migrations_left" in r.getMessage()]) == (left is not None)
     assert path.read_text() == text
+
+
+@pytest.mark.parametrize("version", [0, 8])
+def test_files_with_a_byte_order_mark_are_upgraded_whole(tmp_path, disk, version):
+    files = _includes(_old(version))
+    expected = disk.start(_put(tmp_path / "whole", files))
+    folder = _put(tmp_path / "x", {name: "\ufeff" + text for name, text in files.items()})
+
+    assert disk.start(folder) == expected
+
+    assert _boneio(folder).get("migrations_left") is None
+    for name in files:
+        text = (folder / name).read_text(encoding="utf-8")
+        assert text.startswith("\ufeff") and text.count("\ufeff") == 1, name
 
 
 def test_a_byte_order_mark_does_not_keep_the_version_out(tmp_path, disk):

@@ -147,9 +147,9 @@ def left_is_readable(doc: dict) -> bool:
 
 def refused_shapes(doc: dict) -> set[int]:
     """8 and 9 where the config still has the shape they change, which no section model takes."""
-    from boneio.core.config.migrations.v8_dead_entries import _fixes
+    from boneio.core.config.migrations.v8_dead_entries import refused
 
-    return ({8} if _fixes(doc) else set()) | ({9} if isinstance(doc.get("modbus"), dict) else set())
+    return ({8} if refused(doc) else set()) | ({9} if isinstance(doc.get("modbus"), dict) else set())
 
 
 def settle(config_file: str, version: int) -> None:
@@ -403,6 +403,7 @@ def replace_files(main: Path, version: int, texts: dict[Path, str], expected: di
     Raises:
         OSError: A file could not be written; those before it are.
     """
+    from boneio.core.config.yaml_patch import with_mark_of
     from boneio.core.config.yaml_util import load_yaml_texts
 
     try:
@@ -421,7 +422,7 @@ def replace_files(main: Path, version: int, texts: dict[Path, str], expected: di
         except OSError as err:
             # The new text is read back and written whole: a copy is a comfort, not a condition.
             _LOGGER.warning("Config migration v%d: no copy of %s in backups/: %s", version, file.name, err)
-        write_atomically(file, text)
+        write_atomically(file, with_mark_of(file, text))
     _LOGGER.warning("Config migration v%d changed %s (copies in backups/)", version, names)
     return True
 
@@ -491,7 +492,7 @@ def edit_scalars(
         edits = [edit for name in held for edit in change(name, roots[name][1])]
         if not edits:
             continue
-        text = file.read_text(encoding="utf-8")
+        text = file.read_text(encoding="utf-8-sig")
         for start, end, new in sorted(edits, reverse=True):
             text = text[:start] + new + text[end:]
         done &= rewrite(file, text, migrate, None if file == Path(config_file) else held[0])

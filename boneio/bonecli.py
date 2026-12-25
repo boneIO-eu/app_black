@@ -286,7 +286,7 @@ def run(
     try:
         _t1 = _time.monotonic()
         _config = load_config_from_file(
-            config_file=config, progress_callback=draw_status,
+            config_file=config, progress_callback=draw_status, left_out=[],  # the manager's own read tells the panel
         )
         _LOGGER.debug("[STARTUP TIMING] load_config_from_file: %.2fs", _time.monotonic() - _t1)
         if not _config:

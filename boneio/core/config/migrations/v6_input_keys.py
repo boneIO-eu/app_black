@@ -86,7 +86,7 @@ def strip_item_keys(config_file: str, sections: tuple[str, ...], keys: tuple[str
         keys: Mapping keys to remove from their items.
     """
     main = Path(config_file)
-    lines = main.read_text(encoding="utf-8").splitlines(keepends=True)
+    lines = main.read_text(encoding="utf-8-sig").splitlines(keepends=True)
 
     out: list[str] = []
     block: list[str] = []
@@ -124,7 +124,7 @@ def _strip_file(path: Path, keys: tuple[str, ...], section: str) -> None:
     if not path.is_file():
         _LOGGER.warning("Included file %s not found, skipping", path)
         return
-    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    lines = path.read_text(encoding="utf-8-sig").splitlines(keepends=True)
     cleaned, removed = _strip_key_lines(lines, keys)
     if removed and rewrite(path, "".join(cleaned), migrate_v6_input_keys, section):
         _LOGGER.info("Removed %d deprecated line(s) from %s", removed, path)

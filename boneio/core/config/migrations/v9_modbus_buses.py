@@ -90,7 +90,7 @@ def _persist(config_file: str) -> bool | None:
         return None
 
     file, node = _section_roots(main).get("modbus", (None, None))
-    text = file.read_text(encoding="utf-8") if file is not None else ""
+    text = file.read_text(encoding="utf-8-sig") if file is not None else ""
     edited = _as_list(text.splitlines(keepends=True), node) if node is not None else None
     if edited is None:
         _LOGGER.warning("Config migration v9: the modbus section needs turning into a list of buses by hand")

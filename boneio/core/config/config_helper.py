@@ -177,6 +177,8 @@ class ConfigHelper:
         # Config caching
         self._config_file_path = config_file_path
         self._config_cache: dict[str, Any] | None = None
+        #: What the start went on without (see ``load_config_from_file``).
+        self.left_out: list[dict[str, str]] = []
         # The configuration last read from the files, with their stamp from
         # before it was read; no stamp once a section was saved into it since.
         # ``_config_cache`` is what the application works
@@ -618,10 +620,13 @@ class ConfigHelper:
                 self._config_cache = dict(stored)
                 return self._config_cache
             _LOGGER.debug("Loading config from file: %s", self._config_file_path)
-            config = load_config_from_file(self._config_file_path)
+            left_out: list[dict] = []
+            config = load_config_from_file(self._config_file_path, left_out=left_out)
             if config is None:
                 raise ValueError(f"Failed to load config from file: {self._config_file_path}")
-            self._stored = (stamp, config)
+            self.left_out = left_out
+            if not left_out:  # else it is not what the files hold
+                self._stored = (stamp, config)
             self._config_cache = dict(config)
         
         return self._config_cache

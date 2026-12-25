@@ -339,6 +339,8 @@ class Manager:
         # Off unless configured: hourly usage counts for an AI to learn from.
         self.usage_history = UsageHistory(self, Path(config_file_path).parent / USAGE_FILENAME)
         self.usage_history.configure((self._config_helper.get_config() or {}).get("usage_history"))
+        # Shown beside the hardware's until a reload applies the section.
+        self._hardware_errors += self._config_helper.left_out
 
         # 4a. Remote devices and the outputs and covers of theirs listed in
         # remote_outputs. Before anything whose actions may target one: an
@@ -2260,6 +2262,11 @@ class Manager:
         self._reload_reasons = {
             where: why for where, why in self._reload_reasons.items() if where[1] not in ran
         } | found
+        if not any(where[0] == own for where in found):
+            self._hardware_errors[:] = [
+                error for error in self._hardware_errors
+                if error.get("type") != "config" or _RELOAD_ALIASES.get(error["section"], error["section"]) != own
+            ]
         return ran
 
     async def _reload_by_button(self, section: str, reload: Callable[[], Any]) -> None:

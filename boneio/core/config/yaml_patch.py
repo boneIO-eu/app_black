@@ -12,6 +12,7 @@ survives the trip back through the parser.
 
 from __future__ import annotations
 
+import codecs
 import functools
 import logging
 import re
@@ -76,6 +77,16 @@ def read_plain(text: str, secrets: dict[str, str] | None = None) -> Any:
     return yaml.load(text, Loader=Loader)  # noqa: S506 - a safe loader
 
 
+def with_mark_of(path: str | Path, text: str) -> str:
+    """``text`` behind the byte order mark that ``path`` starts with, if it does.
+
+    A text is edited without it: the places the YAML loader gives do not count it.
+    """
+    with open(path, "rb") as file:
+        marked = file.read(len(codecs.BOM_UTF8)) == codecs.BOM_UTF8
+    return "\ufeff" + text if marked and not text.startswith("\ufeff") else text
+
+
 def replace_text(path: str | Path, text: str, same: Callable[[Any, Any], bool]) -> None:
     """Write a YAML file anew, after reading the new text back.
 
@@ -96,7 +107,7 @@ def replace_text(path: str | Path, text: str, same: Callable[[Any, Any], bool]) 
         raise YamlPatchError(f"{path.name} would not load after the change; it is as it was") from err
     if not right:
         raise YamlPatchError(f"{path.name} would not say the same after the change; it is as it was")
-    write_atomically(path, text)
+    write_atomically(path, with_mark_of(path, text))
 
 
 def set_mapping_values(config_file: str | Path, section: str, values: dict[str, int | list[int]]) -> None:
@@ -109,22 +120,15 @@ def set_mapping_values(config_file: str | Path, section: str, values: dict[str, 
         YamlPatchError: The section cannot be changed in place, as when it is
             an alias. The files are as they were.
     """
-
-    def read() -> tuple[str, str]:
-        """The byte order mark, which would put the loader's marks one off, and the text after it."""
-        text = path.read_bytes().decode("utf-8")
-        start = len(text) - len(text.removeprefix("\ufeff"))
-        return text[:start], text[start:]
-
     path = Path(config_file)
-    mark, text = read()
+    text = path.read_bytes().decode("utf-8-sig")
     root = node = yaml.compose(text, Loader=FastSafeLoader)
     inner = False  # whether the file is the section itself
     if isinstance(root, yaml.MappingNode):
         node = _node_at(root, section)
         if node is not None and node.tag == "!include":
             path = path.parent / node.value
-            mark, text = read()
+            text = path.read_bytes().decode("utf-8-sig")
             root = node = yaml.compose(text, Loader=FastSafeLoader)
             inner = True
     newline = "\r\n" if "\r\n" in text else "\n"
@@ -180,7 +184,7 @@ def set_mapping_values(config_file: str | Path, section: str, values: dict[str, 
     # From the end, and at one place an insertion after what it stands before.
     for start, end, new in sorted(edits, key=lambda e: e[:2], reverse=True):
         text = text[:start] + new + text[end:]
-    replace_text(path, mark + text, same)
+    replace_text(path, text, same)
 
 
 def _key_end(root: yaml.MappingNode, key: str) -> int:

@@ -729,7 +729,11 @@
   "system_update": {
     "title": "Aktualizacja Systemu",
     "hardware_errors_title": "Błędy Inicjalizacji Sprzętu",
-    "hardware_errors_hint": "Sprzęt sterownika zgłasza problemy. Sprawdź połączenia, adresy I2C układów i zasilanie.",
+    "hardware_errors_hint": "Sprzęt sterownika zgłasza problemy. Sprawdź połączenia, adresy I2C układów i zasilanie. Gdy wpis dotyczy config.yaml, popraw go i zapisz.",
+    "config_left_out": {
+      "action": "config.yaml, {{section}} '{{id}}', {{place}}: ta akcja nie ma pola „{{missing}}”, więc sterownik uruchomił się bez niej. Sprawdź, czy w nazwie pola nie ma literówki.",
+      "interval": "config.yaml, {{section}} '{{id}}': „update_interval” jest krótszy niż sekunda, więc użyto 1s. Ustaw co najmniej 1s."
+    },
     "supply_voltage_low": "Zasilanie {{voltage}} V, poniżej {{threshold}} V. Przekaźniki 24 V mogą klikać, nie załączając styków. Sprawdź zasilacz — sterownik wymaga 24 V DC."
   },
   "areas": {

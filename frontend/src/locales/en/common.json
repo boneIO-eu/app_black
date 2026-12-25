@@ -789,7 +789,11 @@
   "system_update": {
     "title": "System Update",
     "hardware_errors_title": "Hardware Initialization Errors",
-    "hardware_errors_hint": "The controller's hardware reports problems. Check the connections, the I2C addresses of its chips and the power supply.",
+    "hardware_errors_hint": "The controller's hardware reports problems. Check the connections, the I2C addresses of its chips and the power supply. For what is said of config.yaml, correct the entry and save it.",
+    "config_left_out": {
+      "action": "config.yaml, {{section}} '{{id}}', {{place}}: this action has no “{{missing}}”, so the controller started without it. Check for a misspelt key.",
+      "interval": "config.yaml, {{section}} '{{id}}': “update_interval” is under a second, so 1s is used. Set at least 1s."
+    },
     "supply_voltage_low": "Supply {{voltage}} V, below {{threshold}} V. The 24 V relays may click without closing their contacts. Check the power supply — the controller needs 24 V DC."
   },
   "areas": {

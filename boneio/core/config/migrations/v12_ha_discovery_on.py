@@ -65,7 +65,7 @@ def _persist(config_file: str) -> bool | None:
 
     file, root = _section_roots(main).get("mqtt", (None, None))
     node, key = _node_at(root, ("ha_discovery", "enabled")) if root is not None else (None, None)
-    text = file.read_text(encoding="utf-8") if file is not None else ""
+    text = file.read_text(encoding="utf-8-sig") if file is not None else ""
     lines = text.splitlines(keepends=True)
     change = _change(lines, node, key, "true") if node is not None else None
     if change is None:

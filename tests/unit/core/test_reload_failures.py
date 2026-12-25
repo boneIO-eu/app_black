@@ -468,6 +468,7 @@ def remote(house):
     manager.outputs._interlock_manager = MagicMock(groups={})
     manager.covers = MagicMock(_covers={}, get_controllable=lambda _id: None)
     manager._reload_reasons = {}
+    manager._hardware_errors = []
     return manager
 
 
@@ -605,6 +606,7 @@ def manager(house):
     m._config_helper = house._config_helper
     m._config_helper.reload_config = lambda: house.config
     m._reload_reasons = {}
+    m._hardware_errors = []
     for name in ("outputs", "covers", "inputs", "modbus", "sensors", "display", "usage_history", "templates", "irrigation"):
         setattr(m, name, MagicMock())
     m.templates.reload_templates = AsyncMock()
