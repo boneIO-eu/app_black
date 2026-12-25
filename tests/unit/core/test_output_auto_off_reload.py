@@ -3,6 +3,9 @@
 A reload builds every local output anew. The turn an old copy still had to do
 belongs to the copy registered now, and the durations come from the file as
 text, not parsed by the models.
+
+What an output starts with is checked here too: the same start and the same
+reload build it.
 """
 
 from __future__ import annotations
@@ -27,13 +30,13 @@ from boneio.integration.interlock import SoftwareInterlockManager  # noqa: E402
 
 
 class Expander:
-    """The pins of one MCP23017."""
+    """The pins of one MCP23017 or PCF8575."""
 
     def __init__(self) -> None:
         self.pins: dict[int, bool] = {}
 
-    def configure_pin_as_output(self, pin, value):
-        self.pins[pin] = value
+    def configure_pin_as_output(self, pin_number, value):
+        self.pins[pin_number] = value
 
     set_pin_value = configure_pin_as_output
 
@@ -50,6 +53,11 @@ class Dimmer:
 
 def entry(output_id: str = "stairs", pin: int = 0, **extra) -> dict:
     return {"id": output_id, "kind": "mcp", "mcp_id": "mcp1", "pin": pin, "output_type": "light", **extra}
+
+
+def pcf_entry(output_id: str = "stairs", pin: int = 0, **extra) -> dict:
+    return {"id": output_id, "kind": "pcf", "pcf_id": "pcf1", "pin": pin, "output_type": "light",
+            "restore_state": True, **extra}
 
 
 @pytest.fixture
@@ -83,8 +91,9 @@ def controller(tmp_path, monkeypatch):
     outputs._ha_topics = set()
     outputs._interlock_manager = SoftwareInterlockManager()
     outputs._mcp = {"mcp1": Expander(), "mcp2": Expander()}
+    outputs._pcf = {"pcf1": Expander()}
     outputs._pca = {"pca1": Dimmer()}
-    outputs.grouped_outputs_by_expander = {"mcp1": {}, "mcp2": {}, "pca1": {}}
+    outputs.grouped_outputs_by_expander = {"mcp1": {}, "mcp2": {}, "pcf1": {}, "pca1": {}}
 
     def read(entries):
         path.write_text(yaml.safe_dump({"boneio": {"name": "black"}, "output": list(entries)}))
@@ -100,7 +109,7 @@ def controller(tmp_path, monkeypatch):
         return outputs.get_output(entries[0]["id"])
 
     return SimpleNamespace(
-        start=start, reload=reload, outputs=outputs,
+        start=start, reload=reload, outputs=outputs, saved=saved, pcf_pins=outputs._pcf["pcf1"].pins,
         pins=outputs._mcp["mcp1"].pins, pins2=outputs._mcp["mcp2"].pins,
     )
 
@@ -299,3 +308,47 @@ async def test_an_output_without_a_timer_does_not_leave_a_led_on(controller, cha
     now = await controller.reload({**led, **change})
 
     assert now.is_active is False
+
+
+# A PCF8575 switches a relay on with a low pin.
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_a_pcf_output_starts_as_it_was_saved(controller, on):
+    controller.saved["stairs"] = on
+
+    stairs = controller.start(pcf_entry())
+
+    assert controller.pcf_pins[0] is not on
+    assert stairs.is_active is on and stairs.state == ("ON" if on else "OFF")
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_a_pcf_output_keeps_its_state_over_a_reload(controller, on):
+    before = controller.start(pcf_entry())
+    await (turned_on(before) if on else before.async_turn_off())
+
+    stairs = await controller.reload(pcf_entry())
+
+    assert stairs is not before
+    assert stairs.is_active is on and controller.pcf_pins[0] is not on
+
+
+@pytest.mark.parametrize("output_type", ["cover", "none"])
+@pytest.mark.parametrize("saved", [True, False])
+async def test_a_pcf_relay_of_a_cover_starts_released(controller, output_type, saved):
+    """Also when it is saved as on, from when it was a light."""
+    controller.saved["stairs"] = saved
+
+    motor = controller.start(pcf_entry(output_type=output_type))
+
+    assert motor.is_active is False and controller.pcf_pins[0] is True
+
+
+async def test_interlocked_pcf_outputs_saved_as_on_do_not_both_start_on(controller):
+    controller.saved.update(up=True, down=True)
+
+    up = controller.start(pcf_entry("up", interlock_group="gate"), pcf_entry("down", 1, interlock_group="gate"))
+    down = controller.outputs.get_output("down")
+
+    assert (up.is_active, down.is_active) == (True, False)
+    assert (up.state, down.state) == ("ON", "OFF")

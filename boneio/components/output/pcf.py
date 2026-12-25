@@ -4,7 +4,7 @@ import logging
 from typing import final
 
 from boneio.components.output.basic import BasicOutput
-from boneio.const import NONE, OFF, ON, PCF, SWITCH
+from boneio.const import COVER, OFF, ON, PCF, SWITCH
 from boneio.hardware.gpio.expanders import PCF8575
 
 _LOGGER = logging.getLogger(__name__)
@@ -25,14 +25,19 @@ class PCFOutput(BasicOutput):
         """Initialize PCF relay."""
         self._expander = expander
         self._pin_id = pin
-        if output_type == NONE:
-            """Just in case to not restore state of covers etc."""
+        if output_type == COVER:
+            # The relay of a cover would start the motor.
             restored_state = False
-        self._expander.configure_pin_as_output(pin_number=pin, value=restored_state)
         super().__init__(
             **kwargs, output_type=output_type, restored_state=restored_state
         )
         self._expander_id = expander_id
+        if restored_state and not self.check_interlock():
+            _LOGGER.warning("Interlock active: %s stays off instead of its restored state", self.id)
+            restored_state = False
+            self._state = OFF
+        # A low pin is on, as in turn_on.
+        self._expander.configure_pin_as_output(pin_number=pin, value=not restored_state)
         _LOGGER.debug("Setup PCF with pin %s", self._pin_id)
 
     @property
