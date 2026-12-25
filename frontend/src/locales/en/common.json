@@ -811,6 +811,10 @@
     "id_hint": "Only lowercase letters, numbers, underscores. Auto-sanitized.",
     "name_hint": "Display name shown in Home Assistant. If you change this in HA, you have change it here!"
   },
+  "not_applied": {
+    "title": "Saved, but not working yet",
+    "no_answer": "the controller did not answer"
+  },
   "sections": {
     "areas": "Areas/Rooms",
     "binary_sensor": "Binary Sensors",
@@ -4106,8 +4110,7 @@
       "lock": "Lock",
       "other": "Other"
     },
-    "entry_clash": "'{{id}}', or another entry on the same entity, is already on the controller. Reload the page and pick the existing entry.",
-    "reload_failed": "The entry is saved, but the controller did not load it. Reload the configuration before relying on it."
+    "entry_clash": "'{{id}}', or another entry on the same entity, is already on the controller. Reload the page and pick the existing entry."
   },
   "remote_screen": {
     "orphans": "Entries without a device",

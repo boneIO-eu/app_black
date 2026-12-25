@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import axios from '@/api/axios';
+import { reloadSections } from '@/api/notApplied';
 import type { AxiosError } from 'axios';
 import { fetchConfig, invalidateConfigCache } from '@/api/configCache';
 import { useTranslation } from '../hooks/useTranslation';
@@ -77,7 +78,7 @@ export default function LoggerSettingsDialog({ open, onOpenChange }: LoggerSetti
       await axios.put('/api/config/logger', data, { timeout: 30000 });
       // Logger is a reload section: the levels take effect without a restart,
       // which is the whole reason it is worth offering from here.
-      await axios.post('/api/config/reload', ['logger'], { timeout: 30000 });
+      await reloadSections(['logger']);
       invalidateConfigCache();
       setDirty(false);
       onOpenChange(false);

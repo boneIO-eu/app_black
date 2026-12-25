@@ -751,6 +751,10 @@
     "id_hint": "Tylko małe litery, cyfry, podkreślenia. Automatyczna sanityzacja.",
     "name_hint": "Nazwa wyświetlana w Home Assistant. Jeśli zmienisz ją w HA, musisz ją też zmienić tutaj!"
   },
+  "not_applied": {
+    "title": "Zapisano, ale nie działa jeszcze",
+    "no_answer": "sterownik nie odpowiedział"
+  },
   "sections": {
     "areas": "Obszary/Pomieszczenia",
     "binary_sensor": "Czujniki Binarne",
@@ -4105,8 +4109,7 @@
       "lock": "Blokada",
       "other": "Inne"
     },
-    "entry_clash": "„{{id}}” albo inny wpis na tej samej encji już jest na sterowniku. Odśwież stronę i wybierz istniejący wpis.",
-    "reload_failed": "Wpis jest zapisany, ale sterownik go nie wczytał. Przeładuj konfigurację, zanim zaczniesz z niego korzystać."
+    "entry_clash": "„{{id}}” albo inny wpis na tej samej encji już jest na sterowniku. Odśwież stronę i wybierz istniejący wpis."
   },
   "remote_screen": {
     "orphans": "Wpisy bez urządzenia",

@@ -16,6 +16,7 @@ import { invalidateConfigCache } from '@/api/configCache';
 import axios from '@/api/axios';
 import { describeSaveError, flushPendingRemoteOutputs } from '@/components/UISettings/helpers/pendingRemoteOutputs';
 import { EntryClashError } from '@/api/zigbee';
+import NotAppliedNotice from '@/components/NotAppliedNotice';
 import { FaPlug, FaCheck, FaExclamationTriangle } from 'react-icons/fa';
 
 type SaveStatus = 'idle' | 'saving' | 'success' | 'error';
@@ -89,7 +90,6 @@ const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
     try {
       // A remote output picked in the editor is written before the action naming it.
       const flushed = await flushPendingRemoteOutputs(action);
-      if (flushed && !flushed.reloaded) alert(t('zigbee.reload_failed'));
       await axios.post('/api/config/quick-action', {
         entity_id: inputEvent.entity_id,
         click_type: clickType,
@@ -100,10 +100,12 @@ const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
       invalidateConfigCache();
       setSaveStatus('success');
 
-      // Auto-close after success
-      setTimeout(() => {
-        onOpenChange(false);
-      }, 1200);
+      // Auto-close after success, unless there is something to read first.
+      if (flushed?.reloaded !== false) {
+        setTimeout(() => {
+          onOpenChange(false);
+        }, 1200);
+      }
     } catch (err: unknown) {
       const axiosErr = err as { response?: { status?: number; data?: { detail?: string | { message?: string; errors?: string[] } } } };
       setSaveStatus('error');
@@ -140,6 +142,8 @@ const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
             <span className="text-xs opacity-50 ml-2">({inputEvent.entity_id})</span>
           </p>
         </DialogHeader>
+        {/* This window covers the panel's own. */}
+        <NotAppliedNotice />
 
         <div className="px-5 py-4 space-y-4">
           {/* Click type selector */}

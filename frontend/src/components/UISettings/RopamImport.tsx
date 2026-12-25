@@ -10,6 +10,7 @@
 import { useState } from 'react';
 import axios from '@/api/axios';
 import { apiErrorMessage } from '@/api/errorMessage';
+import { notApplied, recordNotApplied } from '@/api/notApplied';
 import { useTranslation } from '@/hooks/useTranslation';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { CONFIG_SAVED_ELSEWHERE, mayReloadConfig } from '@/components/canNodes';
@@ -71,9 +72,10 @@ export default function RopamImport() {
     setBusy(true);
     setError(null);
     try {
-      await axios.post('/api/remote-devices/import/ropam', { content, selected: [...ticked] });
+      const { data } = await axios.post('/api/remote-devices/import/ropam', { content, selected: [...ticked] });
       window.dispatchEvent(new Event(CONFIG_SAVED_ELSEWHERE));
       setOpen(false);
+      recordNotApplied(['remote_inputs'], notApplied(['remote_inputs'], data));
     } catch (err) {
       setError(apiErrorMessage(err));
     } finally {

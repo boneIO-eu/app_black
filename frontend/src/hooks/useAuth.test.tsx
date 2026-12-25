@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { AuthProvider, useAuth } from './useAuth';
+import { notAppliedList, recordNotApplied } from '@/api/notApplied';
 
 const get = vi.fn();
 
@@ -57,4 +58,20 @@ describe('AuthProvider', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
     expect(get).toHaveBeenCalledTimes(1);
   });
+});
+
+it('forgets what an administrator was told when the session ends', async () => {
+  get.mockResolvedValue({ data: { username: 'boneio', role: 'admin' } });
+  let logout!: () => void;
+  function Out() {
+    logout = useAuth().logout;
+    return null;
+  }
+  render(<AuthProvider><Out /></AuthProvider>);
+  await act(async () => {});
+  for (const end of [() => logout(), () => window.dispatchEvent(new CustomEvent('unauthorized'))]) {
+    recordNotApplied(['output'], [{ section: 'output', error: 'whole reason' }]);
+    act(() => { end(); });
+    expect(notAppliedList()).toEqual([]);
+  }
 });

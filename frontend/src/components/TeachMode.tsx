@@ -25,6 +25,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { FormInputToggle } from '@/components/UISettings/widgets/FormInputToggle';
 import { describeSaveError, flushPendingRemoteOutputs } from '@/components/UISettings/helpers/pendingRemoteOutputs';
 import { EntryClashError } from '@/api/zigbee';
+import NotAppliedNotice from '@/components/NotAppliedNotice';
 
 /** Click types for event-type inputs. */
 const EVENT_CLICK_TYPES = ['single', 'double', 'triple', 'long'] as const;
@@ -475,8 +476,7 @@ const TeachMode: React.FC<TeachModeProps> = ({ open, onClose }) => {
 
     try {
       // A remote output picked in the editor is written before the action naming it.
-      const flushed = await flushPendingRemoteOutputs(draft);
-      if (flushed && !flushed.reloaded) alert(t('zigbee.reload_failed'));
+      await flushPendingRemoteOutputs(draft);
       if (editing) {
         await axios.put('/api/config/quick-action', {
           entity_id: detectedInput.entity_id,
@@ -563,6 +563,8 @@ const TeachMode: React.FC<TeachModeProps> = ({ open, onClose }) => {
             <FaTimes className="w-5 h-5" />
           </button>
         </DialogHeader>
+        {/* This window covers the panel's own. */}
+        <NotAppliedNotice />
 
         {/* Main content - split layout */}
         <div className="flex-1 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden">

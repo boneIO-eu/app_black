@@ -3,6 +3,7 @@ import Navigation, { BottomNav } from './Navigation';
 import StartupBanner from './StartupBanner';
 import MigrationBanner from './MigrationBanner';
 import AnonymousAccessBanner from './AnonymousAccessBanner';
+import NotAppliedNotice from './NotAppliedNotice';
 import clsx from 'clsx';
 
 interface LayoutProps {
@@ -31,6 +32,7 @@ export default function Layout({ children, fullHeight = false }: LayoutProps) {
         <AnonymousAccessBanner />
         <StartupBanner />
         <MigrationBanner />
+        <NotAppliedNotice />
         {/* The tinted field the cards sit on. Settings and Diagnostics paint
             their own inside `.settings-scope`, so this is for everything
             else — and `bg-base-100` here would have covered theirs. */}

@@ -4,6 +4,7 @@ import { ThresholdsContext } from '@/components/UISettings/ActionFields/threshol
 import axios from '@/api/axios';
 import { fetchConfig, invalidateConfigCache } from '@/api/configCache';
 import { apiErrorMessage } from '@/api/errorMessage';
+import { reloadSections } from '@/api/notApplied';
 import { describeSaveError, flushPendingRemoteOutputs } from '@/components/UISettings/helpers/pendingRemoteOutputs';
 import { namesUnsavedArea } from '@/components/UISettings/helpers/unsavedAreas';
 import { HaAreasContext, withAreas, type HaArea, type HaAreasContextValue } from '@/components/UISettings/helpers/haAreas';
@@ -1232,7 +1233,6 @@ export default function UISettings() {
       const flushed = await flushPendingRemoteOutputs(dataToUse);
       if (flushed) {
         mergeWrittenEntries({ section: 'remote_outputs', entries: flushed.entries });
-        if (!flushed.reloaded) alert(t('zigbee.reload_failed'));
       }
     } catch (error) {
       console.error('Error saving the new remote output:', error);
@@ -1357,14 +1357,9 @@ export default function UISettings() {
           if (sectionsToReload.length > 0) {
             try {
               setIsReloading(true);
-              console.log(`🔄 Granular reload for local_inputs: ${sectionsToReload.join(', ')}`);
-              await axios.post('/api/config/reload', sectionsToReload, { timeout: 30000 });
-              // No need to call loadConfiguration() — formData already has
-              // the correct values (we just sent them). Server-side reload
-              // applies the changes to running entities (GPIO, MQTT, HA Discovery).
-              console.log(`✅ Reloaded: ${sectionsToReload.join(', ')}`);
-            } catch (reloadError) {
-              console.warn('⚠️ Error reloading local_inputs:', reloadError);
+              // No need to call loadConfiguration() - formData already has
+              // the values that were sent.
+              await reloadSections(sectionsToReload);
             } finally {
               setIsReloading(false);
             }
@@ -1412,32 +1407,23 @@ export default function UISettings() {
         if (RELOADED_AFTER_SAVE.includes(sectionName)) {
           try {
             setIsReloading(true);
-            console.log(`🔄 Triggering reload for section: ${sectionName}`);
-            const reloadResponse = await axios.post('/api/config/reload', [sectionName], { timeout: 30000 });
+            // A failure is shown by the notice. The configuration is stored
+            // either way, so what follows does not depend on it.
+            await reloadSections([sectionName]);
 
-            if (reloadResponse.status === 200) {
-              console.log(`✅ Section ${sectionName} reloaded successfully`);
+            // The reload may have changed other sections that depend on
+            // this one: all are read again, and what is unsaved stays. Its
+            // own save is written, so this one is read with them.
+            ended();
+            const all = allSections();
+            await followStoredSections(all, new Set(all));
 
-              // The reload may have changed other sections that depend on
-              // this one: all are read again, and what is unsaved stays. Its
-              // own save is written, so this one is read with them.
-              ended();
-              const all = allSections();
-              await followStoredSections(all, new Set(all));
-
-              // Refresh config context so navigation updates (e.g., irrigation menu visibility)
-              if (sectionName === 'template' || sectionName === 'irrigation') {
-                await refreshConfig();
-              }
-            } else {
-              console.warn(
-                `⚠️ Failed to reload section ${sectionName}:`,
-                reloadResponse.data
-              );
+            // Refresh config context so navigation updates (e.g., irrigation menu visibility)
+            if (sectionName === 'template' || sectionName === 'irrigation') {
+              await refreshConfig();
             }
-          } catch (reloadError) {
-            console.warn(`⚠️ Error reloading section ${sectionName}:`, reloadError);
-            // Don't throw - save was successful, reload is optional
+          } catch (refreshError) {
+            console.warn(`⚠️ Error reading the configuration after ${sectionName}:`, refreshError);
           } finally {
             setIsReloading(false);
           }

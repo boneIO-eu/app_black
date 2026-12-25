@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import axios from '@/api/axios';
+import { ADDED_TO, notApplied, recordNotApplied } from '@/api/notApplied';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { useTableSort } from '@/hooks/useTableSort';
@@ -195,8 +196,9 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
     const serial = node.serial;
     setAddingSerial(serial);
     try {
-      await axios.post('/api/remote-devices/add-discovered', { kind: addKind(node), serial });
+      const { data } = await axios.post('/api/remote-devices/add-discovered', { kind: addKind(node), serial });
       window.dispatchEvent(new Event(CONFIG_SAVED_ELSEWHERE));
+      recordNotApplied(ADDED_TO, notApplied(ADDED_TO, data));
       await scanCanNodes();
     } catch (error) {
       console.error('Failed to add CAN device:', error);
@@ -210,8 +212,9 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
     if (!(await mayReloadConfig())) return;
     setAddingBridge(baseTopic);
     try {
-      await axios.post('/api/remote-devices/add-discovered', { kind: 'zigbee2mqtt', base_topic: baseTopic });
+      const { data } = await axios.post('/api/remote-devices/add-discovered', { kind: 'zigbee2mqtt', base_topic: baseTopic });
       window.dispatchEvent(new Event(CONFIG_SAVED_ELSEWHERE));
+      recordNotApplied(ADDED_TO, notApplied(ADDED_TO, data));
       setZigbeeBridges((bridges) => bridges.filter((b) => b.base_topic !== baseTopic));
     } catch (error) {
       console.error('Failed to add Zigbee2MQTT bridge:', error);

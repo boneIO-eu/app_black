@@ -284,8 +284,11 @@ describe('UISettings, unsaved changes and a reload', () => {
 
   it('does not undo on the page a save made while the section is being read', async () => {
     const { default: axios } = await import('@/api/axios');
-    vi.mocked(axios.put).mockResolvedValue({ status: 200, data: {} });
-    // As for a section that does not reload after a save: nothing else would put the page right.
+    vi.mocked(axios.put).mockImplementation(async () => {
+      config.remote_devices = [device('attic', 'Attic')];
+      return { status: 200, data: {} };
+    });
+    // A reload that fails: what is stored is read all the same.
     vi.mocked(axios.post).mockRejectedValue(new Error('no reload'));
     await start();
     const read = await holdRead();
@@ -294,7 +297,6 @@ describe('UISettings, unsaved changes and a reload', () => {
     removeBarn();
     fireEvent.click(screen.getAllByRole('button', { name: 'settings.save' })[0]);
     await waitFor(() => expect(axios.put).toHaveBeenCalledWith('/api/config/remote_devices', expect.anything(), expect.anything()));
-    config.remote_devices = [device('attic', 'Attic')];
     // Asked before that, it would open the question about unsaved changes.
     await waitFor(() => expect((screen.getAllByRole('button', { name: 'settings.save' })[0] as HTMLButtonElement).disabled).toBe(true));
     expect(await mayReloadConfig()).toBe(true);

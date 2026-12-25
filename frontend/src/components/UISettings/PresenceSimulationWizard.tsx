@@ -3,6 +3,7 @@ import { FaCheck, FaChevronLeft, FaChevronRight, FaSpinner } from 'react-icons/f
 import { FaMagnifyingGlass, FaWandMagicSparkles, FaWifi, FaXmark } from 'react-icons/fa6';
 import { cn } from '@/lib/utils';
 import axios from '@/api/axios';
+import { reloadSections } from '@/api/notApplied';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useConfig } from '@/contexts/ConfigContext';
 import {
@@ -137,7 +138,7 @@ const PresenceSimulationWizard: React.FC<PresenceSimulationWizardProps> = ({
       // not exist yet is a schedule that never fires.
       await axios.put('/api/config/virtual_switch', switches);
       await axios.put('/api/config/schedule', schedules);
-      await axios.post('/api/config/reload', ['virtual_switch', 'schedule'], { timeout: 30000 });
+      await reloadSections(['virtual_switch', 'schedule']);
       onOpenChange(false);
       onDone?.();
     } catch (err: unknown) {

@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import RopamImport from './RopamImport';
+import { notAppliedList, recordNotApplied } from '@/api/notApplied';
 import { CONFIG_SAVED_ELSEWHERE } from '@/components/canNodes';
 
 const post = vi.fn();
@@ -54,6 +55,18 @@ describe('RopamImport', () => {
     await waitFor(() => expect(reloaded).toHaveBeenCalled());
     expect(post).toHaveBeenLastCalledWith('/api/remote-devices/import/ropam', { content: FILE, selected: ['in3', 'out1'] });
     window.removeEventListener(CONFIG_SAVED_ELSEWHERE, reloaded);
+  });
+
+  it('records what was added and does not run, and leaves other reasons', async () => {
+    recordNotApplied(['remote_devices'], [{ section: 'remote_devices', error: 'id taken' }]);
+    const failed = { section: 'remote_inputs', error: 'no bridge' };
+    post.mockResolvedValueOnce({ data: PREVIEW })
+      .mockResolvedValueOnce({ data: { saved: true, applied: false, not_applied: [failed] } });
+    choose(FILE);
+    await screen.findByText('Name in3');
+    fireEvent.click(screen.getByText('remote_devices.ropam_confirm 1'));
+    await waitFor(() => expect(notAppliedList()).toHaveLength(2));
+    expect(notAppliedList().map((e) => e.section)).toEqual(['remote_devices', 'remote_inputs']);
   });
 
   it('shows why a file cannot be imported', async () => {

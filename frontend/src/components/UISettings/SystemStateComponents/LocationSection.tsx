@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react
 import { FaGlobeEurope } from 'react-icons/fa';
 import { useTranslation } from '@/hooks/useTranslation';
 import axios from '@/api/axios';
+import { reloadSections } from '@/api/notApplied';
 import {
   SettingsPage,
   SettingsCard,
@@ -178,16 +179,24 @@ export default function LocationSection() {
     setIsSaving(true);
     setResult(null);
     try {
-      await axios.put('/api/config/location', {
+      const stored = {
         latitude: round4(parsed.lat),
         longitude: round4(parsed.lon),
         elevation: isNaN(parsed.alt) ? 0 : Math.round(parsed.alt),
-      });
+      };
+      await axios.put('/api/config/location', stored);
       // `location` hot-reloads: the provider drops its cached day and picks the
       // new coordinates up without a restart.
-      await axios.post('/api/config/reload', ['location'], { timeout: 30000 });
-      setResult({ status: 'success', message: t('location.saved') });
-      await fetchSun();
+      if ((await reloadSections(['location'])).length === 0) {
+        setResult({ status: 'success', message: t('location.saved') });
+        await fetchSun();
+      } else {
+        // The sun still follows the old place: the page holds what is stored.
+        setSun((prev) => prev && { ...prev, configured: true, ...stored });
+        setLatitude(String(stored.latitude));
+        setLongitude(String(stored.longitude));
+        setElevation(String(stored.elevation));
+      }
     } catch (err: unknown) {
       setResult({ status: 'error', message: errorDetail(err) || t('location.save_failed') });
     } finally {

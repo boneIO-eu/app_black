@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, FormEvent } from 'react';
 import type { AxiosError } from 'axios';
 import { FaKey, FaPaste, FaRobot, FaUser } from 'react-icons/fa';
 import axios from '@/api/axios';
+import { notApplied, recordNotApplied } from '@/api/notApplied';
 import { useAuth } from '../hooks/useAuth';
 import { useTranslation } from '../hooks/useTranslation';
 import { PROPOSALS_CHANGED } from '../hooks/usePendingProposals';
@@ -171,7 +172,10 @@ export default function ProposalsView({ onRestartRequired }: StandaloneSectionPr
     try {
       const { data } = await axios.post(`/api/proposals/${encodeURIComponent(p.id)}/approve`, { force });
       setConfirmStale(null);
-      setNotice(t('proposals.approved', { section: sectionName(p.section) }));
+      const failed = notApplied([p.section], data);
+      recordNotApplied([p.section], failed);
+      // Not called saved and done beside the reason it does not run.
+      if (failed.length === 0) setNotice(t('proposals.approved', { section: sectionName(p.section) }));
       if (data?.restart_required) onRestartRequired?.();
       await load();
     } catch (err: unknown) {

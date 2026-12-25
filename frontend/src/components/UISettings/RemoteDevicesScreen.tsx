@@ -136,7 +136,7 @@ const RemoteDevicesScreen: React.FC<RemoteDevicesScreenProps> = ({ devices, remo
   const addEntry = async (section: 'remote_outputs' | 'remote_inputs', entry: Record<string, string>) => {
     setBusy(true);
     try {
-      if (!(await appendSectionEntries(section, [entry]))) alert(t('zigbee.reload_failed'));
+      await appendSectionEntries(section, [entry]);
       window.dispatchEvent(new CustomEvent<SavedEntries>(CONFIG_SAVED_ELSEWHERE, { detail: { section, entries: [entry] } }));
       refresh();
       return true;
