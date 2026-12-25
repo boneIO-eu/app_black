@@ -835,12 +835,12 @@ def _is_text_block(node: yaml.Node) -> bool:
 _KEEPS_BREAKS = re.compile(r"[^\n#]*?[|>]\d?\+")
 
 
-def _last_text(node: yaml.Node) -> object:
+def _last_leaf(node: yaml.Node) -> yaml.Node:
     """The last value written in the node: what a line break put after it could change."""
     while isinstance(node, yaml.CollectionNode) and node.value:
         last = node.value[-1]
         node = last[1] if isinstance(last, tuple) else last
-    return node.value
+    return node
 
 
 def _dumped(value: object, flow: bool = False) -> str:
@@ -940,7 +940,9 @@ def _edited_braces(text: str, node: yaml.MappingNode, fields: dict, newline: str
             between = between[:comma] + between[comma + 1 :]
         elif is_last and out[-1].strip() == ",":
             out.pop()
-        out.append(between.lstrip(" "))
+        rest = between.lstrip(" ")
+        # A comment needs a space before it.
+        out.append(between if rest.startswith("#") and out[-1][-1:] not in (" ", "\n") else rest)
     return start, node.end_mark.index, "".join(out)
 
 
@@ -1050,11 +1052,11 @@ def _check(held: SectionText, new: str, fields: dict, removed: set[int], added: 
 
     def others(of: SectionText) -> list:
         pairs = of.root.value if of.name is not None and isinstance(of.root, yaml.MappingNode) else []
-        return [(key.value, of.text[value.start_mark.index : value.end_mark.index].rstrip(), _last_text(value))
+        return [(key.value, of.text[value.start_mark.index : value.end_mark.index].rstrip(), _last_leaf(value).value)
                 for key, value in pairs if key.value != of.name]
 
     def entry(of: SectionText, node: yaml.Node) -> tuple:
-        return of.text[node.start_mark.index : _own_end(of.text, node)], _last_text(node)
+        return of.text[node.start_mark.index : _own_end(of.text, node)], _last_leaf(node).value
 
     old_value, new_value = held.nodes[1], after.nodes[1]
     good = others(held) == others(after)
@@ -1076,6 +1078,25 @@ def _check(held: SectionText, new: str, fields: dict, removed: set[int], added: 
     if not good:
         raise YamlPatchError(f"{held.called} would not hold exactly what was asked (a YAML anchor or alias, or a text "
                              "block that would gain or lose an empty line)")
+
+
+#: What may read otherwise once the text around it changed: an anchor, an
+#: alias, a merge, a text block whose empty lines count.
+_NEEDS_READING = re.compile(r"(?:^|[\s,\[{:-])(?:[&*][^\s,\]}]|<<|[|>]\d?\+)")
+
+
+def check_editable(held: SectionText, fields: dict, removed: set[int], added: list[dict]) -> None:
+    """Raise as :func:`edited_text` would, without reading the new text again where that could find nothing.
+
+    For showing what a change would do; what is written is always read again.
+
+    Raises:
+        YamlPatchError: The section cannot be changed so.
+    """
+    if _NEEDS_READING.search(held.text) or (held.root is not None and _is_text_block(_last_leaf(held.root))):
+        edited_text(held, fields, removed, added)
+    else:
+        _edited(held, fields, removed, added)
 
 
 def edited_text(held: SectionText, fields: dict, removed: set[int], added: list[dict]) -> str:

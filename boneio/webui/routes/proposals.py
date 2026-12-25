@@ -178,12 +178,13 @@ async def list_proposals():
     """Pending proposals, each with a diff against the section as it is now.
 
     One of ``entries`` shows only those it changes; when it cannot be made
-    any more, ``problem`` says why.
+    any more, ``problem`` says why. Whether the whole section would still pass
+    its checks is found out as it is approved.
     """
     proposals = await asyncio.to_thread(_store().list)
     config, unreadable = await config_core.known_config() if proposals else ({}, None)
     config = await asyncio.to_thread(config_core._masked, config, None)
-    files: dict | None = None
+    read: dict[str, config_entries.Stored] = {}
     out = []
     for proposal in proposals:
         entry = asdict(proposal)
@@ -196,20 +197,19 @@ async def list_proposals():
         elif unreadable is not None:
             entry |= {"diff": "", "stale": True, "problem": unreadable}
         else:
-            if files is None:
-                files = await config_entries.read_files()
-            entry |= await _entries_view(proposal, files)
+            entry |= await asyncio.to_thread(_entries_view, proposal, read)
         entry["restart_required"] = proposal.section in RESTART_REQUIRED_SECTIONS
         out.append(entry)
     return {"proposals": out}
 
 
-async def _entries_view(proposal: Proposal, files: dict) -> dict:
-    """What a proposal of changes to entries would do to the configuration in ``files``, or why it cannot be saved."""
-    stale = _entries_stale(proposal, files)
+def _entries_view(proposal: Proposal, read: dict[str, config_entries.Stored]) -> dict:
+    """What a proposal of changes to entries would write, or why it cannot; ``read`` keeps the sections read for it."""
+    if (stored := read.get(proposal.section)) is None:
+        stored = read[proposal.section] = config_entries.read_stored(proposal.section)
+    stale = _entries_stale(proposal, stored)
     try:
-        # Checked as the approval checks it, and shown as it would be written.
-        edit = await config_entries.prepare(proposal.section, proposal.changes, filed=True)
+        edit = config_entries.preview(proposal.section, proposal.changes, stored)
     except HTTPException as err:
         said = err.detail if isinstance(err.detail, str) else "\n".join(err.detail["errors"])
         return {"diff": "", "stale": stale, "problem": said}
@@ -219,14 +219,14 @@ async def _entries_view(proposal: Proposal, files: dict) -> dict:
     if proposal.section not in SINGLE_BLOCK_SECTIONS:
         seen = [[[entry] if entry is not None else None for entry in pair] for pair in seen]
     # Whole entries, each a part of its own: which one it is stands in its first lines.
-    parts = [_diff(proposal.section, before, after, whole=True) for before, after in seen]
+    parts = [part for before, after in seen if (part := _diff(proposal.section, before, after, whole=True))]
     head = parts[0].split("\n@@")[0] if parts else ""
-    return {"diff": "\n".join([head, *(part[len(head) + 1:] for part in parts if part)]), "stale": stale}
+    return {"diff": "\n".join([head, *(part[len(head) + 1:] for part in parts)]), "stale": stale}
 
 
-def _entries_stale(proposal: Proposal, files: dict) -> bool:
+def _entries_stale(proposal: Proposal, stored: config_entries.Stored) -> bool:
     """Whether an entry the proposal changes is not as it was when it was filed, or one it adds is there."""
-    held = config_entries.touched(proposal.section, files.get(proposal.section), proposal.changes or [])
+    held = config_entries.touched(proposal.section, stored.value, proposal.changes or [])
     return _digest(held) != proposal.base
 
 
@@ -249,7 +249,9 @@ async def approve_proposal(proposal_id: str, request: Request, body: Approval | 
         )
     forced = bool(body and body.force)
     if proposal.changes is not None:
-        if not forced and _entries_stale(proposal, await config_entries.read_files()) and not (
+        if not forced and _entries_stale(
+            proposal, await asyncio.to_thread(config_entries.read_stored, proposal.section)
+        ) and not (
             await config_entries.prepare(proposal.section, proposal.changes, filed=True)
         ).changes_nothing():
             raise HTTPException(status_code=409, detail={

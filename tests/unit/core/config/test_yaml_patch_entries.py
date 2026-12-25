@@ -119,6 +119,16 @@ def test_an_entry_in_braces_over_several_lines_keeps_its_comments(config, fields
     assert _read(config) == FLOW.replace(old, new).replace("\n", newline)
 
 
+def test_the_last_field_in_braces_with_a_comment_beside_it_comes_and_goes(config):
+    text = "output:\n- {id: a,\n   name: A  # its name\n  }\n- {id: b  # the pump\n  }\n"
+    config.write_text(text, encoding="utf-8")
+    edit_entries(config, "output", {0: {"area": "x"}, 1: {"area": "x"}}, set(), [])
+    edit_entries(config, "output", {0: {"area": None}, 1: {"area": None}}, set(), [])
+    assert _read(config) == text
+    edit_entries(config, "output", {0: {"name": None}}, set(), [])
+    assert load_yaml_file(str(config))["output"] == [{"id": "a"}, {"id": "b"}] and "# its name" in _read(config)
+
+
 BLOCK = """\
 output:
 - id: a

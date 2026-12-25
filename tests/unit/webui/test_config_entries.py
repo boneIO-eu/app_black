@@ -278,13 +278,47 @@ def test_a_value_kept_in_secrets_is_answered_alike_whatever_it_is(house, latitud
     house.state.manager.reload_config.assert_awaited_once()
 
 
-def test_nothing_to_change_does_not_hide_that_the_section_does_not_run(house):
+@pytest.mark.parametrize("why", ["a reload failed", "a hand edit"])
+def test_a_repeat_applies_what_does_not_run_yet(house, why):
     from boneio.exceptions import Reason
 
-    house.state.manager.failed_reloads = {"output": Reason("the bus broke: secret text", "output 'lamp' failed")}
-    answer = _save(house, "output", {"id": "lamp", "set": {"name": "Żarówka"}})
-    assert answer["applied"] is False
-    assert answer["not_applied"] == [{"section": "output", "error": "output 'lamp' failed"}]
+    manager = house.state.manager
+    if why == "a reload failed":
+        manager.failed_reloads = {"output": Reason("the bus broke", "the bus broke")}
+    else:
+        house.config_file.write_text(CONFIG.replace("Żarówka", "Lampa"), encoding="utf-8")
+    before = _file(house)
+    same = {"id": "lamp", "set": {"name": "Lampa" if why == "a hand edit" else "Żarówka"}}
+    assert _save(house, "output", same)["applied"] is True
+    manager.reload_config.assert_awaited_once_with(reload_sections=["output"])
+    assert _file(house) == before and not (house.config_file.parent / "backups").exists()
+
+    manager.reload_config.return_value = {
+        "status": "error", "failed_sections": [{"section": "output", "error": Reason("bus: x", "output 'lamp' failed")}]}
+    if why == "a reload failed":
+        assert _save(house, "output", same)["not_applied"] == [{"section": "output", "error": "output 'lamp' failed"}]
+
+
+def test_a_repeat_in_a_section_that_waits_for_a_restart_says_so(house):
+    text = CONFIG + "modbus:\n- {id: rs485, port: uart1}\n"
+    house.config_file.write_text(text, encoding="utf-8")  # by hand; the application runs without it
+    answer = asyncio.run(config_entries.change_entries(
+        "modbus", config_entries.Entries(changes=[{"id": "rs485", "set": {"port": "uart1"}}])))
+    assert answer["applied"] is False and answer["not_applied"][0]["section"] == "modbus"
+    house.state.manager.reload_config.assert_not_awaited()
+
+
+@pytest.mark.parametrize("output", [
+    "- !include lamp.yaml\n",
+    "- &base {id: other, output_type: switch}\n- <<: *base\n  id: lamp\n  name: L\n",
+])
+def test_an_entry_put_together_from_elsewhere_is_never_called_unchanged(house, output):
+    # What it holds may come from a file or an entry the key is not told of.
+    (house.config_file.parent / "lamp.yaml").write_text("id: lamp\nname: L\noutput_type: switch\n", encoding="utf-8")
+    house.config_file.write_text(CONFIG[:CONFIG.index("output:")] + "output:\n" + output, encoding="utf-8")
+    texts = [_text(_call(house, _key(house, KeyScope.WRITE), "boneio_save", section="output",
+                         changes=[{"id": "lamp", "set": {"output_type": kind}}])) for kind in ("switch", "light")]
+    assert texts[0] == texts[1] and "already" not in texts[0]
 
 
 # ------------------------------------------------------------------------ ids
@@ -677,6 +711,25 @@ async def test_the_diff_is_what_will_be_written_with_each_entry_from_its_first_l
     assert second.splitlines()[1] == " - boneio_input: IN_02" and "position" not in diff
 
 
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+async def test_an_entry_that_is_there_already_is_no_part_of_the_diff(house, order):
+    changes = [{"id": "lamp", "set": {"name": "Żarówka"}}, {"id": "siren", "set": {"name": "Syrena"}}]
+    made = _propose(house, "output", *(changes[index] for index in order))
+    lines = (await _pending())[made["id"]]["diff"].splitlines()
+    assert lines[0] == "--- output (now)" and lines[1] == "+++ output (proposed)" and lines[2].startswith("@@ -1,")
+    assert lines[3] == " - id: siren" and "+  name: Syrena" in lines and "lamp" not in "".join(lines)
+
+
+async def test_the_list_checks_no_section_once_for_each_proposal(house, monkeypatch):
+    for number in range(5):
+        _propose(house, "output", {"id": "lamp", "set": {"name": f"L{number}"}})
+    reads = []
+    read = config_entries.read_section
+    monkeypatch.setattr(config_entries, "read_section", lambda *args: reads.append(args) or read(*args))
+    monkeypatch.setattr(config_core, "check_section", None)
+    assert len(await _pending()) == 5 and len(reads) == 1
+
+
 async def test_what_can_no_longer_be_saved_is_told_in_the_panel(house):
     file = _propose(house, "areas", {"id": "hall", "set": {"name": "Korytarz"}})
     area = _propose(house, "output", {"id": "siren", "set": {"area": "kitchen"}})
@@ -684,10 +737,10 @@ async def test_what_can_no_longer_be_saved_is_told_in_the_panel(house):
                                                 "  [{id: hall, name: Hol}]\n"), encoding="utf-8")
     pending = await _pending()
     assert "send the whole section" in pending[file["id"]]["problem"]
-    assert "no area 'kitchen'" in pending[area["id"]]["problem"]
+    assert "problem" not in pending[area["id"]]  # the whole check is the approval's
     with pytest.raises(HTTPException) as err:
         await _approve(area)
-    assert err.value.status_code == 422 and not (house.config_file.parent / "backups").exists()
+    assert err.value.status_code == 422 and "no area 'kitchen'" in str(err.value.detail) and not (house.config_file.parent / "backups").exists()
 
 
 async def test_a_proposal_somebody_made_true_already_is_approved_without_a_write(house):

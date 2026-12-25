@@ -25,6 +25,7 @@ from boneio.core.auth import client_permissions
 from boneio.core.auth.models import Role
 from boneio.core.config import models as config_models
 from boneio.core.config.area_references import AREA_SECTIONS, dangling_area_errors
+from boneio.core.config.config_helper import same_section
 from boneio.core.config.modbus_buses import bus_change_errors, bus_reference_errors
 from boneio.core.config.models.remote_devices import (
     ENTRY_ID_SECTIONS,
@@ -1492,17 +1493,28 @@ async def apply_saved(section: str, saved: dict, request: Request | None) -> dic
     return outcome(await reload_after_save([section], request, cleared), cleared)
 
 
-def standing(section: str, request: Request | None) -> dict:
-    """:func:`outcome` for a section as it runs now, for a save that had nothing to write."""
+async def standing(section: str) -> dict:
+    """:func:`outcome` for a save that had nothing to write; nothing when a reload has to say it.
+
+    That is when the last reload did not apply the section, or the application
+    works on something else than the file holds.
+    """
     manager = _get_app_state().manager
+    helper = manager.config_helper
     if section in RESTART_REQUIRED_SECTIONS:
-        waits = manager.config_helper.restart_required_sections
-        return outcome([{"section": section, "error": NEEDS_RESTART}] if section in waits else [])
+        waits = section in helper.restart_required_sections or not await asyncio.to_thread(_runs_as_stored, section)
+        return outcome([{"section": section, "error": NEEDS_RESTART}] if waits else [])
     failed = manager.failed_reloads
     name = {"output_group": "output", "event": "input", "binary_sensor": "input"}.get(section, section)
-    why = failed.get(name) if isinstance(failed, dict) else None
-    found = [{"section": section, "error": why}] if why else []
-    return outcome(found if _is_administrator(request) else _for_readers(found))
+    if name in failed or section in failed or not await asyncio.to_thread(_runs_as_stored, section):
+        return {}
+    return outcome([])
+
+
+def _runs_as_stored(section: str) -> bool:
+    """Whether the application works on the section as the files hold it now."""
+    helper = _get_app_state().manager.config_helper
+    return same_section(section, helper.cached_section(section), helper.get_section(section))
 
 
 def _is_administrator(request: Request | None) -> bool:

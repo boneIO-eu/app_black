@@ -25,7 +25,7 @@ import functools
 import json
 import logging
 import re
-from collections.abc import Awaitable, Callable, Iterable, Iterator
+from collections.abc import Awaitable, Callable, Container, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -48,11 +48,10 @@ from boneio.core.config.sections import (
     SINGLE_BLOCK_SECTIONS,
     secret_sections,
 )
-from boneio.core.config.yaml_patch import SectionText, YamlPatchError, edited_text
+from boneio.core.config.yaml_patch import SectionText, YamlPatchError, check_editable, edited_text
 from boneio.core.config.yaml_util import (
     _strip_empty_strings_deep,
     edit_section_entries,
-    load_yaml_file,
     read_section,
     strip_default_values,
 )
@@ -61,6 +60,7 @@ from boneio.core.utils import strip_accents
 from boneio.core.utils.naming import resolve_id
 from boneio.core.utils.timeperiod import plain_time_periods
 from boneio.core.utils.util import sanitize_string
+from boneio.webui.action_validation import validate_section_actions
 from boneio.webui.routes import config_core
 from boneio.webui.routes.config_core import router
 
@@ -91,7 +91,7 @@ class Edit:
 
     #: The section as the file holds it.
     stored: Any
-    #: The section with the changes made.
+    #: The section with the changes made; entries they do not name are those of ``stored``.
     data: list | dict
     #: By index in ``stored`` (None: the single block), the fields named, in the order they came.
     named: dict[int | None, dict[str, None]] = field(default_factory=dict)
@@ -105,7 +105,7 @@ class Edit:
     still_used_by: list[dict] = field(default_factory=list)
     unknown_fields: list[dict] = field(default_factory=list)
     #: By index in ``stored``, the fields whose value in the file is not told to everybody who asks.
-    hidden: dict[int | None, set[str]] = field(default_factory=dict)
+    hidden: dict[int | None, Container[str]] = field(default_factory=dict)
 
     def pairs(self) -> list[tuple[Any, Any]]:
         """Each entry changed, removed or added: as stored and as it will be, None where there is none."""
@@ -275,7 +275,7 @@ def _holds_mask(value: Any) -> bool:
     return value == MASK
 
 
-def _secret_fields(held: SectionText) -> dict[int | None, set[str]]:
+def _secret_fields(stored: Any, held: SectionText) -> dict[int | None, Container[str]]:
     """:attr:`Edit.hidden` of a section: fields with a ``!secret`` (or a file) anywhere in them, or a key whose value is masked."""
 
     def hides(node: yaml.Node) -> bool:
@@ -291,10 +291,31 @@ def _secret_fields(held: SectionText) -> dict[int | None, set[str]]:
         return {key.value for key, value in pairs
                 if is_secret_key(key.value) or str(key.value).lower() in AGENT_SECRET_KEYS or hides(value)}
 
+    def of(node: yaml.Node) -> Container[str]:
+        # What an entry of a file of its own holds, or one that takes fields
+        # over from another, is not there to look at.
+        start, end = node.start_mark.index, node.end_mark.index
+        return _EVERY if node.tag.startswith("!") or _MERGE.search(held.text, start, end) else fields(node)
+
     section = held.nodes[1]
+    if section is None:
+        return {}
+    if section.tag.startswith("!"):
+        return dict.fromkeys(range(len(stored or ())) if isinstance(stored, list) else (None,), _EVERY)
     if isinstance(section, yaml.SequenceNode):
-        return {index: found for index, item in enumerate(section.value) if (found := fields(item))}
-    return {None: fields(section)} if section is not None else {}
+        return {index: found for index, item in enumerate(section.value) if (found := of(item))}
+    return {None: of(section)}
+
+
+class _Every:
+    """Holds every name."""
+
+    def __contains__(self, name: object) -> bool:
+        return True
+
+
+_EVERY = _Every()
+_MERGE = re.compile(r"<<\s*:")
 
 
 def _half_characters(value: Any) -> bool:
@@ -358,7 +379,7 @@ def _shape_errors(op: Any, single: bool) -> list[str]:
 
 
 def apply_ops(
-    section: str, stored: Any, ops: Any, hidden: dict[int | None, set[str]] | None = None, filed: bool = False
+    section: str, stored: Any, ops: Any, hidden: dict[int | None, Container[str]] | None = None, filed: bool = False
 ) -> Edit:
     """The section with the changes made, in order; ``stored`` is it as the file holds it, None without one.
 
@@ -411,7 +432,7 @@ def apply_ops(
 
     before = list(stored or [])
     ids = _ids(section, before)
-    entries: list[dict] = [copy.deepcopy(entry) for entry in before]
+    entries: list[dict] = list(before)
     named_by: dict[int | None, dict[str, None]] = {}
     labels: dict[int, str] = {}
     removed: dict[int, None] = {}
@@ -470,6 +491,7 @@ def apply_ops(
         if op.get("remove"):
             removed[index] = None
             continue
+        entries[index] = copy.deepcopy(entries[index])
         op = {**op, "set": {key: value for key, value in op.get("set", {}).items() if key != "id"}}
         entry, names = entries[index], dict.fromkeys([*op["set"], *op.get("unset", [])])
         labels[index] = label(number, op)
@@ -718,16 +740,49 @@ def still_used_by(
 # ------------------------------------------------------------------- the save
 
 
-async def read_files() -> dict:
-    """The whole configuration as the files hold it, no board pins and no defaults filled in.
+@dataclass(frozen=True, slots=True)
+class Stored:
+    """A section as the file holds it: read, as text, and what of it is not told."""
+
+    value: Any
+    text: SectionText
+    hidden: dict[int | None, Container[str]]
+
+
+def read_stored(section: str) -> Stored:
+    """The section from the file, no board pins and no defaults filled in; not on the event loop.
 
     Raises:
-        ReasonError: They do not load.
+        ReasonError: It does not load.
     """
     try:
-        return await asyncio.to_thread(load_yaml_file, config_core._get_app_state().yaml_config_file) or {}
+        value, held = read_section(config_core._get_app_state().yaml_config_file, section)
     except Exception as err:
         raise config_core.ReasonError("Error loading configuration", err) from err
+    return Stored(value, held, _secret_fields(value, held))
+
+
+def preview(section: str, ops: Any, stored: Stored) -> Edit:
+    """The changes of a proposal as they would be written, without the checks of the whole section.
+
+    For the list of proposals: whether they can be made, and in this file; the
+    rest is checked as one is approved. Not on the event loop.
+
+    Raises:
+        HTTPException: As :func:`apply_ops`, or the file cannot be changed so.
+    """
+    edit = apply_ops(section, stored.value, ops, stored.hidden, filed=True)
+    if edit.changes_nothing():
+        return edit
+    if section in ("event", "binary_sensor", "threshold"):
+        # As the save does it: without the fields another kind of action left behind.
+        with contextlib.suppress(AttributeError, KeyError, TypeError):
+            validate_section_actions(section, [new for _, new in edit.pairs() if new is not None])
+    try:
+        check_editable(stored.text, edit.fields(), edit.removed, edit.new())
+    except YamlPatchError as err:
+        raise _not_by_entry(section, err) from err
+    return edit
 
 
 def _explained(section: str, errors: list[str], edit: Edit) -> list[str]:
@@ -771,12 +826,9 @@ async def _prepared(section: str, ops: Any, key: Any, filed: bool = False) -> tu
     """:func:`prepare`, with where the section is written and the file's new text (None: nothing to write)."""
     # The other sections too have to load: the checks look at them.
     served = await config_core.current_config()
-    try:
-        stored, held = await asyncio.to_thread(
-            read_section, config_core._get_app_state().yaml_config_file, section)
-    except Exception as err:
-        raise config_core.ReasonError("Error loading configuration", err) from err
-    edit = await asyncio.to_thread(apply_ops, section, stored, ops, _secret_fields(held), filed)
+    stored = await asyncio.to_thread(read_stored, section)
+    held = stored.text
+    edit = await asyncio.to_thread(apply_ops, section, stored.value, ops, stored.hidden, filed)
     if edit.changes_nothing():
         return edit, held, None
     if section == "output" and edit.stored is None and served.get(section):
@@ -787,6 +839,7 @@ async def _prepared(section: str, ops: Any, key: Any, filed: bool = False) -> tu
         config_core.refuse_changes(
             key, section, _with_runtime_ids(section, edit.stored), _with_runtime_ids(section, edit.data))
     # It takes stale fields out of the actions, in every entry; of those only what was named is written.
+    edit.data = copy.deepcopy(edit.data)
     if errors := await config_core.check_section(section, edit.data):
         errors = _explained(section, errors, edit)
         if has_legacy_actions({section: edit.stored}):
@@ -835,8 +888,9 @@ async def save_entries(
 
     Written only as long as the section is what the checks saw. Changed
     meanwhile, everything is done once more on what is there now. When the
-    file holds all of it already, nothing is written or backed up, and the
-    answer has ``applied`` in it: there is nothing to reload.
+    file holds all of it already, nothing is written or backed up, and unless
+    the controller does not run it yet the answer has ``applied`` in it: there
+    is nothing to reload.
 
     Args:
         filed: See :func:`apply_ops`.
@@ -855,7 +909,7 @@ async def save_entries(
         edit, held, new = await _prepared(section, ops, key, filed)
         if new is None:
             return {"status": "success", "message": f"Nothing to change: '{section}' holds this already",
-                    **config_core.standing(section, request), **edit.answer()}
+                    **await config_core.standing(section), **edit.answer()}
         if back_up is not None:
             await back_up()
             back_up = None
