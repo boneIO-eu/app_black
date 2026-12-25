@@ -13,6 +13,7 @@ from boneio.components.template.alarm_panel import (
     ZoneInput,
 )
 from boneio.const import ALARM_CONTROL_PANEL
+from boneio.core.state.manager import ALARM_PHASE_SECTION
 from boneio.core.utils.timeperiod import parse_time_to_seconds
 from boneio.exceptions import NotApplied, Reason
 
@@ -246,6 +247,30 @@ class AlarmManager:
                 if zone_input.input_id not in seen:
                     seen.add(zone_input.input_id)
                     input_mgr.send_current_state_for_input(zone_input.input_id)
+
+    # -- After a restart -----------------------------------------------------
+
+    def left_without_an_alarm(self, configured: set[str]) -> list[Any]:
+        """The outputs that alarms before the restart turned on and none here turns off.
+
+        The stored phase of an alarm that is not configured any more is
+        dropped. One that is but did not come up may go on another time.
+
+        Args:
+            configured: The ids of the alarms in the configuration.
+        """
+        states = self._manager.state_manager
+        left = []
+        for entity_id, stored in list((states.state.get(ALARM_PHASE_SECTION) or {}).items()):
+            alarm = self.get(entity_id)
+            own = {o.output.id for o in alarm.outputs} if alarm else set()
+            named = stored.get("outputs") if isinstance(stored, dict) else None
+            left += [self._manager.outputs.get_output(i) for i in named or [] if i not in own]
+            if entity_id not in configured:
+                _LOGGER.info("Alarm '%s' is not configured any more, dropping what it was doing", entity_id)
+                states.del_attribute(attr_type=ALARM_PHASE_SECTION, attribute=entity_id)
+                states.write_now()
+        return [output for output in left if output is not None]
 
     # -- Removal -------------------------------------------------------------
 

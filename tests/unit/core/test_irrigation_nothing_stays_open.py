@@ -353,8 +353,8 @@ async def test_an_entry_that_cannot_be_compared_costs_no_other(house, monkeypatc
     assert house.irrigation.controllers["yard"] is yard
 
 
-async def test_the_application_looks_for_leftovers_as_it_starts(monkeypatch):
-    """With every subsystem a stand-in: only that the manager asks, and does not wait for the broker."""
+def a_manager(monkeypatch, states: dict | None = None, **config) -> Manager:
+    """The real manager with every subsystem a stand-in."""
     import inspect
 
     from boneio.core.manager import manager as manager_module
@@ -366,11 +366,15 @@ async def test_the_application_looks_for_leftovers_as_it_starts(monkeypatch):
         ):
             monkeypatch.setattr(manager_module, name, MagicMock(name=name))
     monkeypatch.setattr(Manager, "register_remote_outputs", lambda self: None)
-    asked = manager_module.IrrigationManager.return_value.turn_off_leftovers = AsyncMock()
+    for owner in (manager_module.IrrigationManager, manager_module.TemplateManager):
+        owner.return_value.turn_off_leftovers = AsyncMock()
+    return Manager(
+        message_bus=MagicMock(), event_bus=MagicMock(), state_manager=MagicMock(state=states or {}),
+        config_helper=MagicMock(), config_file_path="/nonexistent/config.yaml", **config)
 
-    manager = Manager(
-        message_bus=MagicMock(), event_bus=MagicMock(), state_manager=MagicMock(), config_helper=MagicMock(),
-        config_file_path="/nonexistent/config.yaml", irrigation=[garden()])
+
+async def test_the_application_looks_for_leftovers_as_it_starts(monkeypatch):
+    """Only that the manager asks, and does not wait for the broker."""
+    manager = a_manager(monkeypatch, irrigation=[garden()])
     await asyncio.gather(*manager.get_tasks().values())
-
-    asked.assert_awaited_once()
+    manager.irrigation.turn_off_leftovers.assert_awaited_once()

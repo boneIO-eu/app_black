@@ -11,6 +11,7 @@ import copy
 import logging
 from typing import TYPE_CHECKING, Any
 
+from boneio.const import ON
 from boneio.core.config.config_helper import same_section
 from boneio.core.manager.templates.alarm import AlarmManager, _hash_plain_codes
 from boneio.core.manager.templates.gate_cover import GateCoverManager
@@ -45,6 +46,10 @@ class TemplateManager:
         # with its codes hashed, which of its outputs were there, and what it
         # works without.
         self._built: dict[tuple[str, str], tuple[dict[str, Any], set[str], list[str]]] = {}
+        # Of the configuration, also those that do not come up.
+        self._alarms_at_start = {
+            entry.get("id") for entry in template_config if entry.get("platform") == "alarm_control_panel"
+        }
 
         for entry in template_config:
             platform = entry.get("platform", "")
@@ -162,21 +167,30 @@ class TemplateManager:
         await item.start()
 
     async def turn_off_leftovers(self) -> None:
-        """Settle what a restart brought back on; once, as the application starts.
+        """Settle what a restart broke off and what it brought back on; once, as the application starts.
 
-        A siren of an armed alarm sounds on, triggered again; any other, gate
-        relays and heaters of a thermostat that is off are turned off. One in
-        heat mode decides about its heater itself.
+        An alarm that was pending or triggered goes on. Any other siren, gate
+        relays and heaters of a thermostat that is off are turned off. A
+        thermostat in heat mode decides about its heater itself.
         """
-        for thermostat in list(self._thermostats.items):
-            await thermostat.turn_off_leftovers()
-        # Those that go on sounding first: they may share a siren with others.
-        for alarm in list(self._alarms.items):
-            await alarm.sound_on()
+        left = self._alarms.left_without_an_alarm(self._alarms_at_start)
+        # Those that go on first, side by side: no siren waits for another's
+        # relay, and none that two alarms share is turned off.
+        for result in await asyncio.gather(
+            *(alarm.go_on() for alarm in list(self._alarms.items)), return_exceptions=True
+        ):
+            if isinstance(result, Exception):
+                _LOGGER.error("An alarm could not go on after the restart", exc_info=result)
+        for output in left:
+            if output.state == ON and not any(a.sounds(output.id) for a in self._alarms.items):
+                _LOGGER.warning("Output %s was turned on by an alarm that is gone, turning it off", output.id)
+                await output.async_turn_off()
         for alarm in list(self._alarms.items):
             await alarm.turn_off_leftovers()
         for gate in list(self._gates.items):
             await gate.turn_off_leftovers()
+        for thermostat in list(self._thermostats.items):
+            await thermostat.turn_off_leftovers()
 
     async def stop(self) -> None:
         """Stop all template entities and remove EventBus listeners."""

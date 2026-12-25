@@ -23,6 +23,10 @@ FLUSH_GATHER_SECONDS = 1.0
 #: configuration: how each relay board switches, detected on a cold boot only.
 HARDWARE_SECTION = "hardware"
 
+#: Which alarm is pending or triggered. True of this moment alone, so no
+#: backup carries it and none brings it back.
+ALARM_PHASE_SECTION = "alarm_phase"
+
 
 def state_file_path(config_file: str) -> str:
     """The state file of the configuration ``config_file``.
@@ -61,6 +65,7 @@ class StateManager:
         self._snapshot_at = time.monotonic()
         # The flush whose write has not started yet.
         self._next_flush: asyncio.Task[bool] | None = None
+        self._writing: asyncio.Task[bool] | None = None
 
     def load_states(self) -> dict:
         """Load state file.
@@ -150,6 +155,16 @@ class StateManager:
             1, lambda: self._loop.create_task(self.save_state())
         )
 
+    def write_now(self) -> None:
+        """Write the state in the background, without the pause that gathers changes.
+
+        For what must outlive a power cut the next moment: every other change
+        pushes the save that ``save_attribute`` schedules further away.
+        """
+        if self._shutting_down:
+            return
+        self._writing = self._loop.create_task(self.save_state())
+
     def keep_attribute(self, attr_type: str, attribute: str, value: Any, within: float) -> None:
         """Save an attribute that changes all the time, sparing the flash.
 
@@ -191,6 +206,7 @@ class StateManager:
         except (OSError, ValueError) as err:
             _LOGGER.error("The states in %s could not be read, keeping the present ones: %s", path, err)
             return False
+        states.pop(ALARM_PHASE_SECTION, None)
         now = self._state if self._held is None else self._held
         if HARDWARE_SECTION in now:
             states[HARDWARE_SECTION] = now[HARDWARE_SECTION]
@@ -202,7 +218,9 @@ class StateManager:
         Raises:
             OSError: ``path`` cannot be written.
         """
-        write_atomically(path, self._snapshot()[1])
+        states = json.loads(self._snapshot()[1])
+        states.pop(ALARM_PHASE_SECTION, None)
+        write_atomically(path, json.dumps(states, indent=2))
 
     def _hold(self, states: dict) -> bool:
         """Write ``states`` now and at every later save."""

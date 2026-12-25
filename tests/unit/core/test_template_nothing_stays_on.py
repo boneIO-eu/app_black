@@ -144,68 +144,9 @@ async def test_no_event_reaches_an_alarm_that_waits_for_the_broker_to_stop(house
     assert on(house) == []
 
 
-# ── a power cut ──────────────────────────────────────────────────────────
+# ── what an alarm did not turn on ────────────────────────────────────────
 
 SHORT = {**LOUD, "trigger_time": "150ms"}
-
-
-async def after_a_power_cut(house: House, *entries: dict, stored: dict, on: tuple = ("siren",)) -> None:  # noqa: F811
-    """The application starts with the states on disk and the relays as they were."""
-    house.states.update({("alarm_control_panel", alarm): state for alarm, state in stored.items() if state})
-    await started(house, *entries)
-    for name in on:
-        house.relay(name).state = "ON"
-    await Manager._turn_off_leftovers(SimpleNamespace(templates=house.templates, irrigation=house.irrigation))
-
-
-@pytest.mark.parametrize("armed", ["armed_away", "armed_home", "armed_night"])
-async def test_a_power_cut_does_not_end_a_sounding_alarm(house, armed):  # noqa: F811
-    await after_a_power_cut(house, SHORT, stored={"alarm": armed})
-    assert house.alarm.state == "triggered" and on(house) == ["siren", "motor"]
-    await until(lambda: on(house) == [])
-    assert house.alarm.state == armed and house.states["alarm_control_panel", "alarm"] == armed
-    assert house.bus._retain_values[house.alarm._state_topic] == armed
-
-
-async def test_a_disarm_ends_an_alarm_that_went_on_after_a_power_cut(house):  # noqa: F811
-    await after_a_power_cut(house, LOUD, stored={"alarm": "armed_away"})
-    await house.alarm.handle_command("", PIN % "DISARM")
-    assert on(house) == [] and house.alarm.state == "disarmed" and house.alarm._trigger_timer is None
-    assert house.states["alarm_control_panel", "alarm"] == "disarmed"
-
-
-@pytest.mark.parametrize("stored", ["disarmed", None])
-async def test_a_siren_of_an_alarm_that_is_not_armed_is_turned_off_after_a_power_cut(house, stored):  # noqa: F811
-    await after_a_power_cut(house, LOUD, stored={"alarm": stored})
-    assert on(house) == [] and house.alarm.state == "disarmed"
-
-
-async def test_only_a_siren_tells_that_an_alarm_was_sounding(house):  # noqa: F811
-    entry = {**LOUD, "outputs": [{"id": "siren"}, {"id": "motor", "type": "light"}]}
-    await after_a_power_cut(house, entry, stored={"alarm": "armed_away"}, on=("motor",))
-    assert house.alarm.state == "armed_away" and on(house) == ["motor"]
-
-
-@pytest.mark.parametrize("order", [("alarm", "garage"), ("garage", "alarm")])
-async def test_a_shared_siren_sounds_on_for_the_alarm_that_was_armed(house, order):  # noqa: F811
-    await after_a_power_cut(
-        house, *({**SHORT, "id": i} for i in order), stored={"alarm": "armed_away", "garage": "disarmed"})
-    assert house.alarm.state == "triggered" and house.templates.alarm_manager.get("garage").state == "disarmed"
-    assert on(house) == ["siren", "motor"] and "OFF" not in house.relay("siren").calls
-    await until(lambda: on(house) == [])
-
-
-async def test_a_power_cut_while_the_sirens_are_being_turned_off_finds_the_alarm_disarmed(house):  # noqa: F811
-    await started(house, LOUD)
-    await house.armed()
-    await house.alarm.handle_command("", "TRIGGER")
-    asyncio.create_task(house.alarm.handle_command("", PIN % "DISARM"))
-    await asyncio.sleep(0)
-    assert on(house) and house.states["alarm_control_panel", "alarm"] == "disarmed"
-    await until(lambda: on(house) == [])
-
-
-# ── what an alarm did not turn on ────────────────────────────────────────
 
 
 @pytest.mark.parametrize("entries", [[{**LOUD, "name": "New"}], [HEATING]], ids=["changed", "removed"])
@@ -424,6 +365,29 @@ async def test_off_for_one_of_two_leaves_the_heater_to_the_other(house):  # noqa
     assert on(house) == ["heater"] and action(house, "a") == "off"
     await house.templates.thermostat_manager.get("b").handle_mode_command("", "off")
     assert on(house) == []
+
+
+async def test_a_call_for_heat_while_a_removed_thermostat_turns_the_heater_off(house):  # noqa: F811
+    await started(house, ROOM_A, ROOM_B)
+    warm(house, "a", 15.0)
+    await until(lambda: on(house) == ["heater"])
+    turn_off, go_on = house.relay("heater").async_turn_off, asyncio.Event()
+    asked = asyncio.Event()
+
+    async def slow(timestamp=None):
+        asked.set()
+        await go_on.wait()
+        return await turn_off()
+
+    house.relay("heater").async_turn_off = slow
+    save = asyncio.create_task(house.save(ROOM_B))
+    await asked.wait()
+    warm(house, "b", 15.0)
+    await asyncio.sleep(0.01)
+    go_on.set()
+    await save
+    await asyncio.sleep(0.02)
+    assert on(house) == ["heater"] and action(house, "b") == "heating"
 
 
 async def test_a_call_for_heat_right_after_the_other_ended_wins(house):  # noqa: F811

@@ -344,11 +344,14 @@ class BoneIOThermostat:
         async def send() -> None:
             if before:
                 await asyncio.wait(before, timeout=COMMAND_LIMIT_S)
-            wanted = self._heat_wanted()
-            await (self._turn_output_on() if wanted else self._turn_output_off())
-            if wanted and not self._heat_wanted():
-                # What turned it off may not have waited for this one to come on.
-                await self._turn_output_off()
+            # Again while another came to want something else meanwhile, who may
+            # not have waited for this one: a removed thermostat is not among
+            # those that share the output any more.
+            while True:
+                wanted = self._heat_wanted()
+                await (self._turn_output_on() if wanted else self._turn_output_off())
+                if wanted == self._heat_wanted():
+                    return
 
         self._command = asyncio.ensure_future(send())
 

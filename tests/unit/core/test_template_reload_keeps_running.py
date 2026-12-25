@@ -28,6 +28,7 @@ from boneio.core.manager.manager import Manager  # noqa: E402
 from boneio.core.manager.outputs import OutputManager  # noqa: E402
 from boneio.core.manager.templates import TemplateManager  # noqa: E402
 from boneio.core.messaging.local import LocalMessageBus  # noqa: E402
+from boneio.core.state import StateManager  # noqa: E402
 from boneio.exceptions import ReloadFailed  # noqa: E402
 
 ALARM = {
@@ -74,12 +75,30 @@ class Relay:
         return True
 
 
+class States:
+    """The states in memory, by ``(type, id)``."""
+
+    def __init__(self, store: StateManager) -> None:
+        self._store = store
+
+    def __getitem__(self, key: tuple[str, str]) -> object:
+        return self._store.state[key[0]][key[1]]
+
+    def __contains__(self, key: tuple[str, str]) -> bool:
+        return key[1] in self._store.state.get(key[0], {})
+
+    def update(self, values: dict[tuple[str, str], object]) -> None:
+        for (kind, name), value in values.items():
+            self._store.state.setdefault(kind, {})[name] = value
+
+
 class House:
     """The managers a template reload goes through, started from a config file."""
 
     def __init__(self, path) -> None:
         self.file = path / "config.yaml"
-        self.states: dict = {}
+        self.store = StateManager(str(path / "state.json"))
+        self.states = States(self.store)
         self.sent: list[tuple[str, object]] = []
 
     def write(self, *template, **sections) -> None:
@@ -100,10 +119,7 @@ class House:
             _config_helper=self.helper, config_helper=self.helper, message_bus=self.bus, outputs=self.outputs,
             inputs=MagicMock(_inputs={}, get_all_inputs=dict),
             event_bus=MagicMock(_loop=asyncio.get_running_loop()),
-            state_manager=SimpleNamespace(
-                get=lambda attr_type, attr, default_value=None: self.states.get((attr_type, attr), default_value),
-                save_attribute=lambda attr_type, attribute, value: self.states.update({(attr_type, attribute): value}),
-            ),
+            state_manager=self.store,
             send_message=lambda topic, payload, retain=False: self.sent.append((topic, payload)),
         )
         m.publish_ha_discovery = lambda **kw: Manager.publish_ha_discovery(m, **kw)

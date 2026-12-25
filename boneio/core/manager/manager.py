@@ -70,6 +70,7 @@ from boneio.core.manager.virtual_switches import VirtualSwitchManager
 from boneio.core.messaging import MessageBus
 from boneio.core.remote.controller_store import ControllerStore
 from boneio.core.state import StateManager
+from boneio.core.state.manager import ALARM_PHASE_SECTION
 from boneio.core.utils.naming import resolve_id
 from boneio.core.utils.timeperiod import parse_time_to_ms, parse_time_to_seconds
 from boneio.core.utils.util import registered_id, split_cover_action
@@ -417,7 +418,9 @@ class Manager:
 
         # Outputs come back as they were before a restart, what was to turn
         # them off does not. Not tied to the broker, which may never answer.
-        if template or irrigation:
+        # An alarm may have been taken out of the configuration while it sounded.
+        states = getattr(state_manager, "state", None)
+        if template or irrigation or (isinstance(states, dict) and states.get(ALARM_PHASE_SECTION)):
             self.append_task(coro=self._turn_off_leftovers, name="leftovers of a restart")
 
         # 14. Scheduler — actions that fire on their own. Built here because

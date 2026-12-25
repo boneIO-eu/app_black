@@ -17,16 +17,21 @@ All notable changes to boneIO Black are documented in this file.
   the last alarm that sounds it ends. Before, the first to finish turned it off
   for both.
 - **After a power cut or a restart nothing that was on is left without an end.**
-  - Siren: if the alarm was armed and its siren was on, the alarm is triggered
-    again. The siren sounds for its full time, unless you disarm it, and then the
-    alarm is armed as before. If the alarm was not armed, the siren is turned off.
-    This does not cover sirens on another device.
+  - Alarm: one that was triggered is triggered again. Its siren sounds for its
+    full time, unless you disarm it, and then the alarm is as before: armed, or
+    disarmed after a panic trigger. A siren on another device sounds once that
+    device is connected again, except over MQTT, which does not tell whether a
+    controller got the command. An entry delay starts anew. A siren that is on
+    although no alarm was triggered is turned off.
   - Valves and pumps of irrigation are turned off. An interrupted cycle does not
     go on; the next one starts as scheduled.
   - Heater: it stays on until its thermostat reads the temperature and decides. It
     is turned off if no temperature comes within 5 minutes, or at once if the
     thermostat is off.
   - Gate relays are turned off.
+- **Disarming leaves alone what the alarm did not turn on.** A light that belongs to
+  an alarm was turned off by every disarm, also when the alarm had not been
+  triggered.
 - **No valve or pump stays open when watering is stopped, paused or changed while
   it starts.** An OFF or a save that came during a pump or valve delay, or while
   a relay was just switching, let the start go on: the valve opened afterwards and

@@ -674,7 +674,7 @@ class TestPersistence:
         panel.on_input_event("in_05", "pressed")
         await asyncio.sleep(0.02)
         assert panel.state == TRIGGERED
-        sm.save_attribute.assert_not_called()
+        assert "alarm_control_panel" not in [c.kwargs["attr_type"] for c in sm.save_attribute.call_args_list]
 
     async def test_state_is_restored_on_construction(self):
         sm = MagicMock()
