@@ -32,9 +32,12 @@ _SECRET_NAME = "mqtt_password"
 
 
 def _persist_mqtt_password_secret(config_file: str) -> None:
-    from boneio.core.config.yaml_patch import move_to_secret
+    from boneio.core.config.yaml_patch import YamlPatchError, move_to_secret
 
-    move_to_secret(config_file, _FIELD, _SECRET_NAME)
+    try:
+        move_to_secret(config_file, _FIELD, _SECRET_NAME)
+    except YamlPatchError as err:  # it works where it is
+        _LOGGER.warning("Config migration v7: the MQTT password stays where it is: %s", err)
 
 
 @register_migration(

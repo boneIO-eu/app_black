@@ -27,7 +27,13 @@ from pydantic import BaseModel, Field
 from boneio.core.atomic_file import write_atomically
 from boneio.core.config import models as config_models
 from boneio.core.config.area_references import AREA_SECTIONS, dangling_area_errors
-from boneio.core.config.migrations import CURRENT_SCHEMA_VERSION, get_config_version, run_migrations
+from boneio.core.config.migrations import (
+    CURRENT_SCHEMA_VERSION,
+    LEFT,
+    get_config_version,
+    migrations_left,
+    run_migrations,
+)
 from boneio.core.config.modbus_buses import bus_reference_errors
 from boneio.core.config.models.remote_devices import (
     ENTRY_ID_SECTIONS,
@@ -262,7 +268,7 @@ def _plan(text: str, chosen: list[str] | None, config_file: str) -> tuple[dict[s
         if name not in problems
     }
     try:
-        sections = _migrated(readable, version, boneio, stored)
+        sections = _migrated(readable, version, {**boneio, LEFT: sorted(migrations_left(doc))}, stored)
     except Exception as err:  # noqa: BLE001 - migrations expect the shape a loaded config has
         _LOGGER.warning("Migrating a pasted configuration failed: %s", err)
         sections = readable  # the models below say what is wrong with it

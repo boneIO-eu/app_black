@@ -26,13 +26,11 @@ panel.
 from __future__ import annotations
 
 import logging
-import shutil
 from pathlib import Path
 
 import yaml
 
-from boneio.core.atomic_file import write_atomically
-from boneio.core.config.migrations import register_migration
+from boneio.core.config.migrations import register_migration, replace_files
 from boneio.core.config.migrations.v8_dead_entries import _block, _end_line, _section_roots
 
 _LOGGER = logging.getLogger(__name__)
@@ -82,8 +80,7 @@ def _as_list(lines: list[str], node: yaml.Node) -> list[str] | None:
 def _persist(config_file: str) -> bool | None:
     """Write the list into the file; False when it is left as it was.
 
-    A start refuses the old section, so the config then keeps its version and
-    is migrated in memory at every start.
+    A start refuses the old section, so it is a list in memory until the file is changed.
     """
     from boneio.core.config.yaml_util import load_yaml_file
 
@@ -99,19 +96,5 @@ def _persist(config_file: str) -> bool | None:
         _LOGGER.warning("Config migration v9: the modbus section needs turning into a list of buses by hand")
         return False
 
-    backup = main.parent / "backups" / f"{file.name}.pre-v9"
-    backup.parent.mkdir(exist_ok=True)
-    shutil.copy2(file, backup)
-    write_atomically(file, "".join(edited))
-    try:
-        applied = load_yaml_file(str(main)) == {**doc, "modbus": [_bus(doc["modbus"])]}
-    except Exception:
-        applied = False
-    if not applied:
-        # The file does not read back as intended: put it back and let
-        # start-up report the section instead.
-        write_atomically(file, text)
-        _LOGGER.error("Config migration v9 did not apply cleanly; %s is as it was", file.name)
-        return False
-    _LOGGER.warning("Config migration v9 changed %s (copy in backups/)", file.name)
-    return None
+    expected = {**doc, "modbus": [_bus(doc["modbus"])]}
+    return None if replace_files(main, 9, {file: "".join(edited)}, expected) else False

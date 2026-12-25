@@ -142,6 +142,9 @@ class Boneio(Model):
     nullable = frozenset({"serial_override"})
 
     config_version: int = Field(0, description="Schema version for config migrations. Managed automatically.")
+    migrations_left: list[int] | None = Field(
+        None, description="Config migrations still to be written into the files. Managed automatically."
+    )
     name: str = Field(description="Name of boneio. Default is Black.")
     version: BoardVersion | None = Field(None, description="BoneIO Black Hardware version")
     device_type: DeviceType | None = Field(None, description="Predefined device type configuration")

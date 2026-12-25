@@ -13,6 +13,20 @@
           ],
           "title": "Config version"
         },
+        "migrations_left": {
+          "items": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "type": [
+            "array",
+            "string"
+          ],
+          "description": "Config migrations still to be written into the files. Managed automatically.",
+          "title": "Migrations left"
+        },
         "name": {
           "description": "Name of boneio. Default is Black.",
           "type": "string",

@@ -73,8 +73,10 @@ All notable changes to boneIO Black are documented in this file.
   written by hand with a section on one line, such as `boneio: {name: black}`,
   the first start after an upgrade broke the file, and the next one ended in
   recovery mode. Every change an upgrade makes is now read back before it is
-  written, and a form that cannot be changed stays as it is. A save from the
-  panel does the same with config.yaml and says so when it cannot save.
+  written, and a form that cannot be changed stays as it is. A power cut, a full
+  disk or a folder that cannot be written in the middle of an upgrade loses
+  nothing either: the controller starts with the whole configuration, and a
+  later start writes the rest.
 - **The shortest and longest hold of a long press action work after a restart
   too**, and so do the click sequences a remote input sends over MQTT. The
   panel offered them, but a start left them out, so the action ran on every

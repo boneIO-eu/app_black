@@ -2,6 +2,7 @@ import contextlib
 import copy
 import fnmatch
 import functools
+import io
 import logging
 import os
 import re
@@ -360,6 +361,31 @@ def load_yaml_file(filename: str) -> Any:
             raise unreadable from err
 
 
+def load_yaml_texts(filename: str, texts: dict[Path, str]) -> Any:
+    """:func:`load_yaml_file` with some files read as they are about to be written.
+
+    Args:
+        filename: The main file.
+        texts: New text of it, or of a file it includes itself.
+    """
+    new = {os.path.realpath(path): text for path, text in texts.items()}
+
+    class Loader(BoneIOLoader):
+        def include(self, node):
+            path = os.path.join(self._root, self.construct_scalar(node))
+            text = new.get(os.path.realpath(path))
+            return super().include(node) if text is None else read(path, text)
+
+    def read(path: str, text: str) -> Any:
+        stream = io.StringIO(text)
+        stream.name = path  # what it includes is found beside it
+        return load(stream, Loader=Loader)
+
+    Loader.add_constructor("!include", Loader.include)
+    text = new.get(os.path.realpath(filename))
+    return read(filename, Path(filename).read_text(encoding="utf-8") if text is None else text) or OrderedDict()
+
+
 def get_board_config_path(board_name: str, version: str) -> str:
     """Get the appropriate board configuration file path based on version."""
     base_dir = os.path.join(os.path.dirname(__file__), "../../boards")
@@ -585,11 +611,12 @@ def _run_config_migrations(doc: dict, config_file: str | None = None) -> tuple[d
         config_file: Optional path to config file for persistence.
 
     Returns:
-        Tuple of (migrated dict, whether the versioned migrations ran).
+        Tuple of (migrated dict, whether the files may have changed).
     """
     from boneio.core.config.migrations import (
         CURRENT_SCHEMA_VERSION,
         get_config_version,
+        migrations_left,
         run_migrations,
     )
     from boneio.core.config.migrations.v11_remote_actions import (
@@ -598,6 +625,10 @@ def _run_config_migrations(doc: dict, config_file: str | None = None) -> tuple[d
     )
 
     current_version = get_config_version(doc)
+    left = migrations_left(doc)
+    if left and current_version >= CURRENT_SCHEMA_VERSION:
+        doc, _ = run_migrations(doc, current_version, config_file)
+        return doc, migrations_left(doc) != left
     if current_version >= CURRENT_SCHEMA_VERSION:
         if has_legacy_actions(doc):
             doc = migrate_v11_remote_actions(doc)
@@ -1647,10 +1678,12 @@ def _in_memory_v11_entries(config_file: str, data: Any) -> dict[str, list[dict]]
     """remote_outputs / remote_devices entries the in-memory v11 migration makes that ``data`` names."""
     try:
         head = Path(config_file).read_text(encoding="utf-8")
-    except OSError:
+        if re.search(r"^boneio:\s*(?:#.*)?$", head, re.MULTILINE) is None:  # on one line, or in a file of its own
+            head = yaml.safe_dump(_section_alone(config_file, head, "boneio"))
+    except (OSError, YAMLError):
         return {}
-    version = re.search(r"^\s+config_version:\s*(\d+)", head, re.MULTILINE)
-    if version is None or int(version.group(1)) >= 11:
+    version = re.search(r"^\s*config_version:\s*(\d+)", head, re.MULTILINE)
+    if version is None or (int(version.group(1)) >= 11 and "migrations_left" not in head):
         return {}
     from boneio.core.config.migrations.v11_remote_actions import _plan, has_legacy_actions
 
@@ -1663,6 +1696,16 @@ def _in_memory_v11_entries(config_file: str, data: Any) -> dict[str, list[dict]]
     device_ids = {e["device_id"] for e in entries}
     devices = [d for d in plan.devices if d["id"] in device_ids]
     return {k: v for k, v in (("remote_devices", devices), ("remote_outputs", entries)) if v}
+
+
+def _section_alone(config_file: str, text: str, section: str) -> Any:
+    """A section as config.yaml, whose text is given, or the file it is kept in says it; no other file is read."""
+    from boneio.core.config.yaml_patch import read_plain
+
+    held = (read_plain(text) or {}).get(section)
+    if isinstance(held, tuple) and held[0] == "!include":
+        held = read_plain((Path(config_file).parent / held[1]).read_text(encoding="utf-8"))
+    return held if isinstance(held, dict) else {}
 
 
 def _named_targets(data: Any):

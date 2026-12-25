@@ -16,21 +16,20 @@ outputs is the one waiting for the first-run wizard, whose template has it.
 
 The entry is appended to the file holding the section, config.yaml or the
 file it ``!include``s, so comments and ``!secret`` survive; the changed file
-is copied to ``backups/<name>.pre-v10`` first, and an edit that does not read
-back as intended is undone. A list written in flow style is left as it is.
+is copied to ``backups/<name>.pre-v10`` first, and an edit that would not read
+back as intended is not written. A list written in flow style is left as it is,
+and gets the entry in memory at each start.
 """
 
 from __future__ import annotations
 
 import logging
-import shutil
 from pathlib import Path
 
 import yaml
 
-from boneio.core.atomic_file import write_atomically
-from boneio.core.config.migrations import register_migration
-from boneio.core.config.migrations.v8_dead_entries import _block, _end_line, _section_roots
+from boneio.core.config.migrations import register_migration, replace_files
+from boneio.core.config.migrations.v8_dead_entries import _block, _dash_column, _end_line, _section_roots
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -74,37 +73,25 @@ def _appended(lines: list[str], node: yaml.Node) -> list[str] | None:
     lines = list(lines)
     if not lines[end - 1].endswith("\n"):
         lines[end - 1] += "\n"
-    indent = " " * node.start_mark.column
+    indent = " " * _dash_column(lines, node)
     return lines[:end] + ["\n"] + [f"{indent}{line}\n" for line in _LINES] + lines[end:]
 
 
-def _persist(config_file: str) -> None:
+def _persist(config_file: str) -> bool | None:
+    """Append the entry in the file; False when that is left for a hand. It is among the outputs in memory until then."""
     from boneio.core.config.yaml_util import load_yaml_file
 
     main = Path(config_file)
     doc = load_yaml_file(str(main))
     if not needs_buzzer(doc):
-        return
+        return None
 
     file, node = _section_roots(main).get("output", (None, None))
     text = file.read_text(encoding="utf-8") if file is not None else ""
     edited = _appended(text.splitlines(keepends=True), node) if node is not None else None
     if edited is None:
         _LOGGER.warning("Config migration v10: the buzzer needs adding to the outputs by hand")
-        return
+        return False
 
-    backup = main.parent / "backups" / f"{file.name}.pre-v10"
-    backup.parent.mkdir(exist_ok=True)
-    shutil.copy2(file, backup)
-    write_atomically(file, "".join(edited))
-    try:
-        applied = load_yaml_file(str(main)) == {**doc, "output": [*doc["output"], BUZZER]}
-    except Exception:
-        applied = False
-    if not applied:
-        # The file does not read back as intended: put it back and let the
-        # controller run without the buzzer rather than on a broken file.
-        write_atomically(file, text)
-        _LOGGER.error("Config migration v10 did not apply cleanly; %s is as it was", file.name)
-    else:
-        _LOGGER.warning("Config migration v10 changed %s (copy in backups/)", file.name)
+    expected = {**doc, "output": [*doc["output"], BUZZER]}
+    return None if replace_files(main, 10, {file: "".join(edited)}, expected) else False

@@ -28,8 +28,8 @@ After:
 Anything else the models refuse is left for the recovery panel: a fix that
 needs a guess at what was meant is not a migration's to make. The files are
 edited on lines, so comments and ``!secret`` survive; each changed file is
-copied to ``backups/<name>.pre-v8`` first, and an edit that does not read
-back as intended is undone.
+copied to ``backups/<name>.pre-v8`` first, and an edit that would not read
+back as intended is not written.
 """
 
 from __future__ import annotations
@@ -37,14 +37,13 @@ from __future__ import annotations
 import functools
 import logging
 import re
-import shutil
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from boneio.core.atomic_file import write_atomically
-from boneio.core.config.migrations import register_migration
+from boneio.core.config.migrations import register_migration, replace_files
+from boneio.core.config.yaml_compat import FastSafeLoader
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -187,6 +186,12 @@ def _block(lines: list[str], start: int, end: int) -> tuple[int, int]:
     return start, end
 
 
+def _dash_column(lines: list[str], node: yaml.SequenceNode) -> int:
+    """Where the items of a non-empty block list have their dash; the list itself may start at an anchor."""
+    row = lines[node.value[0].start_mark.line][: node.value[0].start_mark.column]
+    return row.index("-") if "-" in row else node.start_mark.column
+
+
 def _change(lines: list[str], node: yaml.Node, key: yaml.Node | None, value: Any) -> tuple[int, int, list[str]] | None:
     """One fix as lines[start:end] = replacement, or None when it cannot be made safely."""
     if value is _DROP and key is None:  # a list item
@@ -223,11 +228,11 @@ def _section_roots(main: Path) -> dict[str, tuple[Path, yaml.Node]]:
     A section behind any other tag is left out.
     """
     roots: dict[str, tuple[Path, yaml.Node]] = {}
-    main_root = yaml.compose(main.read_text(encoding="utf-8"), Loader=yaml.SafeLoader)
+    main_root = yaml.compose(main.read_text(encoding="utf-8"), Loader=FastSafeLoader)
     for key, value in main_root.value if isinstance(main_root, yaml.MappingNode) else []:
         if value.tag == "!include" and (main.parent / value.value).is_file():
             path = main.parent / value.value
-            roots[key.value] = (path, yaml.compose(path.read_text(encoding="utf-8"), Loader=yaml.SafeLoader))
+            roots[key.value] = (path, yaml.compose(path.read_text(encoding="utf-8"), Loader=FastSafeLoader))
         elif not value.tag.startswith("!"):
             roots[key.value] = (main, value)
     return roots
@@ -236,8 +241,8 @@ def _section_roots(main: Path) -> dict[str, tuple[Path, yaml.Node]]:
 def _persist(config_file: str) -> bool | None:
     """Write the fixes into the files; False when something is left for a hand.
 
-    A start refuses what these fixes take out, so the config then keeps its
-    version and is migrated in memory at every start.
+    A start refuses what these fixes take out, so it is taken out in memory
+    until the files are fixed.
     """
     from boneio.core.config.yaml_util import load_yaml_file
 
@@ -258,11 +263,10 @@ def _persist(config_file: str) -> bool | None:
         planned.setdefault(file, []).append((path, node, key, value))
 
     done = len(fixes) == sum(map(len, planned.values()))
-    originals: dict[Path, str] = {}
+    texts: dict[Path, str] = {}
     applied: list[tuple[tuple, Any]] = []
     for file, file_fixes in planned.items():
-        text = file.read_text(encoding="utf-8")
-        lines = text.splitlines(keepends=True)
+        lines = file.read_text(encoding="utf-8").splitlines(keepends=True)
         # Every range read off the file as it is, then applied bottom-up.
         changes = [_change(lines, node, key, value) for _, node, key, value in file_fixes]
         ranges = sorted((c[0], c[1]) for c in changes if c is not None)
@@ -272,25 +276,11 @@ def _persist(config_file: str) -> bool | None:
             continue
         for start, end, replacement in sorted(changes, reverse=True):  # type: ignore[type-var]
             lines[start:end] = replacement
-        backup = main.parent / "backups" / f"{file.name}.pre-v8"
-        backup.parent.mkdir(exist_ok=True)
-        shutil.copy2(file, backup)
-        write_atomically(file, "".join(lines))
-        originals[file] = text
+        texts[file] = "".join(lines)
         applied += [(path, value) for path, _, _, value in file_fixes]
 
     _apply(doc, applied)
-    try:
-        right = not originals or load_yaml_file(str(main)) == doc
-    except Exception:  # noqa: BLE001 - a file that does not load is as wrong as one that reads back otherwise
-        right = False
-    if not right:
-        # The files do not read back as intended: put them back and let
-        # start-up report what is wrong.
-        for file, text in originals.items():
-            write_atomically(file, text)
-        _LOGGER.error("Config migration v8 did not apply cleanly; the files are as they were")
+    # The fixes do not depend on each other, so the files may come in any order.
+    if texts and not replace_files(main, 8, texts, doc):
         return False
-    if originals:
-        _LOGGER.warning("Config migration v8 changed %s (copies in backups/)", ", ".join(f.name for f in originals))
     return None if done else False

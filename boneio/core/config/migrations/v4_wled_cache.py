@@ -16,6 +16,7 @@ import logging
 import re
 from pathlib import Path
 
+from boneio.core.atomic_file import write_atomically
 from boneio.core.config.migrations import register_migration, rewrite
 
 _LOGGER = logging.getLogger(__name__)
@@ -108,6 +109,8 @@ def _persist_wled_cache_strip(config_file: str) -> None:
                 Path(config_file), rd_section, config_dir
             )
 
+    except OSError:
+        raise
     except Exception as exc:
         # Loud on purpose. This used to be the end of the road for any config
         # the loader could not parse, with nothing to tell the owner their
@@ -170,8 +173,7 @@ def _strip_wled_fields_from_file(
 
             existing.update(cache_data)
 
-            with open(cache_path, "w", encoding="utf-8") as f:
-                json.dump(existing, f, indent=2, ensure_ascii=False)
+            write_atomically(cache_path, json.dumps(existing, indent=2, ensure_ascii=False))
 
             _LOGGER.info(
                 "Saved WLED metadata for %d device(s) to %s",

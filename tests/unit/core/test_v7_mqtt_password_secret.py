@@ -12,7 +12,6 @@ from boneio.core.config.migrations import CURRENT_SCHEMA_VERSION, _has_legacy_fi
 from boneio.core.config.migrations.v7_mqtt_password_secret import (
     _persist_mqtt_password_secret,
 )
-from boneio.core.config.yaml_patch import YamlPatchError
 from boneio.core.config.yaml_util import SecretStr, load_yaml_file
 
 MAIN = "boneio:\n  name: test\n  config_version: 6\nmqtt: !include mqtt.yaml\n"
@@ -101,9 +100,9 @@ def test_the_same_value_already_there_is_reused(tmp_path):
 def test_a_broken_secrets_file_stops_it_before_anything_changes(tmp_path):
     mqtt = "password: mine\n"
     config_file = _device(tmp_path, mqtt, "- not\n- a mapping\n")
-    with pytest.raises(YamlPatchError):
-        _persist_mqtt_password_secret(config_file)
+    _persist_mqtt_password_secret(config_file)
     assert (tmp_path / "mqtt.yaml").read_text() == mqtt
+    assert (tmp_path / "secrets.yaml").read_text() == "- not\n- a mapping\n"
 
 
 def test_run_migrations_from_v6(tmp_path):

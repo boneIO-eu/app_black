@@ -506,7 +506,13 @@ FLOW = BONEIO + "remote_devices:\n  - id: esp\n    name: ESP\n    protocol: esph
     "        - {action: remote_output, remote_device: esp, output_id: relay}\n"
 
 
-def test_v11_that_cannot_edit_the_file_leaves_the_version_and_migrates_in_memory(tmp_path, caplog):
+def _stamped(text: str) -> str:
+    """``text`` with the current version, and v11 still to be written."""
+    return text.replace("  name: test\n  config_version: 10\n",
+                        f"  migrations_left: [11]\n  name: test\n  config_version: {CURRENT_SCHEMA_VERSION}\n")
+
+
+def test_v11_that_cannot_edit_the_file_migrates_in_memory_at_every_start(tmp_path, caplog):
     from boneio.core.config.yaml_util import load_config_from_file
 
     config = tmp_path / "config.yaml"
@@ -514,7 +520,7 @@ def test_v11_that_cannot_edit_the_file_leaves_the_version_and_migrates_in_memory
     for _ in range(2):  # the next start migrates again, in memory, the same way
         with caplog.at_level(logging.WARNING):
             loaded = load_config_from_file(str(config))
-        assert config.read_bytes() == FLOW.encode()
+        assert config.read_text() == _stamped(FLOW)
         assert [(a["action"], a["boneio_output"]) for a in loaded["event"][0]["actions"]["single"]] == [
             ("output", "esp_relay")]
         assert [(e["id"], e["output_type"]) for e in loaded["remote_outputs"]] == [("esp_relay", "switch")]
@@ -522,13 +528,13 @@ def test_v11_that_cannot_edit_the_file_leaves_the_version_and_migrates_in_memory
     assert not (tmp_path / "backups").exists()
 
 
-def test_v11_that_cannot_edit_the_file_is_not_stamped_by_run_migrations(tmp_path):
+def test_v11_that_cannot_edit_the_file_is_told_of_beside_the_version(tmp_path):
     config = tmp_path / "config.yaml"
     config.write_text(FLOW)
     doc, version = run_migrations(load_yaml_file(str(config)), config_file=str(config))
     assert version == CURRENT_SCHEMA_VERSION
     assert _single(doc) == [{"action": "output", "boneio_output": "esp_relay"}]
-    assert config.read_bytes() == FLOW.encode()
+    assert config.read_text() == _stamped(FLOW)
 
 
 OVER_MQTT_EVENT = "event:\n  - boneio_input: in_01\n    actions:\n      single:\n" \
@@ -536,11 +542,11 @@ OVER_MQTT_EVENT = "event:\n  - boneio_input: in_01\n    actions:\n      single:\
     "          boneio_output: out_01\n          action_mqtt_msg: ON\n"
 
 
-def test_v11_file_step_that_raises_leaves_the_files_and_the_version(tmp_path, monkeypatch, caplog):
+def test_v11_file_step_that_raises_leaves_the_files(tmp_path, monkeypatch, caplog):
     from boneio.core.config.migrations import v11_remote_actions
 
     config = _files(tmp_path, event=OVER_MQTT_EVENT)
-    before = {p.name: p.read_bytes() for p in tmp_path.glob("*.yaml")}
+    before = {p.name: p.read_text() for p in tmp_path.glob("*.yaml")}
 
     def boom(*_args):
         raise ValueError("boom")
@@ -550,35 +556,24 @@ def test_v11_file_step_that_raises_leaves_the_files_and_the_version(tmp_path, mo
         doc, version = run_migrations(load_yaml_file(str(config)), config_file=str(config))
     assert version == CURRENT_SCHEMA_VERSION
     assert _single(doc) == [{"action": "output", "boneio_output": "blk_abc_out_01"}]
-    assert {p.name: p.read_bytes() for p in tmp_path.glob("*.yaml")} == before
+    before["config.yaml"] = _stamped(before["config.yaml"])
+    assert {p.name: p.read_text() for p in tmp_path.glob("*.yaml")} == before
     assert "config.yaml" in caplog.text and "boom" in caplog.text
 
 
-def test_v11_read_back_mismatch_restores_every_file(tmp_path, monkeypatch):
+def test_v11_text_that_would_read_otherwise_is_not_written(tmp_path, monkeypatch):
     import boneio.core.config.yaml_util as yaml_util
 
     config = _files(tmp_path, event=OVER_MQTT_EVENT)
-    before = {p.name: p.read_bytes() for p in tmp_path.glob("*.yaml")}
-    doc = load_yaml_file(str(config))
-    real, calls = yaml_util.load_yaml_file, []
-
-    def load(path, *args, **kwargs):
-        loaded = real(path, *args, **kwargs)
-        if str(path) != str(config):  # an !include read on the way
-            return loaded
-        if sys._getframe(1).f_code is not _persist_v11.__code__:  # a later migration's own read
-            return loaded
-        calls.append(path)
-        return {**loaded, "event": []} if len(calls) > 1 else loaded  # the read-back differs
-
-    monkeypatch.setattr(yaml_util, "load_yaml_file", load)
-    _, version = run_migrations(doc, config_file=str(config))
+    before = {p.name: p.read_text() for p in tmp_path.glob("*.yaml")}
+    real = yaml_util.load_yaml_texts
+    monkeypatch.setattr(yaml_util, "load_yaml_texts", lambda *args: {**real(*args), "event": []})
+    _, version = run_migrations(load_yaml_file(str(config)), config_file=str(config))
     assert version == CURRENT_SCHEMA_VERSION
-    assert len(calls) == 2
-    after = {p.name: p.read_bytes() for p in tmp_path.glob("*.yaml")}
-    assert after == before  # config.yaml and remote_devices.yaml with its !secret, byte for byte
-    assert b"!secret esp_key" in after["remote_devices.yaml"]
-    assert b"config_version: 10" in after["config.yaml"]
+    before["config.yaml"] = _stamped(before["config.yaml"])
+    assert {p.name: p.read_text() for p in tmp_path.glob("*.yaml")} == before
+    assert "!secret esp_key" in before["remote_devices.yaml"]
+    assert not (tmp_path / "backups").exists()
 
 
 def test_v11_esphome_block_that_is_not_a_mapping_is_not_a_light():

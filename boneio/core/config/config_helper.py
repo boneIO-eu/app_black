@@ -660,9 +660,9 @@ class ConfigHelper:
         - Background disk cache rebuild (debounced after config changes)
         - Monaco YAML editor validation (load_config_from_string)
         
-        The migrations run here too, in memory only: a migration whose file
-        step could not be written (it keeps the file's config_version) is
-        redone at every start, and a reload must see the same config.
+        The migrations run here too, in memory only: one that could not be
+        written into the files (``migrations_left``) is redone at every start,
+        and a reload must see the same config.
         
         Returns:
             dict: Reloaded configuration dictionary

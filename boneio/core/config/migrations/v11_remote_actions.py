@@ -49,9 +49,9 @@ The files are edited on lines, so comments, ``!include`` and ``!secret``
 survive; each changed file is copied to ``backups/<path>.pre-v11`` first, its path
 under the config folder with ``__`` for each ``/``.
 Either every edit is made or none: when one cannot be made safely, or the
-files do not read back as intended, they stay (or are put back) as they were
-and keep their config_version, so each start migrates the config again in
-memory.
+files would not read back as intended, they stay as they were, and each start
+migrates the config again in memory. A write that fails, or a power cut
+between two, leaves files that load, and the next start does the rest.
 """
 
 from __future__ import annotations
@@ -59,24 +59,24 @@ from __future__ import annotations
 import copy
 import logging
 import re
-import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from boneio.core.atomic_file import write_atomically
-from boneio.core.config.migrations import register_migration
+from boneio.core.config.migrations import register_migration, replace_files
 from boneio.core.config.migrations.v8_dead_entries import (
     _ACTION_SECTIONS,
     _DROP,
     _block,
     _change,
+    _dash_column,
     _end_line,
     _node_at,
     _section_roots,
 )
+from boneio.core.config.yaml_compat import FastSafeLoader
 from boneio.core.config.yaml_patch import item_scalar
 from boneio.core.utils.naming import slugify_id
 
@@ -306,7 +306,7 @@ def _append(edits: dict[Path, _Edits], main: Path, roots: dict, doc: dict, secti
     if isinstance(node, yaml.SequenceNode) and not node.flow_style and node.value:
         _, end = _block(lines, node.start_mark.line, _end_line(lines, node.end_mark))
         last = lines[end - 1] if lines[end - 1].endswith("\n") else lines[end - 1] + "\n"
-        edits[file].changes.append((end - 1, end, [last, *_items(items, node.start_mark.column)]))
+        edits[file].changes.append((end - 1, end, [last, *_items(items, _dash_column(lines, node))]))
         return True
     empty = node is None or (isinstance(node, yaml.SequenceNode) and not node.value) or (
         isinstance(node, yaml.ScalarNode) and node.tag == "tag:yaml.org,2002:null" and not node.value)
@@ -323,7 +323,7 @@ def _append(edits: dict[Path, _Edits], main: Path, roots: dict, doc: dict, secti
             edits[file].tail.append("\n")
         edits[file].tail += _items(items, 0)
         return True
-    main_root = yaml.compose("".join(lines), Loader=yaml.SafeLoader)
+    main_root = yaml.compose("".join(lines), Loader=FastSafeLoader)
     key = next(k for k, _ in main_root.value if k.value == section)
     row = key.start_mark.line
     if lines[row][: key.start_mark.column].strip() or (isinstance(node, yaml.SequenceNode) and node.start_mark.line != row):
@@ -374,7 +374,11 @@ def _file_edits(main: Path, doc: dict, plan: _Plan) -> dict[Path, _Edits] | str:
         ranges = sorted((c[0], c[1]) for c in file_edits.changes)
         if any(a[1] > b[0] for a, b in zip(ranges, ranges[1:])):
             return f"edits in {file.name} overlap"
-    return {file: e for file, e in edits.items() if e.changes or e.tail}
+    # An entry is written before the actions that name it: a start in between
+    # finds it, and gives the actions still to be rewritten the same one.
+    first = [roots[section][0] for section in ("remote_devices", "remote_outputs") if section in roots]
+    order = [*(file for file in first if file != main), main, *edits]
+    return {file: edits[file] for file in dict.fromkeys(order) if edits[file].changes or edits[file].tail}
 
 
 def _at(doc: Any, path: tuple) -> Any:
@@ -383,21 +387,11 @@ def _at(doc: Any, path: tuple) -> Any:
     return doc
 
 
-def _backup_name(file: Path, config_dir: Path) -> str:
-    """The backup's file name: the path under the config folder, so two
-    includes of one name in different folders keep a copy each."""
-    try:
-        parts = file.relative_to(config_dir).parts
-    except ValueError:
-        parts = (file.name,)
-    return "__".join(parts) + ".pre-v11"
-
-
 def _persist_v11(config_file: str) -> bool | None:
     """Write the migration into the files; False when they are left as they were.
 
-    The config then keeps its version, so every start migrates it again in
-    memory until the remote actions are rewritten by hand.
+    Every start then migrates the config again in memory, until the remote
+    actions are rewritten by hand.
     """
     from boneio.core.config.yaml_util import load_yaml_file
 
@@ -413,38 +407,17 @@ def _persist_v11(config_file: str) -> bool | None:
     except Exception as err:  # noqa: BLE001 - whatever stopped it, the files are untouched
         edits = f"{type(err).__name__}: {err}"
     if isinstance(edits, str):
-        _LOGGER.warning("Config migration v11: could not edit %s safely (%s); config_version is left as it is "
-                        "and every start migrates it again in memory until the remote actions are rewritten by "
+        _LOGGER.warning("Config migration v11: could not edit %s safely (%s); "
+                        "every start migrates it again in memory until the remote actions are rewritten by "
                         "hand as remote_outputs entries with output and cover actions", main.name, edits)
         return False
 
-    originals: dict[Path, str] = {}
-    try:
-        for file, file_edits in edits.items():
-            lines = list(file_edits.lines)
-            for start, end, replacement in sorted(file_edits.changes, key=lambda c: (c[0], c[1]), reverse=True):
-                lines[start:end] = replacement
-            if file_edits.tail and lines and not lines[-1].endswith("\n"):
-                lines[-1] += "\n"
-            backup = main.parent / "backups" / _backup_name(file, main.parent)
-            backup.parent.mkdir(exist_ok=True)
-            shutil.copy2(file, backup)
-            originals[file] = file.read_text(encoding="utf-8")
-            write_atomically(file, "".join(lines + file_edits.tail))
-        applied = load_yaml_file(str(main)) == expected
-    except Exception:  # noqa: BLE001 - a file that does not load is as wrong as one that reads back otherwise
-        applied = False
-    if not applied:
-        # The files do not read back as intended: put them back; the config
-        # keeps its version and is migrated in memory at every start.
-        for file, text in originals.items():
-            try:
-                write_atomically(file, text)
-            except Exception:  # noqa: BLE001 - the copy in backups/ is what is left
-                _LOGGER.exception("Config migration v11 could not put %s back; it is in backups/%s",
-                                  file.name, _backup_name(file, main.parent))
-        _LOGGER.warning("Config migration v11: %s did not read back as intended; the files are as they were and "
-                        "config_version is left as it is", main.name)
-        return False
-    _LOGGER.warning("Config migration v11 changed %s (copies in backups/)", ", ".join(f.name for f in originals))
-    return None
+    texts: dict[Path, str] = {}
+    for file, file_edits in edits.items():
+        lines = list(file_edits.lines)
+        for start, end, replacement in sorted(file_edits.changes, key=lambda c: (c[0], c[1]), reverse=True):
+            lines[start:end] = replacement
+        if file_edits.tail and lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        texts[file] = "".join(lines + file_edits.tail)
+    return None if replace_files(main, 11, texts, expected) else False

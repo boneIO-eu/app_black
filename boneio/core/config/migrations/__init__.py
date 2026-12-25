@@ -10,15 +10,21 @@ Each migration module registers itself via the @register_migration decorator.
 from __future__ import annotations
 
 import logging
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from boneio.core.atomic_file import write_atomically
+
 _LOGGER = logging.getLogger(__name__)
 
 # Current schema version — bump this when adding new migrations
 CURRENT_SCHEMA_VERSION = 12
+
+#: The field beside config_version that :func:`migrations_left` reads.
+LEFT = "migrations_left"
 
 # Minimum app version that introduced each schema version.
 # Used by the WebUI to warn before rolling back to an incompatible version.
@@ -48,8 +54,9 @@ class Migration:
         name: Human-readable description.
         migrate_dict: Transforms the raw config dict in memory.
         migrate_file: Optional — persists changes directly in the YAML file.
-            Returning False means the file was left as it was: config_version
-            then stays below this migration, so it runs again next start.
+            Returning False, or raising, means that a file still has the old
+            shape: the migration then goes into ``migrations_left`` and runs
+            again, in memory and on the files, at the next start.
     """
 
     version: int
@@ -107,6 +114,18 @@ def get_config_version(doc: dict) -> int:
     if isinstance(boneio, dict):
         return boneio.get("config_version", 0)
     return 0
+
+
+def migrations_left(doc: dict) -> set[int]:
+    """Versions of the migrations whose change is not in the files yet, though config_version is past them.
+
+    They are kept by themselves, since a config held at an older version for
+    one of them would have the others done again: v12 would turn discovery
+    back on at every start.
+    """
+    boneio = doc.get("boneio")
+    left = boneio.get(LEFT) if isinstance(boneio, dict) else None
+    return {version for version in left if isinstance(version, int)} if isinstance(left, list) else set()
 
 
 def _has_legacy_fields(doc: dict) -> bool:
@@ -229,7 +248,8 @@ def run_migrations(
     if from_version is None:
         from_version = get_config_version(doc)
 
-    if from_version >= CURRENT_SCHEMA_VERSION:
+    left = migrations_left(doc)
+    if from_version >= CURRENT_SCHEMA_VERSION and not left:
         return doc, from_version
 
     # Fresh config without config_version: check if it actually needs migration.
@@ -252,12 +272,11 @@ def run_migrations(
         return doc, CURRENT_SCHEMA_VERSION
 
     applied: list[str] = []
-    # The highest version the files are at: below any migration whose file
-    # step left them as they were.
-    persisted = CURRENT_SCHEMA_VERSION
+    before = (from_version, left)
+    left = set(left)
 
     for migration in _MIGRATIONS:
-        if migration.version <= from_version:
+        if migration.version <= from_version and migration.version not in left:
             continue
         if migration.version > CURRENT_SCHEMA_VERSION:
             break
@@ -271,24 +290,25 @@ def run_migrations(
         # Persist file-level changes
         if config_file and migration.migrate_file:
             try:
-                if migration.migrate_file(config_file) is False:
-                    persisted = min(persisted, migration.version - 1)
+                done = migration.migrate_file(config_file) is not False
             except Exception as e:
+                done = False
                 _LOGGER.error(
                     "Failed to persist migration v%d to file: %s",
                     migration.version,
                     e,
                 )
+            left = left - {migration.version} if done else left | {migration.version}
 
-    new_version = CURRENT_SCHEMA_VERSION
+    new_version = max(CURRENT_SCHEMA_VERSION, from_version)
 
     if applied:
         _LOGGER.info("Migrations applied: %s", ", ".join(applied))
 
         # Persist config_version to file
-        if config_file and persisted > from_version:
+        if config_file and (new_version, left) != before:
             try:
-                _persist_config_version(config_file, persisted)
+                _persist_config_version(config_file, new_version, left if left or before[1] else None)
             except Exception as e:
                 _LOGGER.error("Failed to persist config_version: %s", e)
 
@@ -296,11 +316,13 @@ def run_migrations(
     if "boneio" not in doc or not isinstance(doc.get("boneio"), dict):
         doc["boneio"] = {}
     doc["boneio"]["config_version"] = new_version
+    if left or LEFT in doc["boneio"]:
+        doc["boneio"][LEFT] = sorted(left)
 
     return doc, new_version
 
 
-def _persist_config_version(config_file: str, version: int) -> None:
+def _persist_config_version(config_file: str, version: int, left: set[int] | None = None) -> None:
     """Write config_version into the boneio section, wherever and however it is written.
 
     A form that cannot be edited safely stays as it is, with a warning: the
@@ -309,16 +331,70 @@ def _persist_config_version(config_file: str, version: int) -> None:
     Args:
         config_file: Path to the YAML config file.
         version: New config_version value to write.
+        left: What :func:`migrations_left` is to be, in the same write; None to say nothing of it.
     """
-    from boneio.core.config.yaml_patch import YamlPatchError, set_mapping_scalar
+    from boneio.core.config.yaml_patch import YamlPatchError, set_mapping_values
 
+    values: dict[str, Any] = {"config_version": version}
+    if left is not None:
+        values[LEFT] = sorted(left)
     try:
-        set_mapping_scalar(config_file, "boneio", "config_version", version)
+        set_mapping_values(config_file, "boneio", values)
     except YamlPatchError as err:
         _LOGGER.warning("config_version: %d could not be written (%s). The configuration works; until the line stands "
                         "in the boneio section every start checks and migrates it again", version, err)
         return
     _LOGGER.info("Persisted config_version: %d to %s", version, config_file)
+
+
+def replace_files(main: Path, version: int, texts: dict[Path, str], expected: dict) -> bool:
+    """Write the files a migration changed, if the configuration then reads as it should.
+
+    They are read together before the first is written, and written in the
+    order of ``texts``: a start after any of them, with the rest unwritten,
+    has to load what is there. Each is copied to ``backups/`` first.
+
+    Args:
+        main: config.yaml.
+        version: The migration's.
+        texts: The new text of each file; config.yaml or one it includes.
+        expected: The whole configuration as it should read.
+
+    Returns:
+        False when the files would not read so, and are as they were.
+
+    Raises:
+        OSError: A file could not be written; those before it are.
+    """
+    from boneio.core.config.yaml_util import load_yaml_texts
+
+    try:
+        right = load_yaml_texts(str(main), texts) == expected
+    except Exception:  # noqa: BLE001 - a text that does not load is as wrong as one that reads otherwise
+        right = False
+    names = ", ".join(file.name for file in texts)
+    if not right:
+        _LOGGER.warning("Config migration v%d: %s would not read back as intended; left as it is", version, names)
+        return False
+    for file, text in texts.items():
+        backup = main.parent / "backups" / f"{_backup_name(file, main.parent)}.pre-v{version}"
+        try:
+            backup.parent.mkdir(exist_ok=True)
+            shutil.copy2(file, backup)
+        except OSError as err:
+            # The new text is read back and written whole: a copy is a comfort, not a condition.
+            _LOGGER.warning("Config migration v%d: no copy of %s in backups/: %s", version, file.name, err)
+        write_atomically(file, text)
+    _LOGGER.warning("Config migration v%d changed %s (copies in backups/)", version, names)
+    return True
+
+
+def _backup_name(file: Path, config_dir: Path) -> str:
+    """The path under the config folder, so two includes of one name in different folders keep a copy each."""
+    try:
+        return "__".join(file.relative_to(config_dir).parts)
+    except ValueError:
+        return file.name
 
 
 def rewrite(file: Path | str, text: str, migrate: Callable[[dict], dict], section: str | None = None) -> bool:
@@ -347,10 +423,15 @@ def rewrite(file: Path | str, text: str, migrate: Callable[[dict], dict], sectio
     return True
 
 
+def in_place_of(node: Any, new: str) -> tuple[int, int, str]:
+    """An edit for :func:`edit_scalars`: ``new`` where ``node`` is written."""
+    return node.start_mark.index, node.end_mark.index, new
+
+
 def edit_scalars(
     config_file: str,
     sections: tuple[str, ...],
-    change: Callable[[str, Any], list[tuple[Any, str]]],
+    change: Callable[[str, Any], list[tuple[int, int, str]]],
     migrate: Callable[[dict], dict],
 ) -> bool:
     """Replace keys or values of some sections in place, in whichever file and form they are written.
@@ -358,7 +439,7 @@ def edit_scalars(
     Args:
         config_file: Path to config.yaml.
         sections: Top-level sections to look in.
-        change: Gets a section's name and its YAML node; returns nodes and what to write for each.
+        change: Gets a section's name and its YAML node; returns (start, end, new text) in its file.
         migrate: As in :func:`rewrite`.
 
     Returns:
@@ -374,8 +455,8 @@ def edit_scalars(
         if not edits:
             continue
         text = file.read_text(encoding="utf-8")
-        for node, new in sorted(edits, key=lambda e: e[0].start_mark.index, reverse=True):
-            text = text[: node.start_mark.index] + new + text[node.end_mark.index :]
+        for start, end, new in sorted(edits, reverse=True):
+            text = text[:start] + new + text[end:]
         done &= rewrite(file, text, migrate, None if file == Path(config_file) else held[0])
     return done
 

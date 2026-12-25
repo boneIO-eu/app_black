@@ -99,8 +99,8 @@ def replace_text(path: str | Path, text: str, same: Callable[[Any, Any], bool]) 
     write_atomically(path, text)
 
 
-def set_mapping_scalar(config_file: str | Path, section: str, key: str, value: int) -> None:
-    """Set a number in a top-level section that is a mapping, whatever form it is written in.
+def set_mapping_values(config_file: str | Path, section: str, values: dict[str, int | list[int]]) -> None:
+    """Set numbers in a top-level section that is a mapping, whatever form it is written in, in one write.
 
     A section kept in a file of its own is changed in that file; one that is
     empty or not there is made. Every other byte stays as it is.
@@ -121,43 +121,52 @@ def set_mapping_scalar(config_file: str | Path, section: str, key: str, value: i
             root = node = yaml.compose(text, Loader=FastSafeLoader)
             inner = True
     newline = "\r\n" if "\r\n" in text else "\n"
-    entry = f"{key}: {value}"
+    entries = [f"{key}: {value}" for key, value in values.items()]
+    edits: list[tuple[int, int, str]] = []
 
     if root is None or (node is None and not root.flow_style):
         # Nothing there: at the end of the file, before the mark of its end.
         end = root.end_mark.index if root is not None else len(text)
         end = max(end, len(text)) if not re.search(r"^\.\.\.", text[end:], re.MULTILINE) else end
         lead = newline if text[:end] and not text[:end].endswith("\n") else ""
-        edit = (end, end, lead + (entry if inner else f"{section}:{newline}  {entry}") + newline)
+        lines = entries if inner else [f"{section}:", *(f"  {entry}" for entry in entries)]
+        edits.append((end, end, lead + newline.join(lines) + newline))
     elif node is None:
         first = root.value[0][0].start_mark.index if root.value else root.start_mark.index + 1
-        edit = (first, first, f"{section}: {{{entry}}}" + (", " if root.value else ""))
+        edits.append((first, first, f"{section}: {{{', '.join(entries)}}}" + (", " if root.value else "")))
     elif isinstance(node, yaml.MappingNode) and node.value:
-        old, first = _node_at(node, key), node.value[0][0].start_mark
-        if first.index < node.start_mark.index or (inner is False and node.start_mark.index < _key_end(root, section)):
+        first = node.value[0][0].start_mark
+        if first.index < node.start_mark.index or (not inner and node.start_mark.index < _key_end(root, section)):
             raise YamlPatchError(f"'{section}' in {path.name} stands for something written elsewhere")
-        if old is not None:
-            start, end = old.start_mark.index, old.end_mark.index
-            edit = (start, end, str(value) if start < end else f" {value}")
-        elif node.flow_style:
-            edit = (first.index, first.index, f"{entry}, ")
-        else:
-            edit = (first.index, first.index, f"{entry}{newline}{' ' * first.column}")
+        added = ""
+        for (key, value), entry in zip(values.items(), entries):
+            old = _node_at(node, key)
+            if old is not None:
+                start, end = old.start_mark.index, old.end_mark.index
+                edits.append((start, end, str(value) if start < end else f" {value}"))
+            elif node.flow_style:
+                added += f"{entry}, "
+            else:
+                added += f"{entry}{newline}{' ' * first.column}"
+        edits.append((first.index, first.index, added))
     elif node.start_mark.index == node.end_mark.index and not root.flow_style:
-        # Nothing after the colon: a line of its own below it, past a comment.
+        # Nothing after the colon: lines of its own below it, past a comment.
         column = next(name.start_mark.column for name, _ in root.value if name.value == section)
         end = re.compile(r"\r?\n|\Z").search(text, node.start_mark.index).start()
-        edit = (end, end, f"{newline}{' ' * column}  {entry}")
+        edits.append((end, end, "".join(f"{newline}{' ' * column}  {entry}" for entry in entries)))
     else:
-        edit = (node.start_mark.index, node.end_mark.index, f" {{{entry}}}"[text[node.start_mark.index - 1].isspace():])
+        flow = f" {{{', '.join(entries)}}}"
+        edits.append((node.start_mark.index, node.end_mark.index, flow[text[node.start_mark.index - 1].isspace():]))
 
     def same(before: Any, after: Any) -> bool:
         held = before if inner else (before or {}).get(section)
-        wanted = {**(held or {}), key: value}
+        wanted = {**(held or {}), **values}
         return after == (wanted if inner else {**(before or {}), section: wanted})
 
-    start, end, new = edit
-    replace_text(path, text[:start] + new + text[end:], same)
+    # From the end, and at one place an insertion after what it stands before.
+    for start, end, new in sorted(edits, key=lambda e: e[:2], reverse=True):
+        text = text[:start] + new + text[end:]
+    replace_text(path, text, same)
 
 
 def _key_end(root: yaml.MappingNode, key: str) -> int:

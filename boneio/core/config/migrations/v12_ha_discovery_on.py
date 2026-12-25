@@ -17,20 +17,18 @@ After:
 Only that one scalar changes, in config.yaml or the file ``mqtt`` is
 ``!include``d from, so comments and ``!secret`` survive. A missing key, a
 ``null`` and a ``true`` are left as they are. The changed file is copied to
-``backups/<name>.pre-v12`` first, and an edit that does not read back as
-intended is undone; the files then keep their config_version, so each start
-turns discovery on in memory and tries the files again.
+``backups/<name>.pre-v12`` first, and an edit that would not read back as
+intended is not written; each start then turns discovery on in memory and
+tries the file again.
 """
 
 from __future__ import annotations
 
 import copy
 import logging
-import shutil
 from pathlib import Path
 
-from boneio.core.atomic_file import write_atomically
-from boneio.core.config.migrations import register_migration
+from boneio.core.config.migrations import register_migration, replace_files
 from boneio.core.config.migrations.v8_dead_entries import _change, _node_at, _section_roots
 
 _LOGGER = logging.getLogger(__name__)
@@ -76,21 +74,6 @@ def _persist(config_file: str) -> bool | None:
     start, end, replacement = change
     lines[start:end] = replacement
 
-    backup = main.parent / "backups" / f"{file.name}.pre-v12"
-    backup.parent.mkdir(exist_ok=True)
-    shutil.copy2(file, backup)
-    write_atomically(file, "".join(lines))
     expected = copy.deepcopy(doc)
     expected["mqtt"]["ha_discovery"]["enabled"] = True
-    try:
-        applied = load_yaml_file(str(main)) == expected
-    except Exception:  # noqa: BLE001 - a file that does not load is as wrong as one that reads back otherwise
-        applied = False
-    if not applied:
-        # The file does not read back as intended: put it back; the controller
-        # still publishes discovery, from the in-memory migration.
-        write_atomically(file, text)
-        _LOGGER.error("Config migration v12 did not apply cleanly; %s is as it was", file.name)
-        return False
-    _LOGGER.warning("Config migration v12 changed %s (copy in backups/)", file.name)
-    return None
+    return None if replace_files(main, 12, {file: "".join(lines)}, expected) else False

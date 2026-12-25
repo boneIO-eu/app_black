@@ -10,7 +10,7 @@ import logging
 
 import yaml
 
-from boneio.core.config.migrations import edit_scalars, register_migration
+from boneio.core.config.migrations import edit_scalars, in_place_of, register_migration
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -18,9 +18,9 @@ _LOGGER = logging.getLogger(__name__)
 def _persist_proxy_port(config_file: str) -> bool:
     """Rename nginx_proxy_port in the file; False when that cannot be done in place."""
 
-    def change(_section: str, web: yaml.Node) -> list[tuple[yaml.Node, str]]:
+    def change(_section: str, web: yaml.Node) -> list[tuple[int, int, str]]:
         pairs = web.value if isinstance(web, yaml.MappingNode) else []
-        return [(key, "proxy_port") for key, _ in pairs if key.value == "nginx_proxy_port"]
+        return [in_place_of(key, "proxy_port") for key, _ in pairs if key.value == "nginx_proxy_port"]
 
     return edit_scalars(config_file, ("web",), change, migrate)
 

@@ -78,11 +78,10 @@ def test_v12_what_it_cannot_reach_it_leaves_alone_and_runs_again(tmp_path):
     config.write_text(BONEIO + "mqtt:\n  host: x\n  ha_discovery: !include discovery.yaml\n")
     (tmp_path / "discovery.yaml").write_text("enabled: false\n")
     doc, version = _run(config)
-    # In memory the controller still publishes; the files keep version 11 so
-    # the next start tries again.
+    # In memory the controller still publishes, and the next start tries again.
     assert doc["mqtt"]["ha_discovery"]["enabled"] is True
     assert (tmp_path / "discovery.yaml").read_text() == "enabled: false\n"
-    assert "config_version: 11" in config.read_text()
+    assert load_yaml_file(str(config))["boneio"]["migrations_left"] == [12]
     assert not (tmp_path / "backups").exists()
 
 
