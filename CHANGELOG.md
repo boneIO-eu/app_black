@@ -12,6 +12,19 @@ All notable changes to boneIO Black are documented in this file.
   saved together or not at all, after a backup. The board, broker, panel and
   access settings of the controller stay as they are, and a file made for
   another controller type is refused.
+- **Outputs on a PCF8575 come back as they were saved.** After a start and after
+  every save of the outputs they used to be the other way round: what was off
+  came on and what was on went off. The relays of a cover now always start
+  released (both used to be switched on), and of two interlocked outputs saved
+  as on only the first one comes on.
+- **A LED on a PCA9685 works without `percentage_default_brightness`.** The
+  field is optional, but without it the controller did not start. Such a LED
+  turns on at 1%.
+- **One wrong output no longer costs the others when the outputs are saved.**
+  The reload used to stop at the first output or group that could not be set
+  up, and everything after it was gone until a restart. Now all the others are
+  reloaded, an output that failed keeps working as before the save, and the
+  log names it.
 
 ## v1.7.0.dev7 (2026-12-21) — 1.7 development line
 

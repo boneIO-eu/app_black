@@ -96,7 +96,7 @@ def _output_manager(manager, announced: list[tuple[str, str]]) -> OutputManager:
 def _reload_outputs(outputs, manager, announce_now: list[tuple[str, str]]) -> None:
     """Run reload_outputs with an output init that announces ``announce_now``."""
 
-    def fake_init(relay_pins, reload_config=False, preserved_states=None):
+    def fake_init(relay_pins, reload_config=False, preserved_states=None, errors=None):
         for ha_type, entity_id in announce_now:
             outputs._publish_discovery(id=entity_id, ha_type=ha_type, payload={"name": entity_id})
 

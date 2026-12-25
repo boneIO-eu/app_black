@@ -37,6 +37,8 @@ class Expander:
         self.pins: dict[int, bool] = {}
 
     def configure_pin_as_output(self, pin_number, value):
+        if not 0 <= pin_number <= 15:  # as the driver does
+            raise ValueError(f"Pin number must be 0-15, got {pin_number}")
         self.pins[pin_number] = value
 
     set_pin_value = configure_pin_as_output
@@ -69,6 +71,7 @@ def controller(tmp_path, monkeypatch):
     helper = ConfigHelper(name="black", serial_override="blk0001")
     helper._config_file_path = str(path)
     saved: dict[str, bool] = {}
+    groups: list[dict] = []
 
     outputs = OutputManager.__new__(OutputManager)
     outputs._manager = SimpleNamespace(
@@ -97,7 +100,9 @@ def controller(tmp_path, monkeypatch):
     outputs.grouped_outputs_by_expander = {"mcp1": {}, "mcp2": {}, "pcf1": {}, "pca1": {}}
 
     def read(entries):
-        path.write_text(yaml.safe_dump({"boneio": {"name": "black"}, "output": list(entries)}))
+        path.write_text(yaml.safe_dump(
+            {"boneio": {"name": "black"}, "output": list(entries), "output_group": groups}
+        ))
         return helper.reload_config()["output"]
 
     async def reload(*entries):
@@ -110,7 +115,7 @@ def controller(tmp_path, monkeypatch):
         return outputs.get_output(entries[0]["id"])
 
     return SimpleNamespace(
-        start=start, reload=reload, outputs=outputs, saved=saved, pcf_pins=outputs._pcf["pcf1"].pins,
+        start=start, reload=reload, outputs=outputs, saved=saved, groups=groups, pcf_pins=outputs._pcf["pcf1"].pins,
         pins=outputs._mcp["mcp1"].pins, pins2=outputs._mcp["mcp2"].pins,
     )
 
@@ -377,3 +382,73 @@ async def test_a_led_turns_on_at_its_default_brightness(controller):
     await led.async_turn_on()
 
     assert led.brightness == 32767
+
+
+# A reload goes on past what fails in it, and says at the end what did.
+
+async def test_an_output_that_cannot_be_built_keeps_the_old_one_and_costs_no_other(controller):
+    before = controller.start(entry(interlock_group="gate"), entry("hall", 1))
+    await turned_on(before)
+
+    with pytest.raises(RuntimeError, match="stairs"):
+        await controller.reload(entry(pin=16), entry("hall", 1), entry("cellar", 2))
+
+    outputs = controller.outputs
+    assert set(outputs.get_all_outputs()) == {"stairs", "hall", "cellar"}
+    assert outputs.get_output("stairs") is before
+    assert outputs.grouped_outputs_by_expander["mcp1"]["stairs"] is before
+    assert outputs._interlock_manager.groups == {"gate": {before}}
+    assert ("light", "stairs") in outputs._ha_topics
+    await turned_on(before)
+    assert controller.pins[0] is True
+    await before.async_turn_off()
+    assert controller.pins[0] is False
+
+
+async def test_the_old_output_kept_still_turns_off_by_itself(controller):
+    before = controller.start(entry(momentary_turn_on="200ms"))
+    await turned_on(before)
+
+    with pytest.raises(RuntimeError):
+        await controller.reload(entry(pin=16))
+
+    await until(lambda: before.state == "OFF")
+    assert controller.pins[0] is False
+
+
+async def test_the_old_output_is_not_kept_on_a_terminal_another_one_took(controller):
+    """Two outputs would switch the one relay."""
+    controller.start(entry())
+
+    with pytest.raises(RuntimeError, match="stairs"):
+        await controller.reload(entry(pin=16), entry("hall", 0))
+
+    assert set(controller.outputs.get_all_outputs()) == {"hall"}
+
+
+async def test_a_pin_that_cannot_be_read_does_not_stop_a_reload(controller, monkeypatch):
+    before = controller.start(entry(), entry("hall", 1))
+    await turned_on(before)
+    read, broken = Expander.get_pin_value, [True]
+
+    def get_pin_value(self, pin):
+        if broken and pin == 0:
+            raise OSError("no answer")
+        return read(self, pin)
+
+    monkeypatch.setattr(Expander, "get_pin_value", get_pin_value)
+    now = await controller.reload(entry(), entry("hall", 1))
+    broken.clear()
+
+    assert now is not before and now.is_active is True
+
+
+async def test_a_group_that_cannot_be_built_costs_no_other(controller):
+    controller.start(entry())
+    controller.groups[:] = [{"id": "broken"}, {"id": "all", "outputs": ["stairs"]}]
+
+    with pytest.raises(RuntimeError, match="broken"):
+        await controller.reload(entry())
+
+    assert set(controller.outputs.get_all_output_groups()) == {"all"}
+    assert controller.outputs.get_output("stairs") is not None

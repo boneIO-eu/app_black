@@ -95,7 +95,7 @@ def test_reload_rebinds_after_groups_are_rebuilt():
     )
     with (
         patch.object(om, "_initialize_outputs", side_effect=lambda **kw: order.append("outputs")),
-        patch.object(om, "_configure_output_groups", side_effect=lambda: order.append("groups")),
+        patch.object(om, "_configure_output_groups", side_effect=lambda *_: order.append("groups")),
         patch.object(om, "_broadcast_all_states"),
     ):
         asyncio.new_event_loop().run_until_complete(om.reload_outputs())

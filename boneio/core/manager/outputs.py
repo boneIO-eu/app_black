@@ -275,8 +275,8 @@ class OutputManager:
                 })
         return grouped_outputs
 
-    def _configure_output_groups(self) -> None:
-        """Configure output groups."""
+    def _configure_output_groups(self, errors: list[str] | None = None) -> None:
+        """Configure output groups; ``errors`` as in :meth:`_initialize_outputs`."""
         _LOGGER.info("Configuring output groups. Found %d groups in config.", len(self._outputs_group))
         
         def get_outputs(output_list):
@@ -295,7 +295,7 @@ class OutputManager:
                                    x, list(self._outputs.keys())[:10])
             return outputs
 
-        for group in self._outputs_group:
+        def configure(group: dict) -> None:
             # Create a copy to avoid modifying the cached config
             group_copy = group.copy()
             
@@ -305,7 +305,7 @@ class OutputManager:
                 _LOGGER.warning(
                     "Output group %s doesn't have any members. Omitting.", group_copy.get(ID)
                 )
-                continue
+                return
             
             _id = sanitize_string(group_copy.pop(ID))
             _name = group_copy.pop("name", _id)
@@ -332,6 +332,15 @@ class OutputManager:
             
             # Send initial state to WebSocket
             self._manager.loop.create_task(self._delayed_send_state(output_group))
+
+        for group in self._outputs_group:
+            try:
+                configure(group)
+            except Exception as err:
+                if errors is None:
+                    raise
+                _LOGGER.exception("Could not set up output group '%s'", group.get(ID))
+                errors.append(f"output group '{group.get(ID)}': {err}")
 
     def _create_output_group(self, id: str, name: str, members: list, **kwargs) -> Any:
         """Create an output group instance.
@@ -612,7 +621,8 @@ class OutputManager:
         self, 
         relay_pins: list[dict], 
         reload_config: bool = False,
-        preserved_states: dict[str, bool] | None = None
+        preserved_states: dict[str, bool] | None = None,
+        errors: list[str] | None = None,
     ) -> None:
         """Initialize outputs (relays, switches, lights, LEDs, valves).
         
@@ -620,11 +630,16 @@ class OutputManager:
             relay_pins: List of relay configurations
             reload_config: If True, reload configuration from file and clear existing outputs
             preserved_states: Optional dict of output_id -> is_active state to preserve during reload
+            errors: What failed is added here and the other outputs are built;
+                an output that fails stays as it was. Without it the first
+                failure is raised.
         """
         # Remote outputs come from the remote_outputs section and are not
         # rebuilt here. They are kept as the same objects: a new one would
         # also mean a second state callback on the remote device.
         remote_outputs: dict[str, Any] = {}
+        previous = dict(self._outputs)
+        failed: list[str] = []
         if reload_config:
             remote_outputs = {
                 output_id: output
@@ -654,7 +669,7 @@ class OutputManager:
         
         _LOGGER.debug("Initializing outputs")
         
-        for _config in relay_pins:
+        def set_up(_config: dict) -> None:
             # Create a copy to avoid modifying the cached config
             config_copy = _config.copy()
             
@@ -684,7 +699,7 @@ class OutputManager:
             # Skip if we couldn't determine valid id or name
             if not _id or not _name:
                 _LOGGER.warning("Skipping output with missing id or name: %s", config_copy)
-                continue
+                return
 
             restore_state = config_copy.pop(RESTORE_STATE, False)
             area = config_copy.pop("area", None)
@@ -717,7 +732,7 @@ class OutputManager:
                     'error': 'Expander not available',
                     'message': f"Output '{_id}' ({_name}) skipped - expander not initialized"
                 })
-                continue
+                return
             
             # Store area on output object for later use
             out.area = area
@@ -775,6 +790,19 @@ class OutputManager:
             # Delayed state send
             self._manager.loop.create_task(self._delayed_send_state(out))
 
+        for _config in relay_pins:
+            try:
+                set_up(_config)
+            except Exception as err:
+                if errors is None:
+                    raise
+                output_id = _config.get(ID) or _config.get("boneio_output") or strip_accents(_config.get("name") or "")
+                _LOGGER.exception("Could not set up output '%s'", output_id)
+                errors.append(f"output '{output_id}': {err}")
+                failed.append(output_id)
+
+        self._keep_replaced(previous, failed)
+
         if reload_config:
             self._prune_expander_groups()
 
@@ -790,6 +818,31 @@ class OutputManager:
             if output.interlock_groups:
                 self._interlock_manager.register(output, output.interlock_groups)
 
+    def _keep_replaced(self, previous: dict[str, BasicOutput], failed: list[str]) -> None:
+        """Leave the ``failed`` outputs as they were before the reload.
+
+        Not one whose terminal another output drives now: the two would
+        switch the same relay.
+        """
+        taken = {getattr(output, "terminal", None) for output in self._outputs.values()}
+        for output_id in failed:
+            output = previous.get(output_id)
+            if output is None or output_id in self._outputs or getattr(output, "is_remote", False):
+                continue
+            if output.terminal in taken:
+                continue
+            self._outputs[output_id] = output
+            self._interlock_manager.register(output, output._interlock_groups)
+            if output.output_type not in (NONE, COVER):
+                self._manager._event_bus.add_event_listener(
+                    event_type="output",
+                    entity_id=output_id,
+                    listener_id=f"manager_output_{output_id}",
+                    target=self._relay_callback,
+                )
+            _announce_output(self, output_id, output)
+            _LOGGER.warning("Output '%s' stays as it was before the reload", output_id)
+
     async def reload_outputs(self) -> None:
         """Reload output configuration from file.
         
@@ -803,6 +856,11 @@ class OutputManager:
         
         NOTE: Current output states are preserved during reload to avoid
         unwanted switching. The actual hardware state is maintained.
+
+        Raises:
+            RuntimeError: Some outputs or groups could not be set up. Raised
+                at the end: the others are reloaded, and such an output works
+                as before the reload.
         """
         _LOGGER.info("Reloading output configuration")
         
@@ -888,24 +946,30 @@ class OutputManager:
         # This prevents outputs from switching off during reload
         current_states: dict[str, bool] = {}
         for output_id, output in self._outputs.items():
-            current_states[output_id] = output.is_active
-            _LOGGER.debug(f"Preserving state for {output_id}: {output.is_active}")
+            try:
+                current_states[output_id] = output.is_active
+            except Exception as err:
+                current_states[output_id] = output.state == ON
+                _LOGGER.warning("Could not read output '%s', taking its last known state: %s", output_id, err)
+            _LOGGER.debug("Preserving state for %s: %s", output_id, current_states[output_id])
         
         # THIRD: Reload outputs (this clears old outputs and sends new HA discovery)
         # Pass preserved states to maintain current output states during reload
+        errors: list[str] = []
         announced_before = self._ha_topics
         self._ha_topics = set()
         replaced = dict(self._outputs)
         self._initialize_outputs(
             relay_pins=relay_pins, 
             reload_config=True,
-            preserved_states=current_states
+            preserved_states=current_states,
+            errors=errors,
         )
         self._take_over_timed_turns(replaced)
         
         # FOURTH: Reload output groups with new output references
         self._outputs_group = output_groups
-        self._configure_output_groups()
+        self._configure_output_groups(errors)
 
         # Deleted outputs, a changed type, an output now driving a cover, a
         # dropped duration number: announced before, not any more.
@@ -925,6 +989,9 @@ class OutputManager:
         
         # Broadcast updated states to WebSocket clients
         self._broadcast_all_states()
+
+        if errors:  # all the rest works; whoever asked for the reload is told
+            raise RuntimeError("; ".join(errors))
     
     def _take_over_timed_turns(self, replaced: dict[str, BasicOutput]) -> None:
         """Hand the timed turns the ``replaced`` outputs still had to do to the current ones.
