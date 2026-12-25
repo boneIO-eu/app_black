@@ -532,10 +532,10 @@ async def test_a_siren_and_a_gate_relay_a_restart_brought_back_are_turned_off(ho
 # ── a null in the file ───────────────────────────────────────────────────
 
 
-async def test_a_null_is_as_good_as_a_missing_key(house):  # noqa: F811
+async def test_a_null_that_a_start_refuses_is_told_of_and_takes_nothing(house):  # noqa: F811
     await started(house, {k: v for k, v in LOUD.items() if k != "area"})
     alarm = house.alarm
     house.write({**LOUD, "area": None})
     house.helper._stored = None
-    assert await house.reload() == {}
+    assert "null value not allowed: area" in (await house.reload())["template"]
     assert house.alarm is alarm

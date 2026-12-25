@@ -221,8 +221,7 @@ class AlarmManager:
             alarm: The alarm that keeps running.
             config: Its entry as read now; its codes may be plain again.
         """
-        # Not in the section's model, so a start leaves it out and it is not
-        # among what is compared.
+        # Not among what is compared: it takes no other alarm.
         alarm._allow_frontend_control = config.get("allow_frontend_control", False)
         if _hash_plain_codes([copy.deepcopy(config)]):
             self._migrate_codes_to_hashes(alarm.codes)

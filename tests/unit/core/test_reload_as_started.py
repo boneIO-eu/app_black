@@ -14,6 +14,8 @@ from typing import Any
 
 import pytest
 
+from boneio.components.irrigation import IrrigationZone, WaterSource
+from boneio.components.template.alarm_panel import AlarmOutput, AlarmPinCode, AlarmZone, ZoneInput
 from boneio.core.manager.manager import _plain_actions
 from boneio.core.utils import TimePeriod
 from tests.unit.core.messaging import test_publish_own
@@ -73,6 +75,27 @@ remote_outputs:
   - {{id: 21, remote_source: mqtt, device_id: blk00000a, output_id: out_01, momentary_turn_off: 5000}}
   - {{id: 22, remote_source: mqtt, device_id: blk00000a, output_id: cover_01, output_type: cover}}
 """
+TEMPLATES = """
+template:
+  - {id: alarm, name: Alarm, platform: alarm_control_panel, codes: [{name: me, code: '1234'}], allow_frontend_control: true,
+      arming_time: 20000, delay_time: 30000, trigger_time: 3min, outputs: [{id: fan}],
+      zones: [{name: hall, inputs: [dusk], arm_modes: [armed_away]}]}
+  - {id: gate, name: '', platform: gate_cover, pulse_output: fan, pulse_duration: 700}
+  - {id: heating, platform: thermostat, sensor_id: t1, output_id: fan}
+  - {id: garden, platform: irrigation, valve_open_delay: 2000, zones: [{id: lawn, valve_id: fan, run_duration: 300000}],
+      water_sources: [{id: well, outputs: ['12'], pump_start_valve_delay: 3000}], schedule: [{time: '06:00'}]}
+irrigation: [{id: yard, pause_timeout: 600000, zones: [{id: trees, valve_id: fan, run_duration: 120000}]}]
+"""
+WRITTEN += TEMPLATES
+OTHER_TEMPLATES = """
+template:
+  - {id: alarm, platform: alarm_control_panel, codes: [{name: me, code: '1'}], arming_time: 1s, delay_time: 1s, trigger_time: 1s,
+      code_arm_required: true, zones: []}
+  - {id: gate, name: Gate, platform: gate_cover, control_mode: open_only, pulse_output: fan, device_class: door, open_sensor: dusk}
+  - {id: heating, platform: thermostat, sensor_id: t1, output_id: fan, mode: 'off', target_temperature: 9, hysteresis: 2}
+  - {id: garden, platform: irrigation, repeat: 3, reverse: true, zones: [{id: lawn, valve_id: fan, run_duration: 9min}]}
+irrigation: [{id: yard, valve_overlap: 5s, zones: [{id: trees, valve_id: fan, run_duration: 9min, run_every_n: 3}]}]
+"""
 #: The same entries saying everything they can otherwise, and none of what is added.
 OTHERWISE = f"""{HEAD}
 output:
@@ -87,11 +110,15 @@ event:
   - {{id: slow, boneio_input: in_03, sequence_mode: immediate}}
 binary_sensor: [{{id: dusk, boneio_input: in_02, bounce_time: 90ms, inverted: true}}]
 remote_inputs: [{{id: garage_btn, remote_source: mqtt, device_id: blk00000a, input_id: in_04, double_click_duration: 900}}]
-"""
+""" + OTHER_TEMPLATES
 SECTIONS = ["output", "output_group", "cover", "cover_group", "event", "binary_sensor", "virtual_switch", "schedule",
-            "threshold", "remote_devices", "remote_inputs", "remote_outputs", "areas"]
+            "threshold", "remote_devices", "remote_inputs", "remote_outputs", "areas", "template", "irrigation"]
 #: Attributes that change while the application runs.
 LIVE = ("state", "time", "timestamp", "momentary_due", "running", "next_fire", "history", "sent", "heard")
+
+
+#: What templates and irrigation controllers are made of.
+PARTS = (AlarmZone, ZoneInput, AlarmOutput, AlarmPinCode, IrrigationZone, WaterSource)
 
 
 def _plain(value: Any) -> Any:
@@ -102,6 +129,8 @@ def _plain(value: Any) -> Any:
         return {str(k): _plain(v) for k, v in value.items()}
     if isinstance(value, (list, tuple, set)):
         return [_plain(v) for v in value]
+    if isinstance(value, PARTS):
+        return {name: getattr(v, "id", None) or _plain(v) for name, v in vars(value).items()}
     return value if isinstance(value, (str, int, float)) else None
 
 
@@ -113,6 +142,9 @@ def settings(manager: Any) -> dict[str, dict[str, Any]]:
         ("cover", manager.covers._covers), ("cover group", manager.covers._groups),
         ("input", manager.inputs._inputs), ("flag", manager.virtual_switches._switches),
         ("schedule", {entry.id: entry for entry in manager.scheduler._entries}),
+        ("template", {item.id: item for kind in (manager.templates._thermostats, manager.templates._alarms, manager.templates._gates)
+                      for item in kind.items}),
+        ("irrigation", manager.irrigation.controllers),
     ):
         for key, thing in things.items():
             names = {*getattr(thing, "__dict__", {}), *(n for c in type(thing).__mro__ for n in getattr(c, "__slots__", ()))}
@@ -161,6 +193,8 @@ async def test_a_save_applies_what_a_start_would(application, before):
         started = settings(ctl.manager)
     assert started["schedule 'eve'"]["catch_up"] == 900 and len(started["input 'dusk'"]["conditions"]) == 2
     assert started["input 'btn'"]["_actions"]["long"][1]["min_duration"] == 3000
+    assert started["irrigation 'garden'"]["_zones"][0]["run_duration"] == 300
+    assert started["template 'alarm'"]["_delay_time_s"] == 30 and started["template 'alarm'"]["_allow_frontend_control"]
     assert started["input 'garage_btn'"]["_mqtt_sequences"]["double_then_long"] is True
 
     async with application(before) as ctl:
@@ -194,6 +228,46 @@ async def test_a_save_that_changes_nothing_leaves_a_delayed_step_waiting(applica
         await save(ctl.manager, WRITTEN)
 
         assert ctl.manager._pending_delayed_actions == waiting
+
+
+async def test_the_first_save_after_a_start_builds_no_template_anew(application):
+    async with application(WRITTEN) as ctl:
+        manager = ctl.manager
+
+        def built():
+            return [*manager.templates._thermostats.items, *manager.templates._alarms.items, *manager.templates._gates.items,
+                    *manager.irrigation.controllers.values()]
+
+        before = built()
+        assert len(before) == 5
+        await save(manager, WRITTEN)
+        assert built() == before
+        await save(manager, WRITTEN.replace("run_duration: 300000", "run_duration: 5min").replace("delay_time: 30000", "delay_time: 30s"))
+        assert built() == before
+
+
+async def test_a_template_that_does_not_read_goes_on_as_it_was(application):
+    async with application(WRITTEN) as ctl:
+        manager = ctl.manager
+        alarm, garden, yard = (
+            manager.templates.alarm_manager.get("alarm"), manager.irrigation.controllers["garden"], manager.irrigation.controllers["yard"])
+        await alarm.handle_command("", "TRIGGER")
+        await garden.start_full_cycle()
+        broken = (WRITTEN.replace("delay_time: 30000", "delay_time: soon").replace("platform: thermostat", "platform: kettle")
+                  .replace("valve_open_delay: 2000", "valve_open_delay: soon").replace("pause_timeout: 600000", "pause_timeout: soon"))
+        Path(manager._config_helper._config_file_path).write_text(broken, encoding="utf-8")
+        result = await manager.reload_config(["template"])
+
+        why = {failed["section"]: failed["error"] for failed in result["failed_sections"]}
+        assert why.keys() == {"template", "irrigation"} and "irrigation 'yard': " in why["irrigation"]
+        for entry in ("template 'alarm': ", "template 'heating': ", "template 'garden': "):
+            assert entry in why["template"]
+        assert "1234" not in str(why)
+        assert manager.templates.alarm_manager.get("alarm") is alarm and alarm.state == "triggered"
+        assert manager.templates.thermostat_manager.get("heating") is not None
+        assert list(manager.irrigation.controllers.values()) == [yard, garden] and garden.state == "RUNNING"
+        await manager.message_bus.deliver(garden._cmd_topic(), "OFF")
+        assert garden.state == "IDLE"
 
 
 async def test_an_entry_that_does_not_read_leaves_what_it_configured_as_it_was(application):

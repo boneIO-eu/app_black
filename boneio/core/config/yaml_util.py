@@ -688,14 +688,24 @@ def normalize_section(section: str, data: Any, left_out: list[str] | None = None
     return kept
 
 
+def ids_unread(written: list, read: list) -> set[str]:
+    """The ids of entries that :func:`section_as_started` left out: what runs under them goes on as it was."""
+
+    def ids(entries: list) -> set[str]:
+        return {str(e["id"]).strip() for e in entries if isinstance(e, dict) and e.get("id")}
+
+    return ids(written) - ids(read)
+
+
 def section_as_started(config: dict, section: str, left_out: list[str] | None = None) -> list:
     """A section that is a list, from a configuration the fast reload read, as start-up would have built it.
 
     :func:`normalize_section` and then the board mapping, which adds to an
     input or output what is no field of its model. An entry that does not read
     is left out, its reason in ``left_out``. It is not a deleted one: outputs,
-    output groups, covers, inputs, virtual switches, ADC and 1-Wire sensors
-    compare with the section as written and go on as they were. Schedules,
+    output groups, covers, inputs, virtual switches, ADC and 1-Wire sensors,
+    templates and irrigation compare with the section as written and go on as
+    they were. Schedules,
     thresholds, remote inputs and remote outputs are built anew by each
     reload, so those are gone until their entry reads.
     """

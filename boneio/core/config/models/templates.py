@@ -107,6 +107,9 @@ class Template(Model):
         None, description="List of PIN codes with user names for arming/disarming the alarm."
     )
     code_arm_required: bool = Field(False, description="Whether code is required to arm the alarm.")
+    allow_frontend_control: bool = Field(
+        False, description="Whether the alarm can be armed and disarmed in the panel (alarm_control_panel only)."
+    )
     arming_time: StrPeriod | None = Field(
         None, description="Time before alarm is armed after arming command. Example 30s."
     )

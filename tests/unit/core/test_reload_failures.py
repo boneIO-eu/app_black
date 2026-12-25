@@ -92,7 +92,7 @@ async def failed_async(reload) -> str:
     ({**THERMOSTAT, "id": "bad", "sensor_id": ""}, "thermostat 'bad': id, sensor_id(s)"),
     ({**GATE, "id": "bad", "pulse_output": "gone"}, "gate cover 'bad': pulse_output 'gone' not found"),
     ({**GATE, "id": "bad", "control_mode": "separate"}, "gate cover 'bad': open_output or close_output"),
-    ({"id": "bad", "platform": "kettle"}, "template 'bad': unknown platform 'kettle'"),
+    ({"id": "bad", "platform": "kettle"}, "template 'bad': "),
     ({**THERMOSTAT, "id": ""}, "thermostat '': no id"),
 ])
 async def test_a_template_that_cannot_work_costs_no_other(house, bad, why):
@@ -157,7 +157,7 @@ async def test_an_alarm_without_an_id_shows_its_codes_nowhere(house, caplog):
 
 
 @pytest.mark.parametrize(("bad", "why"), [
-    ({"id": "bad", "zones": [{"id": "z", "valve_id": "gone"}]},
+    ({"id": "bad", "zones": [{"id": "z", "valve_id": "gone", "run_duration": "5min"}]},
      "irrigation 'bad': zone 'z': valve 'gone' not found; no zone is left"),
     ({"id": "bad", "zones": []}, "irrigation 'bad': no zone is left"),
     ({"id": "bad", "zones": [{"id": "z", "valve_id": "fan"}], "multiplier": "much"}, "irrigation 'bad': "),
@@ -176,7 +176,7 @@ async def test_a_zone_or_water_source_left_out_is_told_of_and_the_rest_waters(ho
     irrigation = IrrigationManager(house, [])
     house.config = {"irrigation": [{
         **GARDEN,
-        "zones": [*GARDEN["zones"], {"id": "beds", "valve_id": "gone"}],
+        "zones": [*GARDEN["zones"], {"id": "beds", "valve_id": "gone", "run_duration": "5min"}],
         "water_sources": [{"id": "well", "outputs": ["gone"]}],
     }]}
     why = await failed_async(irrigation.reload_irrigation())
@@ -301,9 +301,10 @@ async def test_an_input_that_cannot_work_costs_no_other(house, monkeypatch):
 
 #: Entries of which one names what is not there, one fails on an error of somebody else's.
 READ_BY_A_KEY = {
-    "zones": lambda text: ("irrigation", {"irrigation": [{"id": "g", "zones": [{"id": text, "valve_id": "gone"}]}]}),
+    "zones": lambda text: ("irrigation", {"irrigation": [{"id": "g", "zones": [{"id": text, "valve_id": "gone", "run_duration": "5min"}]}]}),
     "foreign": lambda text: ("irrigation", {"irrigation": [
-        {"id": "g", "zones": [{"id": "z", "valve_id": "fan"}], "multiplier": f"x{text}"}]}),
+        {"id": "g", "zones": [{"id": "z", "valve_id": "fan", "run_duration": "5min"}],
+         "schedule": [{"time": "06:00", "days": text}]}]}),
     "alarm": lambda text: ("template", {"template": [{**ALARM, "outputs": [{"id": text}]}]}),
 }
 

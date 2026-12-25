@@ -39,6 +39,12 @@ All notable changes to boneIO Black are documented in this file.
   before a cycle repeats, and a water source chosen during a cycle no longer
   leaves the running one on. When an idle irrigation controller is saved or
   removed, its valves and pumps that are on are turned off.
+- **Saving templates or irrigation reads times as a start does.** A time without a
+  unit is in milliseconds, but a save took it for seconds until the next restart:
+  `run_duration: 300000` watered for days instead of five minutes. An entry that
+  cannot be read is named, and what it configured goes on as it was.
+- **"Allow control from the panel" of an alarm survives a restart.** It worked only
+  from a save of the templates until the next restart.
 - **Saving one template leaves the others running.** A save of a thermostat used
   to build every thermostat, alarm, gate and irrigation controller again: it
   silenced a sounding siren, broke off the exit or entry delay of an alarm and

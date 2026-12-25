@@ -29,7 +29,7 @@ def _config(*zones: str) -> list[dict]:
         {
             "id": "ogrod",
             "name": "Ogród",
-            "zones": [{"id": z, "valve_id": f"OUT_{i:02d}"} for i, z in enumerate(zones, 1)],
+            "zones": [{"id": z, "valve_id": f"OUT_{i:02d}", "run_duration": "5min"} for i, z in enumerate(zones, 1)],
         }
     ]
 

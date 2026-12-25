@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from boneio.const import ON
 from boneio.core.config.config_helper import same_section
+from boneio.core.config.yaml_util import ids_unread, section_as_started
 from boneio.core.manager.templates.alarm import AlarmManager, _hash_plain_codes
 from boneio.core.manager.templates.gate_cover import GateCoverManager
 from boneio.core.manager.templates.thermostat import ThermostatManager
@@ -233,11 +234,18 @@ class TemplateManager:
 
     def _configure(self, manager: Any, entry: dict[str, Any]) -> None:
         """Build one entry and keep what it was built from."""
-        built_from = copy.deepcopy(entry)
-        _hash_plain_codes([built_from])
+        built_from = self._compared(entry)
         there = self._outputs_there(entry)
         missing = list(manager.configure(entry) or ())
         self._built[entry["platform"], entry["id"]] = built_from, there, missing
+
+    @staticmethod
+    def _compared(entry: dict[str, Any]) -> dict[str, Any]:
+        """``entry`` as it is compared with another reading of it: codes hashed, without what needs no rebuild."""
+        compared = copy.deepcopy(entry)
+        compared.pop("allow_frontend_control", None)
+        _hash_plain_codes([compared])
+        return compared
 
     def _outputs_there(self, entry: dict[str, Any]) -> set[str]:
         """Which of the outputs ``entry`` names are registered now."""
@@ -258,9 +266,7 @@ class TemplateManager:
         built = self._built.get((entry["platform"], entry["id"]))
         if built is None or sum(item.id == entry["id"] for item in manager.items) != 1:
             return False
-        now = copy.deepcopy(entry)
-        _hash_plain_codes([now])
-        return same_section("template", [built[0]], [now]) and built[1] == self._outputs_there(entry)
+        return same_section("template", [built[0]], [self._compared(entry)]) and built[1] == self._outputs_there(entry)
 
     async def _replace(self, platform: str, manager: Any, entity_id: str, entry: dict[str, Any] | None) -> None:
         """Stop and forget every entity of this id, then build ``entry``, if any.
@@ -289,7 +295,8 @@ class TemplateManager:
         only if that gives something else than what runs: its configuration
         changed, or an output it names appeared or is gone. Any other keeps
         its object with state and timers - an alarm stays armed or triggered -
-        and is only announced and published again.
+        and is only announced and published again. Of an entry that does not
+        read, what runs under its id goes on as it was.
 
         Raises:
             RuntimeError: Some entries, or parts of them, do not work. Raised
@@ -304,17 +311,17 @@ class TemplateManager:
             "gate_cover": ("gate cover", self._gates),
         }
         errors: list[str] = []
+        # Irrigation is IrrigationManager's, though it stands in this section.
+        written = [e for e in config.get("template") or [] if e.get("platform") != "irrigation"]
+        entries = section_as_started({"template": written}, "template", errors)
+        unread = ids_unread(written, entries)
 
         # Build maps of new entities by ID
         new: dict[str, dict[str, dict[str, Any]]] = {platform: {} for platform in kinds}
-        for entry in config.get("template") or []:
-            platform = entry.get("platform", "")
+        for entry in entries:
+            platform = entry["platform"]
             eid = entry.get("id", "")
-            if platform == "irrigation":
-                continue  # IrrigationManager's, though it stands in this section
-            if platform not in kinds:
-                errors.append(Reason(f"template '{eid}': unknown platform '{platform}'"))
-            elif not eid:
+            if not eid:
                 errors.append(Reason(f"{kinds[platform][0]} '': no id"))
             else:
                 if eid in new[platform]:
@@ -323,7 +330,7 @@ class TemplateManager:
 
         # --- Remove deleted ---
         for platform, (_, manager) in kinds.items():
-            for eid in {item.id for item in manager.items} - set(new[platform]):
+            for eid in {item.id for item in manager.items} - set(new[platform]) - unread:
                 await self._replace(platform, manager, eid, None)
 
         # --- Add new / update existing ---
@@ -345,7 +352,7 @@ class TemplateManager:
                 except Exception as err:
                     _LOGGER.error("Failed to configure %s '%s': %s", kind, eid, err)
                     errors.append(reason_of(err, f"{kind} '{eid}'"))
-            order = list(new[platform])
+            order = [entry.get("id") for entry in written]
             manager._items = sorted(manager.items, key=lambda item, order=order: order.index(item.id))
 
         # --- Announce what was left running ---

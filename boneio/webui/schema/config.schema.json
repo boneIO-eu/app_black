@@ -6443,6 +6443,28 @@
             "description": "Whether code is required to arm the alarm.",
             "title": "Code arm required"
           },
+          "allow_frontend_control": {
+            "oneOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "yes",
+                  "no",
+                  "true",
+                  "false",
+                  "on",
+                  "off"
+                ],
+                "x-yaml-boolean": true
+              }
+            ],
+            "default": false,
+            "description": "Whether the alarm can be armed and disarmed in the panel (alarm_control_panel only).",
+            "title": "Allow frontend control"
+          },
           "arming_time": {
             "type": [
               "number",

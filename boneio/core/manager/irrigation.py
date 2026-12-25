@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from boneio.const import NEXT_VALVE, ON, PAUSE, RESUME
 from boneio.core.config.config_helper import same_section
+from boneio.core.config.yaml_util import ids_unread, section_as_started
 from boneio.core.utils.timeperiod import parse_time_to_seconds
 from boneio.exceptions import Reason, joined, raise_failed, reason_of
 from boneio.integration.homeassistant import (
@@ -335,7 +336,8 @@ class IrrigationManager:
         without requiring a full application restart. A controller is built
         anew only if that gives something else than what runs: its
         configuration changed, or an output it names appeared or is gone. Any
-        other waters on, and is only announced and published again.
+        other waters on, and is only announced and published again; so does,
+        as it was, the controller of an entry that does not read.
 
         Raises:
             ReloadFailed: Some controllers, or parts of them, do not work, by
@@ -345,15 +347,23 @@ class IrrigationManager:
         _LOGGER.info("Reloading irrigation configuration")
 
         config = self._manager._config_helper.get_config()
-        # Read from dedicated irrigation section
-        new_irrigation_config: list[tuple[str, dict[str, Any]]] = [
-            ("irrigation", cfg) for cfg in config.get("irrigation") or []
-        ]
-        # Also include irrigation entries from template section
-        for entry in config.get("template") or []:
-            if entry.get("platform") == "irrigation":
-                new_irrigation_config.append(("template", entry))
         failed: dict[tuple[str, str], list[str]] = {}
+        # From the section of its own, then from the template section
+        written: list[dict[str, Any]] = []
+        new_irrigation_config: list[tuple[str, dict[str, Any]]] = []
+        for section, listed in (
+            ("irrigation", config.get("irrigation") or []),
+            ("template", [e for e in config.get("template") or [] if e.get("platform") == "irrigation"]),
+        ):
+            unreadable: list[str] = []
+            written += listed
+            new_irrigation_config += [(section, cfg) for cfg in section_as_started({section: listed}, section, unreadable)]
+            if unreadable:
+                failed[section, "irrigation"] = unreadable
+        unread = ids_unread(written, [cfg for _, cfg in new_irrigation_config]) & set(self._controllers)
+        # Not in the irrigation section's model, so a start leaves it out; only
+        # the announcement reads it.
+        areas = {str(cfg.get("id", "")).strip(): cfg.get("area") for cfg in written}
 
         entries: dict[str, tuple[str, dict[str, Any]]] = {}
         twice: set[str] = set()
@@ -378,13 +388,13 @@ class IrrigationManager:
         # Every controller registers its handlers again below; whatever is
         # left without one afterwards belongs to nothing that exists. One that
         # waters on hears its commands also while another takes time to stop.
-        listening = tuple(self._controllers[ctrl_id]._cmd_topic().removesuffix("set") for ctrl_id in kept)
+        listening = tuple(self._controllers[ctrl_id]._cmd_topic().removesuffix("set") for ctrl_id in kept | unread)
         self._topic_handlers = {
             topic: handler for topic, handler in self._topic_handlers.items() if topic.startswith(listening)
         }
 
         # Stop & remove deleted controllers
-        for ctrl_id in set(self._controllers) - set(entries):
+        for ctrl_id in set(self._controllers) - set(entries) - unread:
             _LOGGER.info("Removing irrigation controller '%s'", ctrl_id)
             # Remove HA discovery for this controller
             self._remove_discovery(await self._drop(ctrl_id))
@@ -397,15 +407,13 @@ class IrrigationManager:
             try:
                 if ctrl_id in kept:
                     ctrl = self._controllers[ctrl_id]
-                    # Not in the irrigation section's model, so a start leaves it
-                    # out and _runs_as cannot see it; only the announcement reads it.
-                    ctrl.area_id = cfg.get("area")
                     problems += self._built[ctrl_id][2]
                 else:
                     if ctrl_id in self._controllers:
                         await self._drop(ctrl_id)
                     ctrl = self._build_controller(cfg, problems)
                 if ctrl is not None:
+                    ctrl.area_id = areas[ctrl_id] or None
                     self._controllers[ctrl_id] = ctrl
 
                     # Subscribe, publish discovery, start schedules
@@ -421,7 +429,7 @@ class IrrigationManager:
             if problems:
                 failed.setdefault((section, "irrigation"), []).append(joined(problems, f"irrigation '{ctrl_id}'"))
         # In the order of the configuration, as the panel lists them.
-        self._controllers = {ctrl_id: self._controllers[ctrl_id] for ctrl_id in entries if ctrl_id in self._controllers}
+        self._controllers = {ctrl_id: self._controllers[ctrl_id] for ctrl_id in areas if ctrl_id in self._controllers}
         self.rebind_outputs()
 
         # Unsubscribe topics of controllers, zones and schedules that are gone
