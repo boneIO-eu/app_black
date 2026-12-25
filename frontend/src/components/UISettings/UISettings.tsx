@@ -1878,7 +1878,7 @@ export default function UISettings() {
               {changedElsewhere.includes(activeSection) && (
                 <div role="alert" className="alert alert-warning mb-4">
                   <span>{t('settings.changed_elsewhere')}</span>
-                  <button type="button" className="btn btn-sm" onClick={() => takeChangedElsewhere(activeSection)}>
+                  <button type="button" className="btn btn-sm whitespace-nowrap" onClick={() => takeChangedElsewhere(activeSection)}>
                     {t('settings.take_stored_version')}
                   </button>
                 </div>
