@@ -371,14 +371,19 @@ class ReasonError(HTTPException):
     gets it from :func:`tell_reason`.
     """
 
-    def __init__(self, what: str, err: Exception) -> None:
+    def __init__(self, what: str, err: Exception, cleared: list[str] | None = None) -> None:
         super().__init__(status_code=500, detail=f"{what}: {err}")
         self.full = f"{what}: {getattr(err, 'reason', err)}"
+        #: ``cleared_sections`` of the reload this is about.
+        self.cleared = cleared or []
 
 
 async def tell_reason(request: Request, err: ReasonError) -> JSONResponse:
     """The answer to a request that ended in a :class:`ReasonError`."""
-    return JSONResponse({"detail": err.detail if reads_only(request) else err.full}, status_code=err.status_code)
+    body: dict[str, Any] = {"detail": err.detail if reads_only(request) else err.full}
+    if err.cleared:
+        body["cleared_sections"] = err.cleared
+    return JSONResponse(body, status_code=err.status_code)
 
 
 def _masked(config: dict, request: Request | None) -> dict:
@@ -1274,8 +1279,9 @@ async def append_section_entries(
     if written is None:
         return {"written": False, "reloaded": True, "applied": True}
     invalidate_config_cache()
-    not_applied = await reload_after_save([section], request)
-    return {"written": True, "reloaded": not not_applied, **outcome(not_applied)}
+    cleared: list[str] = []
+    not_applied = await reload_after_save([section], request, cleared)
+    return {"written": True, "reloaded": not not_applied, **outcome(not_applied, cleared)}
 
 
 async def _announce_reload(sections: list[str], done: bool) -> None:
@@ -1358,7 +1364,8 @@ async def reload_configuration(
             told = _for_readers(failed)
             if result["status"] == "partial":
                 return result if _is_administrator(request) else {**result, "failed_sections": told}
-            raise ReasonError("Reload", ConfigurationException(listed(told), reason=listed(failed)))
+            raise ReasonError("Reload", ConfigurationException(listed(told), reason=listed(failed)),
+                              result.get("cleared_sections"))
         if result.get("status") == "error":
             # Fixed words, or the place in the files that does not load.
             message = result.get("message", "Failed to reload configuration")
@@ -1373,15 +1380,20 @@ async def reload_configuration(
         raise ReasonError("Error reloading config", ConfigurationException(why.for_readers, reason=why)) from e
 
 
-async def reload_after_save(sections: list[str], request: Request | None = None) -> list[dict]:
+async def reload_after_save(
+    sections: list[str], request: Request | None = None, cleared: list[str] | None = None
+) -> list[dict]:
     """Apply ``sections``, which are stored already; what is not applied, as ``[{"section", "error"}]``.
 
     Never raises for a reload that failed: the change is stored either way,
     and an error would say that it is not. The reasons are those a reader is
-    told unless ``request`` is an administrator's.
+    told unless ``request`` is an administrator's. ``cleared`` gets the
+    sections the reload put right beside them, for :func:`outcome`.
     """
     try:
         result = await _reload(sections)
+        if cleared is not None:
+            cleared += result.get("cleared_sections") or []
     except Exception as err:  # noqa: BLE001
         _LOGGER.error("Saved, not applied: %s: %s", ", ".join(sections), err, exc_info=True)
         failed = [{"section": section, "error": reason_of(err)} for section in sections]
@@ -1403,7 +1415,8 @@ async def apply_saved(section: str, saved: dict, request: Request | None) -> dic
         return outcome([{"section": section, "error": NEEDS_RESTART}])
     if section in RESTART_REQUIRED_SECTIONS:
         return outcome([])  # what runs is what is stored: put back so, or adopted by the save
-    return outcome(await reload_after_save([section], request))
+    cleared: list[str] = []
+    return outcome(await reload_after_save([section], request, cleared), cleared)
 
 
 def _is_administrator(request: Request | None) -> bool:
@@ -1416,9 +1429,10 @@ def listed(failed: list[dict]) -> str:
     return "; ".join(f"{entry['section']}: {entry['error']}" for entry in failed)
 
 
-def outcome(not_applied: list[dict]) -> dict:
+def outcome(not_applied: list[dict], cleared: list[str] | None = None) -> dict:
     """What an answer to a save says of :func:`reload_after_save`'s result."""
-    return {"applied": False, "not_applied": not_applied} if not_applied else {"applied": True}
+    said: dict[str, Any] = {"applied": False, "not_applied": not_applied} if not_applied else {"applied": True}
+    return said | ({"cleared_sections": cleared} if cleared else {})
 
 
 @router.get("/config/checksum")

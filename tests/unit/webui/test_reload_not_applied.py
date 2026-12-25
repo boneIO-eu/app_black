@@ -93,7 +93,21 @@ def test_a_reload_that_breaks_off_shows_a_reader_no_text_of_the_error(panel, rel
     assert viewer.status_code == 500 and viewer.json()["detail"] == f"Error reloading config: {HIDDEN}"
 
 
+def test_a_failed_reload_names_what_it_put_right_beside(panel, reload):
+    assert "cleared_sections" not in (reload(ERROR) or panel(Role.ADMIN)).json()
+    reload({**ERROR, "cleared_sections": ["cover_group"]})
+    for role in (Role.ADMIN, Role.VIEWER):
+        assert panel(role).json()["cleared_sections"] == ["cover_group"]
+
+
 # ── what was stored before ───────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("failed", [[], [WRONG]])
+async def test_an_answer_to_a_save_names_what_its_reload_put_right_beside(device, reload, failed):  # noqa: F811
+    reload({"status": "partial" if failed else "success", "failed_sections": failed, "cleared_sections": ["cover_group"]})
+    said = await config_core.apply_saved("output", {}, ADMIN)
+    assert said["applied"] is not bool(failed) and said["cleared_sections"] == ["cover_group"]
 
 
 async def test_reload_after_save_never_raises_and_says_what_is_not_applied(device, reload):  # noqa: F811

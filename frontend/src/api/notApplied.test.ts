@@ -63,6 +63,15 @@ it('drops what the answer says was put right beside what was asked', () => {
   expect(notAppliedList()).toEqual([]);
 });
 
+it('drops it also when what was asked failed whole', async () => {
+  recordNotApplied(['remote_outputs'], [{ section: 'remote_outputs', error: 'old' }]);
+  net.post.mockRejectedValueOnce({ response: { status: 500, data: {
+    detail: 'Reload: output: no pin', cleared_sections: ['remote_outputs'],
+  } } });
+  await reloadSections(['output']);
+  expect(notAppliedList().map(({ section, error }) => ({ section, error }))).toEqual([{ section: 'output', error: 'no pin' }]);
+});
+
 it('keeps what another save is told while one notice is closed', () => {
   const record = recorder(['output']);
   clearNotApplied();

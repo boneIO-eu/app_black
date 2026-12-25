@@ -415,7 +415,9 @@ async def _save_or_propose(
                 client=getattr(getattr(request, "client", None), "host", None),
                 where=f"'{section}' by '{key.name}'",
             )
-    return {"saved": True, **config_core.outcome(await config_core.reload_after_save(list(sections), request))}
+    cleared: list[str] = []
+    not_applied = await config_core.reload_after_save(list(sections), request, cleared)
+    return {"saved": True, **config_core.outcome(not_applied, cleared)}
 
 
 class RopamFile(BaseModel):

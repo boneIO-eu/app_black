@@ -12,12 +12,12 @@ import App from './App';
 import { WebSocketContext } from './contexts/WebSocketContext';
 
 const { socket, passThrough } = vi.hoisted(() => ({
-  socket: { send: (_message: unknown) => {} },
+  socket: { send: (_message: unknown) => {}, connected: (_yes: boolean) => {}, refetch: vi.fn(async () => {}) },
   passThrough: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock('./hooks/useWebSocket', async (importOriginal) => {
   const addMessageListener = (listener: (message: unknown) => void) => { socket.send = listener; return () => {}; };
-  const addConnectionStateListener = () => () => {};
+  const addConnectionStateListener = (listener: (yes: boolean) => void) => { socket.connected = listener; return () => {}; };
   return {
     ...(await importOriginal<typeof import('./hooks/useWebSocket')>()),
     requestStateResync: vi.fn(),
@@ -31,7 +31,7 @@ vi.mock('./hooks/useAuth', () => ({
 }));
 vi.mock('./contexts/AppInitContext', () => ({
   AppInitProvider: passThrough,
-  useAppInit: () => ({ isApiAvailable: true, panelState: 'ok', isLoading: false, needsOnboarding: false }),
+  useAppInit: () => ({ isApiAvailable: true, panelState: 'ok', isLoading: false, needsOnboarding: false, refetch: socket.refetch }),
 }));
 vi.mock('./contexts/ConfigContext', () => ({ ConfigProvider: passThrough }));
 vi.mock('./contexts/TranslationContext', () => ({ TranslationProvider: passThrough }));
@@ -81,4 +81,11 @@ it('leaves nothing of the old configuration for a settings page opened later', a
   expect(forgetConfig).not.toHaveBeenCalled();
   await send(reload(false));
   expect(forgetConfig).toHaveBeenCalledTimes(1);
+});
+
+it('asks whether the controller restarted when the connection comes back, not when it is first made', async () => {
+  await act(() => socket.connected(true));
+  expect(socket.refetch).not.toHaveBeenCalled();
+  await act(() => { socket.connected(false); socket.connected(true); });
+  expect(socket.refetch).toHaveBeenCalledTimes(1);
 });

@@ -218,7 +218,7 @@ function AppContent() {
   const [covers, setCovers] = useState<CoverEvent[]>([]);
   const [groups, setGroups] = useState<GroupEvent[]>([]);
   const { isAuthenticated, isAuthRequired } = useAuth();
-  const { isApiAvailable, panelState } = useAppInit();
+  const { isApiAvailable, panelState, refetch } = useAppInit();
   const { error, addMessageListener, addConnectionStateListener } = useWebSocket();
 
   // Select all text in number inputs on focus for better mobile UX.
@@ -275,14 +275,18 @@ function AppContent() {
     if (!isAuthenticated && isAuthRequired) return;
     if (!isApiAvailable) return;
 
+    let dropped = false;
     const unsubscribe = addConnectionStateListener((connected) => {
       if (connected) {
         requestStateResync();
+        // It may have restarted meanwhile, faster than the next check finds out.
+        if (dropped) void refetch();
       }
+      dropped = !connected;
     });
 
     return unsubscribe;
-  }, [addConnectionStateListener, isAuthenticated, isAuthRequired, isApiAvailable]);
+  }, [addConnectionStateListener, isAuthenticated, isAuthRequired, isApiAvailable, refetch]);
 
   // Use a ref to hold the latest message handler so the listener subscription
   // never needs to be torn down and re-created. This eliminates the race window

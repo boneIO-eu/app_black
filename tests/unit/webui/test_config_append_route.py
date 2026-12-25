@@ -53,6 +53,13 @@ async def test_append_keeps_the_file_and_adds_only_the_entry(device):
     state.manager.reload_config.assert_awaited_once_with(reload_sections=["remote_outputs"])
 
 
+async def test_append_names_what_its_reload_put_right_beside(device):
+    state, _ = device
+    state.manager.reload_config.return_value = {"status": "success", "cleared_sections": ["cover_group"]}
+    reply = await config_core.append_section_entries("remote_outputs", [NEW])
+    assert reply["cleared_sections"] == ["cover_group"]
+
+
 async def test_an_entry_already_there_as_it_is_is_skipped(device):
     state, config_file = device
     before = config_file.read_text()

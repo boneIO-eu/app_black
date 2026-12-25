@@ -10,6 +10,7 @@ from pathlib import Path
 
 from boneio.core import system_ops
 import re
+import secrets
 import subprocess
 import time
 from datetime import datetime
@@ -286,6 +287,10 @@ async def get_version(
     return payload
 
 
+#: Another one for each start of the application: how a page tells a restart from a lost network.
+BOOT_ID = secrets.token_hex(8)
+
+
 @router.get("/init")
 async def get_init(
     request: Request,
@@ -404,6 +409,7 @@ async def get_init(
 
     return {
         "version": __version__,
+        "boot_id": BOOT_ID,
         "name": config_helper.name,
         **serial_fields,
         "auth_required": auth_required,

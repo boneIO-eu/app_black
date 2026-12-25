@@ -1,7 +1,7 @@
 /**
  * What was saved and does not run: the reasons the controller gives for a
  * reload that failed, kept until their section is saved well, they are
- * closed, or the session or the controller they came from is gone (shown by
+ * closed, the session ends or the controller restarts (shown by
  * `NotAppliedNotice`).
  */
 import { useSyncExternalStore } from 'react';
@@ -80,7 +80,7 @@ export function recordNotApplied(asked: string[], failed: NotApplied[], cleared:
 export const clearNotApplied = (): void => changed([]);
 
 let session = 0;
-/** The session ended or the controller went away: nothing told before holds. */
+/** The session ended or the controller restarted: nothing told before holds. */
 export function forgetNotApplied(): void {
   session += 1;
   clearNotApplied();
@@ -95,7 +95,9 @@ export function recorder(asked: string[]): (answer: unknown) => NotApplied[] {
   const at = session;
   return (answer) => {
     const failed = notApplied(asked, answer);
-    const cleared = (answer as { cleared_sections?: string[] } | null | undefined)?.cleared_sections;
+    const failure = answer as { response?: { data?: unknown } } | null | undefined;
+    const body = failure?.response ? failure.response.data : answer;
+    const cleared = (body as { cleared_sections?: string[] } | null | undefined)?.cleared_sections;
     if (at === session) recordNotApplied(asked, failed, cleared);
     return failed;
   };

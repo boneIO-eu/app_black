@@ -68,7 +68,8 @@ All notable changes to boneIO Black are documented in this file.
 - **The panel says when not everything saved works, and why.** After saving a
   section, approving a proposal or adding a device, an entry that the
   controller could not apply is listed with the reason at the top of the panel,
-  until you close it or save that section again without errors. Before, the
+  until you close it, save that section again without errors or the controller
+  restarts. Before, the
   panel showed such a save as done.
 - **Settings → Backups loads a whole configuration from one YAML text.** Paste
   it or choose a `.yaml` file, for example one downloaded from the demo. The

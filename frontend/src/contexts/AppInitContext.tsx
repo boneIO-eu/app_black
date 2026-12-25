@@ -7,7 +7,7 @@
  * Now all of this data comes from a single GET /api/init call and is distributed
  * via React context to all consumers (Navigation, BottomNav, useAuth, etc.).
  */
-import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
 import axios from '@/api/axios';
 import { prefetchConfig } from '@/api/configCache';
 import { forgetNotApplied } from '@/api/notApplied';
@@ -32,6 +32,9 @@ interface CloudStatus {
 
 interface AppInitData {
   version: string;
+  /** Another one after each start of the controller's application. Absent from
+   *  firmware older than the panel. */
+  boot_id?: string;
   name: string;
   /** Withheld from unauthenticated callers — see _may_see_serial in routes/system.py. */
   serial_no?: string;
@@ -190,10 +193,17 @@ export function AppInitProvider({ children }: { children: ReactNode }) {
     setPanelState('ok');
   }, [data?.version, panelState]);
 
+  const bootId = useRef<string | undefined>(undefined);
+
   const fetchInit = useCallback(async () => {
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
       try {
         const { data: initData } = await axios.get('/api/init');
+        if (initData?.boot_id) {
+          // Restarted: it built everything anew, so what did not work before is not known to.
+          if (bootId.current && bootId.current !== initData.boot_id) forgetNotApplied();
+          bootId.current = initData.boot_id;
+        }
         setData(prev => {
           // Avoid re-render if data hasn't changed (periodic re-fetch)
           if (prev && JSON.stringify(prev) === JSON.stringify(initData)) return prev;
@@ -221,8 +231,6 @@ export function AppInitProvider({ children }: { children: ReactNode }) {
     }
     // All retries exhausted
     updatePanelState(false, null);
-    // It may come back restarted: what did not work before is not known to.
-    forgetNotApplied();
     setIsApiAvailable(false);
     setIsLoading(false);
   }, [updatePanelState]);
