@@ -157,6 +157,11 @@ All notable changes to boneIO Black are documented in this file.
   way: all that can work is reloaded, and the answer names each entry that does
   not work and why. An alarm without one of its sirens keeps working and is
   named too. A device that is offline is not an error, as before.
+- **An area that is empty or no text in a template no longer stops the start.**
+  The controller came up in recovery mode because of `area:` with nothing after
+  it. The template starts without an area now, and saving an empty one works. A
+  template and an irrigation controller with the same ID no longer stop each
+  other when one of the two entries is wrong.
 - **An AI agent adds, changes and removes single entries.** Over MCP it names
   the entry by its ID and sends only what changes; before, a new or a removed
   entry took the whole section. The rest of the file stays as you wrote it, with

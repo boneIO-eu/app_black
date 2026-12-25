@@ -579,3 +579,19 @@ async def test_a_controller_id_used_twice_waters_on(house):
     assert await house.save(*twice, HEATING) == told
 
     assert house.garden is garden and garden.state is ControllerState.RUNNING
+
+
+async def test_an_id_two_platforms_share_does_not_stop_the_one_that_no_longer_reads(house):
+    # Two managers, so both run; one entry that reads says nothing about the other.
+    warm, garden = {**HEATING, "id": "same"}, {**GARDEN, "id": "same"}
+    await house.start(warm, garden)
+    controller, thermostat = house.irrigation.controllers["same"], house.templates.thermostat_manager.get("same")
+    await controller.start_full_cycle()
+
+    why = await house.save(warm, {**garden, "repeat": "many"})
+    assert "'same'" in why["template"]
+    assert house.irrigation.controllers["same"] is controller and controller.state == ControllerState.RUNNING
+
+    await house.save({**warm, "hysteresis": "many"}, garden)
+    assert house.templates.thermostat_manager.get("same") is thermostat
+    assert house.irrigation.controllers["same"] is controller and controller.state == ControllerState.RUNNING

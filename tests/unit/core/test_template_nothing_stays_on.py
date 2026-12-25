@@ -533,9 +533,9 @@ async def test_a_siren_and_a_gate_relay_a_restart_brought_back_are_turned_off(ho
 
 
 async def test_a_null_that_a_start_refuses_is_told_of_and_takes_nothing(house):  # noqa: F811
-    await started(house, {k: v for k, v in LOUD.items() if k != "area"})
+    await started(house, {k: v for k, v in LOUD.items() if k != "name"})
     alarm = house.alarm
-    house.write({**LOUD, "area": None})
+    house.write({**LOUD, "name": None})
     house.helper._stored = None
-    assert "null value not allowed: area" in (await house.reload())["template"]
+    assert "null value not allowed: name" in (await house.reload())["template"]
     assert house.alarm is alarm

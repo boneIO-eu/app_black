@@ -28,7 +28,10 @@
             "title": "Platform"
           },
           "area": {
-            "type": "string",
+            "type": [
+              "null",
+              "string"
+            ],
             "description": "Area/room for HA device grouping.",
             "title": "Area"
           },

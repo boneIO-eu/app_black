@@ -7,11 +7,11 @@ not refused.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, Union
+from typing import Annotated, ClassVar, Literal, Union
 
 from pydantic import Field
 
-from boneio.core.config.models.base import Model, StrPeriod, section
+from boneio.core.config.models.base import NULL, Model, StrPeriod, section
 
 Number = Union[float, int]
 """A float field takes an int too."""
@@ -83,12 +83,14 @@ class Run(Model):
 
 
 class Template(Model):
+    nullable: ClassVar[frozenset[str]] = frozenset({"area"})
+
     id: str | None = Field(None, description="Id of I2C to use in pin config")
     name: str | None = Field(None, description="Display name for the entity in Home Assistant.")
     platform: Literal["thermostat", "alarm_control_panel", "gate_cover", "irrigation"] = Field(
         description="Template platform type."
     )
-    area: str | None = Field(None, description="Area/room for HA device grouping.")
+    area: str | None = Field(None, description="Area/room for HA device grouping.", json_schema_extra=NULL)
     # thermostat
     sensor_id: str | None = Field(None, description="ID of the primary temperature sensor (thermostat only).")
     sensor_ids: list | None = Field(

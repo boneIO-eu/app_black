@@ -13,7 +13,8 @@ ALARM = {"id": "home", "platform": "alarm_control_panel"}
 GARDEN = {"id": "yard", "zones": [{"id": "z", "valve_id": "v", "run_duration": "5min"}]}
 JUNK = [
     *[("template", {**ALARM, "allow_frontend_control": value}) for value in ("true", 1, 0, "off", [], {"a": 1})],
-    *[("irrigation", {**GARDEN, "area": value}) for value in (7, True, [], {"a": 1})],
+    *[(section, {**entry, "area": value}) for section, entry in (("irrigation", GARDEN), ("template", ALARM))
+      for value in (7, True, [], {"a": 1})],
 ]
 
 
@@ -44,6 +45,8 @@ def test_an_odd_value_stops_neither_a_start_nor_a_reload_and_a_save_refuses_it(t
     ("template", {**ALARM, "allow_frontend_control": True}, "allow_frontend_control", True),
     ("irrigation", {**GARDEN, "area": "garden"}, "area", "garden"),
     ("irrigation", {**GARDEN, "area": None}, "area", None),
+    ("template", {**ALARM, "area": "hall"}, "area", "hall"),
+    ("template", {**ALARM, "area": None}, "area", None),
 ])
 def test_what_reads_is_there_after_a_start_and_a_save(tmp_path, caplog, section, entry, field, value):
     started, again, problems = _read(tmp_path, section, entry)

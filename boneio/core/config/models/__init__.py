@@ -109,9 +109,9 @@ def errors_of(section: str, data: Any) -> list[Any]:
 _WITH_ACTIONS = frozenset({"event", "binary_sensor", "remote_inputs", "virtual_switch", "schedule", "threshold"})
 
 
-#: Fields of an entry that nothing read for a while, and what they may hold.
+#: Fields of an entry that nothing read for a while, or that no entity needs to work, and what they may hold.
 _ONCE_UNREAD: dict[str, dict[str, tuple[type, ...]]] = {
-    "template": {"allow_frontend_control": (bool,)},
+    "template": {"allow_frontend_control": (bool,), "area": (str, type(None))},
     "irrigation": {"area": (str, type(None))},
 }
 

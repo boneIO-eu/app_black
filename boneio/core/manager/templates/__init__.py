@@ -327,7 +327,8 @@ class TemplateManager:
         # An entry of irrigation that does not read may be one of these all the
         # same; IrrigationManager tells of it.
         others = [e for e in listed if e.get("platform") == "irrigation" and e.get("id") in live]
-        unread = ids_unread([*written, *others], entries + section_as_started({"template": others}, "template", running=bool))
+        # Each on its own: an entry of another platform that reads says nothing of one with the same id that does not.
+        unread = ids_unread(written, entries) | ids_unread(others, section_as_started({"template": others}, "template", running=bool))
 
         # Build maps of new entities by ID
         new: dict[str, dict[str, dict[str, Any]]] = {platform: {} for platform in kinds}

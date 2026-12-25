@@ -379,9 +379,12 @@ class IrrigationManager:
         # A template that does not read may be a controller's, whatever its
         # platform says; TemplateManager tells of it.
         others = [e for e in templates if e.get("platform") != "irrigation" and e.get("id") in self._controllers]
+        # Each on its own: an entry of another platform that reads says nothing of one with the same id that does not.
+        unread = set(self._controllers) & (
+            ids_unread(written, [cfg for _, cfg in new_irrigation_config])
+            | ids_unread(others, section_as_started({"template": others}, "template", running=bool))
+        )
         written += others
-        read = [cfg for _, cfg in new_irrigation_config] + section_as_started({"template": others}, "template", running=bool)
-        unread = ids_unread(written, read) & set(self._controllers)
         order = dict.fromkeys(str(cfg.get("id", "")).strip() for cfg in written)
 
         entries: dict[str, tuple[str, dict[str, Any]]] = {}
