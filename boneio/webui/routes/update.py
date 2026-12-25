@@ -693,8 +693,10 @@ async def check_config_compat(target_version: str):
     """
     from boneio.core.config.migrations import (
         CURRENT_SCHEMA_VERSION,
+        LEFT_APP_VERSION,
         SCHEMA_VERSION_APP_MAP,
         get_config_version,
+        refused_shapes,
     )
 
     try:
@@ -707,12 +709,14 @@ async def check_config_compat(target_version: str):
 
     # Read current config_version from the YAML file on disk
     current_config_version = CURRENT_SCHEMA_VERSION  # fallback
+    unwritten: set[int] = set()
     try:
         config_file = os.path.expanduser("~/boneio/config.yaml")
         if os.path.exists(config_file):
             raw = load_yaml_file(config_file)
             if raw:
                 current_config_version = get_config_version(raw)
+                unwritten = {version for version in refused_shapes(raw) if version <= current_config_version}
     except Exception as e:
         _LOGGER.warning("Could not read config_version from file: %s", e)
 
@@ -737,7 +741,14 @@ async def check_config_compat(target_version: str):
 
     compatible = current_config_version <= max_supported_schema
 
-    if compatible:
+    if compatible and unwritten and target_parsed < pkg_version.parse(LEFT_APP_VERSION):
+        compatible = False
+        min_required_app = LEFT_APP_VERSION
+        message = (
+            f"The upgrade to config version {current_config_version} is not fully written into the files. "
+            f"Version {target_version} would not start on them; app >= {min_required_app} does."
+        )
+    elif compatible:
         message = (
             f"Config version {current_config_version} is compatible "
             f"with app version {target_version}."

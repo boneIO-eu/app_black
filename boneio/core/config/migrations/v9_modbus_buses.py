@@ -18,9 +18,9 @@ After:
 
 The file is edited on lines, so comments, ``!secret`` and a section kept in
 an ``!include``d file survive; the changed file is copied to
-``backups/<name>.pre-v9`` first, and an edit that does not read back as
-intended is undone. A section written in flow style is left for the recovery
-panel.
+``backups/<name>.pre-v9`` first, and an edit that would not read back as
+intended is not written. A section written in flow style is left as it is, and
+is made the list in memory at each start.
 """
 
 from __future__ import annotations

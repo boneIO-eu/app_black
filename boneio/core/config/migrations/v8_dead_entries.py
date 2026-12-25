@@ -95,8 +95,12 @@ def _fixes(doc: dict) -> list[tuple[tuple, Any]]:
     A list whose every item goes becomes ``[]`` rather than losing its key.
     """
     fixes: list[tuple[tuple, Any]] = []
+
+    def entries_of(section: str) -> list:
+        return doc[section] if isinstance(doc.get(section), list) else []
+
     for section in _ACTION_SECTIONS:
-        for i, item in enumerate(doc.get(section) or []):
+        for i, item in enumerate(entries_of(section)):
             actions = item.get("actions") if isinstance(item, dict) else None
             lists = (
                 [((k,), v) for k, v in actions.items()] if isinstance(actions, dict)
@@ -112,10 +116,10 @@ def _fixes(doc: dict) -> list[tuple[tuple, Any]]:
                 else:
                     fixes += [((*at, j), _DROP) for j in dead]
     for section in _INPUT_SECTIONS:
-        for i, item in enumerate(doc.get(section) or []):
+        for i, item in enumerate(entries_of(section)):
             if isinstance(item, dict) and item.get("boneio_input") and "pin" in item:
                 fixes.append(((section, i, "pin"), _DROP))
-    for i, device in enumerate(doc.get("modbus_devices") or []):
+    for i, device in enumerate(entries_of("modbus_devices")):
         if isinstance(device, dict) and "update_interval" in device and _under_a_second(device["update_interval"]):
             fixes.append((("modbus_devices", i, "update_interval"), "1s"))
     return fixes

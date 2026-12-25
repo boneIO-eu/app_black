@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from yaml import YAMLError
+
 from boneio.core.atomic_file import write_atomically
 
 _LOGGER = logging.getLogger(__name__)
@@ -25,6 +27,14 @@ CURRENT_SCHEMA_VERSION = 12
 
 #: The field beside config_version that :func:`migrations_left` reads.
 LEFT = "migrations_left"
+
+#: The first app version that starts on a file with something of v8 or v9 still
+#: to be written; an earlier one takes the config_version at its word.
+LEFT_APP_VERSION = "1.7.0dev8"
+
+#: The migration a save of a section settles, though it is still to be written:
+#: what it adds was shown to whoever saved, so what they saved is their decision.
+SETTLED_BY_SAVE = {"output": 10, "mqtt": 12}
 
 # Minimum app version that introduced each schema version.
 # Used by the WebUI to warn before rolling back to an incompatible version.
@@ -126,6 +136,33 @@ def migrations_left(doc: dict) -> set[int]:
     boneio = doc.get("boneio")
     left = boneio.get(LEFT) if isinstance(boneio, dict) else None
     return {version for version in left if isinstance(version, int)} if isinstance(left, list) else set()
+
+
+def left_is_readable(doc: dict) -> bool:
+    """Whether what the boneio section says of :func:`migrations_left` is a list of numbers, or nothing at all."""
+    boneio = doc.get("boneio")
+    left = boneio.get(LEFT, []) if isinstance(boneio, dict) else []
+    return isinstance(left, list) and all(isinstance(version, int) for version in left)
+
+
+def refused_shapes(doc: dict) -> set[int]:
+    """8 and 9 where the config still has the shape they change, which no section model takes."""
+    from boneio.core.config.migrations.v8_dead_entries import _fixes
+
+    return ({8} if _fixes(doc) else set()) | ({9} if isinstance(doc.get("modbus"), dict) else set())
+
+
+def settle(config_file: str, version: int) -> None:
+    """Take a migration off what is still to be written; a file that cannot be changed keeps it, with a warning."""
+    from boneio.core.config.yaml_patch import YamlPatchError, set_mapping_values
+    from boneio.core.config.yaml_util import stored_boneio
+
+    try:
+        left = migrations_left({"boneio": stored_boneio(config_file)})
+        if version in left:
+            set_mapping_values(config_file, "boneio", {LEFT: sorted(left - {version})})
+    except (YamlPatchError, YAMLError, OSError, ValueError) as err:
+        _LOGGER.warning("Config migration v%d is still to be written, though a save settled it: %s", version, err)
 
 
 def _has_legacy_fields(doc: dict) -> bool:

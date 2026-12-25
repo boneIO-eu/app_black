@@ -602,9 +602,10 @@ def _run_config_migrations(doc: dict, config_file: str | None = None) -> tuple[d
     When config_file is provided, changes are persisted to the YAML file
     and config_version is updated so migrations won't run again.
 
-    Legacy remote action types are rewritten in memory whatever the version
-    says: no section model takes them, and a file that already claims the
-    current version but still holds them must load.
+    What no section model takes - legacy remote action types, a single modbus
+    section, entries that never ran - is rewritten in memory whatever the
+    version and ``migrations_left`` say: a file that already claims the
+    current version but still holds it must load.
 
     Args:
         doc: Raw configuration dict (mutated in place).
@@ -615,27 +616,32 @@ def _run_config_migrations(doc: dict, config_file: str | None = None) -> tuple[d
     """
     from boneio.core.config.migrations import (
         CURRENT_SCHEMA_VERSION,
+        LEFT,
         get_config_version,
+        left_is_readable,
         migrations_left,
         run_migrations,
     )
+    from boneio.core.config.migrations.v8_dead_entries import migrate_v8_dead_entries
+    from boneio.core.config.migrations.v9_modbus_buses import migrate_v9_modbus_buses
     from boneio.core.config.migrations.v11_remote_actions import (
         has_legacy_actions,
         migrate_v11_remote_actions,
     )
 
+    if not left_is_readable(doc):
+        _LOGGER.warning("boneio.%s is not a list of numbers and is ignored; the application keeps it by itself", LEFT)
+        doc["boneio"] = {**doc["boneio"], LEFT: sorted(migrations_left(doc))}
     current_version = get_config_version(doc)
     left = migrations_left(doc)
-    if left and current_version >= CURRENT_SCHEMA_VERSION:
-        doc, _ = run_migrations(doc, current_version, config_file)
-        return doc, migrations_left(doc) != left
-    if current_version >= CURRENT_SCHEMA_VERSION:
-        if has_legacy_actions(doc):
-            doc = migrate_v11_remote_actions(doc)
-        return doc, False
-
-    doc, new_version = run_migrations(doc, current_version, config_file)
-    return doc, new_version > current_version
+    changed = False
+    if left or current_version < CURRENT_SCHEMA_VERSION:
+        doc, new_version = run_migrations(doc, current_version, config_file)
+        changed = new_version > current_version or migrations_left(doc) != left
+    doc = migrate_v9_modbus_buses(migrate_v8_dead_entries(doc))
+    if has_legacy_actions(doc):
+        doc = migrate_v11_remote_actions(doc)
+    return doc, changed
 
 
 def _strip_empty_strings_deep(obj: Any) -> Any:
@@ -1645,7 +1651,7 @@ def _list_secret_refs(holder: Path, section: str | None, data: list) -> list:
     return walk(data, loaded if section is None else (loaded or {}).get(section), True)
 
 
-def update_config_section(config_file: str, section: str, data: dict | list) -> dict:
+def update_config_section(config_file: str, section: str, data: dict | list, *, shown: bool = True) -> dict:
     """Write one section, and the remote entries it names that are only in memory.
 
     A config whose v11 file step could not be written runs with entries the
@@ -1654,11 +1660,26 @@ def update_config_section(config_file: str, section: str, data: dict | list) -> 
     next start would find the action pointing at nothing. Configs at the
     current version skip this after reading one line.
 
-    See _write_config_section for the arguments and the result.
+    How far an upgrade got is not a person's to say: a ``boneio`` section keeps
+    the stored ``config_version`` and ``migrations_left``, in ``data`` too.
+
+    Args:
+        shown: ``data`` was made from the running configuration, so it decides
+            about what an upgrade added there (see ``SETTLED_BY_SAVE``). False
+            for a change of what the file holds.
+
+    See _write_config_section for the other arguments and the result.
     """
+    from boneio.core.config.migrations import SETTLED_BY_SAVE, settle
+
     with _yaml_write_lock:
+        if section == "boneio" and isinstance(data, dict):
+            with contextlib.suppress(OSError, YAMLError):  # the write below tells what is wrong with the file
+                _keep_upgrade_state(stored_boneio(config_file), data)
         named = _in_memory_v11_entries(config_file, data)
         status = _write_config_section(config_file, section, data)
+        if status["status"] == "success" and shown and section in SETTLED_BY_SAVE:
+            settle(config_file, SETTLED_BY_SAVE[section])
         if status["status"] == "success" and section not in named:
             for extra, items in named.items():
                 def add(config: dict, extra: str = extra, items: list = items) -> tuple[str | None, None]:
@@ -1672,6 +1693,21 @@ def update_config_section(config_file: str, section: str, data: dict | list) -> 
 
                 edit_config_section(config_file, add)
         return status
+
+
+def stored_boneio(config_file: str) -> dict:
+    """The boneio section as its file holds it, read without the other files; empty when there is none."""
+    return _section_alone(config_file, Path(config_file).read_text(encoding="utf-8"), "boneio")
+
+
+def _keep_upgrade_state(stored: dict, data: dict) -> None:
+    """Put what the stored boneio section says of the upgrade into ``data``, in place of what it says."""
+    from boneio.core.config.migrations import LEFT, left_is_readable
+
+    for name in ("config_version", LEFT):
+        data.pop(name, None)
+        if name in stored and (name != LEFT or left_is_readable({"boneio": stored})):
+            data[name] = stored[name]
 
 
 def _in_memory_v11_entries(config_file: str, data: Any) -> dict[str, list[dict]]:
@@ -2038,7 +2074,7 @@ def edit_config_section(
         section, result = mutate(config)
         if section is None:
             return None, None, result
-        status = update_config_section(config_file, section, config[section])
+        status = update_config_section(config_file, section, config[section], shown=False)
         if status["status"] == "error":
             raise ConfigurationException(status["message"], reason=status.get("reason"))
         return section, strip_default_values(config[section], {}, section), result

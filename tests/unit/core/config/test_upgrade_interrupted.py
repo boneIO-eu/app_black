@@ -23,7 +23,12 @@ import yaml
 
 from boneio.core import atomic_file
 from boneio.core.config.migrations import CURRENT_SCHEMA_VERSION as NOW
-from boneio.core.config.yaml_util import load_config_from_file, load_yaml_file, update_config_section
+from boneio.core.config.yaml_util import (
+    edit_config_section,
+    load_config_from_file,
+    load_yaml_file,
+    update_config_section,
+)
 
 LAMP = {"action": "output", "boneio_output": "lamp"}
 
@@ -266,3 +271,128 @@ def test_a_save_that_names_an_entry_still_in_memory_writes_it(tmp_path, disk, fi
 def _targets(config: dict) -> list[tuple[str, str]]:
     return [(click, action["boneio_output"]) for entry in config["event"]
             for click, actions in entry["actions"].items() for action in actions]
+
+
+# ---------------------------------------------- what is still to be written, once saves come
+
+
+def _boneio(folder: Path) -> dict:
+    return load_yaml_file(str(folder / "config.yaml"))["boneio"]
+
+
+def _with_bus_on_one_line(folder: Path, disk: Disk, version: int = 8, **sections: Any) -> dict:
+    """Upgraded, but for the Modbus bus: a section in braces is changed only in memory."""
+    config = {name: data for name, data in _old(version).items() if name != "modbus"} | sections
+    _put(folder, {"config.yaml": _dump(config) + "modbus: {uart: uart4}\n"})
+    started = disk.start(folder)
+    assert _boneio(folder)["migrations_left"] == [9]
+    return started
+
+
+@pytest.mark.parametrize("sent", [
+    {}, {"config_version": 3, "migrations_left": [1]}, {"config_version": 99, "migrations_left": []},
+    {"migrations_left": None}, {"config_version": NOW, "migrations_left": [9]}])
+@pytest.mark.parametrize("apart", [False, True], ids=["in config.yaml", "in a file"])
+def test_a_save_of_boneio_keeps_what_is_left(tmp_path, disk, apart, sent):
+    _with_bus_on_one_line(tmp_path, disk)
+    path = tmp_path / "config.yaml"
+    if apart:
+        text = path.read_text()
+        (tmp_path / "boneio.yaml").write_text(_dump(_boneio(tmp_path)))
+        path.write_text("boneio: !include boneio.yaml\n" + text[text.index("web:"):])
+
+    data = {"name": "nowy", "device_type": "32x10a", "version": "1.1", **sent}
+    assert update_config_section(str(path), "boneio", data)["status"] == "success"
+
+    kept = {"config_version": NOW, "migrations_left": [9]}
+    assert _boneio(tmp_path) == {"name": "nowy", "device_type": "32x10a", "version": "1.1", **kept}
+    assert {name: data[name] for name in kept} == kept, "what the panel is told was saved"
+    assert disk.start(tmp_path)["modbus"][0]["port"] == "uart4"
+
+    # The bus saved, there is nothing left: the start after it says so, in the form the save gave the list.
+    assert update_config_section(str(path), "modbus", [{"id": "rs485", "port": "uart4"}])["status"] == "success"
+    disk.start(tmp_path)
+    assert _boneio(tmp_path)["migrations_left"] == []
+
+
+def test_a_save_of_boneio_makes_no_version_up(tmp_path, disk):
+    """A file never stamped is still upgraded after it."""
+    folder = _put(tmp_path, {"config.yaml": "boneio: {name: x}\nmodbus: {uart: uart4}\n"})
+    data = {"name": "y", "config_version": NOW, "migrations_left": []}
+    assert update_config_section(str(folder / "config.yaml"), "boneio", data)["status"] == "success"
+    assert _boneio(folder) == {"name": "y"}
+    assert disk.start(folder)["modbus"][0]["port"] == "uart4"
+
+
+@pytest.mark.parametrize("left", ["", " null", " dziewięć", " {a: 1}", " [x, null]", "\n  - x", None])
+def test_what_is_left_spoilt_by_hand_does_not_stop_a_start(tmp_path, disk, caplog, left):
+    """The old shapes of the bus and of the actions are known by themselves."""
+    _with_bus_on_one_line(tmp_path, disk)
+    path = tmp_path / "config.yaml"
+    line = "" if left is None else f"  migrations_left:{left}\n"
+    text = path.read_text().replace("  migrations_left: [9]\n", line).replace("  long: []", "  long: [{action: output}]")
+    assert "migrations_left: [9]" not in text and "[{action: output}]" in text
+    path.write_text(text)
+    logging.disable(logging.NOTSET)
+
+    started = disk.start(tmp_path)
+
+    assert started["modbus"][0]["port"] == "uart4" and started["event"][0]["actions"]["long"] == []
+    assert len([r for r in caplog.records if "migrations_left" in r.getMessage()]) == (left is not None)
+    assert path.read_text() == text
+
+
+def test_a_byte_order_mark_does_not_keep_the_version_out(tmp_path, disk):
+    folder = _put(tmp_path, {"config.yaml": "\ufeffboneio:\n  name: x\nmodbus: {uart: uart4}\n"})
+    disk.start(folder)
+    assert (folder / "config.yaml").read_text(encoding="utf-8").startswith("\ufeffboneio:\n")
+    assert _boneio(folder) == {"config_version": NOW, "migrations_left": [9], "name": "x"}
+
+
+def _with_outputs_on_one_line(folder: Path, disk: Disk) -> tuple[str, dict]:
+    """Upgraded, with the buzzer still to be written."""
+    config = _old(9)
+    outputs = config.pop("output")
+    _put(folder, {"config.yaml": _dump(config) + f"output: {_dump(outputs, default_flow_style=True)}"})
+    started = disk.start(folder)
+    assert _boneio(folder)["migrations_left"] == [10]
+    return str(folder / "config.yaml"), started
+
+
+def test_a_buzzer_deleted_in_the_panel_stays_deleted(tmp_path, disk):
+    path, started = _with_outputs_on_one_line(tmp_path, disk)
+    assert [o["boneio_output"] for o in started["output"]] == ["out_01", "buzzer"]
+
+    lamp = [{"id": "lamp", "boneio_output": "out_01", "output_type": "light"}]
+    assert update_config_section(path, "output", lamp)["status"] == "success"
+
+    assert _boneio(tmp_path)["migrations_left"] == []
+    assert len(disk.start(tmp_path)["output"]) == 1
+
+
+def test_a_change_of_the_file_alone_decides_nothing_about_the_buzzer(tmp_path, disk):
+    """Whoever changes every output from the file was not shown the one in memory."""
+    path, _ = _with_outputs_on_one_line(tmp_path, disk)
+
+    def restore(config: dict) -> tuple[str, None]:
+        for output in config["output"]:
+            output["restore_state"] = True
+        return "output", None
+
+    edit_config_section(path, restore)
+    assert len(disk.start(tmp_path)["output"]) == 2
+
+
+def test_discovery_switched_off_in_the_panel_stays_off(tmp_path, disk):
+    config = _old(11)
+    folder = _put(tmp_path, {"config.yaml": _dump(config)})
+    path = str(folder / "config.yaml")
+    disk.start(folder)
+    text = (folder / "config.yaml").read_text()
+    (folder / "config.yaml").write_text(text.replace(f"config_version: {NOW}", f"config_version: {NOW}\n  migrations_left: [12]"))
+
+    mqtt = {**config["mqtt"], "ha_discovery": {"enabled": False}}
+    assert update_config_section(path, "mqtt", mqtt)["status"] == "success"
+
+    assert _boneio(folder)["migrations_left"] == []
+    assert disk.start(folder)["mqtt"]["ha_discovery"]["enabled"] is False

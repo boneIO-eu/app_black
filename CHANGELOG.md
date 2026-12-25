@@ -76,7 +76,9 @@ All notable changes to boneIO Black are documented in this file.
   written, and a form that cannot be changed stays as it is. A power cut, a full
   disk or a folder that cannot be written in the middle of an upgrade loses
   nothing either: the controller starts with the whole configuration, and a
-  later start writes the rest.
+  later start writes the rest. What is still to be written is not lost when you
+  save a section, and going back to an older 1.7 warns you when that version
+  would not start on the files as they are.
 - **Saving a section kept in config.yaml keeps the comments at the left margin
   inside it**, above the section. Such a comment used to end the section, and
   the rest of it was left in the file. A form that cannot be saved is refused

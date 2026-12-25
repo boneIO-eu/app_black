@@ -402,3 +402,16 @@ def test_a_secret_changed_during_the_validation_is_not_taken_for_validated(files
 def test_a_broken_secrets_file_nobody_reads_does_not_stop_the_start(files):
     (files / "secrets.yaml").write_text("a: [\n", encoding="utf-8")
     assert yaml_util.load_config_from_file(str(files / "config.yaml"))["boneio"]["name"] == "test"
+
+
+async def test_a_save_of_boneio_leaves_what_the_upgrade_keeps_there(device):
+    """A panel open since before the upgrade ended, or an agent, sends what it was shown then."""
+    text = (device.files / "config.yaml").read_text()
+    (device.files / "config.yaml").write_text(text.replace("config_version: 12", "config_version: 12\n  migrations_left: [9]"))
+    boneio = {"name": "new", "device_type": "32x10A", "version": "1.1", "config_version": 8, "migrations_left": []}
+
+    await config_core.update_section_content("boneio", boneio)
+
+    kept = {"name": "new", "config_version": 12, "migrations_left": [9]}
+    assert kept.items() <= yaml_util.load_yaml_file(device.path)["boneio"].items()
+    assert kept.items() <= (await config_core.get_parsed_config())["config"]["boneio"].items()

@@ -109,15 +109,22 @@ def set_mapping_values(config_file: str | Path, section: str, values: dict[str, 
         YamlPatchError: The section cannot be changed in place, as when it is
             an alias. The files are as they were.
     """
+
+    def read() -> tuple[str, str]:
+        """The byte order mark, which would put the loader's marks one off, and the text after it."""
+        text = path.read_bytes().decode("utf-8")
+        start = len(text) - len(text.removeprefix("\ufeff"))
+        return text[:start], text[start:]
+
     path = Path(config_file)
-    text = path.read_bytes().decode("utf-8")
+    mark, text = read()
     root = node = yaml.compose(text, Loader=FastSafeLoader)
     inner = False  # whether the file is the section itself
     if isinstance(root, yaml.MappingNode):
         node = _node_at(root, section)
         if node is not None and node.tag == "!include":
             path = path.parent / node.value
-            text = path.read_bytes().decode("utf-8")
+            mark, text = read()
             root = node = yaml.compose(text, Loader=FastSafeLoader)
             inner = True
     newline = "\r\n" if "\r\n" in text else "\n"
@@ -141,7 +148,14 @@ def set_mapping_values(config_file: str | Path, section: str, values: dict[str, 
         added = ""
         for (key, value), entry in zip(values.items(), entries):
             old = _node_at(node, key)
-            if old is not None:
+            if isinstance(old, yaml.SequenceNode) and not old.flow_style:
+                # Items on lines of their own, as a save writes them: they go, and the new value is beside the key.
+                name = next(name for name, _ in node.value if name.value == key)
+                colon = text.index(":", name.end_mark.index) + 1
+                start = text.rfind("\n", 0, old.start_mark.index) + 1
+                end = re.compile(r"[ \t]*(\r?\n)?").match(text, old.value[-1].end_mark.index).end()
+                edits += [(colon, colon, f" {value}"), (start, end, "")]
+            elif old is not None:
                 start, end = old.start_mark.index, old.end_mark.index
                 edits.append((start, end, str(value) if start < end else f" {value}"))
             elif node.flow_style:
@@ -166,7 +180,7 @@ def set_mapping_values(config_file: str | Path, section: str, values: dict[str, 
     # From the end, and at one place an insertion after what it stands before.
     for start, end, new in sorted(edits, key=lambda e: e[:2], reverse=True):
         text = text[:start] + new + text[end:]
-    replace_text(path, text, same)
+    replace_text(path, mark + text, same)
 
 
 def _key_end(root: yaml.MappingNode, key: str) -> int:
