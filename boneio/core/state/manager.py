@@ -146,6 +146,10 @@ class StateManager:
         if attr_type not in self._state:
             self._state[attr_type] = {}
         self._state[attr_type][attribute] = value
+        self._save_soon()
+
+    def _save_soon(self) -> None:
+        """Schedule a save, putting off the one scheduled before."""
         if self._shutting_down:
             return
         if self._save_attributes_callback is not None:
@@ -159,11 +163,18 @@ class StateManager:
         """Write the state in the background, without the pause that gathers changes.
 
         For what must outlive a power cut the next moment: every other change
-        pushes the save that ``save_attribute`` schedules further away.
+        pushes the save that ``save_attribute`` schedules further away. One
+        that fails is left to such a save.
         """
         if self._shutting_down:
             return
-        self._writing = self._loop.create_task(self.save_state())
+        self._writing = self._loop.create_task(self._write_or_save_soon())
+
+    async def _write_or_save_soon(self) -> bool:
+        if saved := await self.save_state():
+            return saved
+        self._save_soon()
+        return False
 
     def keep_attribute(self, attr_type: str, attribute: str, value: Any, within: float) -> None:
         """Save an attribute that changes all the time, sparing the flash.

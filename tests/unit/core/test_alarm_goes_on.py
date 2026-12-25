@@ -139,8 +139,10 @@ async def test_the_phase_is_written_only_when_it_changes(house, monkeypatch):  #
     await house.alarm.handle_command("", "TRIGGER")
     assert writes == []
     await house.alarm.handle_command("", PIN % "DISARM")
+    assert writes  # asked for together, they are one write
+    writes.clear()
     await house.alarm.handle_command("", PIN % "DISARM")
-    assert writes == [1]
+    assert writes == []
 
 
 async def test_the_end_of_the_application_keeps_the_phase(house):  # noqa: F811
@@ -150,6 +152,35 @@ async def test_the_end_of_the_application_keeps_the_phase(house):  # noqa: F811
     assert on(house) == [] and stored(house)[PHASE]["alarm"]["phase"] == "triggered"
     again = await after_the_cut(house, LOUD)
     assert again.alarm.state == "triggered" and on(again) == ["siren", "motor"]
+
+
+async def test_arming_and_disarming_are_on_disk_at_once(house):  # noqa: F811
+    await started(house, LOUD)
+    for command, state in (("ARM_AWAY", "armed_away"), ("DISARM", "disarmed")):
+        await house.alarm.handle_command("", PIN % command)
+        async with asyncio.timeout(0.5):
+            while stored(house).get(ALARMS, {}).get("alarm") != state:
+                house.store.save_attribute("output", "lamp", True)  # puts the usual save off
+                await asyncio.sleep(0.005)
+
+
+@pytest.mark.parametrize("what", ["trigger", "removal"])
+async def test_a_write_that_fails_is_made_again(house, monkeypatch, what):  # noqa: F811
+    await started(house, LOUD, HEATING)
+    if what == "removal":
+        await house.alarm.handle_command("", "TRIGGER")
+        await on_disk(house, "triggered")
+        await asyncio.sleep(1.1)  # nothing else is waiting to be saved
+    replace = house.store._replace_file
+    monkeypatch.setattr(house.store, "_replace_file", lambda _payload: monkeypatch.setattr(house.store, "_replace_file", replace))
+    if what == "trigger":
+        house.store._state["alarm_control_panel"] = {}
+        house.store._state[PHASE] = {"alarm": {"phase": "triggered", "armed": "disarmed", "outputs": []}}
+        house.store.write_now()
+    else:
+        await house.save(HEATING)
+    await until(lambda: stored(house).get(PHASE, {}).get("alarm", {}).get("phase") == ("triggered" if what == "trigger" else None)
+                and house.store._replace_file is replace)
 
 
 # ── pending ──────────────────────────────────────────────────────────────
@@ -280,6 +311,7 @@ async def test_no_backup_carries_the_phase_and_none_brings_it_back(house, tmp_pa
 class RemoteSiren(SlowRelay):
     is_remote = True
     available = False
+    reachable = property(lambda self: self.available)
 
     async def async_turn_on(self, timestamp=None) -> bool:
         return await super().async_turn_on() if self.available else False
@@ -317,6 +349,35 @@ async def test_a_remote_siren_sounds_again_after_its_device_was_away_but_not_whe
     await asyncio.sleep(0.05)
     siren.available = True
     await until(lambda: on(house) == ["siren", "motor"])
+
+
+async def test_a_siren_out_of_reach_is_told_of_once_and_when_it_is_back(house, monkeypatch, caplog):  # noqa: F811
+    caplog.set_level("INFO")
+    siren = await remote(house, monkeypatch, LOUD)
+    await house.alarm.handle_command("", "TRIGGER")
+    await asyncio.sleep(0.05)
+    siren.available, turn_on = True, siren.async_turn_on
+
+    async def broken(timestamp=None):
+        raise OSError("no answer")
+
+    siren.async_turn_on = broken
+    await asyncio.sleep(0.05)
+    siren.async_turn_on = turn_on
+    await until(lambda: "siren" in on(house))
+    await asyncio.sleep(0.02)
+    about = [r.getMessage() for r in caplog.records if "output siren" in r.getMessage()]
+    assert len(about) == 2 and "trying again" in about[0] and "is back" in about[1]
+
+
+def test_an_output_is_reachable_as_its_device_tells():
+    from boneio.components.output.remote import RemoteOutputBase
+
+    output = RemoteOutputBase(id="s", name="S", device_id="d", output_id="o", remote_source="can", event_bus=None)
+    assert not output.reachable  # no device yet
+    for device, reachable in (({}, True), ({"is_online": False}, False), ({"is_online": True}, True), ({"connected": False}, False)):
+        output._device_manager = SimpleNamespace(**device)
+        assert output.reachable is reachable
 
 
 async def test_a_remote_siren_that_comes_back_after_the_disarm_stays_off(house, monkeypatch):  # noqa: F811

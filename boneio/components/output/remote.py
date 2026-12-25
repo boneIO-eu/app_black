@@ -902,6 +902,15 @@ class RemoteOutputBase:
         return self._available or not hasattr(self._device_manager, "register_availability_callback")
 
     @property
+    def reachable(self) -> bool:
+        """Whether a command is worth sending now, as far as the device tells; asks without a word in the log."""
+        if not self._resolve_device_manager():
+            return False
+        device = self._device_manager
+        online = getattr(device, "is_online", getattr(device, "connected", True))
+        return self.available and online is not False
+
+    @property
     def last_timestamp(self) -> float:
         """Unix timestamp of last state change."""
         return self._last_timestamp

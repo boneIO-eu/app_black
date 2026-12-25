@@ -431,15 +431,18 @@ class BoneIOAlarmPanel:
     _PERSISTABLE_STATES = {DISARMED, ARMED_HOME, ARMED_AWAY, ARMED_NIGHT}
 
     def _persist_state(self) -> None:
-        """Save current alarm state to disk via StateManager."""
+        """Save the armed state when it changed; at once, or a power cut starts the house disarmed."""
         if self._state_manager is None or self._stopped:
             return
-        if self._state in self._PERSISTABLE_STATES:
+        if self._state in self._PERSISTABLE_STATES and self._state != self._state_manager.get(
+            attr_type=self._PERSIST_ATTR_TYPE, attr=self._id
+        ):
             self._state_manager.save_attribute(
                 attr_type=self._PERSIST_ATTR_TYPE,
                 attribute=self._id,
                 value=self._state,
             )
+            self._state_manager.write_now()
 
     def _restore_state(self) -> str | None:
         """Restore alarm state from disk.
@@ -927,10 +930,11 @@ class BoneIOAlarmPanel:
         for alarm_output in self._outputs:
             self._turned_on.add(alarm_output.output.id)
             try:
-                if not await alarm_output.output.async_turn_on():
+                if await alarm_output.output.async_turn_on():
+                    _LOGGER.info("Alarm output %s (%s) activated",
+                                  alarm_output.output.id, alarm_output.output_type)
+                else:
                     missed.add(alarm_output.output.id)
-                _LOGGER.info("Alarm output %s (%s) activated",
-                              alarm_output.output.id, alarm_output.output_type)
             except Exception as err:
                 missed.add(alarm_output.output.id)
                 _LOGGER.error("Failed to activate alarm output %s: %s",
@@ -953,6 +957,11 @@ class BoneIOAlarmPanel:
                 seen away joins them: it may have lost its state. One that is
                 switched off while its device is there stays off.
         """
+        for alarm_output in self._outputs:
+            if getattr(alarm_output.output, "is_remote", False) is True and alarm_output.output.id in missed:
+                _LOGGER.warning(
+                    "Alarm %s: output %s did not come on, trying again while triggered", self._id, alarm_output.output.id
+                )
         while self._outputs_on:
             await asyncio.sleep(REMOTE_RETRY_S)
             for alarm_output in self._outputs:
@@ -961,15 +970,15 @@ class BoneIOAlarmPanel:
                     return
                 if getattr(output, "is_remote", False) is not True:
                     continue
-                if not output.available:
+                if not output.reachable:
                     missed.add(output.id)
                 elif output.id in missed:
                     try:
                         if await output.async_turn_on():
                             missed.discard(output.id)
                             _LOGGER.info("Alarm output %s is back and was turned on", output.id)
-                    except Exception as err:
-                        _LOGGER.error("Failed to activate alarm output %s: %s", output.id, err)
+                    except Exception as err:  # noqa: BLE001 - told once, above; tried again
+                        _LOGGER.debug("Failed to activate alarm output %s: %s", output.id, err)
                     finally:
                         if not self._outputs_on:
                             await self._turn_off(alarm_output)
