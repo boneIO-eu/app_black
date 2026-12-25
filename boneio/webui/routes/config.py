@@ -63,6 +63,9 @@ from boneio.webui.routes.config_actions import (
     validate_device_type_change,
 )
 
+# Import single-entry changes to register them on the router
+from boneio.webui.routes.config_entries import change_entries
+
 # Import discovery routes to register them on the router
 from boneio.webui.routes.config_discovery import (
     get_interlock_groups,
@@ -84,6 +87,7 @@ __all__ = [
     "_do_cache_rebuild",
     "get_parsed_config",
     "update_section_content",
+    "change_entries",
     "reload_configuration",
     "get_config_checksum",
     "remove_ha_discovery",

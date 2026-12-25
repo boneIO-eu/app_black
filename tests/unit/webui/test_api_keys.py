@@ -393,6 +393,13 @@ class TestStore:
         (KeyScope.WRITE, "PUT", "/api/config/boneio", False),
         (KeyScope.WRITE, "PUT", "/api/config/native_api", False),
         (KeyScope.WRITE, "POST", "/api/config/web/validate", True),
+        # Single entries: saved by a write key, in the sections it may save.
+        (KeyScope.READ, "POST", "/api/config/event/entries", False),
+        (KeyScope.PROPOSE, "POST", "/api/config/event/entries", False),
+        (KeyScope.WRITE, "POST", "/api/config/event/entries", True),
+        *[(KeyScope.WRITE, "POST", f"/api/config/{section}/entries", False)
+          for section in ("template", "remote_devices", "mqtt", "web", "boneio", "modbus", "mcp", "client_permissions",
+                          "usage_history")],
         # Nothing outside the scopes, whatever the owner may do.
         (KeyScope.WRITE, "GET", "/api/accounts", False),
         (KeyScope.WRITE, "GET", "/api/config/download", False),

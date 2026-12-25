@@ -76,16 +76,21 @@ def read(section: str, data: Any, *, at_start: bool = False, lenient: bool = Fal
         defaults), and one ``path: message`` line per error; the section is
         None when there are errors.
     """
+    adapter, value, errors = _checked(section, data, at_start, lenient)
+    return (None if errors else adapter.dump_python(value)), errors
+
+
+def _checked(section: str, data: Any, at_start: bool = False, lenient: bool = False) -> tuple[Any, Any, list[str]]:
+    """The section's adapter, the model it makes of ``data``, and the errors."""
     from pydantic import ValidationError
 
     module = importlib.import_module(f"{__name__}.{_MODULES[section]}")
     adapter = module.SECTION_ADAPTERS[section]
     try:
-        value = adapter.validate_python(data, context={"at_start": at_start, "lenient": lenient})
+        return adapter, adapter.validate_python(data, context={"at_start": at_start, "lenient": lenient}), []
     except ValidationError as err:
         tags = getattr(module, "UNION_TAGS", frozenset())
-        return None, [f"{_path(section, e['loc'], tags)}: {_message(e)}" for e in err.errors()]
-    return adapter.dump_python(value), []
+        return adapter, None, [f"{_path(section, e['loc'], tags)}: {_message(e)}" for e in err.errors()]
 
 
 def errors_of(section: str, data: Any) -> list[Any]:
@@ -169,7 +174,7 @@ def without_unreadable(section: str, data: Any) -> tuple[Any, list[tuple[str, st
 
 def validate(section: str, data: Any) -> list[str]:
     """The errors :func:`read` finds in a section, as a save checks it."""
-    return read(section, data)[1]
+    return _checked(section, data)[2]
 
 
 def load(section: str, data: Any) -> Any:

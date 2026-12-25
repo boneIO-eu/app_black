@@ -992,9 +992,9 @@ def test_changes_save_one_field_and_leave_the_rest(pump):
     reply = _call(pump, token, "boneio_save", section="output", changes=[change])
     assert reply["result"]["isError"] is False, _text(reply)
     saved = yaml.safe_load(pump.config_file.read_text(encoding="utf-8"))["output"]
-    # The served id is written as a whole-section save writes it: the board output it already is.
-    assert saved == [{"name": "Pompa zbiornik", "boneio_output": "OUT_02", "output_type": "switch", "id": "OUT_02"},
-                     {"name": "Lampa", "boneio_output": "OUT_01", "output_type": "light", "id": "OUT_01"}]
+    # The served id is the board output the controller knows it by already: nothing to write down.
+    assert saved == [{"name": "Pompa zbiornik", "boneio_output": "OUT_02", "output_type": "switch"},
+                     {"name": "Lampa", "boneio_output": "OUT_01", "output_type": "light"}]
 
 
 def test_changes_are_checked_like_a_whole_section(pump):
@@ -1019,4 +1019,4 @@ def test_a_proposal_can_be_changes_too(pump):
     filed = _call(pump, token, "boneio_propose", section="output", changes=[change], rationale="pump stays on")
     assert filed["result"]["isError"] is False
     (pending,) = proposal_routes._store().list()
-    assert [e.get("momentary_turn_on") for e in pending.data] == [None, None] and len(pending.data) == 2
+    assert pending.data is None and pending.changes == [change]

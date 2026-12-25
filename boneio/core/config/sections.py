@@ -11,6 +11,12 @@ RESTART_REQUIRED_SECTIONS = frozenset({
     "mcp23017", "lm75", "ina219", "ina226", "mcp9808", "can",
 })
 
+#: Sections that are one block of settings; every other one is a list of entries.
+SINGLE_BLOCK_SECTIONS = frozenset({
+    "boneio", "can", "client_permissions", "location", "logger", "lox_udp",
+    "mcp", "mqtt", "native_api", "oled", "usage_history", "web",
+})
+
 #: Files that hold keys and passwords, by name: no editor opens one, the
 #: diagnostic bundle does not collect one and ``!include`` does not read one.
 #: ``!secret`` alone reads secrets.yaml.

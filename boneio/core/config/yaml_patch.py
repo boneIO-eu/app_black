@@ -17,6 +17,7 @@ import functools
 import logging
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ParamSpec, TypeVar
 
@@ -597,7 +598,7 @@ def resolve_field(config_file: str | Path, path: tuple[str, ...]) -> tuple[Path,
     if match is None:
         return file_path, path
     # Same rule as BoneIOLoader.include: relative to the file that names it.
-    return file_path.parent / match.group(1), path[1:]
+    return file_path.parent / match.group(1).strip("'\""), path[1:]
 
 
 @_locked
@@ -724,6 +725,340 @@ def set_entry_scalars(
     except yaml.YAMLError as err:  # an alias of a value that had an anchor
         raise YamlPatchError(f"Cannot change '{block}' of entry {index} of '{section}'; edit the file directly.") from err
     write_atomically(file_path, text)
+
+
+class _AsWritten(FastSafeLoader):
+    """Reads a file without following ``!include`` or ``!secret``: a tagged value is its tag and its text."""
+
+
+_AsWritten.add_multi_constructor(
+    "!", lambda loader, tag, node: (tag, node.value if isinstance(node.value, str) else None)
+)
+
+_LINE_END = re.compile(r"\r?\n|\Z")
+
+
+@dataclass(frozen=True, slots=True)
+class SectionText:
+    """A section as it is written: the file that holds it, its text, and where in it the section is."""
+
+    path: Path
+    #: The section's name; None when the file is the section itself.
+    name: str | None
+    text: str
+    root: yaml.Node | None
+    #: config.yaml, when the section is in a file of its own.
+    named_in: tuple[Path, str] | None = None
+
+    @property
+    def nodes(self) -> tuple[yaml.Node | None, yaml.Node | None]:
+        """The section's key and its value; None for what is not there."""
+        if self.name is None:
+            return None, self.root
+        pairs = self.root.value if isinstance(self.root, yaml.MappingNode) else []
+        # Of a section that is there twice the last one counts.
+        return next((pair for pair in reversed(pairs) if pair[0].value == self.name), (None, None))
+
+    def is_current(self) -> bool:
+        """Whether the files still hold what was read."""
+        both = [(self.path, self.text)] + ([self.named_in] if self.named_in else [])
+        return all(path.read_bytes().decode("utf-8") == text for path, text in both)
+
+
+def read_section_text(config_file: str | Path, section: str) -> SectionText:
+    """Where a section is written, a top-level ``!include`` followed.
+
+    Raises:
+        OSError: A file cannot be read.
+        yaml.YAMLError: It does not read as YAML.
+    """
+    # Bytes, as reading text would turn \r\n into \n.
+    path = Path(config_file)
+    text = path.read_bytes().decode("utf-8")
+    found = SectionText(path, section, text, yaml.compose(text, Loader=FastSafeLoader))
+    held = found.nodes[1]
+    if held is None or held.tag != "!include":
+        return found
+    from boneio.core.config.yaml_util import _refuse_protected
+
+    named_in, path = (path, text), path.parent / held.value
+    _refuse_protected(str(path), held)
+    text = path.read_bytes().decode("utf-8")
+    return SectionText(path, None, text, yaml.compose(text, Loader=FastSafeLoader), named_in)
+
+
+def _line_start(text: str, index: int) -> int:
+    return text.rfind("\n", 0, index) + 1
+
+
+def _after_line(text: str, index: int) -> int:
+    """The start of the line after the one ``index`` is in."""
+    return _LINE_END.search(text, index).end()
+
+
+def _own_end(text: str, node: yaml.Node) -> int:
+    """Where the node's own text ends; its end mark is past the comments and blank lines that follow it."""
+    while isinstance(node, yaml.CollectionNode) and not node.flow_style and node.value:
+        last = node.value[-1]
+        key, value = last if isinstance(last, tuple) else (node, last)
+        if value.start_mark.index < key.start_mark.index:
+            # An alias: what it stands for is elsewhere in the file.
+            if key is node:
+                raise YamlPatchError("an alias ends the entry")
+            return key.end_mark.index
+        node = value
+    end = node.end_mark.index
+    if isinstance(node, yaml.ScalarNode) and node.style in ("|", ">"):
+        end = len(text[:end].rstrip())
+    return end
+
+
+def _dumped(value: object, flow: bool = False) -> str:
+    """``value`` as a save writes it, without the last line break; ``flow`` for inside ``{}``."""
+    from boneio.core.config.yaml_util import TimePeriodDumper
+
+    if flow:
+        value = [value]
+    text = yaml.dump(value, Dumper=TimePeriodDumper, default_flow_style=flow, allow_unicode=True,
+                     sort_keys=False, width=10_000).rstrip("\n")
+    return text[1:-1] if flow else text
+
+
+def _indented(block: str, column: int, newline: str) -> str:
+    """Whole lines of ``block`` at ``column``."""
+    return "".join(f"{' ' * column if line else ''}{line}{newline}" for line in block.split("\n"))
+
+
+def _edited_mapping(text: str, node: yaml.MappingNode, fields: dict, newline: str) -> tuple[int, int, str]:
+    """The part of ``text`` to replace, and by what, to give the mapping these fields; None takes a field out."""
+    fields = dict(fields)
+    first = node.value[0][0].start_mark
+    if text[node.start_mark.index] == "&":
+        raise YamlPatchError("what an alias stands for would change with it")
+    if node.flow_style:
+        parts = []
+        for key, value in node.value:
+            if value.start_mark.index < key.start_mark.index or not isinstance(key, yaml.ScalarNode):
+                raise YamlPatchError("an entry written in an unusual way")
+            if key.value not in fields:
+                parts.append(text[key.start_mark.index : value.end_mark.index])
+            elif (new := fields.pop(key.value)) is not None:
+                parts.append(_dumped({key.value: new}, flow=True)[1:-1])
+        parts += [_dumped({key: new}, flow=True)[1:-1] for key, new in fields.items() if new is not None]
+        start = text.index("{", node.start_mark.index)
+        return start, node.end_mark.index, "{" + ", ".join(parts) + "}"
+
+    column, begin = first.column, _line_start(text, first.index)
+    lines, at = [], first.index
+    for key, value in node.value:
+        if not isinstance(key, yaml.ScalarNode):
+            raise YamlPatchError("an entry written in an unusual way")
+        start = key.start_mark.index
+        if start < at or key.start_mark.column != column:
+            raise YamlPatchError("an entry written in an unusual way")
+        between = text[at : _line_start(text, start)] if start > at else ""
+        if between.strip():
+            lines.append(between if lines else " " * column + between.lstrip())
+        end = _own_end(text, value) if value.start_mark.index >= start else key.end_mark.index
+        at = _after_line(text, end)
+        if key.value not in fields:
+            lines.append(" " * column + text[start:at])
+        elif (new := fields.pop(key.value)) is not None:
+            block = _dumped({key.value: new})
+            if "\n" not in block and "\n" not in text[start:end] and isinstance(value, yaml.ScalarNode):
+                lines.append(" " * column + block + text[end:at])  # with the comment beside it
+            else:
+                lines.append(_indented(block, column, newline))
+    lines += [_indented(_dumped({key: new}), column, newline) for key, new in fields.items() if new is not None]
+    # Before the first key stands what the entry starts with: spaces, or spaces and a dash.
+    return begin, at, text[begin : first.index] + "".join(lines)[column:]
+
+
+def _item_start(text: str, item: yaml.Node, column: int, after: int) -> int:
+    """The start of the line with the dash of a list item, ``column`` of it; not before ``after``."""
+    line = _line_start(text, item.start_mark.index)
+    while text[line : line + column].strip() or text[line + column : line + column + 1] != "-":
+        if line <= after:
+            raise YamlPatchError("a list written in an unusual way")
+        line = _line_start(text, line - 1)
+    return line
+
+
+def _edited(held: SectionText, fields: dict, removed: set[int], added: list[dict]) -> str:
+    """The text of the file with the section changed."""
+    text, section = held.text, held.name
+    newline = "\r\n" if "\r\n" in text else "\n"
+    key, value = held.nodes
+    if value is not None and value.tag.startswith("!"):
+        raise YamlPatchError(f"'{section}' is put together from several files")
+    if key is not None and value.start_mark.index < key.start_mark.index:
+        raise YamlPatchError(f"'{section}' is an alias")
+    if value is not None and value.value and text[value.start_mark.index] == "&":
+        raise YamlPatchError(f"what an alias stands for would change with '{section}'")
+
+    # A last line without a line break gets one while lines are moved about.
+    unended = bool(text) and not text.endswith("\n")
+    if unended:
+        text += newline
+    edits: list[tuple[int, int, str]] = []
+    block = _dumped(added) if added else ""
+    if value is None or not value.value:
+        # Nothing is there: the whole section is written.
+        block = _dumped({k: v for k, v in fields[None].items() if v is not None}) if None in fields else block
+        column = 2 if None in fields and section is not None else 0
+        lines = _indented(block, column, newline)
+        if section is not None and key is None:
+            return text + f"{section}:{newline}" + lines
+        if value is not None and value.start_mark.index < value.end_mark.index:  # [] or {}
+            start = key.end_mark.index + 1 if key is not None else value.start_mark.index
+            edits.append((start, value.end_mark.index, ""))
+        at = _after_line(text, value.end_mark.index) if value is not None else len(text)
+        edits.append((at, at, lines))
+    elif None in fields:
+        if not isinstance(value, yaml.MappingNode):
+            raise YamlPatchError(f"'{section}' is not a single block")
+        start, end, new = _edited_mapping(text, value, fields[None], newline)
+        if new.strip():
+            edits.append((start, end, new))
+        else:
+            edits += _emptied(key, start, end, "{}", newline)
+    else:
+        if not isinstance(value, yaml.SequenceNode) or value.flow_style:
+            raise YamlPatchError(f"'{section}' is not a list with each entry on its own lines")
+        column = value.start_mark.column
+        end = key.end_mark.index if key is not None else 0
+        for index, item in enumerate(value.value):
+            if item.start_mark.index < end:
+                raise YamlPatchError("an entry is an alias")
+            start = _item_start(text, item, column, _line_start(text, end))
+            before = _after_line(text, end) if end else 0
+            end = _own_end(text, item)
+            if index in removed:
+                # The comment right above it, at the dash, is about it.
+                while start > before and text[(above := _line_start(text, start - 1)) : start].startswith(
+                    " " * column + "#"
+                ):
+                    start = above
+                edits.append((start, _after_line(text, end), ""))
+            elif index in fields:
+                if not isinstance(item, yaml.MappingNode) or not item.value:
+                    raise YamlPatchError("the entry is kept in another file")
+                edits.append(_edited_mapping(text, item, fields[index], newline))
+        at = _after_line(text, end)
+        if added:
+            edits.append((at, at, _indented(block, column, newline)))
+        elif len(removed) == len(value.value):
+            edits += _emptied(key, at, at, "[]", newline)
+    # From the end; at one place what is put in before what is taken out in front of it.
+    for start, end, new in sorted(edits, key=lambda edit: edit[:2], reverse=True):
+        text = text[:start] + new + text[end:]
+    return text[: -len(newline)] if unended and text.endswith(newline) else text
+
+
+def _emptied(key: yaml.Node | None, start: int, end: int, empty: str, newline: str) -> list[tuple[int, int, str]]:
+    """The edits that leave a section empty: said beside its key, or as the only thing in its own file."""
+    if key is None:
+        return [(start, end, empty + newline)]
+    after = key.end_mark.index + 1
+    return [(start, end, ""), (after, after, f" {empty}")]
+
+
+def _with_fields(entry: dict, fields: dict) -> dict:
+    """``entry``, read by :class:`_AsWritten`, with these fields; None takes one out."""
+    kept = {name: value for name, value in entry.items() if name not in fields}
+    return kept | {name: _as_read(value) for name, value in fields.items() if value is not None}
+
+
+def _as_read(value: object) -> object:
+    return yaml.load(_dumped(value), Loader=_AsWritten)
+
+
+def _check(held: SectionText, new: str, fields: dict, removed: set[int], added: list[dict]) -> None:
+    """Raise unless ``new`` is the old file with exactly these changes.
+
+    What is named holds what was asked, and the text of the rest is the same.
+    """
+    after = SectionText(held.path, held.name, new, yaml.compose(new, Loader=FastSafeLoader))
+    plain = _AsWritten("")
+
+    def others(of: SectionText) -> list:
+        pairs = of.root.value if of.name is not None and isinstance(of.root, yaml.MappingNode) else []
+        return [(key.value, of.text[value.start_mark.index : value.end_mark.index].rstrip())
+                for key, value in pairs if key.value != of.name]
+
+    def entry(of: SectionText, node: yaml.Node) -> str:
+        return of.text[node.start_mark.index : _own_end(of.text, node)]
+
+    old_value, new_value = held.nodes[1], after.nodes[1]
+    good = others(held) == others(after)
+    if None in fields:
+        before = plain.construct_document(old_value) if old_value is not None else None
+        good = good and plain.construct_document(new_value) == _with_fields(before or {}, fields[None])
+    elif good := good and isinstance(new_value, yaml.SequenceNode):
+        items = old_value.value if isinstance(old_value, yaml.SequenceNode) else []
+        kept = [(index, item) for index, item in enumerate(items) if index not in removed]
+        good = len(new_value.value) == len(kept) + len(added)
+        for (index, item), now in zip(kept, new_value.value, strict=False):
+            if index in fields:
+                wanted = _with_fields(plain.construct_document(item), fields[index])
+                good = good and plain.construct_document(now) == wanted
+            else:
+                good = good and entry(held, item) == entry(after, now)
+        fresh = new_value.value[len(kept):]
+        good = good and [plain.construct_document(node) for node in fresh] == [_as_read(value) for value in added]
+    if not good:
+        raise YamlPatchError(f"'{held.name or held.path.name}' would not hold what was asked")
+
+
+def edited_text(held: SectionText, fields: dict, removed: set[int], added: list[dict]) -> str:
+    """The new text of the file for :func:`edit_entries`, read again and checked; nothing is written.
+
+    Raises:
+        YamlPatchError: As :func:`edit_entries`.
+    """
+    try:
+        new = _edited(held, fields, removed, added)
+        _check(held, new, fields, removed, added)
+    except yaml.YAMLError as err:
+        raise YamlPatchError(f"the edited '{held.name or held.path.name}' would not read: {err}") from err
+    return new
+
+
+@_locked
+def edit_entries(
+    config_file: str | Path,
+    section: str,
+    fields: dict[int | None, dict],
+    removed: set[int],
+    added: list[dict],
+    held: SectionText | None = None,
+) -> None:
+    """Change, remove and add entries of a list section; every byte not named stays as it is.
+
+    Comments, order, quoting, ``!include`` and ``!secret`` of the rest are
+    kept, also inside a changed entry. The new text is read again before it is
+    written: it has to hold exactly the old configuration with these changes.
+    A section kept in a file of its own is changed in that file.
+
+    Args:
+        config_file: Path to config.yaml.
+        section: The top-level section.
+        fields: By the entry's index, the fields to set; None takes a field
+            out. The only key of a single-block section is None.
+        removed: Indexes of the entries to remove, with the comment right
+            above each.
+        added: New entries, put after the last one.
+        held: The section as :func:`read_section_text` read it, if it is
+            what the files hold now.
+
+    Raises:
+        YamlPatchError: When the section is written in a way that this could
+            damage; nothing is written then.
+    """
+    held = held or read_section_text(config_file, section)
+    new = edited_text(held, fields, removed, added)
+    if new != held.text:
+        write_atomically(held.path, new)
 
 
 def _strip_comment(rest: str) -> str:

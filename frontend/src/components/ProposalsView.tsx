@@ -20,6 +20,10 @@ interface Proposal {
   created_at: string;
   diff: string;
   stale: boolean;
+  /** It changes single entries of the section; the rest is left as it is then. */
+  entries?: boolean;
+  /** Why it cannot be saved as the configuration is now. */
+  problem?: string;
   restart_required: boolean;
 }
 
@@ -135,6 +139,7 @@ function PasteCard({ onFiled, startOpen }: { onFiled: (section: string) => Promi
  * through the save route, so this page only shows what would change and lets
  * a person decide. A proposal made against a section that changed since is
  * marked, and approving it asks a second time: it would undo those changes.
+ * One for single entries is marked when one of those changed.
  */
 export default function ProposalsView({ onRestartRequired }: StandaloneSectionProps) {
   const { t, language } = useTranslation();
@@ -276,8 +281,16 @@ export default function ProposalsView({ onRestartRequired }: StandaloneSectionPr
                   {p.rationale}
                 </blockquote>
               )}
-              {p.stale && <NoticeCallout variant="warning" message={t('proposals.stale')} />}
-              <ProposalDiff diff={p.diff} />
+              {p.problem ? (
+                <NoticeCallout variant="error" message={t('proposals.cannot_apply', { reason: p.problem })} />
+              ) : (
+                <>
+                  {p.stale && (
+                    <NoticeCallout variant="warning" message={t(p.entries ? 'proposals.stale_entries' : 'proposals.stale')} />
+                  )}
+                  <ProposalDiff diff={p.diff} />
+                </>
+              )}
             </SettingsCard>
           );
         })

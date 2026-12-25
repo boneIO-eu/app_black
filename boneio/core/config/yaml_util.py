@@ -13,7 +13,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 from yaml import MarkedYAMLError, YAMLError, dump, load
@@ -27,6 +27,9 @@ from boneio.core.utils import TimePeriod
 from boneio.core.utils.naming import resolve_id
 from boneio.exceptions import HIDDEN, ConfigurationException, Reason, joined
 from boneio.version import __version__
+
+if TYPE_CHECKING:
+    from boneio.core.config.yaml_patch import SectionText
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1766,17 +1769,7 @@ def update_config_section(config_file: str, section: str, data: dict | list, *, 
         if status["status"] == "success" and shown and section in SETTLED_BY_SAVE:
             settle(config_file, SETTLED_BY_SAVE[section])
         if status["status"] == "success" and section not in named:
-            for extra, items in named.items():
-                def add(config: dict, extra: str = extra, items: list = items) -> tuple[str | None, None]:
-                    current = config.get(extra) or []
-                    ids = {str(e.get("id")) for e in current if isinstance(e, dict)}
-                    missing = [e for e in items if e["id"] not in ids]
-                    if not missing:
-                        return None, None
-                    config[extra] = [*current, *missing]
-                    return extra, None
-
-                edit_config_section(config_file, add)
+            _write_missing_entries(config_file, named)
         return status
 
 
@@ -1793,6 +1786,21 @@ def _keep_upgrade_state(stored: dict, data: dict) -> None:
         data.pop(name, None)
         if name in stored and (name != LEFT or left_is_readable({"boneio": stored})):
             data[name] = stored[name]
+
+
+def _write_missing_entries(config_file: str, named: dict[str, list[dict]]) -> None:
+    """Add to each section the entries whose id it does not have."""
+    for extra, items in named.items():
+        def add(config: dict, extra: str = extra, items: list = items) -> tuple[str | None, None]:
+            current = config.get(extra) or []
+            ids = {str(e.get("id")) for e in current if isinstance(e, dict)}
+            missing = [e for e in items if e["id"] not in ids]
+            if not missing:
+                return None, None
+            config[extra] = [*current, *missing]
+            return extra, None
+
+        edit_config_section(config_file, add)
 
 
 def _in_memory_v11_entries(config_file: str, data: Any) -> dict[str, list[dict]]:
@@ -2163,6 +2171,86 @@ def edit_config_section(
         if status["status"] == "error":
             raise ConfigurationException(status["message"], reason=status.get("reason"))
         return section, strip_default_values(config[section], {}, section), result
+
+
+def read_section(config_file: str, section: str) -> "tuple[Any, SectionText]":
+    """One section as the files hold it, includes followed and secrets resolved, and where it is written.
+
+    For :func:`edit_section_entries`. The rest of the configuration is not
+    built, which on a controller is most of the cost of reading it.
+
+    Raises:
+        ConfigurationException: It does not load.
+    """
+    from boneio.core.config.yaml_patch import read_section_text
+
+    where = config_file
+    try:
+        held = read_section_text(config_file, section)
+        where = str(held.path)
+        node = held.nodes[1]
+        if node is None:
+            return None, held
+        loader = BoneIOLoader("")
+        loader._root = str(held.path.parent)
+        return loader.construct_document(node), held
+    except ConfigurationException:  # a file it includes
+        raise
+    except Exception as err:
+        raise _unreadable(err, where) from err
+
+
+def edit_section_entries(
+    config_file: str,
+    section: str,
+    seen: Any,
+    held: "SectionText",
+    fields: dict[int | None, dict],
+    removed: set[int],
+    added: list[dict],
+) -> bool:
+    """Make changes decided on ``seen`` in the file, entry by entry, as long as the file still holds it.
+
+    See :func:`boneio.core.config.yaml_patch.edit_entries` for ``fields``,
+    ``removed`` and ``added``, and for what stays as it is. A field that was
+    ``!secret name`` stays a reference, as :func:`_list_secret_refs` says.
+
+    Args:
+        config_file: Path to the main config.yaml file.
+        section: The section.
+        seen: The section, and ``held`` where it is written, as
+            :func:`read_section` gave them.
+
+    Returns:
+        False when the section is not ``seen`` any more; nothing is written.
+
+    Raises:
+        YamlPatchError: The section cannot be changed entry by entry.
+        ConfigurationException: The files do not load.
+    """
+    from boneio.core.config.yaml_patch import edit_entries, edited_text
+
+    with _yaml_write_lock:
+        if not held.is_current():
+            now, held = read_section(config_file, section)
+            if now != seen:
+                return False
+        if fields and "!secret" in held.text:
+            # Refused, if it has to be, before a changed secret is stored.
+            edited_text(held, fields, removed, added)
+            changed = {
+                index: {**((seen or {}) if index is None else seen[index]), **values} for index, values in fields.items()
+            }
+            whole = changed[None] if None in changed else [changed.get(i, entry) for i, entry in enumerate(seen)]
+            whole = _list_secret_refs(held.path, held.name, whole)
+            fields = {
+                index: {key: (whole if index is None else whole[index])[key] for key in values}
+                for index, values in fields.items()
+            }
+        named = _in_memory_v11_entries(config_file, [*fields.values(), *added])
+        edit_entries(config_file, section, fields, removed, added, held)
+        _write_missing_entries(config_file, named)
+        return True
 
 
 def update_yaml_field(config_file: str, section: str, field: str, value: str) -> dict:

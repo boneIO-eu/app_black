@@ -43,3 +43,13 @@ it('leaves a restart to the restart notice', async () => {
   expect(screen.queryByRole('alert')).toBeNull();
   expect(onRestartRequired).toHaveBeenCalled();
 });
+
+it('tells a proposal of single entries apart, and one that cannot be saved any more', async () => {
+  const entries = { ...proposal, entries: true, stale: true };
+  net.proposals = [entries, { ...entries, id: 'p2', problem: "no entry with id 'lamp'" }];
+  render(<ProposalsView />);
+  // The changed entry of the first; of the second only why it cannot be saved.
+  expect(await screen.findAllByText('proposals.stale_entries')).toHaveLength(1);
+  expect(screen.getAllByText('proposals.cannot_apply')).toHaveLength(1);
+  expect(screen.queryByText('proposals.stale')).toBeNull();
+});

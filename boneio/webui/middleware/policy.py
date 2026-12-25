@@ -352,6 +352,7 @@ _KEY_PROPOSE = _KEY_READ + (
 )
 _KEY_WRITE = _KEY_PROPOSE + (
     ("PUT", re.compile(r"^/api/config/(?P<section>[a-z][a-z0-9_]*)$")),
+    ("POST", re.compile(r"^/api/config/(?P<section>[a-z][a-z0-9_]*)/entries$")),
     ("POST", re.compile(r"^/api/config/reload$")),
     # The one thing a key switches: a light, or a switch the person allowed,
     # on for a few seconds and back, so the person sees which one it is. The
@@ -394,7 +395,8 @@ def key_allows(scope: KeyScope, method: str, path: str) -> bool:
         match = pattern.match(path)
         if method == allowed_method and match:
             section = match.groupdict().get("section")
-            return not (method == "PUT" and section and not key_may_write(section))
+            saves = method == "PUT" or path.endswith("/entries")
+            return not (saves and section and not key_may_write(section))
     return False
 
 

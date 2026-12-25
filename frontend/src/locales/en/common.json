@@ -3975,6 +3975,8 @@
     "intro": "An API key in the Proposals scope cannot save. What it would have saved waits here, already checked, until you approve or reject it.",
     "empty": "Nothing is waiting for approval.",
     "stale": "This section changed after the proposal was made. Approving it replaces the whole section and undoes those changes.",
+    "stale_entries": "An entry in this proposal changed after the proposal was made. Check the difference below: approving it changes only what is shown there.",
+    "cannot_apply": "This proposal no longer fits the configuration and cannot be saved: {{reason}}",
     "restart": "This section takes effect after a restart.",
     "no_change": "The proposal is the same as the current section.",
     "approve": "Approve and save",

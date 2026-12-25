@@ -995,8 +995,7 @@ async def validate_section_content(section: str, data: dict | list = Body(...)):
     # Both build new containers: the checks below may not touch what was posted.
     data = _strip_empty_strings_deep(plain_time_periods(data))
 
-    errors = await _section_errors(section, data)
-    errors += await asyncio.to_thread(validate_section, section, data, await _stored_boneio())
+    errors = await check_section(section, data)
     return {"valid": not errors, "errors": errors}
 
 
@@ -1014,10 +1013,104 @@ def _refuse_unless_permitted(key, section: str, stored: object, data: object) ->
         old = stored
     else:
         old = api_shape({section: stored}).get(section)
-    wanted = client_permissions.changed_actions(section, old, data)
-    gap = client_permissions.missing(key, wanted)
+    refuse_changes(key, section, old, data)
+
+
+def refuse_changes(key, section: str, old: object, new: object) -> None:
+    """403 unless the key's permissions let it turn ``old`` into ``new``, both in the same shape."""
+    gap = client_permissions.missing(key, client_permissions.changed_actions(section, old, new))
     if gap:
         raise HTTPException(status_code=403, detail=client_permissions.refusal_text(key, gap))
+
+
+async def check_section(section: str, data: dict | list) -> list[str]:
+    """Every reason a save of this section would be refused: the save's own checks, then the file's schema.
+
+    Like :func:`_section_errors`, it cleans stale action fields in ``data``.
+    """
+    malformed = None
+    try:
+        errors = await _section_errors(section, data)
+    except (AttributeError, KeyError, TypeError) as err:
+        # A value of the wrong kind where these look for a list or a block: the schema says which.
+        errors, malformed = [], err
+    errors += await asyncio.to_thread(validate_section, section, data, await _stored_boneio())
+    if malformed is not None and not errors:
+        raise malformed
+    return errors
+
+
+async def back_up_for(key, section: str) -> None:
+    """Make a way back before an API key saves ``section``: nobody looked at the change before it is written.
+
+    Raises:
+        HTTPException: 503 when the backup could not be made.
+    """
+    # Imported here: config_backups builds on this module.
+    from boneio.webui.routes.config_backups import restore_point
+
+    if not await restore_point(f"before API key '{key.name}' saves '{section}'"):
+        raise HTTPException(
+            status_code=503,
+            detail="Could not back up the configuration first, so nothing was saved.",
+        )
+
+
+def running_section(section: str, known: dict) -> object:
+    """The section as the application works on it, which a file edited by hand is not yet; else as in ``known``."""
+    helper = _get_app_state().manager.config_helper
+    return (helper.get_config() if helper.config_in_memory else known).get(section)
+
+
+async def finish_save(
+    section: str,
+    data: dict | list,
+    previous: object,
+    request: Request | None,
+    result: dict,
+    needs_restart: bool | None = None,
+) -> dict:
+    """What every save of a section does once it is in the file; ``result`` with what the answer says of it.
+
+    Args:
+        section: The section saved.
+        data: The section as it is now.
+        previous: :func:`running_section` from before the save.
+        request: The request that saved it.
+        result: The answer so far.
+        needs_restart: Whether the change waits for a restart; None when the
+            section alone decides.
+    """
+    helper = _get_app_state().manager.config_helper
+    if needs_restart is None:
+        needs_restart = section in RESTART_REQUIRED_SECTIONS
+    if needs_restart and helper.back_as_running(section, data) is True:
+        pass  # put back as it was: what runs is what is stored
+    elif needs_restart:
+        helper.set_restart_required(section, running=previous)
+        result["restart_required"] = True
+        result["restart_required_sections"] = helper.restart_required_sections
+    # Whether any section still waits for a restart, so the panel can take its notice down.
+    result["restart_pending"] = helper.restart_required is True
+
+    if section == "modbus_devices" and isinstance(data, list):
+        try:
+            _apply_entity_labels_to_coordinators(_get_app_state().manager, data)
+        except Exception as e:
+            _LOGGER.warning("Failed to hot-apply entity labels: %s", e)
+
+    if section in RESTART_REQUIRED_SECTIONS:
+        # Whoever saved it reloads nothing, so no reload tells of it.
+        await tell_stored([section])
+    key = getattr(getattr(request, "state", None), "api_key", None)
+    if key is not None:
+        security_events.emit(
+            "config_saved_by_key",
+            username=key.owner,
+            client=getattr(getattr(request, "client", None), "host", None),
+            where=f"'{section}' by '{key.name}'",
+        )
+    return result
 
 
 @router.put("/config/{section}")
@@ -1056,10 +1149,11 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
     if key is not None:
         _refuse_unless_permitted(key, section, stored, data)
 
-    errors = await _section_errors(section, data)
     if section in config_models.SECTIONS:
         # The model is quick enough for every save.
-        errors += await asyncio.to_thread(validate_section, section, data, await _stored_boneio())
+        errors = await check_section(section, data)
+    else:
+        errors = await _section_errors(section, data)
     if errors:
         raise HTTPException(
             status_code=422,
@@ -1067,15 +1161,7 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
         )
 
     if key is not None:
-        # Nobody looked at an agent's change before it is written, so there
-        # must be a way back. Imported here: config_backups builds on this module.
-        from boneio.webui.routes.config_backups import restore_point
-
-        if not await restore_point(f"before API key '{key.name}' saves '{section}'"):
-            raise HTTPException(
-                status_code=503,
-                detail="Could not back up the configuration first, so nothing was saved.",
-            )
+        await back_up_for(key, section)
 
     if section in ("event", "binary_sensor") and isinstance(data, list):
         # gpio_mode left the schema in 1.6; drop it from older configs on save.
@@ -1092,9 +1178,7 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
 
     # Captured before the write: the cloud toggle is acted on rather than
     # merely stored, and afterwards there is nothing left to compare against.
-    # What the application works on, which a file edited by hand is not yet.
-    helper = _get_app_state().manager.config_helper
-    previous_section = (helper.get_config() if helper.config_in_memory else current).get(section)
+    previous_section = running_section(section, current)
 
     # Before the write, and outside the try below: that one turns every
     # exception into a 500, and this refusal has a reason worth reading.
@@ -1157,35 +1241,11 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
             needs_restart = _mqtt_changed_apart_from_credentials(
                 previous_section, data
             )
-        if needs_restart and helper.back_as_running(section, data) is True:
-            needs_restart = False  # put back as it was: what runs is what is stored
-        elif needs_restart:
-            helper.set_restart_required(section, running=previous_section)
-            result["restart_required"] = True
-            result["restart_required_sections"] = helper.restart_required_sections
-        # Whether any section still waits for a restart, so the panel can take its notice down.
-        result["restart_pending"] = helper.restart_required is True
-
-        if section == "modbus_devices" and isinstance(data, list):
-            try:
-                _apply_entity_labels_to_coordinators(app_state.manager, data)
-            except Exception as e:
-                _LOGGER.warning("Failed to hot-apply entity labels: %s", e)
-
+        await finish_save(section, data, previous_section, request, result, needs_restart)
         _LOGGER.info(
             "[ROUTE] total PUT /config/%s took %.3fs",
             section, time.perf_counter() - t_route_start,
         )
-        if section in RESTART_REQUIRED_SECTIONS:
-            # Whoever saved it reloads nothing, so no reload tells of it.
-            await tell_stored([section])
-        if key is not None:
-            security_events.emit(
-                "config_saved_by_key",
-                username=key.owner,
-                client=getattr(getattr(request, "client", None), "host", None),
-                where=f"'{section}' by '{key.name}'",
-            )
         return result
 
     except Exception as e:

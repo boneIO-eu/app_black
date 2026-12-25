@@ -3974,6 +3974,8 @@
     "intro": "Klucz API z zakresem Propozycje nie może zapisywać. To, co by zapisał, czeka tutaj, już sprawdzone, aż je zatwierdzisz albo odrzucisz.",
     "empty": "Nic nie czeka na zatwierdzenie.",
     "stale": "Ta sekcja zmieniła się po złożeniu propozycji. Zatwierdzenie zastąpi całą sekcję i cofnie te zmiany.",
+    "stale_entries": "Wpis z tej propozycji zmienił się po jej złożeniu. Sprawdź różnicę poniżej: zatwierdzenie zmieni tylko to, co na niej widać.",
+    "cannot_apply": "Ta propozycja nie pasuje już do konfiguracji i nie da się jej zapisać: {{reason}}",
     "restart": "Ta sekcja zacznie działać po restarcie.",
     "no_change": "Propozycja jest taka sama jak obecna sekcja.",
     "approve": "Zatwierdź i zapisz",

@@ -157,6 +157,15 @@ All notable changes to boneIO Black are documented in this file.
   way: all that can work is reloaded, and the answer names each entry that does
   not work and why. An alarm without one of its sirens keeps working and is
   named too. A device that is offline is not an error, as before.
+- **An AI agent adds, changes and removes single entries.** Over MCP it names
+  the entry by its ID and sends only what changes; before, a new or a removed
+  entry took the whole section. The rest of the file stays as you wrote it, with
+  its comments and order, and no pins and defaults of the running configuration
+  end up in it. What still uses a removed entry is told to the agent. Two
+  proposals for different entries of one section can both be approved, and the
+  panel shows only the entries they change. An agent can also read only the
+  entries it needs. The same is there over HTTP:
+  `POST /api/config/{section}/entries`.
 - **An AI agent is told when its save is stored but not applied.** The MCP tools
   that save, and the approval of a proposal, answer with `applied` and, when it
   is false, with the reason for each section - a restart it waits for, too. A

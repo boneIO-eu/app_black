@@ -1,9 +1,11 @@
 """Config changes an agent proposes and an administrator approves.
 
-A key in the ``propose`` scope files a section here instead of saving it;
-it is checked as a save would check it, so what waits in the panel is
-something that can be saved. Approving goes through the save route itself,
-with every guard it has, and reloads the section as the panel would.
+A key in the ``propose`` scope files a section here instead of saving it, or
+changes to single entries of one; it is checked as a save would check it, so
+what waits in the panel is something that can be saved. Approving goes through
+the save itself, with every guard it has, and reloads the section as the panel
+would. Changes to entries are made on the section as it is at the approval, so
+two proposals for one section do not undo each other.
 
 Sections holding a secret are refused: the save puts a stored secret back
 wherever the mask comes back, so a proposal that kept a password masked and
@@ -25,15 +27,23 @@ from typing import Any
 
 import yaml
 from fastapi import APIRouter, Body, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from boneio.core.auth import client_permissions
-from boneio.core.config.proposals import PROPOSALS_FILENAME, ProposalError, ProposalStore
-from boneio.core.config.sections import ACCESS_SECTIONS, PERSON_ONLY_SECTIONS, RESTART_REQUIRED_SECTIONS, secret_sections
-from boneio.core.config.yaml_util import _strip_empty_strings_deep, validate_section
+from boneio.core.config.proposals import PROPOSALS_FILENAME, Proposal, ProposalError, ProposalStore
+from boneio.core.config.secret_masking import mask_secrets
+from boneio.core.config.sections import (
+    ACCESS_SECTIONS,
+    AGENT_SECRET_KEYS,
+    PERSON_ONLY_SECTIONS,
+    RESTART_REQUIRED_SECTIONS,
+    SINGLE_BLOCK_SECTIONS,
+    secret_sections,
+)
+from boneio.core.config.yaml_util import _strip_empty_strings_deep
 from boneio.core.utils.timeperiod import plain_time_periods
 from boneio.webui import security_events
-from boneio.webui.routes import config_core
+from boneio.webui.routes import config_core, config_entries
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,8 +53,17 @@ _stores: dict[Path, ProposalStore] = {}
 
 
 class NewProposal(BaseModel):
-    data: dict | list
+    """The whole section in ``data``, or changes to single entries of it (see :mod:`config_entries`)."""
+
+    data: dict | list | None = None
+    changes: list | None = None
     rationale: str = ""
+
+    @model_validator(mode="after")
+    def _one_of_them(self) -> NewProposal:
+        if (self.data is None) == (self.changes is None):
+            raise ValueError("send either 'data' or 'changes'")
+        return self
 
 
 class Approval(BaseModel):
@@ -83,15 +102,19 @@ def _diff(section: str, current: Any, proposed: Any) -> str:
 
 async def file_proposal(section: str, data, rationale: str, request: Request) -> dict:
     """Queue a checked section for approval, and tell Home Assistant it waits."""
-    author = getattr(request.state, "user", None) or ""
-    key = getattr(request.state, "api_key", None)
     try:
         base = _digest(await _current(section))
     except HTTPException:
         base = ""  # the files do not load: whoever approves it is asked
+    return await _file(section, rationale, request, base, data=data)
+
+
+async def _file(section: str, rationale: str, request: Request, base: str, data=None, changes=None) -> dict:
+    author = getattr(request.state, "user", None) or ""
+    key = getattr(request.state, "api_key", None)
     try:
         proposal = await asyncio.to_thread(
-            _store().add, section, data, rationale, author, base, key.id if key else ""
+            _store().add, section, data, rationale, author, base, key.id if key else "", changes
         )
     except ProposalError as err:
         raise HTTPException(status_code=429, detail=str(err)) from err
@@ -127,9 +150,13 @@ async def propose_section(section: str, body: NewProposal, request: Request):
             status_code=403,
             detail=f"'{section}' holds secrets and is changed in the panel only.",
         )
+    if body.changes is not None:
+        edit = await config_entries.prepare(section, body.changes)
+        base = _digest(config_entries.touched(section, edit.stored, body.changes))
+        made = await _file(section, body.rationale, request, base, changes=body.changes)
+        return {"proposal": made | edit.answer()}
     data = _strip_empty_strings_deep(plain_time_periods(body.data))
-    errors = await config_core._section_errors(section, data)
-    errors += await asyncio.to_thread(validate_section, section, data, await config_core._stored_boneio())
+    errors = await config_core.check_section(section, data)
     if errors:
         raise HTTPException(
             status_code=422,
@@ -146,20 +173,54 @@ async def count_proposals():
 
 @router.get("/proposals")
 async def list_proposals():
-    """Pending proposals, each with a diff against the section as it is now."""
+    """Pending proposals, each with a diff against the section as it is now.
+
+    One of ``entries`` shows only those it changes; when it cannot be made
+    any more, ``problem`` says why.
+    """
     proposals = await asyncio.to_thread(_store().list)
     config, unreadable = await config_core.known_config() if proposals else ({}, None)
     config = await asyncio.to_thread(config_core._masked, config, None)
+    files: dict | None = None
     out = []
     for proposal in proposals:
-        current = config.get(proposal.section)
         entry = asdict(proposal)
-        del entry["data"], entry["base"], entry["key_id"]
-        entry["diff"] = _diff(proposal.section, current, proposal.data)
-        entry["stale"] = unreadable is not None or _digest(current) != proposal.base
+        del entry["data"], entry["base"], entry["key_id"], entry["changes"]
+        entry["entries"] = proposal.changes is not None
+        if proposal.changes is None:
+            current = config.get(proposal.section)
+            entry["diff"] = _diff(proposal.section, current, proposal.data)
+            entry["stale"] = unreadable is not None or _digest(current) != proposal.base
+        elif unreadable is not None:
+            entry |= {"diff": "", "stale": True, "problem": unreadable}
+        else:
+            if files is None:
+                files = await config_entries.read_files()
+            entry |= await asyncio.to_thread(_entries_view, proposal, files)
         entry["restart_required"] = proposal.section in RESTART_REQUIRED_SECTIONS
         out.append(entry)
     return {"proposals": out}
+
+
+def _entries_view(proposal: Proposal, files: dict) -> dict:
+    """What a proposal of changes to entries would do to the configuration in ``files``."""
+    stale = _entries_stale(proposal, files)
+    try:
+        pairs = config_entries.apply_ops(proposal.section, files.get(proposal.section), proposal.changes).pairs()
+    except HTTPException as err:
+        said = err.detail if isinstance(err.detail, str) else "\n".join(err.detail["errors"])
+        return {"diff": "", "stale": stale, "problem": said}
+    before, after = ([mask_secrets(pair[side], AGENT_SECRET_KEYS) for pair in pairs if pair[side] is not None]
+                     for side in (0, 1))
+    if proposal.section in SINGLE_BLOCK_SECTIONS:
+        before, after = (before or [None])[0], after[0]
+    return {"diff": _diff(proposal.section, before or None, after or None), "stale": stale}
+
+
+def _entries_stale(proposal: Proposal, files: dict) -> bool:
+    """Whether an entry the proposal changes is not as it was when it was filed, or one it adds is there."""
+    held = config_entries.touched(proposal.section, files.get(proposal.section), proposal.changes or [])
+    return _digest(held) != proposal.base
 
 
 @router.post("/proposals/{proposal_id}/approve")
@@ -179,7 +240,15 @@ async def approve_proposal(proposal_id: str, request: Request, body: Approval | 
             status_code=400,
             detail=f"{_where_a_person_sets(proposal.section)} It is not approved from a proposal: reject this one.",
         )
-    if not (body and body.force):
+    forced = bool(body and body.force)
+    if proposal.changes is not None:
+        if not forced and _entries_stale(proposal, await config_entries.read_files()):
+            raise HTTPException(status_code=409, detail={
+                "message": f"An entry of '{proposal.section}' this changes is not as it was when this was proposed; "
+                           "approving it still changes only what it names.",
+                "stale": True,
+            })
+    elif not forced:
         try:
             changed = _digest(await _current(proposal.section)) != proposal.base
             why = f"'{proposal.section}' changed since this was proposed; approving it would undo those changes."
@@ -194,7 +263,10 @@ async def approve_proposal(proposal_id: str, request: Request, body: Approval | 
         # A person approved it having seen the diff, as a save in the panel
         # (which makes no backup either); the change goes ahead.
         _LOGGER.warning("No restore point before approving proposal %s", proposal.id)
-    result = await config_core.update_section_content(proposal.section, copy.deepcopy(proposal.data))
+    if proposal.changes is not None:
+        result = await config_entries.save_entries(proposal.section, proposal.changes)
+    else:
+        result = await config_core.update_section_content(proposal.section, copy.deepcopy(proposal.data))
     _LOGGER.info(
         "Proposal %s for '%s' from %s approved by %s",
         proposal.id, proposal.section, proposal.author, getattr(request.state, "user", None),

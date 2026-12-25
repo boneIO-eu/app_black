@@ -1,7 +1,8 @@
 """Config changes an agent proposed, waiting for an administrator.
 
 A key in the ``propose`` scope cannot save; it files the section it would
-have saved, already validated, and a person approves or rejects it in the
+have saved, or the changes to single entries of it, already validated, and a
+person approves or rejects it in the
 panel. They are kept in ``proposals.json`` beside the config, so a restart
 does not lose them, and a proposal nobody looks at expires.
 """
@@ -41,10 +42,14 @@ class Proposal:
     author: str
     created_at: str
     #: Digest of the section when the proposal was made: approving one made
-    #: against an older section would undo what changed since.
+    #: against an older section would undo what changed since. Of the entries
+    #: named, when it is ``changes``.
     base: str
     #: The API key that filed it, so that key alone may ask how it went.
     key_id: str = ""
+    #: Changes to single entries, made on the section as it is when approved;
+    #: ``data`` is None then.
+    changes: list | None = None
 
 
 def _now() -> datetime:
@@ -113,7 +118,8 @@ class ProposalStore:
                 raise ProposalError("There is no such proposal.") from None
 
     def add(
-        self, section: str, data: Any, rationale: str, author: str, base: str, key_id: str = ""
+        self, section: str, data: Any, rationale: str, author: str, base: str, key_id: str = "",
+        changes: list | None = None,
     ) -> Proposal:
         """File a proposal.
 
@@ -129,6 +135,7 @@ class ProposalStore:
             created_at=_now().isoformat(timespec="seconds"),
             base=base,
             key_id=key_id,
+            changes=changes,
         )
         with self._lock:
             self._ensure_loaded()
