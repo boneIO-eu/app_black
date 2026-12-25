@@ -25,6 +25,10 @@ All notable changes to boneIO Black are documented in this file.
   up, and everything after it was gone until a restart. Now all the others are
   reloaded, an output that failed keeps working as before the save, and the
   log names it.
+- **An output that drives a cover opens that cover.** Its type and terminal are
+  locked while the cover uses it, and the notice now has an "Open the cover"
+  button. The lock also works for an output with its own ID; until now such an
+  output could be changed under the cover.
 
 ## v1.7.0.dev7 (2026-12-21) — 1.7 development line
 

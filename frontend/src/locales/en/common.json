@@ -59,6 +59,8 @@
     "used_outputs": "Used",
     "used_in_cover_title": "Output used in cover",
     "used_in_cover_message": "This output is used in a cover. To edit, first remove it from cover:",
+    "open_cover": "Open the cover",
+    "open_cover_unsaved": "Save or discard the changes of this output first",
     "output_types": {
       "none": "None",
       "relay": "Relay",

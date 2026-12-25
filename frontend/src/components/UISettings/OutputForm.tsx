@@ -1,11 +1,13 @@
 import { NoticeCallout } from './ui';
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import SimpleTimePeriodInput from './widgets/SimpleTimePeriodInput';
 import AreaSelect from './widgets/AreaSelect';
 import PinAvailabilityHint from './widgets/PinAvailabilityHint';
 import SettingsToggleGroup from './widgets/SettingsToggleGroup';
 import { sanitizeId } from './helpers/idValidation';
 import { boardOutputs } from './helpers/boardOutputs';
+import { normalizeCover } from './helpers/coverUtils';
 import { useTranslation } from '@/hooks/useTranslation';
 import { TabsBox } from '@/components/ui/tabs-box';
 import {
@@ -70,9 +72,30 @@ const CHIP_KEYS = ['kind', 'mcp_id', 'pcf_id', 'pca_id', 'pin'] as const;
 
 const MCP_PINS = Array.from({ length: 16 }, (_, i) => i);
 
+/** Closes the output and opens the cover's form; not while the output has edits that would be lost. */
+const OpenCoverButton: React.FC<{ coverId: string; unsaved: boolean; onOpen: () => void }> = ({ coverId, unsaved, onOpen }) => {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  return (
+    <button
+      type="button"
+      className="btn btn-outline btn-sm"
+      disabled={unsaved}
+      title={unsaved ? t('outputs.open_cover_unsaved') : undefined}
+      onClick={() => {
+        onOpen();
+        navigate(`/settings/cover?edit=${encodeURIComponent(coverId)}`);
+      }}
+    >
+      {t('outputs.open_cover')}
+    </button>
+  );
+};
+
 const OutputForm: React.FC<OutputFormProps> = ({ 
   data, 
   onChange, 
+  onCancel,
   schema,
   uiSchema,
   deviceType,
@@ -88,20 +111,12 @@ const OutputForm: React.FC<OutputFormProps> = ({
   const [activeTab, setActiveTab] = useState<'basic' | 'advanced'>('basic');
   const [newInterlockGroup, setNewInterlockGroup] = useState('');
 
-  // Check if this output is used in any cover
-  const getUsedInCover = (): CoverEntity | null => {
-    const outputId = data.boneio_output || data.id;
-    if (!outputId) return null;
-    
-    for (const cover of allCovers) {
-      if (cover.open_relay === outputId || cover.close_relay === outputId) {
-        return cover;
-      }
-    }
-    return null;
-  };
-  
-  const usedInCover = getUsedInCover();
+  // The cover this output drives, by the id it is stored under: one being
+  // typed must not lock the form.
+  const stored = typeof editingIndex === 'number' ? allOutputs[editingIndex] : undefined;
+  const storedId = (stored?.id || stored?.boneio_output)?.toLowerCase();
+  const usedInCover = (storedId && allCovers.find((cover) =>
+    [cover.open_relay, cover.close_relay].some((relay) => relay?.toLowerCase() === storedId))) || null;
   const isUsedInCover = usedInCover !== null;
 
   const allBoneioOutputs = boardOutputs(deviceType);
@@ -337,15 +352,22 @@ const OutputForm: React.FC<OutputFormProps> = ({
   return (
     <div className="space-y-4">
       {/* Warning alert when output is used in a cover */}
-      {isUsedInCover && (
+      {usedInCover && (
         <NoticeCallout
           variant="warning"
           title={t('outputs.used_in_cover_title')}
           message={
             <>
               {t('outputs.used_in_cover_message')}{' '}
-              <strong>{usedInCover?.name || usedInCover?.id || usedInCover?.pin || usedInCover?.open_relay || 'unknown'}</strong>
+              <strong>{usedInCover.name || usedInCover.id || usedInCover.pin || usedInCover.open_relay || 'unknown'}</strong>
             </>
+          }
+          action={
+            <OpenCoverButton
+              coverId={normalizeCover(usedInCover).id}
+              unsaved={JSON.stringify(data) !== JSON.stringify(stored)}
+              onOpen={onCancel}
+            />
           }
         />
       )}
