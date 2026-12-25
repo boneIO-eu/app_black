@@ -6,6 +6,14 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+- **Saving one template leaves the others running.** A save of a thermostat used
+  to build every thermostat, alarm, gate and irrigation controller again: it
+  silenced a sounding siren, broke off the exit or entry delay of an alarm and
+  stopped watering. Now only the entry that changed is built again, also one
+  whose output was missing and is there now. The others keep their state and
+  timers, and thermostats the temperature and mode set from Home Assistant. An
+  alarm entry that is itself changed still starts from its last armed or disarmed
+  state.
 - **A save of the ADC sensors takes effect at once.** It used to wait for the
   next restart, with nothing saying so. A sensor you remove stops sending
   readings, and one with a new ID sends them under that ID.

@@ -318,6 +318,8 @@ class BoneIOAlarmPanel:
         # Track triggered inputs for logging
         self._triggered_zone: str | None = None
         self._triggered_input: str | None = None
+        # Whether this alarm turned its outputs on and has not turned them off.
+        self._outputs_on = False
 
         # Wrong-code throttling. One counter for the panel, whatever the code
         # came through — HA, the web UI, a keypad — so switching paths does
@@ -843,6 +845,7 @@ class BoneIOAlarmPanel:
 
     async def _activate_outputs(self) -> None:
         """Turn on all alarm outputs (siren, notification, etc.)."""
+        self._outputs_on = True
         for alarm_output in self._outputs:
             try:
                 await alarm_output.output.async_turn_on()
@@ -854,6 +857,7 @@ class BoneIOAlarmPanel:
 
     async def _deactivate_outputs(self) -> None:
         """Turn off all alarm outputs."""
+        self._outputs_on = False
         for alarm_output in self._outputs:
             try:
                 await alarm_output.output.async_turn_off()
@@ -918,8 +922,9 @@ class BoneIOAlarmPanel:
         self._publish_state()
         # A lockout lives in memory only, so after a restart codes are open —
         # say so, rather than leave a retained ON from before the restart.
+        # Started again (a reconnect, a reload), one may be running.
         if self._codes:
-            self._publish_code_lock(False)
+            self._publish_code_lock(self.code_locked_remaining_s is not None)
         _LOGGER.info("Alarm panel %s started", self._id)
 
     def rebind_outputs(self, resolve: Callable[[Any], Any]) -> None:
@@ -932,12 +937,17 @@ class BoneIOAlarmPanel:
             alarm_output.output = resolve(alarm_output.output)
 
     async def stop(self) -> None:
-        """Stop alarm panel — cancel timers and unsubscribe."""
+        """Stop alarm panel — cancel timers and unsubscribe.
+
+        Outputs it did not turn on stay as they are: another alarm may sound
+        the same siren.
+        """
         self._cancel_all_timers()
         if self._code_unlock_timer is not None:
             self._code_unlock_timer.cancel()
             self._code_unlock_timer = None
-        await self._deactivate_outputs()
+        if self._outputs_on:
+            await self._deactivate_outputs()
         with contextlib.suppress(Exception):
             await self._message_bus.unsubscribe_and_stop_listen(self._cmd_topic, self.handle_command)
         _LOGGER.info("Alarm panel %s stopped", self._id)

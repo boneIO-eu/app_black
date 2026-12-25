@@ -86,7 +86,7 @@ async def _reload(manager, irrigation, config) -> None:
 async def test_a_command_after_a_reload_reaches_the_new_controller(manager):
     irrigation = await _started(manager, _config("trawnik"))
     old = irrigation._controllers["ogrod"]
-    await _reload(manager, irrigation, _config("trawnik"))
+    await _reload(manager, irrigation, [{**_config("trawnik")[0], "repeat": 1}])
     new = irrigation._controllers["ogrod"]
     assert new is not old
     old.handle_main_command = AsyncMock()
@@ -100,7 +100,7 @@ async def test_a_command_after_a_reload_reaches_the_new_controller(manager):
 
 async def test_a_zone_command_after_a_reload_reaches_the_new_controller(manager):
     irrigation = await _started(manager, _config("trawnik"))
-    await _reload(manager, irrigation, _config("trawnik"))
+    await _reload(manager, irrigation, [{**_config("trawnik")[0], "repeat": 1}])
     new = irrigation._controllers["ogrod"]
     new.handle_zone_command = AsyncMock()
 

@@ -6,10 +6,12 @@ Routes sensor / input events and manages lifecycle (start, stop, reload).
 """
 from __future__ import annotations
 
+import copy
 import logging
 from typing import TYPE_CHECKING, Any
 
-from boneio.core.manager.templates.alarm import AlarmManager
+from boneio.core.config.config_helper import same_section
+from boneio.core.manager.templates.alarm import AlarmManager, _hash_plain_codes
 from boneio.core.manager.templates.gate_cover import GateCoverManager
 from boneio.core.manager.templates.thermostat import ThermostatManager
 from boneio.exceptions import EntriesFailed, Reason, joined, reason_of
@@ -38,16 +40,20 @@ class TemplateManager:
         self._thermostats = ThermostatManager(manager)
         self._alarms = AlarmManager(manager)
         self._gates = GateCoverManager(manager)
+        # What each live entry was built from, by (platform, id): the entry
+        # with its codes hashed, which of its outputs were there, and what it
+        # works without.
+        self._built: dict[tuple[str, str], tuple[dict[str, Any], set[str], list[str]]] = {}
 
         for entry in template_config:
             platform = entry.get("platform", "")
             try:
                 if platform == "thermostat":
-                    self._thermostats.configure(entry)
+                    self._configure(self._thermostats, entry)
                 elif platform == "alarm_control_panel":
-                    self._alarms.configure(entry)
+                    self._configure(self._alarms, entry)
                 elif platform == "gate_cover":
-                    self._gates.configure(entry)
+                    self._configure(self._gates, entry)
                 else:
                     _LOGGER.warning("Unknown template platform: %s", platform)
             except Exception as err:
@@ -141,16 +147,18 @@ class TemplateManager:
             len(self._thermostats.sensor_map),
         )
 
-        for thermostat in self._thermostats.items:
-            await thermostat.start()
-        for alarm in self._alarms.items:
-            await alarm.start()
-        for gate in self._gates.items:
+        for manager in (self._thermostats, self._alarms, self._gates):
+            for item in manager.items:
+                await self._start_item(manager, item)
+        _LOGGER.info("TemplateManager started all entities")
+
+    async def _start_item(self, manager: Any, item: Any) -> None:
+        """Start one entity; on a running one it only subscribes and publishes again."""
+        if manager is self._gates:
             # Sync sensor state silently before start() publishes state.
             # Done here (not in configure()) because GPIO manager is now running.
-            self._gates.sync_initial_state(gate)
-            await gate.start()
-        _LOGGER.info("TemplateManager started all entities")
+            self._gates.sync_initial_state(item)
+        await item.start()
 
     async def stop(self) -> None:
         """Stop all template entities and remove EventBus listeners."""
@@ -173,8 +181,8 @@ class TemplateManager:
     def rebind_outputs(self) -> None:
         """Point thermostats, gates and alarms at the outputs registered now.
 
-        Called after an output reload. Unlike reload_templates it keeps their
-        state: no siren silenced, no thermostat mode reset.
+        Called after an output reload. Nothing is built anew, so all keep
+        their state: no siren silenced, no thermostat mode reset.
         """
         outputs = self._manager.outputs
         for thermostat in self._thermostats.items:
@@ -186,11 +194,52 @@ class TemplateManager:
         for alarm in self._alarms.items:
             alarm.rebind_outputs(lambda o: outputs.resolve_current(o, holder=f"Alarm panel '{alarm.id}'"))
 
+    def _configure(self, manager: Any, entry: dict[str, Any]) -> None:
+        """Build one entry and keep what it was built from."""
+        built_from = copy.deepcopy(entry)
+        _hash_plain_codes([built_from])
+        there = self._outputs_there(entry)
+        missing = list(manager.configure(entry) or ())
+        self._built[entry["platform"], entry["id"]] = built_from, there, missing
+
+    def _outputs_there(self, entry: dict[str, Any]) -> set[str]:
+        """Which of the outputs ``entry`` names are registered now."""
+        named = [entry.get(key) for key in ("output_id", "pulse_output", "open_output", "close_output", "stop_output")]
+        named += [output.get("id") for output in entry.get("outputs") or []]
+        outputs = self._manager.outputs
+        groups_too = entry["platform"] == "thermostat"
+        return {
+            name for name in named
+            if name and (
+                outputs.get_output(name) is not None
+                or groups_too and outputs.get_output_group(name) is not None
+            )
+        }
+
+    def _runs_as(self, manager: Any, entry: dict[str, Any]) -> bool:
+        """Whether building ``entry`` again would give what runs under its id now."""
+        built = self._built.get((entry["platform"], entry["id"]))
+        if built is None or sum(item.id == entry["id"] for item in manager.items) != 1:
+            return False
+        now = copy.deepcopy(entry)
+        _hash_plain_codes([now])
+        return same_section("template", [built[0]], [now]) and built[1] == self._outputs_there(entry)
+
+    async def _remove(self, platform: str, manager: Any, entity_id: str) -> None:
+        """Stop and forget every entity of this id: a start builds two entries of one id both."""
+        self._built.pop((platform, entity_id), None)
+        while manager.get(entity_id) is not None:
+            await manager.remove(entity_id)
+
     async def reload_templates(self) -> None:
         """Reload template configuration from file.
 
         Handles adding, removing, and updating all template entities
-        without requiring a full application restart.
+        without requiring a full application restart. An entry is built anew
+        only if that gives something else than what runs: its configuration
+        changed, or an output it names appeared or is gone. Any other keeps
+        its object with state and timers - an alarm stays armed or triggered -
+        and is only announced and published again.
 
         Raises:
             RuntimeError: Some entries, or parts of them, do not work. Raised
@@ -225,21 +274,42 @@ class TemplateManager:
         # --- Remove deleted ---
         for platform, (_, manager) in kinds.items():
             for eid in {item.id for item in manager.items} - set(new[platform]):
-                await manager.remove(eid)
+                await self._remove(platform, manager, eid)
 
         # --- Add new / update existing ---
+        kept: list[tuple[str, Any, Any]] = []
         for platform, (kind, manager) in kinds.items():
             for eid, entry in new[platform].items():
                 try:
-                    await manager.remove(eid)
-                    errors += [joined([what], f"{kind} '{eid}'") for what in manager.configure(entry) or ()]
-                    item = manager.get(eid)
-                    if manager is self._gates:
-                        self._gates.sync_initial_state(item)
-                    await item.start()
+                    keep = self._runs_as(manager, entry)
+                    if not keep:
+                        await self._remove(platform, manager, eid)
+                        self._configure(manager, entry)
+                    errors += [joined([what], f"{kind} '{eid}'") for what in self._built[platform, eid][2]]
+                    if keep:
+                        item = manager.get(eid)
+                        if manager is self._alarms:
+                            self._alarms.run_on(item, entry)
+                        kept.append((kind, manager, item))
+                    else:
+                        await self._start_item(manager, manager.get(eid))
                 except Exception as err:
                     _LOGGER.error("Failed to configure %s '%s': %s", kind, eid, err)
                     errors.append(reason_of(err, f"{kind} '{eid}'"))
+            order = list(new[platform])
+            manager._items = sorted(manager.items, key=lambda item, order=order: order.index(item.id))
+
+        # --- Announce what was left running ---
+        # Only now: a removal takes back every announcement under its id, that
+        # of another platform's entity too.
+        for kind, manager, item in kept:
+            try:
+                manager._publish_discovery(item)
+                await self._start_item(manager, item)
+            except Exception as err:
+                _LOGGER.error("Failed to start %s '%s': %s", kind, item.id, err)
+                errors.append(reason_of(err, f"{kind} '{item.id}'"))
+        self.rebind_outputs()
 
         # Re-register all sensor EventBus listeners (clean slate)
         self._register_sensor_listeners()

@@ -1,6 +1,7 @@
 """Alarm panel sub-manager for TemplateManager."""
 from __future__ import annotations
 
+import copy
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -208,6 +209,19 @@ class AlarmManager:
         )
         return missing
 
+    def run_on(self, alarm: BoneIOAlarmPanel, config: dict[str, Any]) -> None:
+        """Take from ``config`` what an alarm built from the same one does not have yet.
+
+        Args:
+            alarm: The alarm that keeps running.
+            config: Its entry as read now; its codes may be plain again.
+        """
+        # Not in the section's model, so a start leaves it out and it is not
+        # among what is compared.
+        alarm._allow_frontend_control = config.get("allow_frontend_control", False)
+        if _hash_plain_codes([copy.deepcopy(config)]):
+            self._migrate_codes_to_hashes(alarm.codes)
+
     # -- Initial state sync --------------------------------------------------
 
     def _sync_initial_input_states(self, zones: list) -> None:
@@ -247,13 +261,13 @@ class AlarmManager:
         # Remove input → alarm mappings
         for input_id in list(self._input_map.keys()):
             self._input_map[input_id] = [
-                a for a in self._input_map[input_id] if a.id != entity_id
+                a for a in self._input_map[input_id] if a is not alarm
             ]
             if not self._input_map[input_id]:
                 del self._input_map[input_id]
 
         self._remove_ha_discovery(entity_id)
-        self._items = [a for a in self._items if a.id != entity_id]
+        self._items = [a for a in self._items if a is not alarm]
 
     # -- HA Discovery --------------------------------------------------------
 

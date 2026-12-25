@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from boneio.const import NEXT_VALVE, ON, PAUSE, RESUME
+from boneio.core.config.config_helper import same_section
 from boneio.core.utils.timeperiod import parse_time_to_seconds
 from boneio.exceptions import Reason, joined, raise_failed, reason_of
 from boneio.integration.homeassistant import (
@@ -36,6 +38,9 @@ class IrrigationManager:
     def __init__(self, manager: Manager, irrigation_config: list[dict[str, Any]]) -> None:
         self._manager = manager
         self._controllers: dict[str, IrrigationController] = {}
+        # What each controller was built from, by id: the entry, which of its
+        # outputs were there, and what it works without.
+        self._built: dict[str, tuple[dict[str, Any], set[str], list[str]]] = {}
         self._subscribed_topics: set[str] = set()
         # Who handles each subscribed topic now. A topic is subscribed once,
         # and its messages go to whatever handler was registered last.
@@ -63,6 +68,9 @@ class IrrigationManager:
             problems.append(Reason("no id"))
             return None
 
+        # The controller keeps its schedule's own dicts and writes into them.
+        built_from = copy.deepcopy(cfg)
+        told_before = len(problems)
         name = str(cfg.get("name", ctrl_id)).strip() or ctrl_id
 
         zones: list[IrrigationZone] = []
@@ -89,7 +97,7 @@ class IrrigationManager:
 
         from boneio.components.irrigation import IrrigationController
 
-        return IrrigationController(
+        ctrl = IrrigationController(
             id=ctrl_id,
             name=name,
             topic_prefix=self._manager.config_helper.topic_prefix,
@@ -109,6 +117,43 @@ class IrrigationManager:
             pause_timeout_s=int(parse_time_to_seconds(cfg.get("pause_timeout"), 1800)),
             area_id=cfg.get("area"),
         )
+        self._built[ctrl_id] = built_from, self._outputs_there(cfg), problems[told_before:]
+        return ctrl
+
+    def _outputs_there(self, cfg: dict[str, Any]) -> set[str]:
+        """Which of the outputs ``cfg`` names are registered now."""
+        named = [str(zone.get("valve_id", "")).strip() for zone in cfg.get("zones") or []]
+        for source in cfg.get("water_sources") or []:
+            named += [str(output) for output in source.get("outputs") or []]
+        return {name for name in named if self._manager.outputs.get_output(name) is not None}
+
+    def _runs_as(self, ctrl_id: str, cfg: dict[str, Any]) -> bool:
+        """Whether building ``cfg`` again would give the controller that runs now."""
+        if ctrl_id not in self._controllers or ctrl_id not in self._built:
+            return False
+        built_from, there, _ = self._built[ctrl_id]
+        section = "template" if cfg.get("platform") == "irrigation" else "irrigation"
+        return (
+            built_from.get("platform") == cfg.get("platform")
+            and same_section(section, [built_from], [cfg])
+            and there == self._outputs_there(cfg)
+        )
+
+    async def _drop(self, ctrl_id: str) -> IrrigationController:
+        """Stop a controller and forget it.
+
+        An idle one has nothing open: its water source may be running for
+        another controller, and is left alone.
+        """
+        from boneio.components.irrigation.controller import ControllerState
+
+        ctrl = self._controllers[ctrl_id]
+        ctrl.stop_schedules()
+        if ctrl.state is not ControllerState.IDLE:
+            await ctrl.full_stop()
+        del self._controllers[ctrl_id]
+        self._built.pop(ctrl_id, None)
+        return ctrl
 
     def _build_zone(self, zone_cfg: dict[str, Any], problems: list[str]) -> IrrigationZone | None:
         zone_id = str(zone_cfg.get("id", "")).strip()
@@ -264,7 +309,10 @@ class IrrigationManager:
         """Reload irrigation configuration from file.
 
         Handles adding, removing, and updating irrigation controllers
-        without requiring a full application restart.
+        without requiring a full application restart. A controller is built
+        anew only if that gives something else than what runs: its
+        configuration changed, or an output it names appeared or is gone. Any
+        other waters on, and is only announced and published again.
 
         Raises:
             ReloadFailed: Some controllers, or parts of them, do not work, by
@@ -283,60 +331,70 @@ class IrrigationManager:
             if entry.get("platform") == "irrigation":
                 new_irrigation_config.append(("template", entry))
         failed: dict[tuple[str, str], list[str]] = {}
-        built: set[str] = set()
 
-        new_ids = set()
-        for _, cfg in new_irrigation_config:
-            ctrl_id = str(cfg.get("id", "")).strip()
-            if ctrl_id:
-                new_ids.add(ctrl_id)
-
-        # Every controller registers its handlers again below; whatever is
-        # left without one afterwards belongs to nothing that exists.
-        self._topic_handlers.clear()
-
-        # Stop & remove deleted controllers
-        removed_ids = set(self._controllers.keys()) - new_ids
-        for ctrl_id in removed_ids:
-            ctrl = self._controllers[ctrl_id]
-            _LOGGER.info("Removing irrigation controller '%s'", ctrl_id)
-            ctrl.stop_schedules()
-            await ctrl.full_stop()
-            # Remove HA discovery for this controller
-            self._remove_discovery(ctrl)
-            del self._controllers[ctrl_id]
-
-        # Add new / update existing controllers
+        entries: dict[str, tuple[str, dict[str, Any]]] = {}
+        twice: set[str] = set()
         for section, cfg in new_irrigation_config:
             ctrl_id = str(cfg.get("id", "")).strip()
-            problems: list[str] = []
-            if ctrl_id in built:
-                problems.append(Reason("two controllers have this id; the last one is used"))
-            built.add(ctrl_id)
-            try:
-                # Remove existing controller (will be re-created)
-                if ctrl_id in self._controllers:
-                    old_ctrl = self._controllers[ctrl_id]
-                    old_ctrl.stop_schedules()
-                    await old_ctrl.full_stop()
-                    del self._controllers[ctrl_id]
+            if not ctrl_id:
+                problems: list[str] = []
+                self._build_controller(cfg, problems)
+                failed.setdefault((section, "irrigation"), []).append(joined(problems, "irrigation ''"))
+                continue
+            if ctrl_id in entries:
+                twice.add(ctrl_id)
+            entries[ctrl_id] = section, cfg
 
-                # Build new controller
-                ctrl = self._build_controller(cfg, problems)
+        kept = {ctrl_id for ctrl_id, (_, cfg) in entries.items() if self._runs_as(ctrl_id, cfg)}
+
+        # Every controller registers its handlers again below; whatever is
+        # left without one afterwards belongs to nothing that exists. One that
+        # waters on hears its commands also while another takes time to stop.
+        listening = tuple(self._controllers[ctrl_id]._cmd_topic().removesuffix("set") for ctrl_id in kept)
+        self._topic_handlers = {
+            topic: handler for topic, handler in self._topic_handlers.items() if topic.startswith(listening)
+        }
+
+        # Stop & remove deleted controllers
+        for ctrl_id in set(self._controllers) - set(entries):
+            _LOGGER.info("Removing irrigation controller '%s'", ctrl_id)
+            # Remove HA discovery for this controller
+            self._remove_discovery(await self._drop(ctrl_id))
+
+        # Add new / update existing controllers
+        for ctrl_id, (section, cfg) in entries.items():
+            problems = []
+            if ctrl_id in twice:
+                problems.append(Reason("two controllers have this id; the last one is used"))
+            try:
+                if ctrl_id in kept:
+                    ctrl = self._controllers[ctrl_id]
+                    # Not in the irrigation section's model, so a start leaves it
+                    # out and _runs_as cannot see it; only the announcement reads it.
+                    ctrl.area_id = cfg.get("area")
+                    problems += self._built[ctrl_id][2]
+                else:
+                    if ctrl_id in self._controllers:
+                        await self._drop(ctrl_id)
+                    ctrl = self._build_controller(cfg, problems)
                 if ctrl is not None:
                     self._controllers[ctrl_id] = ctrl
 
                     # Subscribe, publish discovery, start schedules
                     await self._subscribe_controller(ctrl)
                     self._publish_discovery(ctrl)
-                    ctrl.start_schedules()
+                    if not ctrl._schedule_tasks:
+                        ctrl.start_schedules()
                     await ctrl.publish_all_states()
-                    _LOGGER.info("Reloaded irrigation controller '%s'", ctrl_id)
+                    _LOGGER.info("Irrigation controller '%s' %s", ctrl_id, "runs on" if ctrl_id in kept else "reloaded")
             except Exception as err:
                 _LOGGER.exception("Failed to rebuild irrigation controller '%s'", ctrl_id)
                 problems.append(reason_of(err))
             if problems:
                 failed.setdefault((section, "irrigation"), []).append(joined(problems, f"irrigation '{ctrl_id}'"))
+        # In the order of the configuration, as the panel lists them.
+        self._controllers = {ctrl_id: self._controllers[ctrl_id] for ctrl_id in entries if ctrl_id in self._controllers}
+        self.rebind_outputs()
 
         # Unsubscribe topics of controllers, zones and schedules that are gone
         stale_topics = self._subscribed_topics - self._topic_handlers.keys()
@@ -771,8 +829,7 @@ class IrrigationManager:
         """Point zones and water sources at the outputs registered now.
 
         Called after an output reload, which rebuilds outputs as new objects.
-        Unlike reload_irrigation it stops nothing: a running cycle carries on
-        with the current valves.
+        It stops nothing: a running cycle carries on with the current valves.
         """
         outputs = self._manager.outputs
         for ctrl in self._controllers.values():

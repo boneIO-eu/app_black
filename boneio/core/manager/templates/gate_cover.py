@@ -241,13 +241,13 @@ class GateCoverManager:
         # Remove sensor → gate mappings
         for input_id in list(self._input_map.keys()):
             self._input_map[input_id] = [
-                g for g in self._input_map[input_id] if g.id != entity_id
+                g for g in self._input_map[input_id] if g is not gate
             ]
             if not self._input_map[input_id]:
                 del self._input_map[input_id]
 
         self._remove_ha_discovery(entity_id)
-        self._items = [g for g in self._items if g.id != entity_id]
+        self._items = [g for g in self._items if g is not gate]
 
     # -- HA Discovery --------------------------------------------------------
 

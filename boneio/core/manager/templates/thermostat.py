@@ -145,13 +145,13 @@ class ThermostatManager:
         for sid in thermostat.sensor_ids:
             if sid in self._sensor_map:
                 self._sensor_map[sid] = [
-                    t for t in self._sensor_map[sid] if t.id != entity_id
+                    t for t in self._sensor_map[sid] if t is not thermostat
                 ]
                 if not self._sensor_map[sid]:
                     del self._sensor_map[sid]
 
         self._remove_ha_discovery(entity_id)
-        self._items = [t for t in self._items if t.id != entity_id]
+        self._items = [t for t in self._items if t is not thermostat]
 
     # -- HA Discovery --------------------------------------------------------
 

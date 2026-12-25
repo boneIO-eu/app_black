@@ -38,6 +38,7 @@ from boneio.core.config.yaml_util import (
     config_stamp,
     load_config_from_file,
     _run_config_migrations,
+    _strip_empty_strings_deep,
     load_yaml_file,
     merge_board_config,
     strip_default_values,
@@ -52,12 +53,14 @@ _LOGGER = logging.getLogger(__name__)
 _UNKNOWN: Any = object()
 
 
-def _same_section(section: str, one: Any, other: Any) -> bool:
-    """Whether two values of ``section`` configure the same thing, defaults filled in."""
+def same_section(section: str, one: Any, other: Any) -> bool:
+    """Whether two values of ``section`` configure the same thing: defaults filled in, empty strings left out."""
     from boneio.core.config import models
 
     try:
-        return models.load(section, one or {}) == models.load(section, other or {})
+        return models.load(section, _strip_empty_strings_deep(one or {})) == models.load(
+            section, _strip_empty_strings_deep(other or {})
+        )
     except Exception:  # noqa: BLE001 - a section without a model, or an invalid value: compare as stored
         return one == other
 
@@ -229,7 +232,7 @@ class ConfigHelper:
         """
         if section not in self._restart_required_sections or section not in self._as_running:
             return False
-        if not _same_section(section, self._as_running[section], value):
+        if not same_section(section, self._as_running[section], value):
             return False
         self._restart_required_sections.discard(section)
         del self._as_running[section]
