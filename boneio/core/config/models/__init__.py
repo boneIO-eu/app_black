@@ -86,6 +86,56 @@ def read(section: str, data: Any, *, at_start: bool = False) -> tuple[Any, list[
     return adapter.dump_python(value), []
 
 
+#: Sections whose entries have actions.
+_WITH_ACTIONS = frozenset({"event", "binary_sensor", "remote_inputs", "virtual_switch", "schedule", "threshold"})
+
+
+def without_unreadable(section: str, data: Any) -> tuple[Any, list[str]]:
+    """The section without the hold times and sequences that do not read, and one line for each.
+
+    For a start and a reload: a file may hold anything there from the time
+    nothing read these fields, and an action without its limit is better than
+    a controller that does not start. A save refuses such a value.
+
+    Args:
+        section: One of :data:`SECTIONS`.
+        data: The section. Not modified.
+    """
+    left_out: list[str] = []
+    if section not in _WITH_ACTIONS or not isinstance(data, list):
+        return data, left_out
+    from boneio.core.config.models.inputs import HOLD_TIMES, MqttSequences, hold_time
+
+    def reads(key: str, value: Any) -> bool:
+        try:
+            hold_time(value) if key in HOLD_TIMES else MqttSequences.model_validate(value)
+        except ValueError:
+            return False
+        return True
+
+    def cleaned(value: Any, where: str, fields: frozenset[str]) -> Any:
+        if isinstance(value, list):
+            return [cleaned(v, f"{where}[{i}]", fields) for i, v in enumerate(value)]
+        if not isinstance(value, dict):
+            return value
+        out = {}
+        for key, inner in value.items():
+            path = f"{where}.{key}" if where else str(key)
+            if key in fields and not reads(key, inner):
+                left_out.append(f"{section} '{name}': {path} does not read, left out")
+            elif key == "actions" or where:
+                out[key] = cleaned(inner, path, HOLD_TIMES)
+            else:
+                out[key] = inner
+        return out
+
+    entries = []
+    for entry in data:
+        name = (entry.get("id") or entry.get("name") or entry.get("boneio_input") or "") if isinstance(entry, dict) else ""
+        entries.append(cleaned(entry, "", frozenset({"mqtt_sequences"} if section == "remote_inputs" else ())))
+    return entries, left_out
+
+
 def validate(section: str, data: Any) -> list[str]:
     """The errors :func:`read` finds in a section, as a save checks it."""
     return read(section, data)[1]

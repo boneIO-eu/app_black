@@ -137,12 +137,14 @@ fields:
     virtual switches, which cancel on a state change by themselves.
     Example: ['pressed'] — cancel OFF delay when motion re-detected.
   _Action.max_duration: |
-    Only for the 'long' click type, in milliseconds: the action runs only while
-    the button has been held for less than this.
+    In milliseconds: the action runs only while the button has been held for
+    less than this. 0 is no limit. For the click types min_duration names.
   _Action.min_duration: |
-    Only for the 'long' click type, in milliseconds: the action runs once, when
-    the button has been held this long. Several actions with different times
-    do different things on a longer hold.
+    In milliseconds: the action runs once, when the button has been held this
+    long. Several actions with different times do different things on a longer
+    hold. For 'long', 'double_then_long' and 'single_then_long' only; with
+    another click type it is ignored, and so it is where the time of the hold
+    is not known: for a button on a CAN module or another boneIO Black over CAN.
     Example: 3000
   _Action.presets: |
     List of effect names (ESPHome) or effect IDs (WLED) to cycle through on each press.

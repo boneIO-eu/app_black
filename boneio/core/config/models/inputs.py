@@ -8,6 +8,7 @@ Migration v8 removed the actions that lacked one, which loaded before
 
 from __future__ import annotations
 
+import math
 from typing import Annotated, Any, ClassVar, Literal, Union
 
 from pydantic import (
@@ -23,6 +24,7 @@ from pydantic import (
 
 from boneio.core.config.coerce import condition_shape_errors
 from boneio.core.config.models.base import (
+    NULL,
     ANY_CASE,
     Model,
     Period,
@@ -148,12 +150,21 @@ def _action_schema(schema: dict, cls: type) -> None:
 _period = coerce("positive_time_period")
 
 
-def _milliseconds(value: Any) -> Any:
-    """A bare number as it is, a duration with a unit as its milliseconds."""
-    return _period(value).total_milliseconds if isinstance(value, str) else value
+def hold_time(value: Any) -> float | int:
+    """How long a button is held, in milliseconds: a bare number as it is, a duration by its unit.
+
+    Raises:
+        ValueError: It is neither, or below 0.
+    """
+    if isinstance(value, str):
+        value = _period(value).total_milliseconds
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < math.inf:
+        raise ValueError("a time in milliseconds, or with a unit such as '3s', not below 0")
+    return value
 
 
-HoldTime = Annotated[Union[float, int], BeforeValidator(_milliseconds)]
+HoldTime = Annotated[Union[float, int], BeforeValidator(hold_time)]
+HOLD_TIMES = frozenset({"min_duration", "max_duration"})
 
 
 class _Action(Model):
@@ -165,6 +176,7 @@ class _Action(Model):
 
     #: Fields refused when set to anything but the default start-up fills in.
     forbidden: ClassVar[frozenset[str]] = frozenset()
+    null_is_absent = HOLD_TIMES
 
     model_config = ConfigDict(**{**Model.model_config, "json_schema_extra": _action_schema})
 
@@ -204,8 +216,12 @@ class _Action(Model):
     )
     repeat: bool = Field(False, description="Repeat on Hold")
     repeat_interval: Period = Field("800ms", validate_default=True, description="Repeat Interval")
-    min_duration: HoldTime | None = Field(None, description="Not before the button is held this long (ms)")
-    max_duration: HoldTime | None = Field(None, description="Not once the button is held this long (ms)")
+    min_duration: HoldTime | None = Field(
+        None, description="Not before the button is held this long (ms)", json_schema_extra=NULL,
+    )
+    max_duration: HoldTime | None = Field(
+        None, description="Not once the button is held this long (ms)", json_schema_extra=NULL,
+    )
     probability: Annotated[Union[float, int], Field(ge=0, le=1)] | None = Field(None, description="Chance of running")
     delay: Period | None = Field(None, description="Delay Before Execution")
     delay_cancel_on: list[Literal["pressed", "released", "single", "double", "triple", "long"]] | None = Field(

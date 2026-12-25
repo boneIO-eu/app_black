@@ -91,6 +91,9 @@ class Model(BaseModel):
     #: a field is not declared ``| None``, only defaults to None when absent.
     nullable: ClassVar[frozenset[str]] = frozenset()
 
+    #: Fields whose null is the same as leaving them out, though they have no default.
+    null_is_absent: ClassVar[frozenset[str]] = frozenset()
+
     @model_validator(mode="before")
     @classmethod
     def _read_nulls(cls, data: Any) -> Any:
@@ -104,7 +107,8 @@ class Model(BaseModel):
             if key in cls.nullable:
                 continue
             field = fields[key]
-            if field.default not in (None, PydanticUndefined) or field.default_factory is not None:
+            if (field.default not in (None, PydanticUndefined) or field.default_factory is not None
+                    or key in cls.null_is_absent):
                 data = {k: v for k, v in data.items() if k != key}
             else:
                 refused.append(key)

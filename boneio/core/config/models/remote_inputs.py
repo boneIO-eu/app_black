@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
-from boneio.core.config.models.base import Model, Str, section
+from boneio.core.config.models.base import NULL, Model, Str, section
 from boneio.core.config.models.inputs import (  # noqa: F401 - UNION_TAGS for error paths
     UNION_TAGS,
     Action,
@@ -23,6 +23,7 @@ from boneio.core.config.models.inputs import (  # noqa: F401 - UNION_TAGS for er
 class RemoteInput(Model):
     # A null reads as "None", as config.yaml always has; see Model.nullable.
     nullable = frozenset({"id"})
+    null_is_absent = frozenset({"mqtt_sequences"})
 
     id: Str = Field(None, description="Input ID")
     name: str | None = Field(None, description="Display Name")
@@ -43,7 +44,7 @@ class RemoteInput(Model):
     sequence_mode: Literal["immediate", "exclusive"] | None = Field(None, description="Sequence Mode")
     long_press_mqtt_mode: Literal["single", "periodic"] | None = Field(None, description="Long Press MQTT Mode")
     enable_triple_click: bool = Field(False, description="Enable Triple Click")
-    mqtt_sequences: MqttSequences | None = Field(None, description="MQTT Sequences")
+    mqtt_sequences: MqttSequences | None = Field(None, description="MQTT Sequences", json_schema_extra=NULL)
     actions: dict[str, list[Action]] | None = Field(None, description="Actions")
 
     @model_validator(mode="after")

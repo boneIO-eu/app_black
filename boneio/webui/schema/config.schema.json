@@ -1145,6 +1145,7 @@
               }
             },
             "type": [
+              "null",
               "object",
               "string"
             ],
@@ -1382,9 +1383,10 @@
                       },
                       "min_duration": {
                         "description": "Not before the button is held this long (ms)",
-                        "markdownDescription": "Not before the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs once, when\nthe button has been held this long. Several actions with different times\ndo different things on a longer hold.\nExample: 3000",
+                        "markdownDescription": "Not before the button is held this long (ms)\n\nIn milliseconds: the action runs once, when the button has been held this\nlong. Several actions with different times do different things on a longer\nhold. For 'long', 'double_then_long' and 'single_then_long' only; with\nanother click type it is ignored, and so it is where the time of the hold\nis not known: for a button on a CAN module or another boneIO Black over CAN.\nExample: 3000",
                         "type": [
                           "integer",
+                          "null",
                           "number",
                           "string"
                         ],
@@ -1392,9 +1394,10 @@
                       },
                       "max_duration": {
                         "description": "Not once the button is held this long (ms)",
-                        "markdownDescription": "Not once the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs only while\nthe button has been held for less than this.",
+                        "markdownDescription": "Not once the button is held this long (ms)\n\nIn milliseconds: the action runs only while the button has been held for\nless than this. 0 is no limit. For the click types min_duration names.",
                         "type": [
                           "integer",
+                          "null",
                           "number",
                           "string"
                         ],
@@ -1700,9 +1703,10 @@
                       },
                       "min_duration": {
                         "description": "Not before the button is held this long (ms)",
-                        "markdownDescription": "Not before the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs once, when\nthe button has been held this long. Several actions with different times\ndo different things on a longer hold.\nExample: 3000",
+                        "markdownDescription": "Not before the button is held this long (ms)\n\nIn milliseconds: the action runs once, when the button has been held this\nlong. Several actions with different times do different things on a longer\nhold. For 'long', 'double_then_long' and 'single_then_long' only; with\nanother click type it is ignored, and so it is where the time of the hold\nis not known: for a button on a CAN module or another boneIO Black over CAN.\nExample: 3000",
                         "type": [
                           "integer",
+                          "null",
                           "number",
                           "string"
                         ],
@@ -1710,9 +1714,10 @@
                       },
                       "max_duration": {
                         "description": "Not once the button is held this long (ms)",
-                        "markdownDescription": "Not once the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs only while\nthe button has been held for less than this.",
+                        "markdownDescription": "Not once the button is held this long (ms)\n\nIn milliseconds: the action runs only while the button has been held for\nless than this. 0 is no limit. For the click types min_duration names.",
                         "type": [
                           "integer",
+                          "null",
                           "number",
                           "string"
                         ],
@@ -1981,9 +1986,10 @@
                       },
                       "min_duration": {
                         "description": "Not before the button is held this long (ms)",
-                        "markdownDescription": "Not before the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs once, when\nthe button has been held this long. Several actions with different times\ndo different things on a longer hold.\nExample: 3000",
+                        "markdownDescription": "Not before the button is held this long (ms)\n\nIn milliseconds: the action runs once, when the button has been held this\nlong. Several actions with different times do different things on a longer\nhold. For 'long', 'double_then_long' and 'single_then_long' only; with\nanother click type it is ignored, and so it is where the time of the hold\nis not known: for a button on a CAN module or another boneIO Black over CAN.\nExample: 3000",
                         "type": [
                           "integer",
+                          "null",
                           "number",
                           "string"
                         ],
@@ -1991,9 +1997,10 @@
                       },
                       "max_duration": {
                         "description": "Not once the button is held this long (ms)",
-                        "markdownDescription": "Not once the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs only while\nthe button has been held for less than this.",
+                        "markdownDescription": "Not once the button is held this long (ms)\n\nIn milliseconds: the action runs only while the button has been held for\nless than this. 0 is no limit. For the click types min_duration names.",
                         "type": [
                           "integer",
+                          "null",
                           "number",
                           "string"
                         ],
@@ -2358,9 +2365,10 @@
                       },
                       "min_duration": {
                         "description": "Not before the button is held this long (ms)",
-                        "markdownDescription": "Not before the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs once, when\nthe button has been held this long. Several actions with different times\ndo different things on a longer hold.\nExample: 3000",
+                        "markdownDescription": "Not before the button is held this long (ms)\n\nIn milliseconds: the action runs once, when the button has been held this\nlong. Several actions with different times do different things on a longer\nhold. For 'long', 'double_then_long' and 'single_then_long' only; with\nanother click type it is ignored, and so it is where the time of the hold\nis not known: for a button on a CAN module or another boneIO Black over CAN.\nExample: 3000",
                         "type": [
                           "integer",
+                          "null",
                           "number",
                           "string"
                         ],
@@ -2368,9 +2376,10 @@
                       },
                       "max_duration": {
                         "description": "Not once the button is held this long (ms)",
-                        "markdownDescription": "Not once the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs only while\nthe button has been held for less than this.",
+                        "markdownDescription": "Not once the button is held this long (ms)\n\nIn milliseconds: the action runs only while the button has been held for\nless than this. 0 is no limit. For the click types min_duration names.",
                         "type": [
                           "integer",
+                          "null",
                           "number",
                           "string"
                         ],
@@ -7518,9 +7527,10 @@
                     },
                     "min_duration": {
                       "description": "Not before the button is held this long (ms)",
-                      "markdownDescription": "Not before the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs once, when\nthe button has been held this long. Several actions with different times\ndo different things on a longer hold.\nExample: 3000",
+                      "markdownDescription": "Not before the button is held this long (ms)\n\nIn milliseconds: the action runs once, when the button has been held this\nlong. Several actions with different times do different things on a longer\nhold. For 'long', 'double_then_long' and 'single_then_long' only; with\nanother click type it is ignored, and so it is where the time of the hold\nis not known: for a button on a CAN module or another boneIO Black over CAN.\nExample: 3000",
                       "type": [
                         "integer",
+                        "null",
                         "number",
                         "string"
                       ],
@@ -7528,9 +7538,10 @@
                     },
                     "max_duration": {
                       "description": "Not once the button is held this long (ms)",
-                      "markdownDescription": "Not once the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs only while\nthe button has been held for less than this.",
+                      "markdownDescription": "Not once the button is held this long (ms)\n\nIn milliseconds: the action runs only while the button has been held for\nless than this. 0 is no limit. For the click types min_duration names.",
                       "type": [
                         "integer",
+                        "null",
                         "number",
                         "string"
                       ],
@@ -7836,9 +7847,10 @@
                     },
                     "min_duration": {
                       "description": "Not before the button is held this long (ms)",
-                      "markdownDescription": "Not before the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs once, when\nthe button has been held this long. Several actions with different times\ndo different things on a longer hold.\nExample: 3000",
+                      "markdownDescription": "Not before the button is held this long (ms)\n\nIn milliseconds: the action runs once, when the button has been held this\nlong. Several actions with different times do different things on a longer\nhold. For 'long', 'double_then_long' and 'single_then_long' only; with\nanother click type it is ignored, and so it is where the time of the hold\nis not known: for a button on a CAN module or another boneIO Black over CAN.\nExample: 3000",
                       "type": [
                         "integer",
+                        "null",
                         "number",
                         "string"
                       ],
@@ -7846,9 +7858,10 @@
                     },
                     "max_duration": {
                       "description": "Not once the button is held this long (ms)",
-                      "markdownDescription": "Not once the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs only while\nthe button has been held for less than this.",
+                      "markdownDescription": "Not once the button is held this long (ms)\n\nIn milliseconds: the action runs only while the button has been held for\nless than this. 0 is no limit. For the click types min_duration names.",
                       "type": [
                         "integer",
+                        "null",
                         "number",
                         "string"
                       ],
@@ -8117,9 +8130,10 @@
                     },
                     "min_duration": {
                       "description": "Not before the button is held this long (ms)",
-                      "markdownDescription": "Not before the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs once, when\nthe button has been held this long. Several actions with different times\ndo different things on a longer hold.\nExample: 3000",
+                      "markdownDescription": "Not before the button is held this long (ms)\n\nIn milliseconds: the action runs once, when the button has been held this\nlong. Several actions with different times do different things on a longer\nhold. For 'long', 'double_then_long' and 'single_then_long' only; with\nanother click type it is ignored, and so it is where the time of the hold\nis not known: for a button on a CAN module or another boneIO Black over CAN.\nExample: 3000",
                       "type": [
                         "integer",
+                        "null",
                         "number",
                         "string"
                       ],
@@ -8127,9 +8141,10 @@
                     },
                     "max_duration": {
                       "description": "Not once the button is held this long (ms)",
-                      "markdownDescription": "Not once the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs only while\nthe button has been held for less than this.",
+                      "markdownDescription": "Not once the button is held this long (ms)\n\nIn milliseconds: the action runs only while the button has been held for\nless than this. 0 is no limit. For the click types min_duration names.",
                       "type": [
                         "integer",
+                        "null",
                         "number",
                         "string"
                       ],
@@ -8494,9 +8509,10 @@
                     },
                     "min_duration": {
                       "description": "Not before the button is held this long (ms)",
-                      "markdownDescription": "Not before the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs once, when\nthe button has been held this long. Several actions with different times\ndo different things on a longer hold.\nExample: 3000",
+                      "markdownDescription": "Not before the button is held this long (ms)\n\nIn milliseconds: the action runs once, when the button has been held this\nlong. Several actions with different times do different things on a longer\nhold. For 'long', 'double_then_long' and 'single_then_long' only; with\nanother click type it is ignored, and so it is where the time of the hold\nis not known: for a button on a CAN module or another boneIO Black over CAN.\nExample: 3000",
                       "type": [
                         "integer",
+                        "null",
                         "number",
                         "string"
                       ],
@@ -8504,9 +8520,10 @@
                     },
                     "max_duration": {
                       "description": "Not once the button is held this long (ms)",
-                      "markdownDescription": "Not once the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs only while\nthe button has been held for less than this.",
+                      "markdownDescription": "Not once the button is held this long (ms)\n\nIn milliseconds: the action runs only while the button has been held for\nless than this. 0 is no limit. For the click types min_duration names.",
                       "type": [
                         "integer",
+                        "null",
                         "number",
                         "string"
                       ],
@@ -9807,9 +9824,10 @@
         },
         "min_duration": {
           "description": "Not before the button is held this long (ms)",
-          "markdownDescription": "Not before the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs once, when\nthe button has been held this long. Several actions with different times\ndo different things on a longer hold.\nExample: 3000",
+          "markdownDescription": "Not before the button is held this long (ms)\n\nIn milliseconds: the action runs once, when the button has been held this\nlong. Several actions with different times do different things on a longer\nhold. For 'long', 'double_then_long' and 'single_then_long' only; with\nanother click type it is ignored, and so it is where the time of the hold\nis not known: for a button on a CAN module or another boneIO Black over CAN.\nExample: 3000",
           "type": [
             "integer",
+            "null",
             "number",
             "string"
           ],
@@ -9817,9 +9835,10 @@
         },
         "max_duration": {
           "description": "Not once the button is held this long (ms)",
-          "markdownDescription": "Not once the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs only while\nthe button has been held for less than this.",
+          "markdownDescription": "Not once the button is held this long (ms)\n\nIn milliseconds: the action runs only while the button has been held for\nless than this. 0 is no limit. For the click types min_duration names.",
           "type": [
             "integer",
+            "null",
             "number",
             "string"
           ],
@@ -10088,9 +10107,10 @@
         },
         "min_duration": {
           "description": "Not before the button is held this long (ms)",
-          "markdownDescription": "Not before the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs once, when\nthe button has been held this long. Several actions with different times\ndo different things on a longer hold.\nExample: 3000",
+          "markdownDescription": "Not before the button is held this long (ms)\n\nIn milliseconds: the action runs once, when the button has been held this\nlong. Several actions with different times do different things on a longer\nhold. For 'long', 'double_then_long' and 'single_then_long' only; with\nanother click type it is ignored, and so it is where the time of the hold\nis not known: for a button on a CAN module or another boneIO Black over CAN.\nExample: 3000",
           "type": [
             "integer",
+            "null",
             "number",
             "string"
           ],
@@ -10098,9 +10118,10 @@
         },
         "max_duration": {
           "description": "Not once the button is held this long (ms)",
-          "markdownDescription": "Not once the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs only while\nthe button has been held for less than this.",
+          "markdownDescription": "Not once the button is held this long (ms)\n\nIn milliseconds: the action runs only while the button has been held for\nless than this. 0 is no limit. For the click types min_duration names.",
           "type": [
             "integer",
+            "null",
             "number",
             "string"
           ],
@@ -10407,9 +10428,10 @@
         },
         "min_duration": {
           "description": "Not before the button is held this long (ms)",
-          "markdownDescription": "Not before the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs once, when\nthe button has been held this long. Several actions with different times\ndo different things on a longer hold.\nExample: 3000",
+          "markdownDescription": "Not before the button is held this long (ms)\n\nIn milliseconds: the action runs once, when the button has been held this\nlong. Several actions with different times do different things on a longer\nhold. For 'long', 'double_then_long' and 'single_then_long' only; with\nanother click type it is ignored, and so it is where the time of the hold\nis not known: for a button on a CAN module or another boneIO Black over CAN.\nExample: 3000",
           "type": [
             "integer",
+            "null",
             "number",
             "string"
           ],
@@ -10417,9 +10439,10 @@
         },
         "max_duration": {
           "description": "Not once the button is held this long (ms)",
-          "markdownDescription": "Not once the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs only while\nthe button has been held for less than this.",
+          "markdownDescription": "Not once the button is held this long (ms)\n\nIn milliseconds: the action runs only while the button has been held for\nless than this. 0 is no limit. For the click types min_duration names.",
           "type": [
             "integer",
+            "null",
             "number",
             "string"
           ],
@@ -10784,9 +10807,10 @@
         },
         "min_duration": {
           "description": "Not before the button is held this long (ms)",
-          "markdownDescription": "Not before the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs once, when\nthe button has been held this long. Several actions with different times\ndo different things on a longer hold.\nExample: 3000",
+          "markdownDescription": "Not before the button is held this long (ms)\n\nIn milliseconds: the action runs once, when the button has been held this\nlong. Several actions with different times do different things on a longer\nhold. For 'long', 'double_then_long' and 'single_then_long' only; with\nanother click type it is ignored, and so it is where the time of the hold\nis not known: for a button on a CAN module or another boneIO Black over CAN.\nExample: 3000",
           "type": [
             "integer",
+            "null",
             "number",
             "string"
           ],
@@ -10794,9 +10818,10 @@
         },
         "max_duration": {
           "description": "Not once the button is held this long (ms)",
-          "markdownDescription": "Not once the button is held this long (ms)\n\nOnly for the 'long' click type, in milliseconds: the action runs only while\nthe button has been held for less than this.",
+          "markdownDescription": "Not once the button is held this long (ms)\n\nIn milliseconds: the action runs only while the button has been held for\nless than this. 0 is no limit. For the click types min_duration names.",
           "type": [
             "integer",
+            "null",
             "number",
             "string"
           ],

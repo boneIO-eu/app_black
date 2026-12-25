@@ -646,6 +646,16 @@ def _section_document(section: str, data: Any, boneio_section: dict | None) -> d
     return _strip_empty_strings_deep(doc)
 
 
+def _without_unreadable(section: str, data: Any) -> Any:
+    """:func:`models.without_unreadable`, telling the log what was left out."""
+    from boneio.core.config import models
+
+    data, left_out = models.without_unreadable(section, data)
+    for line in left_out:
+        _LOGGER.warning("%s", line)
+    return data
+
+
 def normalize_section(section: str, data: Any, left_out: list[str] | None = None) -> Any:
     """One section with the coercions and defaults startup applies to it.
 
@@ -657,7 +667,7 @@ def normalize_section(section: str, data: Any, left_out: list[str] | None = None
     """
     from boneio.core.config import models
 
-    data = _strip_empty_strings_deep(copy.deepcopy(data))
+    data = _without_unreadable(section, _strip_empty_strings_deep(copy.deepcopy(data)))
     value, errors = models.read(section, data, at_start=True)
     if not errors:
         return _keep_secrets(data, value)
@@ -1240,6 +1250,7 @@ def _read_sections(doc: dict, downgraded: bool = False) -> dict:
     for section, raw in doc.items():
         if section not in models.SECTIONS:
             continue
+        raw = _without_unreadable(section, raw)
         value, section_errors = models.read(section, raw, at_start=True)
         if not section_errors:
             out[section] = _keep_secrets(raw, value)
