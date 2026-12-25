@@ -86,6 +86,10 @@ class BoneIOThermostat:
         self._max_temperature = max_temperature
         self._current_temperature: float | None = None
         self._action = ACTION_IDLE if self._mode == MODE_HEAT else ACTION_OFF
+        if self._mode == MODE_HEAT and output.state == ON:
+            # It heats already (a restart brings the relay back on): taken for
+            # its own, it is turned off once it is warm enough.
+            self._action = ACTION_HEATING
 
         # Per-sensor temperature readings for averaging
         self._sensor_readings: dict[str, float] = {}
@@ -99,6 +103,7 @@ class BoneIOThermostat:
         self._eval_task: asyncio.Task | None = None
         # Last command sent to the output by the control logic
         self._command: asyncio.Future | None = None
+        self._stopped = False
 
         _LOGGER.info(
             "Initialized BoneIOThermostat: id=%s, sensors=%s, output=%s, "
@@ -162,13 +167,16 @@ class BoneIOThermostat:
             _LOGGER.warning("Invalid climate mode received: %s", payload)
             return
 
+        if self._stopped:
+            return
+
         _LOGGER.info("Thermostat %s mode changed to %s", self._id, mode)
         self._mode = mode
 
         if mode == MODE_OFF:
             self._action = ACTION_OFF
-            await self._turn_output_off()
-        else:
+            await asyncio.wait({self._send(False)})
+        elif self._action == ACTION_OFF:
             self._action = ACTION_IDLE
 
         self._publish_state()
@@ -235,10 +243,12 @@ class BoneIOThermostat:
         A command is sent when the action changes; a remote output is also
         sent its command again whenever it reports another state.
         """
+        if self._stopped:
+            return
         if self._mode == MODE_OFF:
             if self._action != ACTION_OFF:
                 self._action = ACTION_OFF
-                self._command = asyncio.ensure_future(self._turn_output_off())
+                self._send(False)
             else:
                 self._resend_to_remote_output()
             return
@@ -252,7 +262,7 @@ class BoneIOThermostat:
         if self._current_temperature <= low:
             if self._action != ACTION_HEATING:
                 self._action = ACTION_HEATING
-                self._command = asyncio.ensure_future(self._turn_output_on())
+                self._send(True)
                 _LOGGER.debug(
                     "Thermostat %s: %.1f°C <= %.1f°C (low), heating ON",
                     self._id, self._current_temperature, low,
@@ -260,7 +270,7 @@ class BoneIOThermostat:
                 return
         elif self._current_temperature >= high and self._action != ACTION_IDLE:
             self._action = ACTION_IDLE
-            self._command = asyncio.ensure_future(self._turn_output_off())
+            self._send(False)
             _LOGGER.debug(
                 "Thermostat %s: %.1f°C >= %.1f°C (high), heating OFF",
                 self._id, self._current_temperature, high,
@@ -286,9 +296,19 @@ class BoneIOThermostat:
             "Thermostat %s: remote output %s is %s, sending it %s again",
             self._id, self._output.id, self._output.state, ON if want_on else OFF,
         )
-        self._command = asyncio.ensure_future(
-            self._turn_output_on() if want_on else self._turn_output_off()
-        )
+        self._send(want_on)
+
+    def _send(self, on: bool) -> asyncio.Future:
+        """Send the output a command after the ones on their way, so that the last one decides."""
+        before = self._command
+
+        async def send() -> None:
+            if before is not None and not before.done():
+                await asyncio.wait({before})
+            await (self._turn_output_on() if on else self._turn_output_off())
+
+        self._command = asyncio.ensure_future(send())
+        return self._command
 
     async def _turn_output_on(self) -> None:
         """Turn the heating output ON."""
@@ -344,8 +364,57 @@ class BoneIOThermostat:
         """
         self._output = resolve(self._output)
 
+    @property
+    def is_heating(self) -> bool:
+        """Whether it has its output on."""
+        return self._action == ACTION_HEATING
+
+    @property
+    def output(self) -> Any:
+        """The output it controls."""
+        return self._output
+
+    def take_over(self, old: BoneIOThermostat) -> bool:
+        """Carry on the heating of ``old``, which is stopped, without switching the relay.
+
+        Returns:
+            False when ``old``'s output is to be turned off instead: another
+            one is controlled now, the mode is off, or no sensor kept from
+            before says how warm it is.
+        """
+        if self._output.id != old._output.id:
+            return False
+        self._sensor_readings = {s: t for s, t in old._sensor_readings.items() if s in self._sensor_ids}
+        self._action = ACTION_OFF if self._mode == MODE_OFF else ACTION_IDLE
+        if self._sensor_readings:
+            self._current_temperature = sum(self._sensor_readings.values()) / len(self._sensor_readings)
+        if self._mode == MODE_OFF or self._current_temperature is None:
+            return False
+        if old.is_heating:
+            self._action = ACTION_HEATING
+        self._evaluate()
+        return True
+
+    async def turn_off_leftovers(self) -> None:
+        """Turn off a heater a restart brought back on while the mode is off."""
+        if self._mode == MODE_OFF and self._output.state == ON:
+            _LOGGER.warning("Thermostat %s is off but output %s is on, turning it off", self._id, self._output.id)
+            await asyncio.wait({self._send(False)})
+
+    async def release(self) -> None:
+        """Turn off the output if the thermostat, stopped now, left it on."""
+        if self._action == ACTION_HEATING:
+            self._action = ACTION_OFF
+            await asyncio.wait({self._send(False)})
+
     async def stop(self) -> None:
-        """Stop MQTT command subscriptions."""
+        """Stop for good: no more commands to the output, the last one carried out.
+
+        The output stays as it is, for :meth:`release` or a successor.
+        """
+        self._stopped = True
+        if self._command is not None and not self._command.done():
+            await asyncio.wait({self._command})
         try:
             await self._message_bus.unsubscribe_and_stop_listen(self._cmd_mode_topic, self.handle_mode_command)
             await self._message_bus.unsubscribe_and_stop_listen(

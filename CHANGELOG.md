@@ -6,6 +6,13 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+- **No siren, heater or gate relay stays on after a change.** An alarm disarmed or
+  saved just as its siren came on left the siren sounding. A thermostat that was
+  changed or removed while heating left its heater on, and a gate saved during its
+  pulse left its relay on. They are turned off now, also when the application
+  stops, and sirens and gate relays that a restart brought back on are turned off
+  as it starts. A changed thermostat goes on heating as long as it knows the
+  temperature. An alarm that is triggered cannot be armed before it is disarmed.
 - **No valve or pump stays open when watering is stopped, paused or changed while
   it starts.** An OFF or a save that came during a pump or valve delay, or while
   a relay was just switching, let the start go on: the valve opened afterwards and

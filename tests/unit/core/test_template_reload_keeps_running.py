@@ -208,7 +208,7 @@ async def test_a_siren_sounds_on_until_its_own_time_is_up(house):
     await house.save({**ALARM, "trigger_time": "300ms"}, WARMER)
 
     assert house.alarm.state == "triggered" and house.relay("siren").calls == ["ON"]
-    await until(lambda: house.alarm.state == "disarmed")
+    await until(lambda: house.alarm.state == "disarmed" and house.relay("siren").state == "OFF")
     assert house.relay("siren").calls == ["ON", "OFF"]
 
 

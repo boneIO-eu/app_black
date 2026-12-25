@@ -131,6 +131,8 @@ class ThermostatManager:
     async def remove(self, entity_id: str) -> None:
         """Remove a thermostat: stop MQTT, remove mappings, remove HA discovery.
 
+        Its output is left as it is: :meth:`hand_over` follows.
+
         Args:
             entity_id: Thermostat entity ID to remove.
         """
@@ -152,6 +154,19 @@ class ThermostatManager:
 
         self._remove_ha_discovery(entity_id)
         self._items = [t for t in self._items if t is not thermostat]
+
+    async def hand_over(self, old: BoneIOThermostat, new: BoneIOThermostat | None) -> None:
+        """Let ``new`` carry on the heating of a removed thermostat, or turn its output off.
+
+        Args:
+            old: The removed thermostat.
+            new: The one built in its place, if any.
+        """
+        if new is not None and new.take_over(old):
+            return
+        if any(t.is_heating and t.output.id == old.output.id for t in self._items):
+            return  # another one heats with it
+        await old.release()
 
     # -- HA Discovery --------------------------------------------------------
 

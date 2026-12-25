@@ -6,6 +6,7 @@ Routes sensor / input events and manages lifecycle (start, stop, reload).
 """
 from __future__ import annotations
 
+import asyncio
 import copy
 import logging
 from typing import TYPE_CHECKING, Any
@@ -160,6 +161,20 @@ class TemplateManager:
             self._gates.sync_initial_state(item)
         await item.start()
 
+    async def turn_off_leftovers(self) -> None:
+        """Turn off the sirens, gate relays and heaters a restart brought back on; once, as the application starts.
+
+        A thermostat in heat mode takes a heater that is on for its own and
+        turns it off itself; one that is off would leave it on.
+        """
+        for thermostat in list(self._thermostats.items):
+            if not any(t.is_heating and t.output.id == thermostat.output.id for t in self._thermostats.items):
+                await thermostat.turn_off_leftovers()
+        for alarm in list(self._alarms.items):
+            await alarm.turn_off_leftovers(lambda output_id: any(a.sounds(output_id) for a in self._alarms.items))
+        for gate in list(self._gates.items):
+            await gate.turn_off_leftovers()
+
     async def stop(self) -> None:
         """Stop all template entities and remove EventBus listeners."""
         event_bus = self._manager.event_bus
@@ -169,12 +184,17 @@ class TemplateManager:
                 entity_id=sensor_id,
                 listener_id=f"template_mgr_{sensor_id}",
             )
-        for thermostat in self._thermostats.items:
-            await thermostat.stop()
-        for alarm in self._alarms.items:
-            await alarm.stop()
-        for gate in self._gates.items:
-            await gate.stop()
+
+        async def stop(item: Any) -> None:
+            try:
+                await item.stop()
+                if item in self._thermostats.items:
+                    await item.release()
+            except Exception:
+                _LOGGER.exception("Failed to stop template '%s'", item.id)
+
+        # Side by side: no siren sounds on while another waits for the broker.
+        await asyncio.gather(*map(stop, (*self._alarms.items, *self._gates.items, *self._thermostats.items)))
 
     # -- Hot reload ----------------------------------------------------------
 
@@ -225,11 +245,24 @@ class TemplateManager:
         _hash_plain_codes([now])
         return same_section("template", [built[0]], [now]) and built[1] == self._outputs_there(entry)
 
-    async def _remove(self, platform: str, manager: Any, entity_id: str) -> None:
-        """Stop and forget every entity of this id: a start builds two entries of one id both."""
+    async def _replace(self, platform: str, manager: Any, entity_id: str, entry: dict[str, Any] | None) -> None:
+        """Stop and forget every entity of this id, then build ``entry``, if any.
+
+        A start builds two entries of one id both. A thermostat's output is
+        turned off, unless the one built in its place goes on heating.
+        """
         self._built.pop((platform, entity_id), None)
-        while manager.get(entity_id) is not None:
-            await manager.remove(entity_id)
+        removed = []
+        try:
+            while (item := manager.get(entity_id)) is not None:
+                removed.append(item)
+                await manager.remove(entity_id)
+            if entry is not None:
+                self._configure(manager, entry)
+        finally:
+            if manager is self._thermostats:
+                for old in removed:
+                    await manager.hand_over(old, manager.get(entity_id))
 
     async def reload_templates(self) -> None:
         """Reload template configuration from file.
@@ -274,7 +307,7 @@ class TemplateManager:
         # --- Remove deleted ---
         for platform, (_, manager) in kinds.items():
             for eid in {item.id for item in manager.items} - set(new[platform]):
-                await self._remove(platform, manager, eid)
+                await self._replace(platform, manager, eid, None)
 
         # --- Add new / update existing ---
         kept: list[tuple[str, Any, Any]] = []
@@ -283,8 +316,7 @@ class TemplateManager:
                 try:
                     keep = self._runs_as(manager, entry)
                     if not keep:
-                        await self._remove(platform, manager, eid)
-                        self._configure(manager, entry)
+                        await self._replace(platform, manager, eid, entry)
                     errors += [joined([what], f"{kind} '{eid}'") for what in self._built[platform, eid][2]]
                     if keep:
                         item = manager.get(eid)

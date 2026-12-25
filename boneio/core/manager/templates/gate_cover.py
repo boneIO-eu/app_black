@@ -236,8 +236,6 @@ class GateCoverManager:
             return
 
         _LOGGER.info("Removing gate cover '%s'", entity_id)
-        await gate.stop()
-
         # Remove sensor → gate mappings
         for input_id in list(self._input_map.keys()):
             self._input_map[input_id] = [
@@ -245,6 +243,8 @@ class GateCoverManager:
             ]
             if not self._input_map[input_id]:
                 del self._input_map[input_id]
+
+        await gate.stop()
 
         self._remove_ha_discovery(entity_id)
         self._items = [g for g in self._items if g is not gate]

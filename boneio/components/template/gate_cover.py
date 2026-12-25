@@ -44,6 +44,7 @@ from boneio.const import (
     CLOSING,
     COVER,
     IDLE,
+    ON,
     OPEN,
     OPENING,
     STATE,
@@ -138,6 +139,10 @@ class BoneIOGateCover:
 
         # Pulse off timer (for turning relay off after pulse)
         self._pulse_off_timer: asyncio.TimerHandle | None = None
+        # The relay a pulse holds on.
+        self._pulsed: BasicOutput | None = None
+        self._stopped = False
+        self._letting_go: asyncio.Future | None = None
 
         # MQTT topics
         self._state_topic = f"{topic_prefix}/{COVER}/{id}/{STATE}"
@@ -214,9 +219,19 @@ class BoneIOGateCover:
         self._close_output = resolve(self._close_output)
         self._stop_output = resolve(self._stop_output)
 
+    async def turn_off_leftovers(self) -> None:
+        """Turn off the relays a restart brought back on: the pulse that held them is gone."""
+        for output in (self._pulse_output, self._open_output, self._close_output, self._stop_output):
+            if output is not None and output.state == ON and self._pulsed is None:
+                _LOGGER.warning("GateCover %s: relay %s is on without a pulse, turning it off", self._id, output.id)
+                await self._turn_off(output)
+
     async def stop(self) -> None:
-        """Unsubscribe from MQTT and cancel timers."""
+        """End a pulse, relay included, and unsubscribe from MQTT; it pulses no more."""
+        self._stopped = True
         self._cancel_pulse_timer()
+        if self._pulsed is not None:
+            await self._relay_off(self._pulsed)
         with contextlib.suppress(Exception):
             await self._message_bus.unsubscribe_and_stop_listen(self._cmd_topic, self.handle_command)
         _LOGGER.info("GateCover %s stopped", self._id)
@@ -346,10 +361,29 @@ class BoneIOGateCover:
             _LOGGER.error("GateCover %s: no output configured for pulse", self._id)
             return
 
+        if self._stopped:
+            return
+
         self._cancel_pulse_timer()
+        held, self._pulsed = self._pulsed, output
+        if held is not None and held.id != output.id:
+            # The timer that would have turned it off is gone.
+            self._letting_go = asyncio.ensure_future(self._turn_off(held))
+            await asyncio.shield(self._letting_go)
 
         _LOGGER.debug("GateCover %s: pulsing output %s", self._id, output.id)
-        await output.async_turn_on()
+        wanted = False
+        try:
+            if self._pulsed is output:
+                await output.async_turn_on()
+                wanted = self._pulsed is output
+        finally:
+            # Stopped, or another relay pulsed, while this one was coming on.
+            if not wanted:
+                await self._relay_off(output)
+        if not wanted:
+            return
+        self._cancel_pulse_timer()
 
         if self._pulse_duration_ms is not None:
             delay_s = self._pulse_duration_ms / 1000.0
@@ -361,7 +395,7 @@ class BoneIOGateCover:
             _LOGGER.debug("GateCover %s: relay held on until open_sensor triggers", self._id)
         else:
             _LOGGER.warning("GateCover %s: no pulse_duration, turning off immediately", self._id)
-            await output.async_turn_off()
+            await self._relay_off(output)
 
     async def _relay_off(self, output: BasicOutput) -> None:
         """Turn off relay after pulse.
@@ -369,9 +403,17 @@ class BoneIOGateCover:
         Args:
             output: The relay output to turn off.
         """
+        if self._pulsed is output:
+            self._cancel_pulse_timer()
+            self._pulsed = None
+        await self._turn_off(output)
+
+    async def _turn_off(self, output: BasicOutput) -> None:
         _LOGGER.debug("GateCover %s: turning off output %s", self._id, output.id)
-        await output.async_turn_off()
-        self._pulse_off_timer = None
+        try:
+            await output.async_turn_off()
+        except Exception as err:
+            _LOGGER.error("GateCover %s: failed to turn off output %s: %s", self._id, output.id, err)
 
     def _cancel_pulse_timer(self) -> None:
         """Cancel pending pulse-off timer."""

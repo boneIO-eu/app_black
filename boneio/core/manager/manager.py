@@ -477,7 +477,7 @@ class Manager:
 
     async def _turn_off_leftovers(self) -> None:
         """Turn off what belongs to something that is not running after a restart. Never raises."""
-        for name in ("irrigation",):
+        for name in ("templates", "irrigation"):
             try:
                 await getattr(self, name).turn_off_leftovers()
             except Exception:

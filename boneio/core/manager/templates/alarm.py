@@ -256,15 +256,17 @@ class AlarmManager:
             return
 
         _LOGGER.info("Removing alarm panel '%s'", entity_id)
-        await alarm.stop()
-
-        # Remove input → alarm mappings
+        # Remove input → alarm mappings; first, as stopping waits for relays and the broker
         for input_id in list(self._input_map.keys()):
             self._input_map[input_id] = [
                 a for a in self._input_map[input_id] if a is not alarm
             ]
             if not self._input_map[input_id]:
                 del self._input_map[input_id]
+
+        await alarm.stop(
+            sounds_elsewhere=lambda output_id: any(a is not alarm and a.sounds(output_id) for a in self._items)
+        )
 
         self._remove_ha_discovery(entity_id)
         self._items = [a for a in self._items if a is not alarm]

@@ -53,13 +53,25 @@ _LOGGER = logging.getLogger(__name__)
 _UNKNOWN: Any = object()
 
 
+def _without_nulls(value: Any) -> Any:
+    """``value`` without the keys, at any depth, that are null."""
+    if isinstance(value, dict):
+        return {k: _without_nulls(v) for k, v in value.items() if v is not None}
+    if isinstance(value, list):
+        return [_without_nulls(v) for v in value]
+    return value
+
+
 def same_section(section: str, one: Any, other: Any) -> bool:
-    """Whether two values of ``section`` configure the same thing: defaults filled in, empty strings left out."""
+    """Whether two values of ``section`` configure the same thing.
+
+    Defaults are filled in; an empty string and a null are as good as a missing key.
+    """
     from boneio.core.config import models
 
     try:
-        return models.load(section, _strip_empty_strings_deep(one or {})) == models.load(
-            section, _strip_empty_strings_deep(other or {})
+        return models.load(section, _without_nulls(_strip_empty_strings_deep(one or {}))) == models.load(
+            section, _without_nulls(_strip_empty_strings_deep(other or {}))
         )
     except Exception:  # noqa: BLE001 - a section without a model, or an invalid value: compare as stored
         return one == other
