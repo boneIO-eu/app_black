@@ -1,0 +1,301 @@
+"""An automatic turn-off or turn-on of an output outlives a reload of the outputs.
+
+A reload builds every local output anew. The turn an old copy still had to do
+belongs to the copy registered now, and the durations come from the file as
+text, not parsed by the models.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+import time
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+import yaml
+
+mock_gpiod = MagicMock()
+sys.modules.setdefault("gpiod", mock_gpiod)
+sys.modules.setdefault("gpiod.line", mock_gpiod.line)
+
+from boneio.core.config.config_helper import ConfigHelper  # noqa: E402
+from boneio.core.manager import outputs as outputs_module  # noqa: E402
+from boneio.core.manager.outputs import OutputManager  # noqa: E402
+from boneio.integration.interlock import SoftwareInterlockManager  # noqa: E402
+
+
+class Expander:
+    """The pins of one MCP23017."""
+
+    def __init__(self) -> None:
+        self.pins: dict[int, bool] = {}
+
+    def configure_pin_as_output(self, pin, value):
+        self.pins[pin] = value
+
+    set_pin_value = configure_pin_as_output
+
+    def get_pin_value(self, pin):
+        return self.pins[pin]
+
+
+class Dimmer:
+    """The channels of one PCA9685: a new output writes nothing to its own."""
+
+    def __init__(self) -> None:
+        self.channels = [SimpleNamespace(duty_cycle=0) for _ in range(16)]
+
+
+def entry(output_id: str = "stairs", pin: int = 0, **extra) -> dict:
+    return {"id": output_id, "kind": "mcp", "mcp_id": "mcp1", "pin": pin, "output_type": "light", **extra}
+
+
+@pytest.fixture
+def controller(tmp_path, monkeypatch):
+    """A real output manager reading a real file; ``reload(*entries)`` is what a save does."""
+    monkeypatch.setattr(outputs_module, "DISCOVERY_REMOVAL_PAUSE", 0.2)
+    path = tmp_path / "config.yaml"
+    helper = ConfigHelper(name="black", serial_override="blk0001")
+    helper._config_file_path = str(path)
+    saved: dict[str, bool] = {}
+
+    outputs = OutputManager.__new__(OutputManager)
+    outputs._manager = SimpleNamespace(
+        _config_helper=helper,
+        _message_bus=MagicMock(),
+        _topic_prefix="black",
+        _event_bus=MagicMock(
+            trigger_event=lambda event: saved.__setitem__(event.entity_id, event.state.state == "ON")
+        ),
+        _state_manager=SimpleNamespace(
+            get=lambda attr_type, attr, default_value=None: saved.get(attr, default_value),
+            del_attribute=lambda attr_type, attribute: saved.pop(attribute, None),
+        ),
+        publish_ha_discovery=MagicMock(),
+        send_message=MagicMock(),
+        loop=MagicMock(create_task=lambda coro: coro.close()),
+    )
+    outputs._outputs = {}
+    outputs._configured_output_groups = {}
+    outputs._outputs_group = []
+    outputs._ha_topics = set()
+    outputs._interlock_manager = SoftwareInterlockManager()
+    outputs._mcp = {"mcp1": Expander(), "mcp2": Expander()}
+    outputs._pca = {"pca1": Dimmer()}
+    outputs.grouped_outputs_by_expander = {"mcp1": {}, "mcp2": {}, "pca1": {}}
+
+    def read(entries):
+        path.write_text(yaml.safe_dump({"boneio": {"name": "black"}, "output": list(entries)}))
+        return helper.reload_config()["output"]
+
+    async def reload(*entries):
+        read(entries)
+        await outputs.reload_outputs()
+        return outputs.get_output(entries[0]["id"]) if entries else None
+
+    def start(*entries):
+        outputs._initialize_outputs(read(entries))
+        return outputs.get_output(entries[0]["id"])
+
+    return SimpleNamespace(
+        start=start, reload=reload, outputs=outputs,
+        pins=outputs._mcp["mcp1"].pins, pins2=outputs._mcp["mcp2"].pins,
+    )
+
+
+async def until(condition, limit: float = 3.0) -> None:
+    end = time.monotonic() + limit
+    while not condition():
+        assert time.monotonic() < end, "it did not happen"
+        await asyncio.sleep(0.01)
+
+
+async def turned_on(output) -> None:
+    """On, and the state event that remembers it sent."""
+    await output.async_turn_on()
+    await asyncio.sleep(0)
+
+
+async def test_an_output_turned_on_after_a_reload_turns_off_by_itself(controller):
+    light = entry(momentary_turn_on="100ms")
+    controller.start(light)
+    stairs = await controller.reload(light)
+
+    await stairs.async_turn_on()
+
+    assert controller.pins[0] is True
+    await until(lambda: stairs.state == "OFF")
+    assert controller.pins[0] is False
+
+
+async def test_a_duration_that_cannot_be_read_costs_the_timer_not_the_outputs(controller, caplog):
+    controller.start(entry())
+    stairs = await controller.reload(entry(momentary_turn_on="soon"), entry("hall", 1))
+
+    assert set(controller.outputs.get_all_outputs()) == {"stairs", "hall"}
+    assert "stairs" in caplog.text and "soon" in caplog.text
+    await stairs.async_turn_on()
+    assert stairs.state == "ON"
+
+
+async def test_a_pending_turn_off_is_done_by_the_output_registered_now(controller):
+    before = controller.start(entry(momentary_turn_on="500ms"))
+    pressed = time.monotonic()
+    await turned_on(before)
+
+    stairs = await controller.reload(entry(momentary_turn_on="10s"))
+    assert stairs is not before and stairs.state == "ON"
+
+    await until(lambda: stairs.state == "OFF")
+    assert 0.45 < time.monotonic() - pressed < 2   # when it was due, not 10 s after the reload
+    assert controller.pins[0] is False
+    await stairs.async_toggle()
+    assert controller.pins[0] is True
+
+
+async def test_turned_on_again_after_a_reload_it_stays_on_for_the_whole_time(controller):
+    light = entry(momentary_turn_on="600ms")
+    await turned_on(controller.start(light))
+    await asyncio.sleep(0.3)
+    stairs = await controller.reload(light)
+
+    pressed = time.monotonic()
+    await stairs.async_turn_on()
+
+    await until(lambda: not controller.pins[0])
+    assert time.monotonic() - pressed > 0.55
+
+
+async def test_a_turn_off_by_hand_leaves_nothing_to_take_over(controller):
+    light = entry(momentary_turn_on="100ms")
+    before = controller.start(light)
+    await turned_on(before)
+    await before.async_turn_off()
+    stairs = await controller.reload(light)
+
+    assert stairs._momentary_due is None
+
+
+async def test_a_pending_turn_on_is_taken_over_too(controller):
+    fridge = entry(momentary_turn_off="300ms")
+    before = controller.start(fridge)
+    await turned_on(before)
+    await before.async_turn_off()
+    now = await controller.reload(fridge)
+
+    await until(lambda: now.state == "ON")
+    assert controller.pins[0] is True
+
+
+async def test_a_turn_on_due_while_an_area_change_waits_is_not_undone(controller):
+    before = controller.start(entry(momentary_turn_off="50ms", area="cellar"))
+    await turned_on(before)
+    await before.async_turn_off()
+
+    now = await controller.reload(entry(momentary_turn_off="50ms", area="kitchen"))
+
+    await until(lambda: now.state == "ON")
+    assert controller.pins[0] is True
+
+
+async def test_an_output_renamed_on_its_terminal_is_not_switched_by_the_old_timer(controller):
+    await turned_on(controller.start(entry(momentary_turn_on="200ms")))
+    renamed = await controller.reload(entry("landing"))
+    await renamed.async_turn_on()
+
+    await asyncio.sleep(0.4)
+
+    assert controller.pins[0] is True and renamed.state == "ON"
+
+
+async def test_a_deleted_output_waiting_to_turn_off_turns_off_now(controller):
+    """Nobody would do it later. The same pin of another expander is another terminal."""
+    other = entry("other", mcp_id="mcp2")
+    controller.start(entry(momentary_turn_on="10s"), other)
+    await turned_on(controller.outputs.get_output("stairs"))
+    await turned_on(controller.outputs.get_output("other"))
+
+    await controller.reload(other)
+
+    assert controller.pins[0] is False
+    assert controller.pins2[0] is True
+
+
+async def test_an_output_moved_to_another_terminal_takes_its_timer_there(controller):
+    await turned_on(controller.start(entry(momentary_turn_on="400ms")))
+
+    stairs = await controller.reload(entry(pin=5, momentary_turn_on="400ms"))
+
+    assert controller.pins == {0: False, 5: True}
+    await until(lambda: stairs.state == "OFF")
+    assert controller.pins == {0: False, 5: False}
+
+
+async def test_a_deleted_output_waiting_to_turn_on_stays_off(controller):
+    before = controller.start(entry(momentary_turn_off="100ms"), entry("hall", 1))
+    await turned_on(before)
+    await before.async_turn_off()
+    await controller.reload(entry("hall", 1))
+
+    await asyncio.sleep(0.25)
+
+    assert controller.pins[0] is False
+
+
+async def test_an_output_that_drives_a_cover_now_takes_no_timer_over(controller):
+    before = controller.start(entry(momentary_turn_off="100ms"))
+    await turned_on(before)
+    await before.async_turn_off()
+    motor = await controller.reload(entry(output_type="cover"))
+
+    await asyncio.sleep(0.25)
+
+    assert controller.pins[0] is False and motor._momentary_due is None
+
+
+async def test_turned_on_while_a_timed_turn_off_is_being_sent_it_keeps_its_own_timer(controller):
+    """The end of the turn before must not drop the timer armed meanwhile."""
+    stairs = controller.start(entry(momentary_turn_on="50ms"))
+    send = stairs.async_send_state
+
+    async def pressed_meanwhile():
+        stairs.async_send_state = send
+        await stairs.async_turn_on()
+
+    await stairs.async_turn_on()
+    await asyncio.sleep(0)
+    stairs._momentary_turn_on = type(stairs._momentary_turn_on)(seconds=10)
+    stairs.async_send_state = pressed_meanwhile
+    await until(lambda: stairs.async_send_state is send and stairs.state == "ON")
+    await asyncio.sleep(0.05)
+
+    assert stairs._momentary_due is not None and stairs._momentary_action is not None
+    stairs._cancel_momentary()
+
+
+async def test_a_timed_turn_put_off_as_it_fires_is_not_done(controller):
+    """Its callback already waits in the loop when the output is turned on again."""
+    stairs = controller.start(entry(momentary_turn_on="10s"))
+    await stairs.async_turn_on()
+    fired = stairs._momentary_due[1]
+    await stairs.async_turn_on()
+    armed = stairs._momentary_due
+
+    await stairs._momentary_callback(fired, stairs.async_turn_off)
+
+    assert controller.pins[0] is True and stairs._momentary_due == armed
+    stairs._cancel_momentary()
+
+
+@pytest.mark.parametrize("change", [{"id": "landing"}, {"output_type": "cover"}])
+async def test_an_output_without_a_timer_does_not_leave_a_led_on(controller, change):
+    """A new LED output does not write its channel, so it would shine on for good."""
+    led = {"id": "stairs", "kind": "pca", "pca_id": "pca1", "pin": 0, "output_type": "light",
+           "percentage_default_brightness": 50}
+    await turned_on(controller.start({**led, "momentary_turn_on": "10s"}))
+
+    now = await controller.reload({**led, **change})
+
+    assert now.is_active is False

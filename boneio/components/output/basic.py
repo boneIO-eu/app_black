@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from datetime import datetime
 
 from boneio.const import COVER, LIGHT, NONE, OFF, ON, OUTPUT, STATE, SWITCH
 from boneio.core.cause import caused
@@ -16,6 +17,23 @@ from boneio.integration.interlock import SoftwareInterlockManager
 from boneio.models.control import OutputEvent, OutputState
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _period(output_id: str, field: str, value: TimePeriod | str | None) -> TimePeriod | None:
+    """``value`` as a period: a hot reload reads the file without the models, so it comes as text.
+
+    One that cannot be read is left out. Raising here would end the reload
+    with only the outputs before this one built.
+    """
+    if not value or isinstance(value, TimePeriod):
+        return value or None
+    from boneio.core.config.models.base import _str_time_period
+
+    try:
+        return _str_time_period(value)
+    except ValueError as err:
+        _LOGGER.error("Output '%s' works without %s, %r is no duration: %s", output_id, field, value, err)
+        return None
 
 
 class BasicOutput(BasicMqtt):
@@ -45,8 +63,8 @@ class BasicOutput(BasicMqtt):
         """Initialize Basic output."""
         if interlock_groups is None:
             interlock_groups = []
-        self._momentary_turn_on = kwargs.pop("momentary_turn_on", None)
-        self._momentary_turn_off = kwargs.pop("momentary_turn_off", None)
+        self._momentary_turn_on = _period(id, "momentary_turn_on", kwargs.pop("momentary_turn_on", None))
+        self._momentary_turn_off = _period(id, "momentary_turn_off", kwargs.pop("momentary_turn_off", None))
 
         # --- Adjustable duration (editable momentary_turn_on via HA number) ---
         self._adjustable_duration_enabled: bool = kwargs.pop("adjustable_duration", False)
@@ -76,11 +94,15 @@ class BasicOutput(BasicMqtt):
             self._adjustable_duration_enabled = False
         self._state = ON if restored_state else OFF
         self._momentary_action = None
+        #: (ON or OFF it follows, when it runs) of the timed turn still to be done.
+        self._momentary_due: tuple[str, datetime] | None = None
         self._last_timestamp = 0.0
         self._loop = asyncio.get_running_loop()
 
         # HA area/room assignment (set by OutputManager)
         self.area: str | None = None
+        # Expander and pin it drives (set by OutputManager)
+        self.terminal: tuple[str, str | None] | None = None
 
     def set_interlock(self, interlock_manager: SoftwareInterlockManager, interlock_groups: list[str]):
         """Set interlock manager and groups."""
@@ -241,35 +263,62 @@ class BasicOutput(BasicMqtt):
         """
         if self._momentary_action:
             _LOGGER.debug("Cancelling momentary action for %s", self.name)
-            self._momentary_action()
+            self._cancel_momentary()
 
         if momentary_type == ON:
-            action = self.async_turn_off
             if self._adjustable_duration_enabled:
                 # Use dynamic duration from HA number entity
                 delayed_action = TimePeriod(seconds=self._adjustable_duration)
             else:
                 delayed_action = self._momentary_turn_on
         else:
-            action = self.async_turn_on
             delayed_action = self._momentary_turn_off
 
         if delayed_action:
             _LOGGER.debug("Applying momentary action for %s in %s", self.name, delayed_action.as_timedelta)
-            self._momentary_action = async_track_point_in_time(
-                loop=self._loop,
-                job=self._momentary_callback,
-                point_in_time=utcnow() + delayed_action.as_timedelta,
-                action=action,
-            )
+            self._schedule_momentary(momentary_type, utcnow() + delayed_action.as_timedelta)
+
+    def _schedule_momentary(self, momentary_type: str, point_in_time: datetime) -> None:
+        """Turn off (after ON) or on (after OFF) at ``point_in_time``."""
+        self._momentary_due = (momentary_type, point_in_time)
+        self._momentary_action = async_track_point_in_time(
+            loop=self._loop,
+            job=self._momentary_callback,
+            point_in_time=point_in_time,
+            action=self.async_turn_off if momentary_type == ON else self.async_turn_on,
+        )
+
+    def _cancel_momentary(self) -> None:
+        if self._momentary_action:
+            self._momentary_action()
+        self._momentary_action = None
+        self._momentary_due = None
+
+    def take_over_momentary(self, previous: BasicOutput) -> None:
+        """Do the timed turn ``previous`` still had to do, when it was due there.
+
+        A cover's relay takes none: it would start or stop the motor by itself.
+        """
+        due = previous._momentary_due
+        previous._cancel_momentary()
+        if due is not None and self.output_type != COVER:
+            self._schedule_momentary(*due)
 
     @callback
     async def _momentary_callback(self, timestamp, action):
         """Turn the output back, caused by the timer whatever armed it."""
+        due = self._momentary_due
+        if due is None or due[1] != timestamp:
+            return  # cancelled, put off or taken over after it fired
         _LOGGER.info("Momentary callback at %s for output %s", timestamp, self.name)
-        with caused("timer"):
-            await action(timestamp=timestamp)
-        self._momentary_action = None
+        try:
+            with caused("timer"):
+                await action(timestamp=timestamp)
+        finally:
+            # Until now a reload could still take it over. One armed
+            # meanwhile is not this one and stays.
+            if self._momentary_due is due:
+                self._momentary_action = self._momentary_due = None
 
     # -- Adjustable duration -------------------------------------------------
 

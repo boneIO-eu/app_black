@@ -470,6 +470,7 @@ class OutputManager:
         )
         self._interlock_manager.register(relay, interlock_groups)
         self.grouped_outputs_by_expander[expander_id][entity_id] = relay
+        relay.terminal = (expander_id, relay.pin_id)
         return relay
 
     async def _delayed_send_state(self, output: BasicOutput) -> None:
@@ -805,13 +806,6 @@ class OutputManager:
         """
         _LOGGER.info("Reloading output configuration")
         
-        # PRESERVE current output states before reload
-        # This prevents outputs from switching off during reload
-        current_states: dict[str, bool] = {}
-        for output_id, output in self._outputs.items():
-            current_states[output_id] = output.is_active
-            _LOGGER.debug(f"Preserving state for {output_id}: {output.is_active}")
-        
         # Get config from ConfigHelper (already reloaded by Manager)
         config = self._manager._config_helper.get_config()
         
@@ -889,15 +883,25 @@ class OutputManager:
             _LOGGER.debug("Waiting for HA to process discovery removal...")
             await asyncio.sleep(DISCOVERY_REMOVAL_PAUSE)
         
+        # PRESERVE current output states before reload,
+        # after the pause: what was switched during it counts too.
+        # This prevents outputs from switching off during reload
+        current_states: dict[str, bool] = {}
+        for output_id, output in self._outputs.items():
+            current_states[output_id] = output.is_active
+            _LOGGER.debug(f"Preserving state for {output_id}: {output.is_active}")
+        
         # THIRD: Reload outputs (this clears old outputs and sends new HA discovery)
         # Pass preserved states to maintain current output states during reload
         announced_before = self._ha_topics
         self._ha_topics = set()
+        replaced = dict(self._outputs)
         self._initialize_outputs(
             relay_pins=relay_pins, 
             reload_config=True,
             preserved_states=current_states
         )
+        self._take_over_timed_turns(replaced)
         
         # FOURTH: Reload output groups with new output references
         self._outputs_group = output_groups
@@ -922,6 +926,33 @@ class OutputManager:
         # Broadcast updated states to WebSocket clients
         self._broadcast_all_states()
     
+    def _take_over_timed_turns(self, replaced: dict[str, BasicOutput]) -> None:
+        """Hand the timed turns the ``replaced`` outputs still had to do to the current ones.
+
+        The turn goes with the id, as the state does. A terminal that was to
+        be turned off later is turned off now when nothing drives it any more,
+        or an output does that has no such turn: a new id or a cover's relay.
+        """
+        kept = {
+            output.terminal
+            for output_id, output in self._outputs.items()
+            if output_id in replaced and getattr(output, "terminal", None) and output.output_type != COVER
+        }
+        for output_id, old in replaced.items():
+            if getattr(old, "is_remote", False) or getattr(old, "_momentary_due", None) is None:
+                continue
+            to_turn_off = old._momentary_due[0] == ON
+            current = self._outputs.get(output_id)
+            if current is None or getattr(current, "is_remote", False):
+                old._cancel_momentary()
+            else:
+                current.take_over_momentary(old)
+            if to_turn_off and old.terminal not in kept:
+                try:
+                    old.turn_off(timestamp=time.time())  # a time given: no turn on is armed after it
+                except Exception:
+                    _LOGGER.exception("Could not turn off the terminal output '%s' was on", output_id)
+
     def _prune_expander_groups(self) -> None:
         """Drop deleted or moved outputs from ``grouped_outputs_by_expander``.
 
