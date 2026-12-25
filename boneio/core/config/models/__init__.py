@@ -90,18 +90,35 @@ def read(section: str, data: Any, *, at_start: bool = False) -> tuple[Any, list[
 _WITH_ACTIONS = frozenset({"event", "binary_sensor", "remote_inputs", "virtual_switch", "schedule", "threshold"})
 
 
-def without_unreadable(section: str, data: Any) -> tuple[Any, list[str]]:
-    """The section without the hold times and sequences that do not read, and one line for each.
+#: Fields of an entry that nothing read for a while, and what they may hold.
+_ONCE_UNREAD: dict[str, dict[str, tuple[type, ...]]] = {
+    "template": {"allow_frontend_control": (bool,)},
+    "irrigation": {"area": (str, type(None))},
+}
 
-    For a start and a reload: a file may hold anything there from the time
-    nothing read these fields, and an action without its limit is better than
-    a controller that does not start. A save refuses such a value.
+
+def without_unreadable(section: str, data: Any) -> tuple[Any, list[str]]:
+    """The section without what does not read in fields that once were not read, and one line for each.
+
+    Hold times, sequences and :data:`_ONCE_UNREAD`. For a start and a reload:
+    a file may hold anything there from that time, and an action without its
+    limit is better than a controller that does not start. A save refuses such
+    a value.
 
     Args:
         section: One of :data:`SECTIONS`.
         data: The section. Not modified.
     """
     left_out: list[str] = []
+    if (fields := _ONCE_UNREAD.get(section)) and isinstance(data, list):
+
+        def kept(entry: dict) -> dict:
+            unread = [key for key, kinds in fields.items() if key in entry and not isinstance(entry[key], kinds)]
+            name = entry.get("id") or entry.get("name") or ""
+            left_out.extend(f"{section} '{name}': {key} does not read, left out" for key in unread)
+            return {key: value for key, value in entry.items() if key not in unread}
+
+        return [kept(entry) if isinstance(entry, dict) else entry for entry in data], left_out
     if section not in _WITH_ACTIONS or not isinstance(data, list):
         return data, left_out
     from boneio.core.config.models.inputs import HOLD_TIMES, MqttSequences, hold_time

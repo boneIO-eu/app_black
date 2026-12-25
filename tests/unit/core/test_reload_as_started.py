@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -84,7 +85,7 @@ template:
   - {id: heating, platform: thermostat, sensor_id: t1, output_id: fan}
   - {id: garden, platform: irrigation, valve_open_delay: 2000, zones: [{id: lawn, valve_id: fan, run_duration: 300000}],
       water_sources: [{id: well, outputs: ['12'], pump_start_valve_delay: 3000}], schedule: [{time: '06:00'}]}
-irrigation: [{id: yard, pause_timeout: 600000, zones: [{id: trees, valve_id: fan, run_duration: 120000}]}]
+irrigation: [{id: yard, area: '7', pause_timeout: 600000, zones: [{id: trees, valve_id: fan, run_duration: 120000}]}]
 """
 WRITTEN += TEMPLATES
 OTHER_TEMPLATES = """
@@ -193,6 +194,7 @@ async def test_a_save_applies_what_a_start_would(application, before):
         started = settings(ctl.manager)
     assert started["schedule 'eve'"]["catch_up"] == 900 and len(started["input 'dusk'"]["conditions"]) == 2
     assert started["input 'btn'"]["_actions"]["long"][1]["min_duration"] == 3000
+    assert started["irrigation 'yard'"]["area_id"] == "7"
     assert started["irrigation 'garden'"]["_zones"][0]["run_duration"] == 300
     assert started["template 'alarm'"]["_delay_time_s"] == 30 and started["template 'alarm'"]["_allow_frontend_control"]
     assert started["input 'garage_btn'"]["_mqtt_sequences"]["double_then_long"] is True
@@ -268,6 +270,25 @@ async def test_a_template_that_does_not_read_goes_on_as_it_was(application):
         assert list(manager.irrigation.controllers.values()) == [yard, garden] and garden.state == "RUNNING"
         await manager.message_bus.deliver(garden._cmd_topic(), "OFF")
         assert garden.state == "IDLE"
+
+
+async def test_a_misspelled_platform_or_a_new_area_stops_no_watering_and_no_thermostat(application):
+    async with application(WRITTEN) as ctl:
+        manager = ctl.manager
+        garden, yard = manager.irrigation.controllers["garden"], manager.irrigation.controllers["yard"]
+        await garden.start_full_cycle()
+        broken = (WRITTEN.replace("{id: garden, platform: irrigation", "{id: garden, platform: irigation")
+                  .replace("{id: heating, platform: thermostat, ", "{id: heating, platform: irrigation, repeat: many, ")
+                  .replace("{id: yard, area: '7', ", "{id: yard, area: '8', ").replace("{id: 7, name: Attic}", "{id: 7, name: Attic}, {id: 8, name: Shed}"))
+        Path(manager._config_helper._config_file_path).write_text(broken, encoding="utf-8")
+        result = await manager.reload_config(["template"])
+
+        why = {failed["section"]: failed["error"] for failed in result["failed_sections"]}
+        assert why.keys() == {"template"} and "'garden': " in why["template"] and "'heating': " in why["template"]
+        assert manager.irrigation.controllers == {"yard": yard, "garden": garden} and garden.state == "RUNNING"
+        assert yard.area_id == "8" and area_name(manager, SimpleNamespace(area=yard.area_id)) == "Shed"
+        assert manager.templates.thermostat_manager.get("heating") is not None
+        await manager.message_bus.deliver(garden._cmd_topic(), "OFF")
 
 
 async def test_an_entry_that_does_not_read_leaves_what_it_configured_as_it_was(application):

@@ -70,7 +70,7 @@ class IrrigationManager:
             return None
 
         # The controller keeps its schedule's own dicts and writes into them.
-        built_from = copy.deepcopy(cfg)
+        built_from = self._compared(cfg)
         told_before = len(problems)
         name = str(cfg.get("name", ctrl_id)).strip() or ctrl_id
 
@@ -121,6 +121,11 @@ class IrrigationManager:
         self._built[ctrl_id] = built_from, self._outputs_there(cfg), problems[told_before:]
         return ctrl
 
+    @staticmethod
+    def _compared(cfg: dict[str, Any]) -> dict[str, Any]:
+        """``cfg`` as it is compared with another reading of it: without the area, which only the announcement reads."""
+        return {key: copy.deepcopy(value) for key, value in cfg.items() if key != "area"}
+
     def _outputs_there(self, cfg: dict[str, Any]) -> set[str]:
         """Which of the outputs ``cfg`` names are registered now."""
         named = [str(zone.get("valve_id", "")).strip() for zone in cfg.get("zones") or []]
@@ -136,7 +141,7 @@ class IrrigationManager:
         section = "template" if cfg.get("platform") == "irrigation" else "irrigation"
         return (
             built_from.get("platform") == cfg.get("platform")
-            and same_section(section, [built_from], [cfg])
+            and same_section(section, [built_from], [self._compared(cfg)])
             and there == self._outputs_there(cfg)
         )
 
@@ -349,21 +354,25 @@ class IrrigationManager:
         config = self._manager._config_helper.get_config()
         failed: dict[tuple[str, str], list[str]] = {}
         # From the section of its own, then from the template section
+        templates = config.get("template") or []
         written: list[dict[str, Any]] = []
         new_irrigation_config: list[tuple[str, dict[str, Any]]] = []
         for section, listed in (
             ("irrigation", config.get("irrigation") or []),
-            ("template", [e for e in config.get("template") or [] if e.get("platform") == "irrigation"]),
+            ("template", [e for e in templates if e.get("platform") == "irrigation"]),
         ):
             unreadable: list[str] = []
             written += listed
             new_irrigation_config += [(section, cfg) for cfg in section_as_started({section: listed}, section, unreadable)]
             if unreadable:
                 failed[section, "irrigation"] = unreadable
-        unread = ids_unread(written, [cfg for _, cfg in new_irrigation_config]) & set(self._controllers)
-        # Not in the irrigation section's model, so a start leaves it out; only
-        # the announcement reads it.
-        areas = {str(cfg.get("id", "")).strip(): cfg.get("area") for cfg in written}
+        # A template that does not read may be a controller's, whatever its
+        # platform says; TemplateManager tells of it.
+        others = [e for e in templates if e.get("platform") != "irrigation" and e.get("id") in self._controllers]
+        written += others
+        read = [cfg for _, cfg in new_irrigation_config] + section_as_started({"template": others}, "template")
+        unread = ids_unread(written, read) & set(self._controllers)
+        order = dict.fromkeys(str(cfg.get("id", "")).strip() for cfg in written)
 
         entries: dict[str, tuple[str, dict[str, Any]]] = {}
         twice: set[str] = set()
@@ -407,13 +416,13 @@ class IrrigationManager:
             try:
                 if ctrl_id in kept:
                     ctrl = self._controllers[ctrl_id]
+                    ctrl.area_id = cfg.get("area")
                     problems += self._built[ctrl_id][2]
                 else:
                     if ctrl_id in self._controllers:
                         await self._drop(ctrl_id)
                     ctrl = self._build_controller(cfg, problems)
                 if ctrl is not None:
-                    ctrl.area_id = areas[ctrl_id] or None
                     self._controllers[ctrl_id] = ctrl
 
                     # Subscribe, publish discovery, start schedules
@@ -429,7 +438,7 @@ class IrrigationManager:
             if problems:
                 failed.setdefault((section, "irrigation"), []).append(joined(problems, f"irrigation '{ctrl_id}'"))
         # In the order of the configuration, as the panel lists them.
-        self._controllers = {ctrl_id: self._controllers[ctrl_id] for ctrl_id in areas if ctrl_id in self._controllers}
+        self._controllers = {ctrl_id: self._controllers[ctrl_id] for ctrl_id in order if ctrl_id in self._controllers}
         self.rebind_outputs()
 
         # Unsubscribe topics of controllers, zones and schedules that are gone

@@ -16,6 +16,14 @@
             "description": "Display name for the irrigation controller in Home Assistant.",
             "title": "Name"
           },
+          "area": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Area/room for HA device grouping.",
+            "title": "Area"
+          },
           "water_sources": {
             "items": {
               "properties": {

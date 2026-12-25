@@ -312,9 +312,14 @@ class TemplateManager:
         }
         errors: list[str] = []
         # Irrigation is IrrigationManager's, though it stands in this section.
-        written = [e for e in config.get("template") or [] if e.get("platform") != "irrigation"]
+        listed = config.get("template") or []
+        written = [e for e in listed if e.get("platform") != "irrigation"]
         entries = section_as_started({"template": written}, "template", errors)
-        unread = ids_unread(written, entries)
+        # An entry of irrigation that does not read may be one of these all the
+        # same; IrrigationManager tells of it.
+        live = {item.id for _, manager in kinds.values() for item in manager.items}
+        others = [e for e in listed if e.get("platform") == "irrigation" and e.get("id") in live]
+        unread = ids_unread([*written, *others], entries + section_as_started({"template": others}, "template"))
 
         # Build maps of new entities by ID
         new: dict[str, dict[str, dict[str, Any]]] = {platform: {} for platform in kinds}
@@ -352,7 +357,7 @@ class TemplateManager:
                 except Exception as err:
                     _LOGGER.error("Failed to configure %s '%s': %s", kind, eid, err)
                     errors.append(reason_of(err, f"{kind} '{eid}'"))
-            order = [entry.get("id") for entry in written]
+            order = [entry.get("id") for entry in listed]
             manager._items = sorted(manager.items, key=lambda item, order=order: order.index(item.id))
 
         # --- Announce what was left running ---

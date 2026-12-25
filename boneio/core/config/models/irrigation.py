@@ -6,11 +6,11 @@ are the irrigation template's, checked by the same models.
 
 from __future__ import annotations
 
-from typing import Annotated, Union
+from typing import Annotated, ClassVar, Union
 
 from pydantic import Field
 
-from boneio.core.config.models.base import Model, StrPeriod, section
+from boneio.core.config.models.base import NULL, Model, StrPeriod, section
 from boneio.core.config.models.templates import Run, WaterSource
 
 # One description for every id here, whatever the id is of.
@@ -31,8 +31,11 @@ class Zone(Model):
 
 
 class Irrigation(Model):
+    nullable: ClassVar[frozenset[str]] = frozenset({"area"})
+
     id: str | None = Field(None, description=_ID)
     name: str | None = Field(None, description="Display name for the irrigation controller in Home Assistant.")
+    area: str | None = Field(None, description="Area/room for HA device grouping.", json_schema_extra=NULL)
     water_sources: list[WaterSource] | None = Field(
         None, description="Water sources — each defines outputs to activate and per-source pump timing."
     )

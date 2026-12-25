@@ -22,7 +22,8 @@ All notable changes to boneIO Black are documented in this file.
     disarmed after a panic trigger. A siren on another device sounds once that
     device is connected again, except over MQTT, which does not tell whether a
     controller got the command. An entry delay starts anew. A siren that is on
-    although no alarm was triggered is turned off.
+    although no alarm was triggered is turned off. Arming and disarming are
+    stored at once; a power cut in the next seconds could undo them.
   - Valves and pumps of irrigation are turned off. An interrupted cycle does not
     go on; the next one starts as scheduled.
   - Heater: it stays on until its thermostat reads the temperature and decides. It
@@ -44,7 +45,10 @@ All notable changes to boneIO Black are documented in this file.
   `run_duration: 300000` watered for days instead of five minutes. An entry that
   cannot be read is named, and what it configured goes on as it was.
 - **"Allow control from the panel" of an alarm survives a restart.** It worked only
-  from a save of the templates until the next restart.
+  from a save of the templates until the next restart. Check your alarms after
+  this update: one where the option was ever switched on can be armed and
+  disarmed in the panel again, by every account, and without a code if the alarm
+  has none.
 - **Saving one template leaves the others running.** A save of a thermostat used
   to build every thermostat, alarm, gate and irrigation controller again: it
   silenced a sounding siren, broke off the exit or entry delay of an alarm and
