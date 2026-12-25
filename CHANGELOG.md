@@ -45,6 +45,15 @@ All notable changes to boneIO Black are documented in this file.
 - **A save of the ADC sensors takes effect at once.** It used to wait for the
   next restart, with nothing saying so. A sensor you remove stops sending
   readings, and one with a new ID sends them under that ID.
+- **Saving the 1-Wire sensors no longer restarts the application.** With an
+  interval written in config.yaml, the next reading after a save ended the
+  whole application, and a sensor added by a save showed all its decimals
+  until a restart. A changed filter, interval or ID now applies at once, and a
+  removed sensor stops being read.
+- **A sensor whose reading fails unexpectedly shows no value** and is read
+  again a minute later. It used to stop the application.
+- **An ADC or 1-Wire sensor set not to show in Home Assistant leaves it with
+  the save**, not with the next restart.
 - **The panel says when not everything saved works, and why.** After saving a
   section, approving a proposal or adding a device, an entry that the
   controller could not apply is listed with the reason at the top of the panel,

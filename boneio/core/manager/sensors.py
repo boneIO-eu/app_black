@@ -514,6 +514,11 @@ class SensorManager:
             _LOGGER.error("Problem scanning Dallas GPIO bus: %s", err)
         return out
 
+    @staticmethod
+    def _dallas_id(sensor_config: dict) -> str:
+        """A 1-Wire sensor's ID: explicit id > address."""
+        return (sensor_config.get(ID) or sensor_config[ADDRESS]).replace(" ", "_").replace("-", "_")
+
     def _create_dallas_sensor(
         self,
         address: str,
@@ -532,8 +537,7 @@ class SensorManager:
         """
         # Use name from config, fallback to id, then address
         display_name = sensor_config.get("name") or sensor_config.get(ID) or address
-        sensor_id = sensor_config.get(ID) or address
-        sensor_id = sensor_id.replace(" ", "_").replace("-", "_")
+        sensor_id = self._dallas_id(sensor_config)
 
         try:
             from boneio.hardware.onewire import DallasSensor
@@ -690,6 +694,32 @@ class SensorManager:
         """
         return self._virtual_energy_sensors
 
+    def _adopt(self, sensor: Any, config: dict, name: str) -> None:
+        """Give a sensor that stays what its reloaded entry says; it reads again at once if that changes its reading."""
+        sensor._name = name
+        reading = (config[FILTERS], config[UPDATE_INTERVAL])
+        if reading != (sensor._filters, sensor._update_interval):
+            sensor._filters, sensor._update_interval = reading
+            sensor.request_update()
+        sensor.area = config.get("area")
+        sensor.show_in_ha = config[SHOW_HA]
+        if not sensor.show_in_ha:
+            self._withdraw_discovery(sensor)
+
+    def _discard(self, sensor: Any) -> None:
+        """Stop a sensor that is no longer configured and take it out of Home Assistant."""
+        sensor.stop_updates()
+        self._withdraw_discovery(sensor)
+
+    def _withdraw_discovery(self, sensor: Any) -> None:
+        """Take a sensor out of Home Assistant; nothing happens when it is not there."""
+        helper = self._manager._config_helper
+        for ha_type, topic in helper.get_autodiscovery_topics_for_id(sensor.id):
+            if ha_type == SENSOR:  # another kind of entity may have the same id
+                # HA requires a zero-length retained message.
+                self._manager.send_message(topic=topic, payload=None, retain=True)
+                helper.remove_autodiscovery_msg(ha_type, topic)
+
     async def reload_dallas_sensors(self) -> None:
         """Reload Dallas sensor configuration from file.
 
@@ -708,85 +738,42 @@ class SensorManager:
 
         # Get config from ConfigHelper (already reloaded by Manager)
         config = self._manager._config_helper.get_config()
-        new_sensors_config = config.get(SENSOR_SECTION, [])
+        entries = config.get(SENSOR_SECTION) or []
+        errors: list[str] = [Reason(f"sensor '{s.get(ID) or ''}': no address") for s in entries if not s.get(ADDRESS)]
+        # The fast reload reads raw YAML: a sensor needs the interval and the
+        # filters startup would have made of it.
+        entries = normalize_section(SENSOR_SECTION, [s for s in entries if s.get(ADDRESS)], errors)
 
-        # Get current sensor addresses
-        current_addresses = {s._address for s in self._dallas_sensors}
-        new_addresses = {s.get("address") for s in new_sensors_config if s.get("address")}
-        errors: list[str] = [
-            Reason(f"sensor '{s.get(ID) or ''}': no address") for s in new_sensors_config if not s.get("address")
-        ]
+        # By address and ID: the topic is set from the ID as a sensor is
+        # built, so one with another ID is another sensor.
+        wanted = {(s[ADDRESS], self._dallas_id(s)): s for s in entries}
+        current = {(s.address, s.id): s for s in self._dallas_sensors}
+        _LOGGER.debug("Dallas sensors - current: %s, new: %s", list(current), list(wanted))
 
-        # Find sensors to add and remove
-        to_add = new_addresses - current_addresses
-        to_remove = current_addresses - new_addresses
+        for sensor in [s for s in self._dallas_sensors if (s.address, s.id) not in wanted]:
+            _LOGGER.info("Removing Dallas sensor: %s (id: %s)", sensor.address, sensor.id)
+            self._discard(sensor)
+            self._dallas_sensors.remove(sensor)
+            self._temp_sensors.remove(sensor)
 
-        _LOGGER.debug("Dallas sensors - current: %s, new: %s", current_addresses, new_addresses)
-        _LOGGER.debug("Dallas sensors - to_add: %s, to_remove: %s", to_add, to_remove)
-
-        # Remove deleted sensors
-        for address in to_remove:
-            for sensor in self._dallas_sensors[:]:
-                if sensor._address == address:
-                    _LOGGER.info("Removing Dallas sensor: %s", address)
-                    # Remove HA autodiscovery - find all topics for this sensor
-                    matching_topics = self._manager._config_helper.get_autodiscovery_topics_for_id(sensor.id)
-                    for ha_type, topic in matching_topics:
-                        _LOGGER.debug("Removing HA Discovery for sensor %s: %s", sensor.id, topic)
-                        # Send empty/null payload to remove from HA (HA requires zero-length retained message)
-                        self._manager.send_message(topic=topic, payload=None, retain=True)
-                        # Remove from internal cache
-                        self._manager._config_helper.remove_autodiscovery_msg(ha_type, topic)
-                    # Remove from lists
-                    self._dallas_sensors.remove(sensor)
-                    if sensor in self._temp_sensors:
-                        self._temp_sensors.remove(sensor)
-
-        # Add new sensors
-        for sensor_config in new_sensors_config:
-            address = sensor_config.get("address")
-            if address and address in to_add:
-                _LOGGER.info("Adding new Dallas sensor: %s", address)
-                sensor = self._create_dallas_sensor(
-                    address=address,
-                    sensor_config=sensor_config,
-                    errors=errors,
-                )
-                if sensor:
-                    self._dallas_sensors.append(sensor)
-                    self._temp_sensors.append(sensor)
-
-        # Update existing sensors (name, area, update_interval)
-        for sensor_config in new_sensors_config:
-            address = sensor_config.get("address")
-            if address and address not in to_add and address not in to_remove:
-                for sensor in self._dallas_sensors:
-                    if sensor._address == address:
-                        # Update sensor properties
-                        new_name = sensor_config.get("name") or sensor_config.get(ID) or address
-                        if sensor.name != new_name:
-                            _LOGGER.debug("Updating Dallas sensor %s name: %s -> %s", address, sensor.name, new_name)
-                            sensor._name = new_name
-
-                        # Update interval
-                        new_interval = sensor_config.get(UPDATE_INTERVAL)
-                        if new_interval:
-                            sensor._update_interval = new_interval
-
-                        sensor.area = sensor_config.get("area")
-                        sensor.show_in_ha = sensor_config.get(SHOW_HA, True)
-
-                        # Resend HA autodiscovery with updated info
-                        if sensor.show_in_ha:
-                            payload = ha_sensor_temp_availabilty_message(
-                                id=sensor.id,
-                                name=sensor.name,
-                                config_helper=self._manager._config_helper,
-                                unit_of_measurement=sensor_config.get("unit_of_measurement", "°C"),
-                                area=sensor.area,
-                            )
-                            self._manager.publish_ha_discovery(id=sensor.id, ha_type=SENSOR, payload=payload)
-                        break
+        for key, sensor_config in wanted.items():
+            if (sensor := current.get(key)) is not None:
+                self._adopt(sensor, sensor_config, sensor_config.get("name") or sensor_config.get(ID) or key[0])
+                if sensor.show_in_ha:
+                    payload = ha_sensor_temp_availabilty_message(
+                        id=sensor.id,
+                        name=sensor.name,
+                        config_helper=self._manager._config_helper,
+                        unit_of_measurement=sensor_config["unit_of_measurement"],
+                        area=sensor.area,
+                    )
+                    self._manager.publish_ha_discovery(id=sensor.id, ha_type=SENSOR, payload=payload)
+                continue
+            _LOGGER.info("Adding new Dallas sensor: %s", key)
+            sensor = self._create_dallas_sensor(address=key[0], sensor_config=sensor_config, errors=errors)
+            if sensor:
+                self._dallas_sensors.append(sensor)
+                self._temp_sensors.append(sensor)
 
         _LOGGER.info("Dallas sensors reload complete. Total: %d", len(self._dallas_sensors))
 
@@ -846,89 +833,54 @@ class SensorManager:
 
         # Get config from ConfigHelper (already reloaded by Manager)
         config = self._manager._config_helper.get_config()
-        new_adc_config = config.get(ADC, [])
+        entries = config.get(ADC) or []
+        errors: list[str] = [
+            Reason(f"adc '{s.get(ID) or s.get('name') or ''}': no pin") for s in entries if not s.get(PIN)
+        ]
+        # The fast reload reads raw YAML: a sensor needs the interval and the
+        # filters startup would have made of it.
+        entries = normalize_section(ADC, [s for s in entries if s.get(PIN)], errors)
 
         # By pin and ID: the topic is set from the ID as a sensor is built, so
         # one with another ID is another sensor.
-        current = {(s._pin, s.id) for s in self._adc_sensors}
-        wanted = {(c[PIN], self._adc_id(c)) for c in new_adc_config if c.get(PIN)}
-        errors: list[str] = [
-            Reason(f"adc '{s.get(ID) or s.get('name') or ''}': no pin") for s in new_adc_config if not s.get(PIN)
-        ]
+        wanted = {(c[PIN], self._adc_id(c)): c for c in entries}
+        current = {(s._pin, s.id): s for s in self._adc_sensors}
+        _LOGGER.debug("ADC sensors - current: %s, new: %s", list(current), list(wanted))
 
-        # Find sensors to add and remove
-        to_add = wanted - current
-        to_remove = current - wanted
-
-        _LOGGER.debug("ADC sensors - current: %s, new: %s", current, wanted)
-        _LOGGER.debug("ADC sensors - to_add: %s, to_remove: %s", to_add, to_remove)
-
-        # Remove deleted sensors
-        for pin, sensor_id in to_remove:
-            for sensor in self._adc_sensors[:]:
-                if (sensor._pin, sensor.id) == (pin, sensor_id):
-                    _LOGGER.info("Removing ADC sensor on pin %s (id: %s)", pin, sensor.id)
-                    # Remove HA autodiscovery
-                    matching_topics = self._manager._config_helper.get_autodiscovery_topics_for_id(sensor.id)
-                    for ha_type, topic in matching_topics:
-                        _LOGGER.debug("Removing HA Discovery for ADC sensor %s: %s", sensor.id, topic)
-                        self._manager.send_message(topic=topic, payload=None, retain=True)
-                        self._manager._config_helper.remove_autodiscovery_msg(ha_type, topic)
-                    sensor.stop_updates()
-                    self._adc_sensors.remove(sensor)
+        for sensor in [s for s in self._adc_sensors if (s._pin, s.id) not in wanted]:
+            _LOGGER.info("Removing ADC sensor on pin %s (id: %s)", sensor._pin, sensor.id)
+            self._discard(sensor)
+            self._adc_sensors.remove(sensor)
 
         # Ensure ADC is initialized if adding new sensors
-        if to_add and not self._adc_sensors:
+        if wanted.keys() - current.keys():
             from boneio.hardware.analog import initialize_adc
 
             initialize_adc()
 
-        # Add new sensors
-        for sensor_config in new_adc_config:
-            pin = sensor_config.get(PIN)
-            if pin and (pin, self._adc_id(sensor_config)) in to_add:
-                _LOGGER.info("Adding new ADC sensor on pin %s", pin)
-                try:
-                    sensor = self._create_adc_sensor(sensor_config)
-                except Exception as err:
-                    _LOGGER.error("Can't configure ADC sensor on pin %s: %s", pin, err)
-                    errors.append(reason_of(err, f"adc '{sensor_config.get(ID) or sensor_config.get('name') or pin}'"))
-                    continue
-                if sensor:
-                    self._adc_sensors.append(sensor)
-
-        # Update existing sensors (name, filters, update_interval, show_in_ha)
-        for sensor_config in new_adc_config:
-            pin = sensor_config.get(PIN)
-            key = (pin, self._adc_id(sensor_config))
-            if pin and key not in to_add:
-                for sensor in self._adc_sensors:
-                    if (sensor._pin, sensor.id) == key:
-                        new_name = sensor_config.get("name") or sensor_config.get(ID) or pin
-                        sensor._name = new_name
-
-                        # Update filters
-                        new_filters = sensor_config.get(FILTERS, [])
-                        sensor._filters = new_filters
-
-                        # Update interval
-                        new_interval = sensor_config.get(UPDATE_INTERVAL)
-                        if new_interval:
-                            sensor._update_interval = new_interval
-
-                        sensor.area = sensor_config.get("area")
-                        sensor.show_in_ha = sensor_config.get(SHOW_HA, True)
-
-                        # Resend HA autodiscovery with updated info
-                        if sensor.show_in_ha:
-                            payload = ha_adc_sensor_availabilty_message(
-                                id=sensor.id,
-                                name=new_name,
-                                config_helper=self._manager._config_helper,
-                                area=sensor.area,
-                            )
-                            self._manager.publish_ha_discovery(id=sensor.id, ha_type=SENSOR, payload=payload)
-                        break
+        for key, sensor_config in wanted.items():
+            pin = key[0]
+            name = sensor_config.get("name") or sensor_config.get(ID) or pin
+            if (sensor := current.get(key)) is not None:
+                self._adopt(sensor, sensor_config, name)
+                if sensor.show_in_ha:
+                    payload = ha_adc_sensor_availabilty_message(
+                        id=sensor.id,
+                        name=name,
+                        config_helper=self._manager._config_helper,
+                        area=sensor.area,
+                    )
+                    self._manager.publish_ha_discovery(id=sensor.id, ha_type=SENSOR, payload=payload)
+                continue
+            _LOGGER.info("Adding new ADC sensor on pin %s", pin)
+            try:
+                sensor = self._create_adc_sensor(sensor_config)
+            except Exception as err:
+                _LOGGER.error("Can't configure ADC sensor on pin %s: %s", pin, err)
+                errors.append(reason_of(err, f"adc '{name}'"))
+                continue
+            if sensor:
+                self._adc_sensors.append(sensor)
 
         _LOGGER.info("ADC sensors reload complete. Total: %d", len(self._adc_sensors))
 

@@ -231,26 +231,32 @@ class GpioADCSensor(BasicMqtt, AsyncUpdater, Filter):
                 return
             
             self._state = _state
-            self._timestamp = timestamp
-            
-            # Publish to MQTT
-            self._message_bus.send_message(
-                topic=self._send_topic,
-                payload=str(self.state),
-            )
-            
-            # Emit SensorEvent to EventBus for WebSocket clients
-            from boneio.models.control import SensorEvent, SensorState
-            self.manager.event_bus.trigger_event(SensorEvent(
-                entity_id=self.id,
-                state=SensorState(
-                    id=self.id,
-                    name=self.name,
-                    state=self.state,
-                    unit="V",
-                    timestamp=self._timestamp,
-                )
-            ))
+            self._publish_state(timestamp)
             
         except Exception as err:
             _LOGGER.error("Error updating ADC sensor %s: %s", self._pin, err)
+
+    def update_failed(self, timestamp: float) -> None:
+        """Say that the sensor has no value, rather than leave the last one standing."""
+        self._state = None
+        self._publish_state(timestamp)
+
+    def _publish_state(self, timestamp: float) -> None:
+        """Send the state over MQTT and to the EventBus, for the panel."""
+        from boneio.models.control import SensorEvent, SensorState
+
+        self._timestamp = timestamp
+        self._message_bus.send_message(
+            topic=self._send_topic,
+            payload=str(self.state),
+        )
+        self.manager.event_bus.trigger_event(SensorEvent(
+            entity_id=self.id,
+            state=SensorState(
+                id=self.id,
+                name=self.name,
+                state=self.state,
+                unit="V",
+                timestamp=self._timestamp,
+            )
+        ))

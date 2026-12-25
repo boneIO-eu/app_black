@@ -133,6 +133,8 @@ class BaseSensor(BasicMqtt, AsyncUpdater, Filter):
         Args:
             timestamp: Current timestamp for the reading
         """
+        if self._stopped:
+            return  # taken out while it was being read
         self._timestamp = timestamp
         
         # Send to MQTT — include extra attributes if set by subclass
@@ -163,6 +165,11 @@ class BaseSensor(BasicMqtt, AsyncUpdater, Filter):
             self.state,
             self.unit_of_measurement
         )
+
+    def update_failed(self, timestamp: float) -> None:
+        """Say that the sensor has no value, rather than leave the last one standing."""
+        self._state = None
+        self._publish_state(timestamp=timestamp)
 
     async def async_update(self, timestamp: float) -> None:
         """Update sensor state.

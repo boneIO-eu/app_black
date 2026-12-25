@@ -357,13 +357,13 @@ async def test_an_analog_sensor_that_cannot_work_costs_no_other(house, sensors, 
     import boneio.hardware.analog as analog
 
     def build(pin, id, name, **_kw):
-        if pin == "P9_1":
+        if pin == "P9_35":
             raise ValueError("Invalid ADC pin")
         return SimpleNamespace(_pin=pin, id=id, name=name, state=None)
 
     monkeypatch.setattr(analog, "GpioADCSensor", build)
     monkeypatch.setattr(analog, "initialize_adc", lambda: None)
-    house.config = {"adc": [{"id": "a", "pin": "P9_1"}, {"id": "b"}, {"id": "c", "pin": "P9_33"}]}
+    house.config = {"adc": [{"id": "a", "pin": "P9_35"}, {"id": "b"}, {"id": "c", "pin": "P9_33"}]}
     why = await failed_async(sensors.reload_adc_sensors())
     assert why == "adc 'b': no pin; adc 'a': Invalid ADC pin"
     assert [s.id for s in sensors.get_adc_sensors()] == ["c"]
