@@ -213,6 +213,10 @@ export default function TilePicker({
         {tiles.map((tile) => (
           <img
             key={tile.key}
+            // The panel's Referrer-Policy is same-origin, and OpenStreetMap
+            // answers a request without a Referer with an "Access blocked"
+            // picture. Only the origin is sent, never the path.
+            referrerPolicy="origin"
             src={tile.url}
             alt=""
             draggable={false}

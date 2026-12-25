@@ -412,7 +412,10 @@ device with no route to the internet — as long as the computer you open the
 panel from has one. When it does not, every tile fails and the component says so
 instead of showing a grey void.
 
-openstreetmap.org sees which area you are looking at. Map data ©
+openstreetmap.org sees which area you are looking at and the address you opened
+the panel at (for example `http://192.168.1.10`, never the page): its tile policy
+requires a `Referer`, so the tiles send one although the rest of the panel does
+not. Map data ©
 [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 
 ## Why there is no Leaflet

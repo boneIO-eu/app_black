@@ -32,6 +32,10 @@ All notable changes to boneIO Black are documented in this file.
   locked while the cover uses it, and the notice now has an "Open the cover"
   button. The lock also works for an output with its own ID; until now such an
   output could be changed under the cover.
+- **The map on the Location page shows the map again.** OpenStreetMap answered
+  every tile with an "Access blocked" picture, because the panel did not say
+  where the request came from. The tiles now send the address the panel is opened
+  at, without the page; nothing else in the panel does.
 
 ## v1.7.0.dev7 (2026-12-21) — 1.7 development line
 
