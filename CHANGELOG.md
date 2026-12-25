@@ -6,6 +6,9 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+- **A save of the ADC sensors takes effect at once.** It used to wait for the
+  next restart, with nothing saying so. A sensor you remove stops sending
+  readings, and one with a new ID sends them under that ID.
 - **The panel says when not everything saved works, and why.** After saving a
   section, approving a proposal or adding a device, an entry that the
   controller could not apply is listed with the reason at the top of the panel,

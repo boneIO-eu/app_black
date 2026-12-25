@@ -35,7 +35,7 @@ vi.mock('@/hooks/usePendingProposals', () => ({ usePendingProposals: () => 0 }))
 vi.mock('@/api/schemaCache', () => ({
   fetchSchema: vi.fn(async () => ({
     type: 'object',
-    properties: Object.fromEntries(['remote_devices', 'event', 'binary_sensor', 'output', 'virtual_switch', 'schedule'].map(
+    properties: Object.fromEntries(['remote_devices', 'event', 'binary_sensor', 'output', 'virtual_switch', 'schedule', 'adc'].map(
       (name) => [name, { type: 'array', items: { type: 'object', properties: {} } }],
     )),
   })),
@@ -169,4 +169,12 @@ it('keeps the reason and unsaved edits after the presence wizard', async () => {
   await pause(100);
   expect(screen.queryByText('Hall')).toBeNull();
   expect(saveButton().disabled).toBe(false);
+});
+
+it('applies a save of the ADC sensors at once', async () => {
+  const { default: axios } = await import('@/api/axios');
+  net.config = { ...net.config, adc: [{ id: 'supply', pin: 'P9_33' }] };
+  await open('adc', 'supply');
+  await deleteAndSave('array_table_widget.delete_item');
+  expect(axios.post).toHaveBeenCalledWith('/api/config/reload', ['adc'], expect.anything());
 });

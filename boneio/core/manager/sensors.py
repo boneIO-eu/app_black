@@ -588,6 +588,15 @@ class SensorManager:
             if sensor:
                 self._adc_sensors.append(sensor)
 
+    @staticmethod
+    def _adc_id(gpio: dict) -> str:
+        """An ADC sensor's ID: explicit id > name (slugified) > pin."""
+        if gpio.get(ID):
+            return gpio[ID].replace(" ", "")
+        if gpio.get("name"):
+            return gpio["name"].replace(" ", "_").lower()
+        return gpio.get(PIN)
+
     def _create_adc_sensor(self, gpio: dict):
         """Create ADC sensor instance.
 
@@ -606,15 +615,9 @@ class SensorManager:
         if not pin:
             return None
 
-        # ID: explicit id > name (slugified) > pin
+        id = self._adc_id(gpio)
         explicit_id = gpio.get(ID)
         config_name = gpio.get("name")
-        if explicit_id:
-            id = explicit_id.replace(" ", "")
-        elif config_name:
-            id = config_name.replace(" ", "_").lower()
-        else:
-            id = pin
 
         # Display name: name > id > pin
         name = config_name or explicit_id or pin
@@ -845,24 +848,25 @@ class SensorManager:
         config = self._manager._config_helper.get_config()
         new_adc_config = config.get(ADC, [])
 
-        # Get current sensor pins
-        current_pins = {s._pin for s in self._adc_sensors}
-        new_pins = {s.get(PIN) for s in new_adc_config if s.get(PIN)}
+        # By pin and ID: the topic is set from the ID as a sensor is built, so
+        # one with another ID is another sensor.
+        current = {(s._pin, s.id) for s in self._adc_sensors}
+        wanted = {(c[PIN], self._adc_id(c)) for c in new_adc_config if c.get(PIN)}
         errors: list[str] = [
             Reason(f"adc '{s.get(ID) or s.get('name') or ''}': no pin") for s in new_adc_config if not s.get(PIN)
         ]
 
         # Find sensors to add and remove
-        to_add = new_pins - current_pins
-        to_remove = current_pins - new_pins
+        to_add = wanted - current
+        to_remove = current - wanted
 
-        _LOGGER.debug("ADC sensors - current: %s, new: %s", current_pins, new_pins)
+        _LOGGER.debug("ADC sensors - current: %s, new: %s", current, wanted)
         _LOGGER.debug("ADC sensors - to_add: %s, to_remove: %s", to_add, to_remove)
 
         # Remove deleted sensors
-        for pin in to_remove:
+        for pin, sensor_id in to_remove:
             for sensor in self._adc_sensors[:]:
-                if sensor._pin == pin:
+                if (sensor._pin, sensor.id) == (pin, sensor_id):
                     _LOGGER.info("Removing ADC sensor on pin %s (id: %s)", pin, sensor.id)
                     # Remove HA autodiscovery
                     matching_topics = self._manager._config_helper.get_autodiscovery_topics_for_id(sensor.id)
@@ -870,6 +874,7 @@ class SensorManager:
                         _LOGGER.debug("Removing HA Discovery for ADC sensor %s: %s", sensor.id, topic)
                         self._manager.send_message(topic=topic, payload=None, retain=True)
                         self._manager._config_helper.remove_autodiscovery_msg(ha_type, topic)
+                    sensor.stop_updates()
                     self._adc_sensors.remove(sensor)
 
         # Ensure ADC is initialized if adding new sensors
@@ -881,7 +886,7 @@ class SensorManager:
         # Add new sensors
         for sensor_config in new_adc_config:
             pin = sensor_config.get(PIN)
-            if pin and pin in to_add:
+            if pin and (pin, self._adc_id(sensor_config)) in to_add:
                 _LOGGER.info("Adding new ADC sensor on pin %s", pin)
                 try:
                     sensor = self._create_adc_sensor(sensor_config)
@@ -892,34 +897,15 @@ class SensorManager:
                 if sensor:
                     self._adc_sensors.append(sensor)
 
-        # Update existing sensors (name, id, filters, update_interval, show_in_ha)
+        # Update existing sensors (name, filters, update_interval, show_in_ha)
         for sensor_config in new_adc_config:
             pin = sensor_config.get(PIN)
-            if pin and pin not in to_add and pin not in to_remove:
+            key = (pin, self._adc_id(sensor_config))
+            if pin and key not in to_add:
                 for sensor in self._adc_sensors:
-                    if sensor._pin == pin:
-                        # Compute new ID/name using same precedence as _create_adc_sensor
-                        explicit_id = sensor_config.get(ID)
-                        config_name = sensor_config.get("name")
-                        if explicit_id:
-                            new_id = explicit_id.replace(" ", "")
-                        elif config_name:
-                            new_id = config_name.replace(" ", "_").lower()
-                        else:
-                            new_id = pin
-                        new_name = config_name or explicit_id or pin
-
-                        if sensor.id != new_id or sensor.name != new_name:
-                            _LOGGER.debug(
-                                "Updating ADC sensor %s: id=%s->%s, name=%s->%s",
-                                pin,
-                                sensor.id,
-                                new_id,
-                                sensor.name,
-                                new_name,
-                            )
-                            sensor._id = new_id
-                            sensor._name = new_name
+                    if (sensor._pin, sensor.id) == key:
+                        new_name = sensor_config.get("name") or sensor_config.get(ID) or pin
+                        sensor._name = new_name
 
                         # Update filters
                         new_filters = sensor_config.get(FILTERS, [])

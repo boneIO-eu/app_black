@@ -342,6 +342,7 @@ const RELOADED_AFTER_SAVE = [
   'modbus_devices',
   'areas',
   'sensor',
+  'adc',
   'virtual_energy_sensor',
   'logger',
   'remote_devices',

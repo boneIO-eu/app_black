@@ -369,6 +369,27 @@ async def test_an_analog_sensor_that_cannot_work_costs_no_other(house, sensors, 
     assert [s.id for s in sensors.get_adc_sensors()] == ["c"]
 
 
+async def test_an_analog_sensor_taken_out_or_renamed_stops_and_is_built_anew(house, sensors, monkeypatch):
+    import boneio.hardware.analog as analog
+
+    def build(pin, id, name, **_kw):
+        return SimpleNamespace(_pin=pin, id=id, name=name, state=None, stop_updates=MagicMock(), show_in_ha=False)
+
+    monkeypatch.setattr(analog, "GpioADCSensor", build)
+    monkeypatch.setattr(analog, "initialize_adc", lambda: None)
+    house.config = {"adc": [{"id": "a", "pin": "P9_33"}, {"id": "b", "pin": "P9_35"}]}
+    await sensors.reload_adc_sensors()
+    old = {s.id: s for s in sensors.get_adc_sensors()}
+
+    house.config = {"adc": [{"id": "c", "pin": "P9_33"}]}
+    await sensors.reload_adc_sensors()
+
+    assert [(s.id, s._pin) for s in sensors.get_adc_sensors()] == [("c", "P9_33")]
+    # A sensor's topic is set as it is built: a new id is a new sensor.
+    old["a"].stop_updates.assert_called_once()
+    old["b"].stop_updates.assert_called_once()
+
+
 async def test_an_energy_sensor_that_cannot_work_costs_no_other(house, sensors, monkeypatch):
     monkeypatch.setattr(sensors, "_publish_virtual_energy_discovery", MagicMock())
     monkeypatch.setattr(sensors, "_broadcast_virtual_energy_states", AsyncMock())
