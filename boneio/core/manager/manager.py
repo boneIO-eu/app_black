@@ -413,6 +413,11 @@ class Manager:
             irrigation_config=merged_irrigation,
         )
 
+        # Outputs come back as they were before a restart, what was to turn
+        # them off does not. Not tied to the broker, which may never answer.
+        if template or irrigation:
+            self.append_task(coro=self._turn_off_leftovers, name="leftovers of a restart")
+
         # 14. Scheduler — actions that fire on their own. Built here because
         # parsing its actions needs the outputs and covers to exist, and armed
         # from a task because the first thing it does is look at the clock.
@@ -470,6 +475,14 @@ class Manager:
         except Exception as e:
             _LOGGER.error("Error saving states before exit: %s", e)
 
+    async def _turn_off_leftovers(self) -> None:
+        """Turn off what belongs to something that is not running after a restart. Never raises."""
+        for name in ("irrigation",):
+            try:
+                await getattr(self, name).turn_off_leftovers()
+            except Exception:
+                _LOGGER.exception("Could not turn off what a restart left on in %s", name)
+
     async def stop(self) -> None:
         """Stop manager async tasks.
 
@@ -483,18 +496,23 @@ class Manager:
         for key in list(self._pending_delayed_actions):
             self.cancel_delayed_actions(key)
 
+        # Stop thermostats, alarms, gates and irrigation with what they have
+        # on: while remote outputs can still be reached, and side by side, as
+        # each may wait for the broker
+        async def stop_owner(name: str) -> None:
+            try:
+                await getattr(self, name).stop()
+            except Exception as e:
+                _LOGGER.error("Error stopping %s manager: %s", name, e)
+
+        await asyncio.gather(stop_owner("templates"), stop_owner("irrigation"))
+
         # Stop CANopen manager
         if self.canopen is not None:
             try:
                 await self.canopen.stop()
             except Exception as e:
                 _LOGGER.error("Error stopping CANopen manager: %s", e)
-
-        # Stop irrigation controllers and schedules
-        try:
-            await self.irrigation.stop()
-        except Exception as e:
-            _LOGGER.error("Error stopping irrigation manager: %s", e)
 
         # Stop ESPHome connections
         await self.remote_devices.stop_all_connections()

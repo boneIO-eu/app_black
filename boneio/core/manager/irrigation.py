@@ -140,20 +140,37 @@ class IrrigationManager:
         )
 
     async def _drop(self, ctrl_id: str) -> IrrigationController:
-        """Stop a controller and forget it.
-
-        An idle one has nothing open: its water source may be running for
-        another controller, and is left alone.
-        """
-        from boneio.components.irrigation.controller import ControllerState
-
+        """Stop a controller with everything it may have on, and forget it."""
         ctrl = self._controllers[ctrl_id]
-        ctrl.stop_schedules()
-        if ctrl.state is not ControllerState.IDLE:
-            await ctrl.full_stop()
+        await ctrl.full_stop()
+        await self._close_leftovers(ctrl)
         del self._controllers[ctrl_id]
         self._built.pop(ctrl_id, None)
         return ctrl
+
+    async def _close_leftovers(self, ctrl: IrrigationController) -> None:
+        """Turn off the outputs of an idle controller that are on all the same.
+
+        A restart brings a relay back as it was, but not the cycle that would
+        turn it off. What another controller is using is left alone.
+        """
+        in_use = {
+            output.id for other in self._controllers.values() if other is not ctrl for output in other.outputs_in_use
+        }
+        for output in ctrl.outputs:
+            if output.state != ON or output.id in in_use:
+                continue
+            _LOGGER.warning("Irrigation '%s' is idle but its output '%s' is on, turning it off", ctrl.id, output.id)
+            try:
+                await output.async_turn_off()
+            except Exception as err:
+                _LOGGER.error("Failed to turn off output '%s': %s", output.id, err)
+
+    async def turn_off_leftovers(self) -> None:
+        """Turn off the valves and pumps a restart brought back on; once, as the application starts."""
+        for ctrl in list(self._controllers.values()):
+            if ctrl.is_idle:
+                await self._close_leftovers(ctrl)
 
     def _build_zone(self, zone_cfg: dict[str, Any], problems: list[str]) -> IrrigationZone | None:
         zone_id = str(zone_cfg.get("id", "")).strip()
@@ -296,14 +313,18 @@ class IrrigationManager:
             await ctrl.publish_all_states()
 
     async def stop(self) -> None:
+        # The water first: a broker that is gone takes its time to answer.
+        for ctrl in self._controllers.values():
+            try:
+                await ctrl.full_stop()
+            except Exception:
+                _LOGGER.exception("Failed to stop irrigation controller '%s'", ctrl.id)
+
         for topic in list(self._subscribed_topics):
             with contextlib.suppress(Exception):
                 await self._manager.message_bus.unsubscribe_and_stop_listen(topic, self._dispatch)
         self._subscribed_topics.clear()
         self._topic_handlers.clear()
-
-        for ctrl in self._controllers.values():
-            await ctrl.full_stop()
 
     async def reload_irrigation(self) -> None:
         """Reload irrigation configuration from file.
@@ -345,7 +366,12 @@ class IrrigationManager:
                 twice.add(ctrl_id)
             entries[ctrl_id] = section, cfg
 
-        kept = {ctrl_id for ctrl_id, (_, cfg) in entries.items() if self._runs_as(ctrl_id, cfg)}
+        kept = set()
+        for ctrl_id, (_, cfg) in entries.items():
+            # An entry that cannot be compared is reported when it is built.
+            with contextlib.suppress(Exception):
+                if self._runs_as(ctrl_id, cfg):
+                    kept.add(ctrl_id)
 
         # Every controller registers its handlers again below; whatever is
         # left without one afterwards belongs to nothing that exists. One that

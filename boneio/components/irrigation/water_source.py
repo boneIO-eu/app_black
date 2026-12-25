@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from boneio.components.output.basic import BasicOutput
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass
@@ -49,46 +53,64 @@ class WaterSource:
     pump_stop_valve_delay_s: int = 0
     pump_switch_off_during_valve_open_delay: bool = False
 
-    async def activate(self, timestamp: float) -> bool:
+    async def activate(self, timestamp: float, wanted: Callable[[], bool] = lambda: True) -> bool:
         """Turn ON all outputs for this water source.
 
         When output_start_delay_s > 0, outputs are activated sequentially
         (first to last) with the configured delay between each one.
 
-        If any output is blocked by an interlock, all already-activated
-        outputs are rolled back (turned off in reverse order).
+        If any output is blocked by an interlock, or the source is no longer
+        wanted, all already-activated outputs are rolled back (turned off in
+        reverse order).
 
         Args:
             timestamp: Current timestamp for relay control.
+            wanted: Asked after each output and each delay.
 
         Returns:
-            True if all outputs were activated, False if any was blocked.
+            True if all outputs were activated, False if any was blocked or
+            the source is no longer wanted.
         """
         for i, output in enumerate(self.outputs):
-            result = await output.async_turn_on(timestamp=timestamp)
-            if not result:
-                # Rollback: turn off already-activated outputs in reverse
-                for j in range(i - 1, -1, -1):
-                    await self.outputs[j].async_turn_off(timestamp=timestamp)
+            result = True  # an ON that raises may have gone through
+            keep = False
+            try:
+                result = await output.async_turn_on(timestamp=timestamp)
+                if result and wanted() and self.output_start_delay_s > 0 and i < len(self.outputs) - 1:
+                    await asyncio.sleep(self.output_start_delay_s)
+                keep = bool(result) and wanted()
+            finally:
+                if not keep:
+                    for on in reversed(self.outputs[: i + 1 if result else i]):
+                        await self._turn_off(on, timestamp)
+            if not keep:
                 return False
-            if self.output_start_delay_s > 0 and i < len(self.outputs) - 1:
-                await asyncio.sleep(self.output_start_delay_s)
         return True
 
-    async def deactivate(self, timestamp: float) -> None:
+    async def deactivate(self, timestamp: float, wanted: Callable[[], bool] = lambda: True) -> None:
         """Turn OFF all outputs for this water source.
 
         When output_stop_delay_s > 0, outputs are deactivated in reverse
         order (last to first) with the configured delay between each one.
+        One that fails does not keep the others on.
 
         Args:
             timestamp: Current timestamp for relay control.
+            wanted: Asked before each output; the rest stays on once it says no.
         """
         reversed_outputs = list(reversed(self.outputs))
         for i, output in enumerate(reversed_outputs):
-            await output.async_turn_off(timestamp=timestamp)
+            if not wanted():
+                return
+            await self._turn_off(output, timestamp)
             if self.output_stop_delay_s > 0 and i < len(reversed_outputs) - 1:
                 await asyncio.sleep(self.output_stop_delay_s)
+
+    async def _turn_off(self, output: BasicOutput, timestamp: float) -> None:
+        try:
+            await output.async_turn_off(timestamp=timestamp)
+        except Exception as err:
+            _LOGGER.error("Water source '%s': failed to turn off %s: %s", self.id, output.id, err)
 
     @property
     def output_ids(self) -> list[str]:

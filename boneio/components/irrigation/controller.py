@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import logging
 import math
 import time
 import traceback
+from collections.abc import Coroutine, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum, StrEnum
@@ -22,6 +24,9 @@ _LOGGER = logging.getLogger(__name__)
 MULTIPLIER_MIN, MULTIPLIER_MAX = 0.1, 5.0
 REPEAT_MIN, REPEAT_MAX = 0, 10
 ZONE_DURATION_MIN_MINUTES, ZONE_DURATION_MAX_MINUTES = 1, 120
+
+# How long a teardown waits for a relay that is just being turned on.
+TEARDOWN_WAIT_S = 5
 
 
 def _in_range(value: float, low: float, high: float) -> bool:
@@ -148,6 +153,24 @@ class IrrigationController:
 
         self._schedule_tasks: list[asyncio.Task] = []
 
+        # Which start, stop, pause or change of zone is the latest. Each takes
+        # the next number first thing; an older one that wakes from a delay or
+        # a relay sees that it is no longer wanted, closes what it was just
+        # opening and leaves the rest to the latest.
+        self._run = 0
+        # The run of the last zone start: while it is the latest, it owns the
+        # active zone's valve and the running source.
+        self._zone_run = 0
+        # The run the zone timer was armed in.
+        self._timer_run = 0
+        # Zones whose valve this controller turned on and has not turned off.
+        self._open_zones: set[int] = set()
+        # Relays being turned on right now; a teardown waits for them.
+        self._switching: set[asyncio.Future] = set()
+        # Work that a cancelled caller must not break off half way.
+        self._carried_out: set[asyncio.Future] = set()
+        self._retired = False
+
         self._load_state()
 
     @property
@@ -170,6 +193,31 @@ class IrrigationController:
     @property
     def state(self) -> ControllerState:
         return self._state
+
+    @property
+    def is_idle(self) -> bool:
+        """Whether nothing runs and nothing it turned on is left on."""
+        return (
+            self._state is ControllerState.IDLE
+            and not self._open_zones
+            and not self._switching
+            and self._running_water_source is None
+            and self._zone_timer_cancel is None
+        )
+
+    @property
+    def outputs(self) -> list[Any]:
+        """Every output it may switch: the zones' valves, then the water sources' outputs."""
+        return [zone.valve for zone in self._zones] + [o for source in self._water_sources for o in source.outputs]
+
+    @property
+    def outputs_in_use(self) -> list[Any]:
+        """The outputs it holds on, or is about to turn on or off."""
+        if self.is_idle:
+            return []
+        zones = self._open_zones | ({self._active_zone_idx} if self._active_zone_idx is not None else set())
+        source = self._running_water_source
+        return [self._zones[idx].valve for idx in zones] + (list(source.outputs) if source else [])
 
     def _state_topic(self) -> str:
         return f"{self._topic_prefix}/{IRRIGATION}/{self.id}"
@@ -430,13 +478,19 @@ class IrrigationController:
             {"value": next_run_value},
         )
 
-    async def shutdown(self) -> None:
+    async def shutdown(self) -> bool:
         """Stop the active irrigation cycle without killing schedule tasks.
 
         This method is safe to call from within a schedule task — it does NOT
         cancel schedule loops.  Use :meth:`full_stop` to tear down the
         controller completely (including schedule tasks).
+
+        Returns:
+            False when something newer took over before it was done: a caller
+            that stops in order to start gives up its start then.
         """
+        self._run += 1
+        run = self._run
         _LOGGER.debug(
             "Irrigation %s shutdown called (state=%s, active_zone=%s). Caller: %s",
             self.id,
@@ -445,37 +499,68 @@ class IrrigationController:
             "".join(traceback.format_stack(limit=5)),
         )
         self._cancel_pause_timer()
-        await self._stop_current_zone()
-        await self._handle_pump_stop_sequence()
+        self._cancel_zone_timer()
+        zones = self._zones_to_close()
+        # Nothing may pause, resume or advance a zone that is being stopped.
+        self._active_zone_idx = None
+        return await self._carry_out(self._shut_down(run, zones))
+
+    async def _carry_out(self, work: Coroutine[Any, Any, Any]) -> Any:
+        """Await ``work``, which goes on to its end when the caller is cancelled."""
+        task = asyncio.ensure_future(work)
+        self._carried_out.add(task)
+        task.add_done_callback(self._carried_out.discard)
+        return await asyncio.shield(task)
+
+    async def _shut_down(self, run: int, zones: list[int]) -> bool:
+        for idx in zones:
+            await self._close_valve(idx, run)
+        await self._handle_pump_stop_sequence(run)
+        if run != self._run:
+            return False
         self._running_water_source = None
         self._state = ControllerState.IDLE
-        self._active_zone_idx = None
         self._active_zone_remaining_s = None
         self._single_zone_mode = False
         self._single_zone_target_idx = None
         await self.publish_all_states()
+        return run == self._run
 
     async def full_stop(self) -> None:
-        """Fully stop the controller including schedule tasks.
+        """Fully stop the controller including schedule tasks; it does not start again.
 
         Should only be called by the IrrigationManager when stopping
         or reloading controllers — never from within a schedule task.
+        One that is idle switches nothing: its water source may be running
+        for another controller.
         """
         _LOGGER.info("Irrigation %s full_stop: stopping schedules and active cycle", self.id)
+        self._retired = True
         self.stop_schedules()
-        await self.shutdown()
+        if not self.is_idle:
+            await self.shutdown()
+        if self._switching:
+            # Turned on after the stop, such a relay is turned off again at once.
+            await asyncio.wait(set(self._switching), timeout=TEARDOWN_WAIT_S)
 
     async def pause(self) -> None:
         if self._state != ControllerState.RUNNING or self._active_zone_idx is None:
             return
 
+        self._run += 1
+        run = self._run
         remaining = self._remaining_seconds()
         self._active_zone_remaining_s = max(1, remaining)
         self._cancel_zone_timer()
-        await self._stop_current_zone()
         self._state = ControllerState.PAUSED
         self._arm_pause_timer()
-        await self.publish_all_states()
+        await self._carry_out(self._come_to_rest(run))
+
+    async def _come_to_rest(self, run: int) -> None:
+        await self._stop_current_zone()
+        await self._handle_pump_stop_sequence(run)
+        if run == self._run:
+            await self.publish_all_states()
 
     async def resume(self) -> None:
         if self._state != ControllerState.PAUSED or self._active_zone_idx is None:
@@ -519,7 +604,8 @@ class IrrigationController:
                 self.id,
                 self._state.value,
             )
-            await self.shutdown()
+            if not await self.shutdown():
+                return
 
         self._single_zone_mode = False
         self._single_zone_target_idx = None
@@ -563,7 +649,8 @@ class IrrigationController:
 
         if self._state in (ControllerState.RUNNING, ControllerState.PAUSED):
             _LOGGER.debug("Irrigation %s shutting down before starting zone '%s'", self.id, zone_id)
-            await self.shutdown()
+            if not await self.shutdown():
+                return
 
         self._single_zone_mode = True
         self._single_zone_target_idx = match_idx
@@ -589,15 +676,33 @@ class IrrigationController:
         )
         if not eligible:
             _LOGGER.info("Irrigation %s: no eligible zones in this cycle", self.id)
-            self._state = ControllerState.IDLE
-            self._active_zone_idx = None
-            await self.publish_all_states()
+            if self.is_idle:
+                await self.publish_all_states()
+            else:
+                await self.shutdown()
             return
 
         first_idx = eligible[0][0]
         await self._start_zone(first_idx)
 
     async def _advance_to_next_zone(self, force: bool = False) -> None:
+        """Finish the active zone and start the next one; without one, stop.
+
+        Broken off by an error or a cancellation it stops the cycle: the zone
+        timer is gone by then, and nothing else would.
+        """
+        self._run += 1
+        run = self._run
+        self._cancel_zone_timer()
+        try:
+            await self._advance(run, force)
+        except BaseException as err:
+            if run == self._run:
+                _LOGGER.error("Irrigation %s: changing zones broke off (%s), stopping", self.id, type(err).__name__)
+                await self.shutdown()
+            raise
+
+    async def _advance(self, run: int, force: bool) -> None:
         _LOGGER.debug(
             "Irrigation %s _advance_to_next_zone(force=%s) active_zone=%s single_zone=%s",
             self.id,
@@ -615,14 +720,10 @@ class IrrigationController:
 
         if self._single_zone_mode:
             _LOGGER.debug("Irrigation %s: single zone mode complete for zone '%s'", self.id, finished_zone.id)
-            await self._stop_current_zone()
-            await self._handle_pump_stop_sequence()
             await self.shutdown()
             return
 
         if not self._auto_advance and not force:
-            await self._stop_current_zone()
-            await self._handle_pump_stop_sequence()
             await self.shutdown()
             return
 
@@ -647,11 +748,15 @@ class IrrigationController:
             if self._valve_overlap_s > 0:
                 next_zone = self._zones[next_idx]
                 try:
-                    await next_zone.valve.async_turn_on()
+                    await self._open_valve(run, next_idx)
                 except Exception as err:
                     _LOGGER.error("Failed to turn on next zone %s: %s", next_zone.id, err)
-                await asyncio.sleep(self._valve_overlap_s)
-                await self._stop_current_zone()
+                if not await self._wait(run, self._valve_overlap_s):
+                    return
+                await self._close_valve(finished_idx, run)
+                if run != self._run:
+                    return
+                self._zone_run = run
                 self._active_zone_idx = next_idx
                 duration = self._scaled_duration(next_zone.run_duration)
                 self._active_zone_remaining_s = max(1, duration)
@@ -661,22 +766,28 @@ class IrrigationController:
                 return
 
             await self._stop_current_zone()
+            if run != self._run:
+                return
 
             # Handle valve_open_delay between zones
             src = self._running_water_source or self.active_water_source
             if self._valve_open_delay_s > 0:
                 if src and src.pump_switch_off_during_valve_open_delay:
-                    await self._deactivate_source()
-                await asyncio.sleep(self._valve_open_delay_s)
+                    await self._deactivate_source(run)
+                if not await self._wait(run, self._valve_open_delay_s):
+                    return
                 if src and src.pump_switch_off_during_valve_open_delay:
-                    await self._activate_source()
+                    await self._activate_source(run)
 
-            await self._start_zone(next_idx)
+            if run == self._run:
+                await self._start_zone(next_idx)
             return
 
         if self._current_repeat_index < self._repeat:
             self._current_repeat_index += 1
-            await self._start_cycle_from_eligible()
+            await self._stop_current_zone()
+            if run == self._run:
+                await self._start_cycle_from_eligible()
             return
 
         self._publish_event(
@@ -705,10 +816,22 @@ class IrrigationController:
             _LOGGER.error("Irrigation %s _start_zone: invalid index %d (zones=%d)", self.id, idx, len(self._zones))
             return
 
+        if self._retired:
+            _LOGGER.debug("Irrigation %s is torn down, not starting zone %d", self.id, idx)
+            return
+
+        self._run += 1
+        run = self._run
+        self._zone_run = run
+        self._cancel_zone_timer()
+        self._cancel_pause_timer()
+
         zone = self._zones[idx]
         duration = override_duration if override_duration is not None else self._scaled_duration(zone.run_duration)
         duration = max(1, duration)
-        src = self.active_water_source
+        # A source chosen during a cycle waits for the next one: the one that
+        # runs is the one to turn off at the end.
+        src = self._running_water_source or self.active_water_source
 
         _LOGGER.debug(
             "Irrigation %s _start_zone: idx=%d, zone=%s, valve=%s, duration=%ds, source=%s",
@@ -724,146 +847,173 @@ class IrrigationController:
         self._active_zone_remaining_s = duration
         self._state = ControllerState.RUNNING
 
-        # Publish state immediately so the UI (frontend + HA) shows
-        # RUNNING right away, before any pump/valve delay sleeps.
-        # The timer has not been armed yet so zone_end_time will be
-        # empty, but a second publish happens after hardware activation.
-        self._run_start_utc = utcnow()
-        await self.publish_all_states()
-
-        if src is not None:
-            if src.pump_start_valve_delay_s > 0:
-                # Source first (pump+valve), then zone valve after delay
-                _LOGGER.debug(
-                    "Irrigation %s: source '%s' ON, then wait %ds", self.id, src.id, src.pump_start_valve_delay_s
-                )
-                source_ok = await self._activate_source()
-                if not source_ok:
-                    await self._handle_interlock_fault(zone.id, src.id)
-                    return
-                await asyncio.sleep(src.pump_start_valve_delay_s)
-            elif src.pump_start_pump_delay_s > 0:
-                # Zone valve first, then source after delay
-                _LOGGER.debug(
-                    "Irrigation %s: zone valve ON first, then source '%s' after %ds",
-                    self.id,
-                    src.id,
-                    src.pump_start_pump_delay_s,
-                )
-                try:
-                    valve_ok = await zone.valve.async_turn_on(timestamp=time.time())
-                    if not valve_ok:
-                        await self._handle_interlock_fault(zone.id, src.id)
-                        return
-                except Exception as err:
-                    _LOGGER.error("Failed to turn on zone %s: %s", zone.id, err)
-                    await self.shutdown()
-                    return
-                await asyncio.sleep(src.pump_start_pump_delay_s)
-                source_ok = await self._activate_source()
-                if not source_ok:
-                    # Valve was already ON — turn it off before shutting down
-                    await zone.valve.async_turn_off(timestamp=time.time())
-                    await self._handle_interlock_fault(zone.id, src.id)
-                    return
-                try:
-                    self._run_start_utc = utcnow()
-                    self._arm_zone_timer(duration)
-                    _LOGGER.info("Irrigation %s: zone %s running, timer armed for %ds", self.id, zone.id, duration)
-                    await self.publish_all_states()
-                except BaseException as err:
-                    _LOGGER.error(
-                        "Irrigation %s: CRITICAL error after valve ON (pump delay path): %s (%s)",
-                        self.id,
-                        err,
-                        type(err).__name__,
-                        exc_info=True,
-                    )
-                return
-            else:
-                # No delay — activate source, then optional valve_open_delay
-                _LOGGER.debug("Irrigation %s: source '%s' ON (no delay)", self.id, src.id)
-                source_ok = await self._activate_source()
-                if not source_ok:
-                    await self._handle_interlock_fault(zone.id, src.id)
-                    return
-                if self._valve_open_delay_s > 0:
-                    await asyncio.sleep(self._valve_open_delay_s)
-
         try:
-            _LOGGER.debug("Irrigation %s: turning ON valve %s", self.id, zone.valve.id)
-            valve_ok = await zone.valve.async_turn_on(timestamp=time.time())
-            if not valve_ok:
-                await self._deactivate_source()
+            # Publish state immediately so the UI (frontend + HA) shows
+            # RUNNING right away, before any pump/valve delay sleeps.
+            # The timer has not been armed yet so zone_end_time will be
+            # empty, but a second publish happens after hardware activation.
+            self._run_start_utc = utcnow()
+            await self.publish_all_states()
+
+            for other in self._open_zones - {idx}:
+                await self._close_valve(other, run)
+            opened = await self._open_water(run, idx, src)
+            if run != self._run:
+                return
+            if not opened:
+                # At once, not after the pump's delay: no valve is open for it.
+                await self._deactivate_source(run)
+                if run != self._run:
+                    return
                 await self._handle_interlock_fault(zone.id, src.id if src else None)
                 return
-            _LOGGER.debug("Irrigation %s: valve %s turned ON successfully", self.id, zone.valve.id)
-        except Exception as err:
-            _LOGGER.error("Failed to turn on zone %s valve %s: %s", zone.id, zone.valve.id, err, exc_info=True)
-            await self.shutdown()
-            return
-        try:
-            _LOGGER.debug("Irrigation %s: arming zone timer...", self.id)
             self._run_start_utc = utcnow()
             self._arm_zone_timer(duration)
-            _LOGGER.info("Irrigation %s: zone %s running, timer armed for %ds", self.id, zone.id, duration)
-            await self.publish_all_states()
-            _LOGGER.debug("Irrigation %s: publish_all_states completed", self.id)
         except BaseException as err:
-            _LOGGER.error(
-                "Irrigation %s: CRITICAL error after valve ON: %s (%s)",
-                self.id,
-                err,
-                type(err).__name__,
-                exc_info=True,
-            )
-
-    async def _stop_current_zone(self) -> None:
-        self._cancel_zone_timer()
-        if self._active_zone_idx is None:
+            # Until the timer runs nothing else would close the valve.
+            if run == self._run:
+                _LOGGER.error(
+                    "Irrigation %s: starting zone %s broke off (%s: %s), stopping",
+                    self.id, zone.id, type(err).__name__, err,
+                )
+                await self.shutdown()
+            if not isinstance(err, Exception):
+                raise
             return
-        zone = self._zones[self._active_zone_idx]
+
+        _LOGGER.info("Irrigation %s: zone %s running, timer armed for %ds", self.id, zone.id, duration)
+        try:
+            await self.publish_all_states()
+        except Exception as err:
+            _LOGGER.error("Irrigation %s: could not publish that zone %s runs: %s", self.id, zone.id, err)
+
+    async def _open_water(self, run: int, idx: int, src: WaterSource | None) -> bool:
+        """Turn on the source and the zone's valve in the order their delays ask for.
+
+        Returns:
+            False when an output refused, or when the run is not the latest any more.
+        """
+        if src is None:
+            return await self._open_valve(run, idx)
+        if src.pump_start_valve_delay_s > 0:
+            # Source first (pump+valve), then zone valve after delay
+            return (
+                await self._activate_source(run)
+                and await self._wait(run, src.pump_start_valve_delay_s)
+                and await self._open_valve(run, idx)
+            )
+        if src.pump_start_pump_delay_s > 0:
+            # Zone valve first, then source after delay
+            return (
+                await self._open_valve(run, idx)
+                and await self._wait(run, src.pump_start_pump_delay_s)
+                and await self._activate_source(run)
+            )
+        return (
+            await self._activate_source(run)
+            and await self._wait(run, self._valve_open_delay_s)
+            and await self._open_valve(run, idx)
+        )
+
+    async def _wait(self, run: int, seconds: int) -> bool:
+        """Sleep; False if the run is not the latest any more."""
+        if seconds > 0:
+            await asyncio.sleep(seconds)
+        return run == self._run
+
+    def _taken_over(self, run: int) -> bool:
+        """Whether a newer zone start owns what is on, and no stop came after it."""
+        return run != self._run and self._zone_run == self._run
+
+    @contextlib.contextmanager
+    def _turning_on(self) -> Iterator[None]:
+        """Mark that a relay is on its way to ON, for :meth:`full_stop` to wait for."""
+        done = asyncio.get_running_loop().create_future()
+        self._switching.add(done)
+        try:
+            yield
+        finally:
+            self._switching.discard(done)
+            done.set_result(None)
+
+    async def _open_valve(self, run: int, idx: int) -> bool:
+        """Open a zone's valve; one no longer wanted once it is open is closed again."""
+        if run != self._run:
+            return False
+        self._open_zones.add(idx)
+        with self._turning_on():
+            try:
+                opened = await self._zones[idx].valve.async_turn_on(timestamp=time.time())
+            finally:
+                if run != self._run and not (self._taken_over(run) and self._active_zone_idx == idx):
+                    await self._close_valve(idx, run)
+        return bool(opened) and run == self._run
+
+    async def _close_valve(self, idx: int, run: int) -> None:
+        """Close a zone's valve, unless a newer start is watering that zone."""
+        if self._taken_over(run) and self._active_zone_idx == idx:
+            return
+        zone = self._zones[idx]
+        self._open_zones.discard(idx)
         try:
             await zone.valve.async_turn_off(timestamp=time.time())
-        except Exception as err:
+        except BaseException as err:
+            self._open_zones.add(idx)
+            if not isinstance(err, Exception):
+                raise
             _LOGGER.error("Failed to turn off zone %s: %s", zone.id, err)
 
-    async def _activate_source(self) -> bool:
-        """Turn ON all outputs of the active water source.
+    def _zones_to_close(self) -> list[int]:
+        """The active zone and any other whose valve is still open."""
+        active = {self._active_zone_idx} if self._active_zone_idx is not None else set()
+        return sorted(self._open_zones | active)
+
+    async def _stop_current_zone(self) -> None:
+        run = self._run
+        self._cancel_zone_timer()
+        for idx in self._zones_to_close():
+            await self._close_valve(idx, run)
+
+    async def _activate_source(self, run: int) -> bool:
+        """Turn ON all outputs of the water source.
 
         Locks the source as ``_running_water_source`` so that mid-cycle
         changes via HA select do not affect which outputs get deactivated
         during shutdown.
 
         Returns:
-            True if source was activated, False if blocked by interlock.
+            True if source was activated, False if blocked by interlock or
+            no longer wanted; then nothing it turned on is left on.
         """
-        src = self.active_water_source
-        if src is None:
-            return True
+        src = self._running_water_source or self.active_water_source
+        if src is None or run != self._run:
+            return src is None and run == self._run
         self._running_water_source = src
+
+        def wanted() -> bool:
+            return run == self._run or (self._taken_over(run) and self._running_water_source is src)
+
         try:
             _LOGGER.debug("Irrigation %s: activating source '%s' outputs=%s", self.id, src.id, src.output_ids)
-            return await src.activate(timestamp=time.time())
+            with self._turning_on():
+                return await src.activate(timestamp=time.time(), wanted=wanted) and run == self._run
         except Exception as err:
             _LOGGER.error("Failed to activate water source '%s' for %s: %s", src.id, self.id, err)
             return False
 
-    async def _deactivate_source(self) -> None:
+    async def _deactivate_source(self, run: int) -> None:
         """Turn OFF all outputs of the running water source.
 
         Uses ``_running_water_source`` (set during activation) instead of
         ``active_water_source`` so that mid-cycle HA select changes don't
-        cause us to deactivate the wrong source's outputs.
+        cause us to deactivate the wrong source's outputs. Left alone once a
+        newer start needs it.
         """
         src = self._running_water_source or self.active_water_source
-        if src is None:
+        if src is None or self._taken_over(run):
             return
-        try:
-            _LOGGER.debug("Irrigation %s: deactivating source '%s' outputs=%s", self.id, src.id, src.output_ids)
-            await src.deactivate(timestamp=time.time())
-        except Exception as err:
-            _LOGGER.error("Failed to deactivate water source '%s' for %s: %s", src.id, self.id, err)
+        _LOGGER.debug("Irrigation %s: deactivating source '%s' outputs=%s", self.id, src.id, src.output_ids)
+        await src.deactivate(timestamp=time.time(), wanted=lambda: not self._taken_over(run))
 
     async def _handle_interlock_fault(self, zone_id: str, source_id: str | None) -> None:
         """Handle interlock-blocked activation.
@@ -914,7 +1064,7 @@ class IrrigationController:
         await self.shutdown()
         await self.publish_all_states()
 
-    async def _handle_pump_stop_sequence(self) -> None:
+    async def _handle_pump_stop_sequence(self, run: int) -> None:
         """Handle pump stop timing according to the running water source's delays.
 
         Uses ``_running_water_source`` to ensure we deactivate the source
@@ -925,14 +1075,14 @@ class IrrigationController:
             return
         if src.pump_stop_valve_delay_s > 0:
             # Source off first, then wait
-            await self._deactivate_source()
+            await self._deactivate_source(run)
             await asyncio.sleep(src.pump_stop_valve_delay_s)
         elif src.pump_stop_pump_delay_s > 0:
             # Zone valve already off, source off after delay
             await asyncio.sleep(src.pump_stop_pump_delay_s)
-            await self._deactivate_source()
+            await self._deactivate_source(run)
         else:
-            await self._deactivate_source()
+            await self._deactivate_source(run)
 
     def _scaled_duration(self, seconds: int) -> int:
         return max(1, round(seconds * self._multiplier))
@@ -962,8 +1112,12 @@ class IrrigationController:
             job=self._zone_timer_callback,
             point_in_time=point,
         )
+        self._timer_run = self._run
 
     async def _zone_timer_callback(self, _timestamp: datetime) -> None:
+        # Fired already when a stop, a pause or a start came to cancel it.
+        if self._timer_run != self._run:
+            return
         await self._advance_to_next_zone(force=False)
 
     def _cancel_pause_timer(self) -> None:
@@ -1318,7 +1472,9 @@ class IrrigationController:
                     self.id,
                     schedule_idx,
                 )
-                await self.start_full_cycle()
+                # On its own: cancelling this loop must not tear a start away
+                # from a relay it is just turning on. A stop ends it.
+                await self._carry_out(self.start_full_cycle())
 
             except asyncio.CancelledError:
                 _LOGGER.info(

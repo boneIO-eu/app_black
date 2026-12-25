@@ -6,6 +6,13 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+- **No valve or pump stays open when watering is stopped, paused or changed while
+  it starts.** An OFF or a save that came during a pump or valve delay, or while
+  a relay was just switching, let the start go on: the valve opened afterwards and
+  nothing closed it. A pause now turns off the pump too, the last zone is closed
+  before a cycle repeats, and a water source chosen during a cycle no longer
+  leaves the running one on. After a restart, and when an idle irrigation
+  controller is saved or removed, its valves and pumps that are on are turned off.
 - **Saving one template leaves the others running.** A save of a thermostat used
   to build every thermostat, alarm, gate and irrigation controller again: it
   silenced a sounding siren, broke off the exit or entry delay of an alarm and
