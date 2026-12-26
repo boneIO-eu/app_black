@@ -19,6 +19,8 @@ All notable changes to boneIO Black are documented in this file.
 - **Covers on other devices have a panel of their own**, "Remote covers", as remote
   outputs do. Grouped by area, one that has an area stays in it.
 - **The buttons of a cover with slats stay inside its card.**
+- **A group shows its members that no longer exist**, marked, so that they can be taken
+  out: covers, outputs of a device that was removed, sensors of a thermostat.
 
 ### 🔔 Buzzer
 

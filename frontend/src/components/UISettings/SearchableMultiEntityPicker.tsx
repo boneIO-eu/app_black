@@ -56,10 +56,27 @@ const SearchableMultiEntityPicker: React.FC<SearchableMultiEntityPickerProps> = 
 
   const resolvedPlaceholder = placeholder || t('entity_picker.select');
 
+  // Selected, and gone since: a deleted cover, an output of a device that was
+  // removed. Shown, as otherwise nobody could take it out of the selection.
+  // Not while there are no items at all: they may still be loading.
+  const missing = useMemo(
+    (): EntityItem[] => items.length === 0 ? [] : value
+      .filter((id) => !items.some((item) => item.id === id))
+      .map((id) => ({
+        id,
+        name: id,
+        badge: t('entity_picker.missing'),
+        badgeClass: 'badge-warning',
+        disabledLabel: t('entity_picker.missing'),
+        group: t('entity_picker.missing_group'),
+      })),
+    [items, value, t]
+  );
+
   // Filter out excluded IDs
   const filteredItems = useMemo(
-    () => items.filter((item) => item.id && !excludeIds.includes(item.id)),
-    [items, excludeIds]
+    () => [...items.filter((item) => item.id && !excludeIds.includes(item.id)), ...missing],
+    [items, excludeIds, missing]
   );
 
   /** Resolve area ID to area name. */
@@ -264,6 +281,7 @@ const SearchableMultiEntityPicker: React.FC<SearchableMultiEntityPickerProps> = 
               {selectedItems.slice(0, 5).map((item) => (
                 <span
                   key={item.id}
+                  title={item.disabledLabel}
                   className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full ${
                     item.disabledLabel
                       ? 'bg-warning/20 text-warning-content border border-warning/40'
@@ -276,6 +294,7 @@ const SearchableMultiEntityPicker: React.FC<SearchableMultiEntityPickerProps> = 
                     onClick={(e) => removeChip(item.id, e)}
                     className="hover:text-error transition-colors cursor-pointer"
                     role="button"
+                    aria-label={t('entity_picker.remove', { name: item.name })}
                     tabIndex={0}
                     onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') removeChip(item.id, e); }}
                   >

@@ -96,3 +96,31 @@ describe('CoverGroupForm - remote covers with no entry yet', () => {
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ covers: ['black_2_gabinet_2'] }));
   });
 });
+
+describe('CoverGroupForm - a member that is gone', () => {
+  afterEach(() => cleanup());
+  const form = (covers: string[], onChange = vi.fn(), allCovers: unknown = locals) => {
+    render(<CoverGroupForm data={{ id: 'g', covers }} onChange={onChange} allCovers={allCovers as never} />);
+    return onChange;
+  };
+
+  it('is shown and can be taken out', () => {
+    const onChange = form(['salon', 'deleted_cover', 'kuchnia']);
+    const chip = screen.getByText('deleted_cover');
+    expect(chip.getAttribute('title')).toBe('entity_picker.missing');
+    fireEvent.click(chip.querySelector('[role=button]')!);
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ covers: ['salon', 'kuchnia'] }));
+  });
+
+  it('is in the list too, under a title of its own', () => {
+    form(['salon', 'deleted_cover']);
+    fireEvent.click(screen.getByText('Salon'));
+    expect(screen.getByText('entity_picker.missing_group')).toBeTruthy();
+    expect(screen.getAllByText('deleted_cover')).toHaveLength(2);
+  });
+
+  it('is not claimed to be gone while the covers are not there yet', () => {
+    form(['salon', 'kuchnia'], vi.fn(), []);
+    expect(screen.queryByText('salon')).toBeNull();
+  });
+});
