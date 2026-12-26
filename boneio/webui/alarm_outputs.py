@@ -416,6 +416,41 @@ def _changed(section: str, before: dict, after: dict, held: _Closed, manager: An
                      for _, entry, found in old]
 
 
+def _kind_of(device: dict) -> str | None:
+    """What kind of device it is, as far as another entry may be the same one; None when its own id or serial tells."""
+    protocol, kind = device.get("protocol"), device.get("device_type") or "boneio_black"
+    if protocol == "wled":
+        return "WLED"
+    if protocol == "esphome_api" or kind == "esphome":
+        return "ESPHome"
+    if kind == "boneio_black":
+        return "boneIO Black on CAN" if protocol == "can" else "boneIO Black on the network"
+    return None
+
+
+#: Which device an entry of a kind may be once more: an ESPHome or WLED device by another address, a boneIO Black by its
+#: other link. On CAN that goes by its MAC address, on the network by a serial that may have been set.
+_MAY_BE = {
+    "WLED": "WLED", "ESPHome": "ESPHome",
+    "boneIO Black on CAN": "boneIO Black on the network", "boneIO Black on the network": "boneIO Black on CAN",
+}
+
+
+def _added_again(before: dict, after: dict, held: _Closed) -> list[str]:
+    """New remote devices that may be one an alarm uses an output of. Nobody is asked: no name is looked up."""
+    devices = _entries(before, "remote_devices")
+    there = {str(device.get("id")) for device in devices}
+    used = {remote.device for remote in held.remotes}
+    kinds = {_kind_of(device) for device in devices if str(device.get("id")) in used}
+    return [
+        f"remote_devices[{index}]: an alarm uses an output of a device of the kind {_MAY_BE[kind]}, and '{device.get('id')}' "
+        "may be that one, so only a person adds it, in the panel."
+        for index, device in enumerate(_listed(after.get("remote_devices")))
+        if isinstance(device, dict) and str(device.get("id")) not in there
+        and (kind := _kind_of(device)) and _MAY_BE[kind] in kinds
+    ]
+
+
 def _joined(section: str, before: dict, after: dict, held: _Closed, manager: Any) -> list[str]:
     """Outputs that join an interlock group of a closed one, which one of them on keeps off."""
     was = {_called(section, entry): _interlocks(entry) for _, entry in _outputs(section, before)}
@@ -565,7 +600,9 @@ def errors(section: str, data: Any, config: dict, manager: Any) -> list[str]:
         after = _with_board(after, section)
     if section in ("output", "remote_outputs"):
         return _changed(section, before, after, held, manager) + _joined(section, before, after, held, manager)
-    if section == "remote_devices" or section in _EXPANDER_SECTIONS:
+    if section == "remote_devices":
+        return _changed(section, before, after, held, manager) + _added_again(before, after, held)
+    if section in _EXPANDER_SECTIONS:
         return _changed(section, before, after, held, manager)
     return _new_uses(section, before, after, held, manager)
 

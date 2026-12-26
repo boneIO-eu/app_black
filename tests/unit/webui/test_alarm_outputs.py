@@ -354,30 +354,73 @@ def test_another_device_with_an_output_called_alike_is_another(house, other):
         _refused(house, "event", changes=[button(action="mqtt", topic=topic, action_mqtt_msg="ON")])
 
 
-@pytest.mark.parametrize("configured,given", [("strip.local", "10.0.0.5"), ("10.0.0.5", "strip.local"), ("10.0.0.5", "STRIP")])
 @pytest.mark.parametrize("kind", ["wled", "esphome"])
-def test_a_device_is_not_added_again_by_its_other_address(house, monkeypatch, kind, configured, given):
+def test_no_key_adds_another_device_of_the_kind_an_alarm_uses(house, monkeypatch, kind):
+    # It may be the same one by another address: nothing here can tell, and nothing is asked.
     from boneio.webui.routes import remote_devices
 
-    protocol = "wled" if kind == "wled" else "esphome_api"
-    house.config_file.write_text(CONFIG.replace("remote_outputs:\n", (
-        f"- {{id: w, name: W, protocol: {protocol}, device_type: {kind}, {protocol}: {{host: {configured}}}}}\nremote_outputs:\n")),
-        encoding="utf-8")
+    protocol, called = ("wled", "WLED") if kind == "wled" else ("esphome_api", "ESPHome")
+    devices = f"- {{id: w, name: W, protocol: {protocol}, device_type: {kind}, {protocol}: {{host: 127.0.0.1}}}}\n"
 
     async def scan(timeout=3.0):
-        return {"devices": [{"name": "strip", "host": "strip.local", "ip": "10.0.0.5", "port": 80},
-                            {"name": "other", "host": "other.local", "ip": "10.0.0.6", "port": 80}]}
+        raise AssertionError("no scan")
 
     async def found(_request):
         return {"name": "New"}
 
-    monkeypatch.setattr(remote_devices, f"scan_{kind}_network", scan)
-    monkeypatch.setattr(remote_devices, f"discover_{kind}", found)
-    token = _key(house, KeyScope.WRITE)
-    reply = _call(house, token, "boneio_add_discovered_device", kind=kind, host=given, name="New")
-    assert reply["result"]["isError"] and "already configured" in _text(reply), _text(reply)
-    reply = _call(house, token, "boneio_add_discovered_device", kind=kind, host="10.0.0.6", name="New")
+    for each in ("wled", "esphome"):
+        monkeypatch.setattr(remote_devices, f"scan_{each}_network", scan)
+        monkeypatch.setattr(remote_devices, f"discover_{each}", found)
+    _remote_siren(house, devices, remote_source=protocol, device_id="w", output_id="0", output_type="light")
+    text = _file(house)
+    for host in ("127.1", "localhost", "strip.lan", "strip.local"):
+        for scope in (KeyScope.WRITE, KeyScope.PROPOSE):
+            reply = _call(house, _key(house, scope), "boneio_add_discovered_device", kind=kind, host=host, name="New")
+            said = _text(reply)
+            assert reply["result"]["isError"] and f"an alarm uses an output of a device of the kind {called}" in said, said
+            assert "in the panel" in said and "siren" not in said
+    assert _file(house) == text and not proposal_routes._store().list()
+    # One of the other kind is another; and a person adds what they like.
+    other = "esphome" if kind == "wled" else "wled"
+    reply = _call(house, _key(house, KeyScope.WRITE), "boneio_add_discovered_device", kind=other, host="10.0.0.7", name="Other")
     assert not reply["result"]["isError"], _text(reply)
+    reply = _person(house, "POST", "/api/remote-devices/add-discovered", json={"kind": kind, "host": "strip.lan", "name": "New"})
+    assert reply.status_code == 200, reply.text
+
+
+def test_a_device_of_a_kind_no_alarm_uses_is_added(house, monkeypatch):
+    from boneio.webui.routes import remote_devices
+
+    async def found(_request):
+        return {"name": "New"}
+
+    monkeypatch.setattr(remote_devices, "discover_wled", found)
+    house.config_file.write_text(CONFIG.replace("remote_outputs:\n", (
+        "- {id: w, name: W, protocol: wled, device_type: wled, wled: {host: 10.0.0.5}}\nremote_outputs:\n")), encoding="utf-8")
+    reply = _call(house, _key(house, KeyScope.WRITE), "boneio_add_discovered_device", kind="wled", host="10.0.0.6", name="New")
+    assert not reply["result"]["isError"], _text(reply)
+
+
+@pytest.mark.parametrize("alarm_on", ["can", "network"])
+def test_a_boneio_black_of_the_alarm_is_not_added_again_by_its_other_link(house, alarm_on):
+    # On CAN it goes by its MAC address, elsewhere by a serial that a restored backup or a person may have set.
+    manager = house.state.manager
+    manager.canopen.nodes = {
+        2: SimpleNamespace(kind="black", serial="d53361e9", description=None),
+        3: SimpleNamespace(kind="edge_input4", serial="0000abcd", description=None)}
+    manager.remote_devices.get_autodiscovered_device.side_effect = lambda name: SimpleNamespace(
+        to_dict=lambda: {"id": name, "name": name})
+    if alarm_on == "can":
+        _remote_siren(house, CAN.replace("d53361e9", "d5000001"), remote_source="can", device_id="slave", output_id="out_04")
+        closed, free = {"kind": "boneio", "device_id": "blk0ld001"}, {"kind": "can_black", "serial": "d53361e9"}
+    else:
+        closed, free = {"kind": "can_black", "serial": "d53361e9"}, {"kind": "boneio", "device_id": "blk0ld001"}
+    token = _key(house, KeyScope.WRITE)
+    reply = _call(house, token, "boneio_add_discovered_device", **closed)
+    assert reply["result"]["isError"] and "an alarm uses an output of a device of the kind boneIO Black" in _text(reply), _text(reply)
+    for what in (free, {"kind": "edge_input4", "serial": "0000abcd"}):
+        reply = _call(house, token, "boneio_add_discovered_device", **what)
+        assert not reply["result"]["isError"], _text(reply)
 
 
 def test_an_output_of_this_controller_by_way_of_itself(house):
