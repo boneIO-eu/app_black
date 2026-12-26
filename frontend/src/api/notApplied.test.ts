@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearNotApplied, forgetNotApplied, notApplied, notAppliedList, recorder, recordNotApplied, reloadSections } from './notApplied';
+import { clearNotApplied, forgetNotApplied, inputRecorder, notApplied, notAppliedList, recorder, recordNotApplied, reloadSections } from './notApplied';
 
 const net = vi.hoisted(() => ({ post: vi.fn() }));
 vi.mock('@/api/axios', () => ({ default: { post: net.post } }));
@@ -70,6 +70,23 @@ it('drops it also when what was asked failed whole', async () => {
   } } });
   await reloadSections(['output']);
   expect(notAppliedList().map(({ section, error }) => ({ section, error }))).toEqual([{ section: 'output', error: 'no pin' }]);
+});
+
+describe('inputRecorder', () => {
+  beforeEach(() => recordNotApplied(['event'], [{ section: 'event', error: 'old' }]));
+
+  it('keeps what a save of the inputs found until the answer says it was put right', () => {
+    expect(inputRecorder()({ applied: true, section: 'event' })).toEqual([]);
+    expect(notAppliedList()).toHaveLength(1);
+    expect(inputRecorder()({ applied: true, section: 'event', cleared_sections: ['input'] })).toEqual([]);
+    expect(notAppliedList()).toEqual([]);
+  });
+
+  it('leaves the local inputs alone when it was a remote one', () => {
+    const failed = [{ section: 'remote_inputs', error: 'no device' }];
+    expect(inputRecorder()({ applied: false, section: 'remote_inputs', not_applied: failed })).toEqual(failed);
+    expect(notAppliedList().map((i) => i.section)).toEqual(['event', 'remote_inputs']);
+  });
 });
 
 it('keeps what another save is told while one notice is closed', () => {

@@ -104,12 +104,19 @@ export function recorder(asked: string[]): (answer: unknown) => NotApplied[] {
 }
 
 /**
- * As `recorder`, for a change of one input's actions: when it runs, nothing is
- * known of what an earlier save of the inputs found.
+ * As `recorder`, for a change of one input's actions; the answer names its
+ * section. When it runs, what an earlier save of the inputs found is gone only
+ * if the answer says so.
  */
 export function inputRecorder(): (answer: unknown) => NotApplied[] {
-  const record = recorder(['input']);
-  return (answer) => ((answer as { applied?: boolean } | null)?.applied === false ? record(answer) : []);
+  const at = session;
+  return (answer) => {
+    const body = answer as { applied?: boolean; section?: string; cleared_sections?: string[] } | null;
+    const asked = body?.applied === false ? [body.section ?? 'input'] : [];
+    const failed = asked.length > 0 ? notApplied(asked, answer) : [];
+    if (at === session) recordNotApplied(asked, failed, body?.cleared_sections);
+    return failed;
+  };
 }
 
 export const notAppliedList = (): NotApplied[] => items;
