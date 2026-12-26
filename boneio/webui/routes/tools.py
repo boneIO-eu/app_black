@@ -62,7 +62,8 @@ async def test_action(
 
     # Wrap single action in the format parse_actions expects:
     # {"<click_type>": [<action_def>, ...]}
-    fake_actions = {"single": [action_def]}
+    # Whoever tests an action wants to see it run, whatever its probability.
+    fake_actions = {"single": [{k: v for k, v in action_def.items() if k != "probability"}]}
 
     try:
         parsed = manager.parse_actions(pin="__test__", actions=fake_actions)

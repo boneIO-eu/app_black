@@ -222,7 +222,8 @@ actions:
     probability: 0.7      # seven times out of ten
 ```
 
-Drawn per firing, and drawn *after* the conditions — a `probability` on an
+Drawn once per firing - a button held down is one, a repeating action draws for
+each repetition - and drawn *after* the conditions — a `probability` on an
 action whose condition is false still never runs, and the draw is not burned on
 a firing that was never going to happen.
 

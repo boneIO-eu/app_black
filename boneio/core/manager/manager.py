@@ -905,7 +905,7 @@ class Manager:
         from boneio.const import TOPIC
 
         def _copy_long_press_meta(parsed_action: dict, action_definition: dict) -> None:
-            """Copy long press meta fields (duration thresholds, repeat), delay, and conditions to parsed action."""
+            """Copy long press meta fields (duration thresholds, repeat), delay, probability and conditions."""
             for key in ("min_duration", "max_duration"):
                 if limit := parse_time_to_ms(action_definition.get(key), None):  # 0 is no limit
                     parsed_action[key] = limit
@@ -921,6 +921,8 @@ class Manager:
                 parsed_delay = parse_time_to_seconds(delay_val, 0.0)
                 parsed_action["delay"] = parsed_delay
                 _LOGGER.debug("Action has delay: %.1fs", parsed_delay)
+            if action_definition.get("probability") is not None:
+                parsed_action["probability"] = action_definition["probability"]
             cancel_on = action_definition.get("delay_cancel_on")
             if cancel_on:
                 parsed_action["delay_cancel_on"] = cancel_on
@@ -1124,7 +1126,7 @@ class Manager:
             input_id: Optional input entity ID (used for delay cancel tracking)
 
         Returns:
-            Set of action indices that were executed
+            Set of action indices that are done with: executed, or drawn not to be (see ``probability``)
         """
         if executed_actions is None:
             executed_actions = set()
@@ -1189,6 +1191,12 @@ class Manager:
                     _LOGGER.debug(
                         "Action %d: skipped by probability %.2f", idx, probability
                     )
+                    # Drawn: a button held on is reported again and again, and
+                    # each report would be another chance.
+                    if is_repeat:
+                        last_repeat_times[idx] = duration_ms
+                    else:
+                        executed_actions.add(idx)
                     continue
 
             # Handle delayed actions

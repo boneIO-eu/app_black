@@ -157,6 +157,11 @@ All notable changes to boneIO Black are documented in this file.
   `boneio_recent_problems` a key that may propose or save reads the warnings and
   errors since the start of the application. Names, addresses and other values are
   left out of them; the whole log stays in the panel under Diagnostics.
+- **`probability` on an action works.** It could be set, also by the presence
+  simulation wizard, but the action always ran. Now it runs in that share of the
+  firings: with 0.7 seven times out of ten, drawn once for each press, hold or
+  firing of a schedule. If you have set it on an action that should always run,
+  remove it. The test button of an action runs it every time.
 - **A press sequence that ends with a hold runs its waiting actions although a report
   is late.** An action with a minimum time on `single_then_long` or
   `double_then_long` of a remote input was lost for good when one report of the
