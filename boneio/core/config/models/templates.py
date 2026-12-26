@@ -7,11 +7,12 @@ not refused.
 
 from __future__ import annotations
 
-from typing import Annotated, ClassVar, Literal, Union
+from typing import Annotated, Any, ClassVar, Literal, Union
 
-from pydantic import Field
+from pydantic import BeforeValidator, Field
 
 from boneio.core.config.models.base import NULL, Model, StrPeriod, section
+from boneio.core.utils.timeperiod import read_clock_time
 
 Number = Union[float, int]
 """A float field takes an int too."""
@@ -77,8 +78,15 @@ class WaterSource(Model):
     pump_stop_valve_delay: StrPeriod | None = Field(None, description="Delay from source deactivation to valve close.")
 
 
+def _clock_time(value: Any) -> Any:
+    """A time YAML read as a number, as ``18:00`` without quotes, as the text it was; anything else as it is."""
+    if isinstance(value, int) and (time := read_clock_time(value)) is not None:
+        return "{:02}:{:02}".format(*time)
+    return value
+
+
 class Run(Model):
-    time: str = Field(description="Start time in HH:MM format. Example: 06:00.")
+    time: Annotated[str, BeforeValidator(_clock_time)] = Field(description="Start time in HH:MM format. Example: 06:00.")
     days: Days = Field("daily", description="Days when this schedule is active.")
 
 

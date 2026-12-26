@@ -10,6 +10,8 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
+from boneio.core.utils.timeperiod import read_clock_time
+
 from boneio.components.irrigation.controller import (
     ControllerState,
     IrrigationController,
@@ -1589,12 +1591,20 @@ class TestNextFireTime:
         result_local = result.astimezone(self.CEST)
         assert result_local.weekday() == 2
 
-    @pytest.mark.parametrize("time", ["bad:time", "25:00", "18:60", "6", "18.00", "18:00:00", "-1:00", "", None, 1080])
+    @pytest.mark.parametrize("time", [
+        "bad:time", "25:00", "18:60", "24", "18.00", "18:00:00:00", "-1:00", "", "1_0:00", None, True, 24, 1440, 86400, 6.5])
     def test_a_time_that_does_not_read_is_never(self, time):
         assert _next_fire_time(time, "daily") is None
 
+    @pytest.mark.parametrize(("time", "meant"), [
+        ("6:00", (6, 0)), ("06:00", (6, 0)), ("18:00:30", (18, 0)), ("6", (6, 0)), (" 18:5 ", (18, 5)), ("0:00", (0, 0)),
+        # As YAML reads them without quotes: 18:00 and 6:30 in minutes, 18:00:00 in seconds, a bare hour.
+        (1080, (18, 0)), (390, (6, 30)), (64800, (18, 0)), (6, (6, 0)), (0, (0, 0)), (60, (1, 0)), (3600, (1, 0))])
+    def test_a_time_is_read_as_it_was_meant(self, time, meant):
+        assert read_clock_time(time) == meant
+
     async def test_a_run_whose_time_does_not_read_is_left_out_and_the_others_go_on(self):
-        ctrl = _make_controller(schedule=[{"time": "25:00"}, {"time": "18:00"}, {"time": "6", "days": "mon"}])
+        ctrl = _make_controller(schedule=[{"time": "25:00"}, {"time": "18:00"}, {"time": "x", "days": "mon"}])
         ctrl.start_schedules()
         try:
             assert [task.get_name() for task in ctrl._schedule_tasks] == [f"irrigation_{ctrl.id}_schedule_1"]

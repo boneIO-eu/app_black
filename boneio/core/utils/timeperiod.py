@@ -193,6 +193,30 @@ class TimePeriodMinutes(TimePeriod):
     pass
 
 
+_CLOCK_TIME = re.compile(r"\s*([0-9]{1,2})(?::([0-9]{1,2})(?::[0-9]{1,2})?)?\s*")
+
+
+def read_clock_time(value: Any) -> tuple[int, int] | None:
+    """The hour and minute of a time of day as people write it: ``18:00``, ``6:00``, ``18:00:00``, ``6``.
+
+    Without quotes YAML reads ``18:00`` as a number of minutes (1080) and
+    ``18:00:00`` as seconds, but not ``06:00``; such a number is taken back.
+
+    Returns:
+        None when it is no time of day.
+    """
+    if isinstance(value, int) and not isinstance(value, bool):
+        if 0 <= value < 24:
+            return value, 0
+        minutes = value // 60 if 3600 <= value < 86400 else value
+        return divmod(minutes, 60) if 60 <= minutes < 1440 else None
+    found = _CLOCK_TIME.fullmatch(value) if isinstance(value, str) else None
+    if found is None:
+        return None
+    hour, minute = int(found.group(1)), int(found.group(2) or 0)
+    return (hour, minute) if hour < 24 and minute < 60 else None
+
+
 def parse_time_to_seconds(value: Any, default: float) -> float:
     """Parse a time value to seconds.
 

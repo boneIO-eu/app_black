@@ -23,12 +23,14 @@ for mod in ("gpiod", "gpiod.line", "gpiod.chip", "gpiod.edge_event"):
 from boneio.components.irrigation.controller import ControllerState  # noqa: E402
 from boneio.components.template.alarm_panel import CODE_LOCKED, CODE_OK  # noqa: E402
 from boneio.core.config.config_helper import ConfigHelper  # noqa: E402
+from boneio.core.config.yaml_util import load_config_from_file  # noqa: E402
 from boneio.core.manager.irrigation import IrrigationManager  # noqa: E402
 from boneio.core.manager.manager import Manager  # noqa: E402
 from boneio.core.manager.outputs import OutputManager  # noqa: E402
 from boneio.core.manager.templates import TemplateManager  # noqa: E402
 from boneio.core.messaging.local import LocalMessageBus  # noqa: E402
 from boneio.core.state import StateManager  # noqa: E402
+from boneio.core.utils.timeperiod import read_clock_time  # noqa: E402
 from boneio.exceptions import ReloadFailed  # noqa: E402
 
 ALARM = {
@@ -557,14 +559,30 @@ async def test_a_controller_without_one_valve_is_told_of_and_completed(house):
 
 
 async def test_a_watering_time_that_does_not_read_is_told_and_waters_at_no_time(house, caplog):
-    entry = {**GARDEN, "schedule": [{"time": "6"}, {"time": "18:00"}]}
+    entry = {**GARDEN, "schedule": [{"time": "noon"}, {"time": "18:00"}]}
     await house.start(entry)
-    assert "schedule 1: time '6' is not HH:MM" in caplog.text
+    assert "schedule 1: time 'noon' is not HH:MM" in caplog.text
+    (told,) = house.irrigation.failed_at_start["template", "irrigation"]
+    assert told == "irrigation 'garden': schedule 1: time 'noon' is not HH:MM, such as 18:00: this run is left out"
+    assert "noon" not in told.for_readers and "'garden': schedule 1" in told.for_readers
     assert len(house.garden._schedule_tasks) == 1
     for _ in range(2):  # told as long as it is there
-        assert "schedule 1: time '6' is not HH:MM, such as 18:00: this run is left out" in (await house.reload())["template"]
+        assert "schedule 1: time 'noon' is not HH:MM, such as 18:00: this run is left out" in (await house.reload())["template"]
     assert await house.save({**GARDEN, "schedule": [{"time": "06:00"}, {"time": "18:00"}]}) == {}
     assert len(house.garden._schedule_tasks) == 2
+
+
+async def test_a_watering_time_without_quotes_is_the_time_it_says(house):
+    await house.start(GARDEN)
+    text = house.file.read_text(encoding="utf-8")
+    assert "time: 06:00" in text or "time: '06:00'" in text
+    for written, hour in (("18:00", 18), ("6:00", 6), ("7", 7), ("19:30:00", 19)):
+        house.file.write_text(text.replace("time: '06:00'", f"time: {written}").replace("time: 06:00", f"time: {written}"),
+                              encoding="utf-8")
+        assert await house.reload() == {}
+        assert read_clock_time(house.garden._schedule[0]["time"])[0] == hour
+        started = load_config_from_file(str(house.file))
+        assert read_clock_time(started["template"][0]["schedule"][0]["time"])[0] == hour
 
 
 async def test_a_controller_of_its_own_section_runs_on_and_takes_a_new_area(house):

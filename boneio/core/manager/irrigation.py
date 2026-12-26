@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 from boneio.const import NEXT_VALVE, ON, PAUSE, RESUME
 from boneio.core.config.config_helper import same_section
 from boneio.core.config.yaml_util import ids_unread, section_as_started
-from boneio.core.utils.timeperiod import parse_time_to_seconds
+from boneio.core.utils.timeperiod import parse_time_to_seconds, read_clock_time
 from boneio.exceptions import FailedAtStart, Reason, StartErrors, joined, raise_failed, reason_of
 from boneio.integration.homeassistant import (
     _ha_irrigation_device,
@@ -105,15 +105,10 @@ class IrrigationManager:
             schedule = []
 
         from boneio.components.irrigation import IrrigationController
-        from boneio.components.irrigation.controller import read_time
 
-        for number, run in enumerate(schedule, 1):
-            if read_time(run.get("time")) is None:
-                _LOGGER.warning("Irrigation controller '%s': schedule %d: time '%s' is not HH:MM, such as 18:00; "
-                                "this run is left out", ctrl_id, number, run.get("time"))
-                problems.append(Reason(
-                    f"schedule {number}: time '{run.get('time')}' is not HH:MM, such as 18:00: this run is left out",
-                    f"schedule {number}: its time is not HH:MM, such as 18:00: this run is left out"))
+        for what in self._runs_left_out(cfg):
+            _LOGGER.warning("Irrigation controller '%s': %s", ctrl_id, what)
+            problems.append(what)
 
         ctrl = IrrigationController(
             id=ctrl_id,
@@ -137,6 +132,17 @@ class IrrigationManager:
         )
         self._built[ctrl_id] = built_from, self._outputs_there(cfg), problems[told_before:]
         return ctrl
+
+    @staticmethod
+    def _runs_left_out(cfg: dict[str, Any]) -> list[Reason]:
+        """Which runs of the schedule the controller leaves out, as their time does not read."""
+        schedule = cfg.get("schedule")
+        return [
+            Reason(f"schedule {number}: time '{run.get('time')}' is not HH:MM, such as 18:00: this run is left out",
+                   f"schedule {number}: its time is not HH:MM, such as 18:00: this run is left out")
+            for number, run in enumerate(schedule if isinstance(schedule, list) else [], 1)
+            if read_clock_time(run.get("time")) is None
+        ]
 
     @staticmethod
     def _compared(cfg: dict[str, Any]) -> dict[str, Any]:

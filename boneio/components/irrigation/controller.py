@@ -16,6 +16,7 @@ from typing import Any
 from boneio.components.irrigation.water_source import WaterSource
 from boneio.const import IRRIGATION, NEXT_VALVE, OFF, ON, PAUSE, RESUME
 from boneio.core.events import async_track_point_in_time, utcnow
+from boneio.core.utils.timeperiod import read_clock_time
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1386,7 +1387,7 @@ class IrrigationController:
             _LOGGER.debug("Irrigation %s: no schedules configured", self.id)
             return
         for idx, schedule in enumerate(self._schedule):
-            if read_time(schedule.get("time")) is None:
+            if read_clock_time(schedule.get("time")) is None:
                 continue
             task = asyncio.create_task(
                 self._run_schedule_loop(idx, schedule),
@@ -1511,15 +1512,6 @@ def _local_now() -> datetime:
     return dt.datetime.now(local_tz)
 
 
-def read_time(value: Any) -> tuple[int, int] | None:
-    """The hour and minute of a schedule time such as ``18:00``; None when it is none."""
-    try:
-        hour, minute = (int(part) for part in value.split(":"))
-    except (AttributeError, ValueError):
-        return None
-    return (hour, minute) if 0 <= hour <= 23 and 0 <= minute <= 59 else None
-
-
 def _next_fire_time(time_str: Any, days: str) -> datetime | None:
     """Compute next fire time for a schedule entry.
 
@@ -1544,7 +1536,7 @@ def _nth_fire_time(time_str: Any, days: str, n: int = 1) -> datetime | None:
         Nth fire time as a timezone-aware UTC datetime; None when the time
         does not read.
     """
-    if (target := read_time(time_str)) is None:
+    if (target := read_clock_time(time_str)) is None:
         return None
     target_h, target_m = target
     now_local = _local_now()

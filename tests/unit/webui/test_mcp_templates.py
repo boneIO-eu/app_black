@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -245,7 +246,7 @@ def test_the_codes_are_never_told(house):
 
 @pytest.mark.parametrize("codes", [
     ["9753"], [9753], "9753", 9753, {"me": 9753}, {"9753": "me"}, {9753: "me"}, [{"name": "me", "code": {"pin": "9753"}}],
-    [{"name": "me", "code": ["97", "9753"]}], [{"name": "me", "pin": "9753"}], {"code": {"a": [{"b": 9753}]}}, [["9753"]]])
+    [{"name": "me", "code": ["97", "9753"]}], [{"name": "me", "pin": "9753"}], [{"name": "me", "code": date(9753, 1, 1)}], {"code": {"a": [{"b": 9753}]}}, [["9753"]]])
 def test_a_code_in_whatever_shape_is_masked(codes):
     from boneio.core.config.secret_masking import mask_secrets
     from boneio.core.config.sections import AGENT_SECRET_KEYS
@@ -393,7 +394,7 @@ async def test_a_proposal_shows_the_entry_it_touches_and_no_code(house):
     ({"id": "garden", "set": {"outputs": ["relay"]}}, ["'water_sources': [{\"id\": …, \"outputs\": […]}]"]),
     ({"add": {"id": "n", "platform": "irrigation", "outputs": ["relay"]}}, ["'water_sources'"]),
     *[({"id": "garden", "set": {"schedule": [{"time": time}]}}, ["schedule[0].time", '"18:00"'])
-      for time in ("6", "25:00", "6:00", "18:60", "18:00:00", "noon")],
+      for time in ("6", "25:00", "18:60", "18:00:00", "noon")],
     *[({"id": "garden", "set": {"zones": [{"id": "l", "valve_id": "valve", "run_duration": time}]}},
        ["zones[0].run_duration", '"10min"']) for time in (10, "10", "300ms", "0s")],
     ({"id": "garden", "set": {"zones": [{"id": "l", "valve_id": "valve", "run_duration": "5min"}] * 2}},
@@ -417,6 +418,17 @@ def test_what_was_gone_before_does_not_block_another_change(house):
     house.config_file.write_text(house.text.replace("output_id: heater", "output_id: sold").replace("[t1]", "[sold]"),
                                  encoding="utf-8")
     _save(house, {"id": "heating", "set": {"name": "x", "sensor_ids": ["sold", "t2"]}})
+
+
+def test_an_hour_of_one_digit_is_a_time(house):
+    _save(house, {"id": "garden", "set": {"schedule": [{"time": "6:00"}]}})
+
+
+def test_a_change_of_platform_is_judged_by_what_it_becomes(house):
+    failed, text = _ask(house, "boneio_save", changes=[{"id": "garden", "set": {"platform": "thermostat", "outputs": ["relay"]}}])
+    assert failed and text == template_entries.ALARM_IS_A_PERSONS
+    failed, text = _ask(house, "boneio_save", changes=[{"id": "gate", "set": {"platform": "irrigation", "outputs": ["relay"]}}])
+    assert failed and "'water_sources'" in text
 
 
 def test_a_rule_an_entry_breaks_already_does_not_block_another_change(house):

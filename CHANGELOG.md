@@ -177,10 +177,11 @@ All notable changes to boneIO Black are documented in this file.
   or a switch kept in secrets.yaml keep their reference when their entry is
   saved, and secrets.yaml is written only when it still reads.
 - **A watering time that does not read no longer waters at 06:00.** A time such
-  as `6` or `25:00` in a schedule, for example from a pasted AI answer, was
+  as `noon` or `25:00` in a schedule, for example from a pasted AI answer, was
   taken for six in the morning, or stopped that schedule with an error. That run
-  is left out now, the others go on, and the save and the log say which one it
-  is.
+  is left out now and the others go on; the save, the log and Hardware errors
+  say which one it is. `6:00`, `18:00:00` and `6` are read as they are meant,
+  and a time without quotes in config.yaml no longer stops the start.
 - **An AI agent sets thermostats, gates and irrigation.** It adds, changes and
   removes them in the templates one by one, saved at once or as a proposal,
   depending on its key. It reads which fields each kind has and which

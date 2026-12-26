@@ -98,7 +98,9 @@ def alarm_op(section: str, stored: Any, op: Any) -> bool:
     if named is not None and (str(named) in alarms or str(named) not in others and _same_name(named) in like_alarms):
         return True
     added, fields, gone = op.get("add"), op.get("set"), op.get("unset")
-    waters = "irrigation" in (added.get("platform") if isinstance(added, dict) else None, next(
+    # The platform the entry will have.
+    given = next((part["platform"] for part in (added, fields) if isinstance(part, dict) and "platform" in part), None)
+    waters = "irrigation" == (given or next(
         (entry.get("platform") for entry in entries if isinstance(entry, dict) and str(entry.get("id")) == str(named)), None))
     for part in (added, fields):
         for value in part if isinstance(part, list) else [part]:
@@ -282,7 +284,7 @@ def _lacks(entry: dict, platform: str) -> Iterator[tuple[str, str]]:
                         "a water source needs " + ("an id of its own" if name == "id" else "at least one output"))
 
 
-_TIME = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
+_TIME = re.compile(r"(?:[01]?\d|2[0-3]):[0-5]\d")
 
 
 def _seconds(value: Any) -> float | None:
