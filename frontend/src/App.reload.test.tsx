@@ -102,3 +102,11 @@ it('takes the alarms of the controller as they are sent, also that there are non
   await send(alarms());
   expect(screen.getByTestId('alarms').textContent).toBe('');
 });
+
+it('leads an address it does not know to the first page', async () => {
+  cleanup();
+  window.history.pushState({}, '', '/outputs');
+  render(<App />);
+  expect(await screen.findByTestId('shown')).toBeTruthy();
+  expect(window.location.pathname).toBe('/');
+});

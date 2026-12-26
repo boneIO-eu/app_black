@@ -513,6 +513,8 @@ function AppContent() {
             </Layout>
           </ProtectedRoute>
         } />
+        {/* An old bookmark or a typing mistake: anything else would be an empty page. */}
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       </Suspense>
       {/* Renders nothing unless an admin is signed in and something is

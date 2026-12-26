@@ -17,7 +17,8 @@ All notable changes to boneIO Black are documented in this file.
   alone is started again. A browser that connected during a start and sent nothing can no
   longer keep the panel from opening.
 - **An error in the panel itself shows a message** and a Reload button instead of an empty
-  page, and the other pages keep working.
+  page, and the other pages keep working. An address the panel does not know leads to its
+  first page.
 
 ### 🔌 Modbus
 
