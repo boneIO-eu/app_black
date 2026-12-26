@@ -1021,26 +1021,32 @@ async def files_stamp() -> str | None:
     return await asyncio.to_thread(config_stamp, _get_app_state().yaml_config_file)
 
 
-def still_a_keys(stamp: str | None, sections: dict[str, Any], write: Callable[..., Any], *args: Any) -> Any:
+class ChangedMeanwhile(HTTPException):
+    """The files changed after a key's change was checked, and as they are now it is not a key's to make."""
+
+
+def still_a_keys(stamp: str | None, sections: dict[str, Callable[[Any], Any]], write: Callable[[], Any]) -> Any:
     """Write what a key changes, unless an alarm was given the outputs since it was checked; not on the event loop.
 
     No other writer comes between the question and the write.
 
     Args:
         stamp: :func:`files_stamp` from before the check; the same files are not asked again.
-        sections: Each section as it will be.
-        write: Writes them, called with ``args``.
+        sections: What each section will be, made from what it is now.
+        write: Writes them.
 
     Raises:
-        HTTPException: 422 as the check itself; nothing is written.
+        ChangedMeanwhile: 422 as the check itself; nothing is written.
     """
     with CONFIG_WRITE_LOCK:
         if stamp is None or config_stamp(_get_app_state().yaml_config_file) != stamp:
             config = api_shape(_read_config())
-            for section, data in sections.items():
-                if errors := alarm_outputs.errors(section, data, config, _get_app_state().manager):
-                    raise refused_save(section, errors)
-        return write(*args)
+            for section, made in sections.items():
+                if errors := alarm_outputs.errors(section, made(config.get(section)), config, _get_app_state().manager):
+                    raise ChangedMeanwhile(422, refused_save(section, [
+                        *errors, "The configuration was changed while this was being saved: read it again and decide on "
+                                 "what it holds now."]).detail)
+        return write()
 
 
 def refused_save(section: str, errors: list[str]) -> HTTPException:
@@ -1276,7 +1282,7 @@ async def save_section(section: str, data: dict | list, request: Request | None 
         loop = asyncio.get_running_loop()
         write = functools.partial(update_config_section, app_state.yaml_config_file, section, data)
         if by_key:
-            write = functools.partial(still_a_keys, stamp, {section: data}, write)
+            write = functools.partial(still_a_keys, stamp, {section: lambda _: data}, write)
         result = await loop.run_in_executor(None, write)
         t_after_executor = time.perf_counter()
         _LOGGER.info(

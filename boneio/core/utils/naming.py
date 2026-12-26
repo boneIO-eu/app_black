@@ -87,6 +87,11 @@ def is_serial(text: str) -> bool:
     return re.fullmatch(SERIAL_PATTERN, text) is not None
 
 
+def host_key(host: object) -> str:
+    """An address of a device as addresses are compared: ``Strip.local.`` is ``strip``. A name is not looked up."""
+    return str(host).strip().lower().rstrip(".").removesuffix(".local")
+
+
 def serial_key(serial: str) -> str:
     """A controller's serial as serials are compared: ignoring case, ``blk_`` / ``blk`` and white space around it."""
     return serial.strip().lower().replace("blk_", "blk", 1)

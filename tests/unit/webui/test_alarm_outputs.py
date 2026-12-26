@@ -320,16 +320,64 @@ def test_an_output_on_can_is_the_same_by_its_number_its_id_and_over_mqtt(house, 
 @pytest.mark.parametrize("named", ["0", "main"])
 def test_the_whole_of_a_wled_is_each_of_its_segments(house, named):
     devices = ("- {id: w, name: W, protocol: wled, device_type: wled, wled: {host: 10.0.0.5}}\n"
-               "- {id: again, name: W, protocol: wled, device_type: wled, wled: {host: strip.local}}\n"
+               "- {id: again, name: W, protocol: wled, device_type: wled, wled: {host: 10.0.0.5}}\n"
                "- {id: w2, name: W, protocol: wled, device_type: wled, wled: {host: 10.0.0.6}}\n")
     _remote_siren(house, devices, remote_source="wled", device_id="w", output_id=named, output_type="light")
     twin = {"id": "twin", "remote_source": "wled", "output_type": "light"}
-    # A name and an address may be one device.
     for device, output in (("w", "0"), ("w", "00"), ("w", "main"), ("again", "0")):
         _refused(house, "remote_outputs", changes=[{"add": {**twin, "device_id": device, "output_id": output}}])
     _save(house, "remote_outputs", {"add": {**twin, "device_id": "w2", "output_id": "0"}})
     if named == "0":
         _save(house, "remote_outputs", {"add": {**twin, "id": "t1", "device_id": "w", "output_id": "1"}})
+
+
+@pytest.mark.parametrize("other", ["192.168.1.50", "kitchen.local"])
+def test_another_device_with_an_output_called_alike_is_another(house, other):
+    # Whether it is told by a name or by an address.
+    devices = "".join(f"- {{id: {name}, name: N, protocol: esphome_api, device_type: esphome, esphome_api: {{host: {host}}}}}\n"
+                      for name, host in (("box", "Siren-box.local"), ("kitchen", other), ("again", "siren-box.local.")))
+    _remote_siren(house, devices, remote_source="esphome_api", device_id="box", output_id="relay_01")
+    house.config_file.write_text(_file(house).replace("- {id: far_lamp,", (
+        "- {id: kitchen_lamp, remote_source: esphome_api, device_id: kitchen, output_id: relay_01}\n- {id: far_lamp,")), encoding="utf-8")
+    old = house.state.manager.outputs.get_output.side_effect
+    house.state.manager.outputs.get_output.side_effect = lambda name: name if name == "kitchen_lamp" else old(name)
+
+    def button(**action):
+        return {"id": "other", "set": {"actions": {"single": [action]}}}
+
+    _save(house, "remote_outputs", {"id": "kitchen_lamp", "set": {"name": "Lampa"}})
+    _save(house, "event", button(action="output", boneio_output="kitchen_lamp"))
+    _save(house, "event", button(action="mqtt", topic="kitchen/switch/relay_01/command", action_mqtt_msg="ON"))
+    _refused(house, "remote_outputs", changes=[{"add": {
+        "id": "twin", "remote_source": "esphome_api", "device_id": "again", "output_id": "relay_01"}}])
+    for topic in ("box/switch/relay_01/command", "box/light/relay_01/command", "siren-box/light/relay_01/command"):
+        _refused(house, "event", changes=[button(action="mqtt", topic=topic, action_mqtt_msg="ON")])
+
+
+@pytest.mark.parametrize("configured,given", [("strip.local", "10.0.0.5"), ("10.0.0.5", "strip.local"), ("10.0.0.5", "STRIP")])
+@pytest.mark.parametrize("kind", ["wled", "esphome"])
+def test_a_device_is_not_added_again_by_its_other_address(house, monkeypatch, kind, configured, given):
+    from boneio.webui.routes import remote_devices
+
+    protocol = "wled" if kind == "wled" else "esphome_api"
+    house.config_file.write_text(CONFIG.replace("remote_outputs:\n", (
+        f"- {{id: w, name: W, protocol: {protocol}, device_type: {kind}, {protocol}: {{host: {configured}}}}}\nremote_outputs:\n")),
+        encoding="utf-8")
+
+    async def scan(timeout=3.0):
+        return {"devices": [{"name": "strip", "host": "strip.local", "ip": "10.0.0.5", "port": 80},
+                            {"name": "other", "host": "other.local", "ip": "10.0.0.6", "port": 80}]}
+
+    async def found(_request):
+        return {"name": "New"}
+
+    monkeypatch.setattr(remote_devices, f"scan_{kind}_network", scan)
+    monkeypatch.setattr(remote_devices, f"discover_{kind}", found)
+    token = _key(house, KeyScope.WRITE)
+    reply = _call(house, token, "boneio_add_discovered_device", kind=kind, host=given, name="New")
+    assert reply["result"]["isError"] and "already configured" in _text(reply), _text(reply)
+    reply = _call(house, token, "boneio_add_discovered_device", kind=kind, host="10.0.0.6", name="New")
+    assert not reply["result"]["isError"], _text(reply)
 
 
 def test_an_output_of_this_controller_by_way_of_itself(house):
@@ -513,6 +561,55 @@ def test_an_alarm_set_while_the_way_back_is_made_counts(house, monkeypatch, how)
         failed, said = _ask(house, "boneio_save", "output", **what)
         assert failed and ALARMED in said, said
     assert _file(house) == text
+
+
+MEANWHILE = {
+    "the output": ("output", {"id": "lamp", "set": {"name": "Lampa"}}, "name: Syrena", "name: Sygnał"),
+    "its action": ("event", {"id": "other", "set": {"name": "Lampa"}}, "long:\n    - {action: output, boneio_output: siren, action_output: \"ON\"}",
+                   "long:\n    - {action: output, boneio_output: siren, action_output: \"OFF\"}"),
+}
+
+
+@pytest.mark.parametrize("what", MEANWHILE)
+def test_what_a_person_changes_of_it_meanwhile_does_not_stop_another_change(house, monkeypatch, what):
+    section, change, before, after = MEANWHILE[what]
+    calls = []
+
+    async def back_up_for(_key, _section):
+        calls.append(1)
+        house.config_file.write_text(_file(house).replace(before, after), encoding="utf-8")
+
+    monkeypatch.setattr(config_core, "back_up_for", back_up_for)
+    _save(house, section, change)
+    assert after in _file(house) and "Lampa" in _file(house) and len(calls) == 1
+
+
+def test_a_whole_section_does_not_undo_what_a_person_changed_of_it_meanwhile(house, monkeypatch):
+    outputs = [{**o, "name": "Lampa"} if o["id"] == "lamp" else o for o in _shown(house, "output")]
+
+    async def back_up_for(_key, _section):
+        house.config_file.write_text(_file(house).replace("name: Syrena", "name: Sygnał"), encoding="utf-8")
+
+    monkeypatch.setattr(config_core, "back_up_for", back_up_for)
+    failed, said = _ask(house, "boneio_save", "output", data=outputs)
+    assert failed and "changed while this was being saved" in said and "read" in said
+    assert "Sygnał" in _file(house) and "Lampa" not in _file(house)
+
+
+def test_a_device_is_added_beside_what_a_person_changes_meanwhile(house, monkeypatch):
+    from boneio.webui.routes import config_backups
+
+    house.state.manager.remote_devices.get_autodiscovered_device.return_value = SimpleNamespace(
+        to_dict=lambda: {"id": "blknew", "name": "New"})
+
+    async def restore_point(_why):
+        house.config_file.write_text(_file(house).replace("{id: blkfar, name: Far,", "{id: blkfar, name: Barn,"), encoding="utf-8")
+        return True
+
+    monkeypatch.setattr(config_backups, "restore_point", restore_point)
+    reply = _call(house, _key(house, KeyScope.WRITE), "boneio_add_discovered_device", kind="boneio", device_id="blknew")
+    assert not reply["result"]["isError"], _text(reply)
+    assert "name: Barn" in _file(house) and "blknew" in _file(house)
 
 
 def test_an_action_in_an_older_form_is_no_way_round(house):

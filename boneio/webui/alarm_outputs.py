@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import contextlib
 import copy
-import ipaddress
 import json
 import re
 from collections import Counter
@@ -33,7 +32,7 @@ from boneio.core.config.yaml_util import (
     normalize_section,
     normalize_version,
 )
-from boneio.core.utils.naming import serial_key
+from boneio.core.utils.naming import host_key, serial_key
 from boneio.core.utils.timeperiod import plain_time_periods
 from boneio.exceptions import ConfigurationException
 from boneio.webui.template_entries import _listed, _same_name, is_alarm
@@ -61,7 +60,7 @@ _COMMANDS = {
 #: Where an alarm takes commands, of this controller or another one.
 _ALARM_TOPIC = re.compile(r"(?:^|/)cmd/alarm/", re.IGNORECASE)
 #: Where an output of another controller, or of an ESPHome device over MQTT, takes commands: whose it is, and which.
-_REMOTE_TOPIC = re.compile(r"(.+?)/(?:cmd/output|switch)/([^/]+)/", re.IGNORECASE)
+_REMOTE_TOPIC = re.compile(r"(.+?)/(?:cmd/output|switch|light)/([^/]+)/", re.IGNORECASE)
 #: Action types that name an output of another device themselves; a start rewrites them.
 _OLDER_ACTIONS = frozenset({"remote_output", "remote_cover", "output_over_mqtt", "cover_over_mqtt"})
 #: An action, by the list it is in: that of a click, or the one a schedule has.
@@ -172,9 +171,10 @@ def _remote(entry: dict, config: dict, manager: Any) -> _Remote:
     block = device.get(protocol) if isinstance(device.get(protocol), dict) else {}
     if protocol == "wled":
         # "main" is the whole device, every segment of it.
-        return _Remote(name, "wled", block.get("host"), int(output) if output.isdecimal() else None)
+        return _Remote(name, "wled", host_key(block.get("host")), int(output) if output.isdecimal() else None)
     if protocol == "esphome_api" or protocol == "mqtt" and device.get("device_type") == "esphome":
-        return _Remote(name, "esphome", block.get("host"), name=_same_name(output))
+        # Its topics begin with its name, which its host name is as well.
+        return _Remote(name, "esphome", host_key(block.get("host") or name), name=_same_name(output))
     if protocol == "zigbee2mqtt":
         return _Remote(name, "zigbee", str(block.get("base_topic") or "zigbee2mqtt"), name=_same_name(output))
     if protocol == "can":
@@ -204,29 +204,11 @@ def _is_other(one: _Remote, two: _Remote) -> bool:
     if one.device != two.device:
         if one.family != two.family:
             return True
-        if one.family in ("wled", "esphome"):
-            # Two without an address are told by their ids, which begin their topics.
-            if one.key == two.key is None or _other_host(one.key, two.key):
-                return True
-        elif one.key and two.key and one.key != two.key:
+        if one.key and two.key and one.key != two.key:
             return True
     if one.number is not None and two.number is not None:
         return one.number != two.number
     return one.name is not None and two.name is not None and one.name != two.name
-
-
-def _other_host(one: str | None, two: str | None) -> bool:
-    """Whether two addresses are certainly two devices: a name and an IP address may be one."""
-    if not one or not two:
-        return False
-    hosts = [str(host).strip().lower().rstrip(".").removesuffix(".local") for host in (one, two)]
-
-    def is_ip(host: str) -> bool:
-        with contextlib.suppress(ValueError):
-            return bool(ipaddress.ip_address(host))
-        return False
-
-    return hosts[0] != hosts[1] and is_ip(hosts[0]) == is_ip(hosts[1])
 
 
 def _outputs(section: str, config: dict) -> Iterator[tuple[int, dict]]:
@@ -353,7 +335,7 @@ def _reached(held: _Closed, path: str, kind: str, name: str, manager: Any) -> st
         whose = at[1].lower().removeprefix("boneio/")
         output = _same_name(at[2])
         device = next((one.device for one in held.remotes if _same_name(one.device) == whose), at[1])
-        families = [_Remote(device, "black", _black(at[1]), name=output), _Remote(device, "esphome", at[1], name=output)]
+        families = [_Remote(device, "black", _black(at[1]), name=output), _Remote(device, "esphome", host_key(at[1]), name=output)]
         return next((found for one in families if (found := _switched(held, one, manager))), None)
     what, _, rest = name[len(own):].partition("/")
     thing = _same_name(rest.split("/", 1)[0])

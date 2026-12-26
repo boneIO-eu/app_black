@@ -42,6 +42,7 @@ from boneio.core.config.models.remote_devices import (
 from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
 from boneio.core.config.yaml_util import load_yaml_file, validate_section
 from boneio.core.remote import ropam_import
+from boneio.core.utils.naming import host_key
 from boneio.webui import security_events
 from boneio.webui.routes import config_backups, config_core
 from boneio.webui.routes import proposals as proposal_routes
@@ -94,6 +95,22 @@ async def _esphome_name(host: str) -> str:
     if match and match.get("name"):
         return match["name"]
     return host.split(".")[0] if not host.replace(".", "").isdigit() else "esphome_" + host.replace(".", "_")
+
+
+async def _addresses(kind: str, host: str) -> set[str]:
+    """Every address the device at ``host`` is known by on the network, as :func:`host_key` writes them."""
+    from boneio.webui.routes import remote_devices
+
+    scan = remote_devices.scan_wled_network if kind == "wled" else remote_devices.scan_esphome_network
+    try:
+        scanned = (await scan(timeout=3.0)).get("devices", [])
+    except HTTPException:
+        scanned = []
+    addresses = {host_key(host)}
+    for device in scanned:
+        known = {host_key(device[key]) for key in ("host", "ip") if device.get(key)}
+        addresses |= known if host_key(host) in known else set()
+    return addresses
 
 
 def _key_link(host: str, port: int, name: str, kind: str = "esphome") -> str:
@@ -318,7 +335,8 @@ async def add_discovered_device(body: NewDevice, request: Request):
     if any(d.get("id") == entry["id"] for d in current):
         raise HTTPException(status_code=409, detail=f"A remote device with id '{entry['id']}' is already configured.")
     host = (entry.get("wled") or entry.get("esphome_api") or {}).get("host")
-    if host and any(host == (d.get("wled") or d.get("esphome_api") or {}).get("host") for d in current):
+    there = {host_key(at) for d in current if (at := (d.get("wled") or d.get("esphome_api") or {}).get("host"))}
+    if host and there and (host_key(host) in there or there & await _addresses(body.kind, host)):
         raise HTTPException(status_code=409, detail=f"A remote device at {host} is already configured.")
     serial = (entry.get("can") or {}).get("serial")
     if serial and any(serial == str((d.get("can") or {}).get("serial", "")).lower() for d in current):
@@ -406,7 +424,8 @@ async def _save_or_propose(
         write = functools.partial(_append_to_file, config_core._get_app_state().yaml_config_file,
                                   {section: new for section, (_, new) in changes.items()})
         if key is not None:
-            write = functools.partial(config_core.still_a_keys, stamp, sections, write)
+            write = functools.partial(config_core.still_a_keys, stamp, {
+                section: lambda now, new=new: [*(now or []), *new] for section, (_, new) in changes.items()}, write)
         await asyncio.to_thread(write)
     except HTTPException:
         raise

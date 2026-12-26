@@ -1019,11 +1019,11 @@ async def save_entries(
         write = functools.partial(edit_section_entries, config_file, section, edit.stored, held, edit.fields(),
                                   edit.removed, edit.new(), new)
         if by_key:
-            write = functools.partial(config_core.still_a_keys, stamp, {section: edit.data}, write)
+            write = functools.partial(config_core.still_a_keys, stamp, {section: lambda _, made=edit.data: made}, write)
         try:
             written = await asyncio.to_thread(write)
-        except HTTPException:
-            raise
+        except config_core.ChangedMeanwhile:
+            written = False  # looked at once more on what is there now, which tells why it is refused, if it is
         except YamlPatchError as err:
             raise _not_by_entry(section, err) from err
         except Exception as err:
