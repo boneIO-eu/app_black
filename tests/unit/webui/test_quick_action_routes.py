@@ -70,6 +70,7 @@ def store(monkeypatch, tmp_path):
     app_state.yaml_config_file = str(config_file)
     app_state.manager.inputs._inputs = {}
     app_state.manager.look_again_at_left_out = AsyncMock()
+    app_state.manager.reload_failed.return_value = False
     monkeypatch.setattr(config_actions, "_get_app_state", lambda: app_state)
     monkeypatch.setattr(config_actions, "invalidate_config_cache", invalidate)
     monkeypatch.setattr(config_actions, "_quick_action_lock", asyncio.Lock())

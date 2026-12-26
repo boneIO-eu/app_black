@@ -456,6 +456,87 @@ async def test_a_quick_action_that_puts_a_left_out_action_right_takes_the_notice
         assert named() == [] and manager.failed_reloads == {}
 
 
+@pytest.fixture
+def panel(home, monkeypatch, tmp_path):
+    """The routes the panel calls, over the running application; the inputs are in a file of their own."""
+    import yaml
+    from fastapi import FastAPI
+    from starlette.testclient import httpx  # whichever of its names is installed
+
+    from boneio.webui.routes import config_actions, system  # noqa: F401 - the first adds its routes
+
+    async def start(event: list[dict]):
+        good = yaml.safe_load(application.CONFIG)
+        del good["event"]
+        config = tmp_path / "config" / "config.yaml"
+        config.parent.mkdir()
+        events = config.with_name("event.yaml")
+        events.write_text(yaml.safe_dump(event), encoding="utf-8")
+        monkeypatch.setattr(application, "CONFIG", yaml.safe_dump(good, sort_keys=False) + "event: !include event.yaml\n")
+        monkeypatch.setattr(config_core, "_schedule_debounced_cache_rebuild", lambda _file: None)
+        config_core._config_cache.update(data=None, stamp=None)
+        async for ctl in home():
+            state = SimpleNamespace(manager=ctl.manager, yaml_config_file=str(config), websocket_manager=None)
+            for module in (config_core, system):
+                monkeypatch.setattr(module, "_app_state", state)
+            app = FastAPI()
+            app.include_router(config_core.router)
+            app.include_router(system.router)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://black") as client:
+
+                async def named() -> list[str]:
+                    said = [error["message"] for error in (await client.get("/api/hardware/errors")).json()["errors"]]
+                    return sorted(name for name in ("btn", "btn2") for text in said if f"'{name}'" in text)
+
+                async def quick(method: str, name: str, **body) -> dict:
+                    answer = await client.request(method, "/api/config/quick-action", json={
+                        "entity_id": name, "click_type": "single", "index": 0, **body})
+                    assert answer.status_code == 200, answer.text
+                    return answer.json()
+
+                yield SimpleNamespace(
+                    manager=ctl.manager, client=client, named=named, quick=quick,
+                    write=lambda entries: events.write_text(yaml.safe_dump(entries), encoding="utf-8"))
+    return start
+
+
+LAMP = {"action": "output", "boneio_output": "lamp"}
+
+
+def _button(name: str, terminal: str, *actions: dict) -> dict:
+    return {"id": name, "boneio_input": terminal, "actions": {"single": list(actions)}}
+
+
+@pytest.mark.parametrize("how", ["DELETE", "PUT"])
+@pytest.mark.parametrize("since", ["a failed reload", "the start"])
+async def test_a_quick_action_that_puts_the_file_right_is_all_it_takes(panel, since, how):
+    """What a failed reload did not apply is applied then, also what else was written into the file."""
+    wrong = [_button("btn", "in_01", {"acton": "output"}, LAMP), _button("btn2", "in_03", LAMP, LAMP)]
+    async for ctl in panel(wrong if since == "the start" else [_button("btn", "in_01", LAMP), _button("btn2", "in_03", LAMP)]):
+        if since == "a failed reload":
+            ctl.write(wrong)
+            assert (await ctl.client.post("/api/config/reload", json=["event"])).status_code == 500
+        assert await ctl.named() == ["btn"]
+
+        answer = await ctl.quick(how, "btn", **({"action_def": {**LAMP, "action_output": "off"}} if how == "PUT" else {}))
+
+        assert answer["applied"] is True and await ctl.named() == [] and ctl.manager.failed_reloads == {}
+        for name, count in (("btn", 1 if how == "DELETE" else 2), ("btn2", 2)):
+            assert len(ctl.manager.inputs.get_input(name)._actions["single"]) == count, name
+
+
+async def test_a_quick_action_beside_another_wrong_entry_names_that_one(panel):
+    async for ctl in panel([_button("btn", "in_01", LAMP), _button("btn2", "in_03", LAMP)]):
+        ctl.write([_button("btn", "in_01", {"acton": "output"}), _button("btn2", "in_03", {"acton": "output"})])
+        assert (await ctl.client.post("/api/config/reload", json=["event"])).status_code == 500
+        assert await ctl.named() == ["btn", "btn2"]
+
+        answer = await ctl.quick("DELETE", "btn")
+        assert answer["applied"] is False and "'btn2'" in str(answer["not_applied"]) and "'btn'" not in str(answer["not_applied"])
+        assert await ctl.named() == ["btn2"]
+        assert (await ctl.quick("DELETE", "btn2"))["applied"] is True and await ctl.named() == []
+
+
 async def test_one_reason_of_a_section_is_told_once(home, monkeypatch, tmp_path):
     import yaml
 

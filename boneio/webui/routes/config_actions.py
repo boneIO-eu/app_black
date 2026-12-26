@@ -9,7 +9,7 @@ import os
 from collections.abc import Callable
 from typing import Any
 
-from fastapi import Body, HTTPException
+from fastapi import Body, HTTPException, Request
 
 from boneio.core.config.yaml_util import (
     edit_config_section,
@@ -50,6 +50,7 @@ from boneio.webui.routes.config_core import (
     _get_app_state,
     invalidate_config_cache,
     outcome,
+    reload_after_save,
     router,
     tell_stored,
 )
@@ -606,14 +607,19 @@ def _hot_update_input(app_state, section: str, entry: dict) -> list[dict]:
         return [{"section": section, "error": why}]
 
 
-async def _edit_input(entity_id: str, change: Callable[[dict, str], Any]) -> tuple[str, Any, dict]:
+async def _edit_input(
+    entity_id: str, change: Callable[[dict, str], Any], request: Request | None
+) -> tuple[str, Any, dict]:
     """Change one input as the user's file holds it, then apply it in memory.
+
+    With a reload of the section when the last one failed.
 
     Args:
         entity_id: Input entity id, ``boneio_input`` name or pin.
         change: Gets the input entry, with legacy action keys already folded
             in, and its section. Edits the entry in place and returns what the
             route reports; raises HTTPException to refuse the edit.
+        request: Whoever asked, who may read the reasons in full or not.
 
     Returns:
         The section, what ``change`` returned, and whether the input runs it
@@ -660,6 +666,10 @@ async def _edit_input(entity_id: str, change: Callable[[dict, str], Any]) -> tup
         except ConfigurationException as err:
             raise HTTPException(status_code=500, detail=f"Saving the input failed: {err.reason}") from err
         invalidate_config_cache(section=section, section_data=written)
+        if app_state.manager.reload_failed(section):
+            # What else the file holds is not running either: only a reload applies that.
+            cleared: list[str] = []
+            return section, result, outcome(await reload_after_save([section], request, cleared), cleared)
         applied = outcome(_hot_update_input(app_state, section, written[index]))
         if applied["applied"]:
             await app_state.manager.look_again_at_left_out(section)
@@ -722,7 +732,7 @@ async def get_input_actions(entity_id: str):
 
 
 @router.post("/config/quick-action")
-async def add_quick_action(payload: dict = Body(...)):
+async def add_quick_action(payload: dict = Body(...), request: Request = None):  # type: ignore[assignment]
     """Add a single action to an input's click type without full section save.
 
     Args:
@@ -746,7 +756,7 @@ async def add_quick_action(payload: dict = Body(...)):
         return resolved, len(target_list) - 1
 
     try:
-        section, (click_type, new_index), applied = await _edit_input(entity_id, change)
+        section, (click_type, new_index), applied = await _edit_input(entity_id, change, request)
 
         _LOGGER.info(
             "Quick action added: %s -> %s -> %s %s [section=%s]",
@@ -778,7 +788,7 @@ _PRESERVED_KEYS = (SHARED_FIELDS - {"action"}) | {"data", "restore_tilt"}
 
 
 @router.put("/config/quick-action")
-async def update_quick_action(payload: dict = Body(...)):
+async def update_quick_action(payload: dict = Body(...), request: Request = None):  # type: ignore[assignment]
     """Replace an existing action of an input, optionally moving its click type.
 
     Args:
@@ -835,7 +845,7 @@ async def update_quick_action(payload: dict = Body(...)):
         return source_type, target_type, len(target_list) - 1
 
     try:
-        section, (click_type, new_click_type, new_index), applied = await _edit_input(entity_id, change)
+        section, (click_type, new_click_type, new_index), applied = await _edit_input(entity_id, change, request)
 
         _LOGGER.info(
             "Quick action updated: %s (%s[%d]) -> %s %s [section=%s]",
@@ -902,7 +912,7 @@ def _drop_empty_action_list(entry: dict, click_type: str) -> None:
 
 
 @router.delete("/config/quick-action")
-async def delete_quick_action(payload: dict = Body(...)):
+async def delete_quick_action(payload: dict = Body(...), request: Request = None):  # type: ignore[assignment]
     """Remove a single action from an input's click type.
 
     Args:
@@ -933,7 +943,7 @@ async def delete_quick_action(payload: dict = Body(...)):
         return resolved, removed
 
     try:
-        section, (click_type, removed), applied = await _edit_input(entity_id, change)
+        section, (click_type, removed), applied = await _edit_input(entity_id, change, request)
 
         _LOGGER.info(
             "Quick action removed: %s (%s[%d]) -> %s [section=%s]",

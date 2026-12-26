@@ -2416,6 +2416,17 @@ class Manager:
         """:func:`still_left_out` of what the file holds now; reads it and builds the models, so not on the event loop."""
         return still_left_out(section, (self._config_helper.get_config(as_stored=True) or {}).get(section))
 
+    def reload_failed(self, section: str) -> bool:
+        """Whether the last reload of a section, or the start, did not apply something that a reload may.
+
+        Not what was only left out, as told by :attr:`~boneio.exceptions.Reason.fault`: the rest of that runs.
+        """
+        own = RELOADED_AS.get(section, section)
+        return any(
+            part.fault is None and not part.restart
+            for where, why in self._reload_reasons.items() if where[1] == own for part in why.parts
+        )
+
     async def look_again_at_left_out(self, section: str) -> None:
         """After a change of one entry that needed no reload: drop what the start left out of ``section`` and is put right."""
         async with self._reload_lock:

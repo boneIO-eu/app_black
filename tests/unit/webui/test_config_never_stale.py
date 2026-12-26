@@ -41,6 +41,9 @@ class _Manager:
         self.go = asyncio.Event()
         self.failure: str | None = None
 
+    def reload_failed(self, _section: str) -> bool:
+        return False
+
     async def reload_config(self, reload_sections=None) -> dict:
         self.started.set()
         await self.go.wait()
