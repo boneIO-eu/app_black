@@ -705,8 +705,10 @@ class InputManager:
 
         # as start-up would have read them
         errors: list[str] = []
-        self._event_pins = section_as_started(config, EVENT_ENTITY, errors)
-        self._binary_pins = section_as_started(config, BINARY_SENSOR, errors)
+        self._event_pins, self._binary_pins = (
+            section_as_started(config, section, errors, lambda gpio: input_id_of(gpio) in self._inputs)
+            for section in (EVENT_ENTITY, BINARY_SENSOR)
+        )
 
         # Build map of new inputs from config (input_id -> {pin, area, ha_type})
         new_input_map: dict[str, dict] = {

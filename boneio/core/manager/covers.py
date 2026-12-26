@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from boneio.const import COVER, DEVICE_CLASS, ID, NAME, RESTORE_STATE, SHOW_HA, cover_actions, filter_cover_extra_data
 from boneio.core.cause import caused
-from boneio.core.config.yaml_util import section_as_started
+from boneio.core.config.yaml_util import ids_unread, section_as_started
 from boneio.core.utils import TimePeriod, ensure_time_period, strip_accents
 from boneio.core.utils.util import registered_id
 from boneio.exceptions import CoverConfigurationException, FailedAtStart, Reason, StartErrors, goes_on, joined, raise_failed, reason_of
@@ -79,7 +79,7 @@ class CoverManager:
         config = self._manager._config_helper.get_config() or {}
         known = {self._configured_id(cfg) for cfg in config.get(COVER) or () if isinstance(cfg, dict)}
         known |= self._remote_cover_ids(config)
-        known |= {strip_accents(str(cfg[ID])) for cfg in config.get("cover_group") or () if cfg.get(ID)}
+        known |= {strip_accents(str(cfg[ID])) for cfg in config.get("cover_group") or () if isinstance(cfg, dict) and cfg.get(ID)}
         return self.get_controllable(cover_id) is None and strip_accents(str(cover_id)) in known
 
     def _configure_covers(self, reload_config: bool = False, errors: list[str] | None = None) -> None:
@@ -94,7 +94,9 @@ class CoverManager:
         if reload_config:
             # Get config from ConfigHelper (already reloaded by Manager)
             config = self._manager._config_helper.get_config()
-            self._config_covers = section_as_started(config, COVER, errors)
+            self._config_covers = section_as_started(
+                config, COVER, errors, lambda cfg: self._configured_id(cfg) in self._covers
+            )
             # The discovery cache is not cleared: COVER is shared with gate
             # covers and remote covers, and the MQTT client deletes from HA
             # any discovery topic it sees that the cache does not hold.
@@ -473,7 +475,15 @@ class CoverManager:
         errors = [] if errors is None else errors
         config = self._manager._config_helper.get_config() or {}
         specs: dict[str, tuple[tuple, dict]] = {}
-        for entry in config.get("cover_group") or []:
+        listed = config.get("cover_group") or []
+        going_on: set[str] = set()
+        if reload_config:
+            written = listed
+            listed = section_as_started(
+                config, "cover_group", errors, lambda entry: strip_accents(str(entry.get(ID))) in self._groups
+            )
+            going_on = {strip_accents(i) for i in ids_unread(written, listed)}
+        for entry in listed:
             if not entry.get(ID):
                 errors.append(Reason("cover group '': no id"))
                 continue
@@ -492,7 +502,7 @@ class CoverManager:
             )
             specs[group_id] = spec
 
-        for group_id in [gid for gid in self._groups if gid not in specs]:
+        for group_id in [gid for gid in self._groups if gid not in specs and gid not in going_on]:
             _LOGGER.info("Cover group %s removed from config, cleaning up", group_id)
             # A cover that took the id owns the discovery topic now.
             self._drop_group(group_id, remove_discovery=group_id not in self._covers)
@@ -589,7 +599,7 @@ class CoverManager:
             if native_api and group.announced_own != self._only_own_members(group):
                 self._announce_cover(group_id, group)
         config = self._manager._config_helper.get_config() or {}
-        configured = {strip_accents(str(entry[ID])) for entry in config.get("cover_group") or () if entry.get(ID)}
+        configured = {strip_accents(str(entry[ID])) for entry in config.get("cover_group") or () if isinstance(entry, dict) and entry.get(ID)}
         there = self._remote_cover_ids(config) | self._covers.keys()
         return [
             Reason(f"cover group '{group_id}': none of its covers exists: {', '.join(group.members)}",

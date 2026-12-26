@@ -24,6 +24,7 @@ def _reloads(fake) -> None:
     """The parts of a manager that run a section's reload and keep what failed."""
     fake._reload_reasons = {}
     fake._reload_section = partial(Manager._reload_section, fake)
+    fake._with_left_out = partial(Manager._with_left_out, fake)
     fake._reasons_by_section = Manager._reasons_by_section
 
 

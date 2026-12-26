@@ -16,6 +16,8 @@ import functools
 import logging
 from typing import Any
 
+from boneio.exceptions import Reason
+
 _LOGGER = logging.getLogger(__name__)
 
 #: Fields 1.6 did not know, by section: it started with anything in them.
@@ -34,6 +36,14 @@ _NEW_FIELDS: dict[str, frozenset[str]] = {
 _NEW_IN_ACTIONS = frozenset({"effect", "effect_speed", "effect_intensity", "palette", "tilt_step"})
 #: Sections 1.6 did not know.
 _NEW_SECTIONS = frozenset({"cover_group", "threshold", "native_api", "mcp", "usage_history", "client_permissions"})
+#: What is used of a field that does not read, where leaving it out would do or keep more than was meant.
+_CAREFUL: dict[tuple[str, str], tuple[str, bool]] = {
+    ("modbus_devices", "read_only"): ("read_only", True),
+    ("usage_history", "enabled"): ("off", False),
+    ("usage_history", "outputs"): ("off", False),
+    ("usage_history", "covers"): ("off", False),
+    ("usage_history", "inputs"): ("off", False),
+}
 #: Fields an action is nothing without; or, as a condition, does more without.
 _WHOLE_ACTION = frozenset({
     "action", "boneio_output", "boneio_cover", "boneio_virtual_switch", "topic", "action_mqtt_msg", "action_output",
@@ -50,7 +60,9 @@ _SAID = {
     "schedule": "it has no action, so it does nothing",
     "interval": "it is under a second, 1s is used",
     "number": "true and false are no numbers, 1 or 0 is used",
-    "value": "it does not read and is left out",
+    "value": "it does not read{why} and is left out",
+    "read_only": "it does not read, so nothing is written to the device",
+    "off": "it does not read and is taken as false",
     "delay": "a delay below 0 is left out, the action runs at once",
     "repeat": "an action with a delay cannot repeat on hold, it runs once",
     "loop": "the action is left out, the switches would set each other for ever",
@@ -60,11 +72,11 @@ _SAID = {
 }
 
 
-def told_of(kind: str, section: str, name: str, place: str, field: str = "") -> dict[str, str]:
+def told_of(kind: str, section: str, name: str, place: str, field: str = "", why: str = "") -> dict[str, str]:
     """One thing the panel shows and the log says. No value is quoted but the entry's name."""
     item = {"type": "config", "kind": kind, "section": section, "id": name, "place": place, "missing": field}
     where = ", ".join(part for part in (f"{section} '{name}'" if name else section, place) if part)
-    item["message"] = f"{where}: {_SAID[kind].format(field=field)}"
+    item["message"] = f"{where}: {_SAID[kind].format(field=field, why=f' ({why})' if why else '')}"
     _LOGGER.warning("config.yaml: %s", item["message"])
     return item
 
@@ -149,11 +161,17 @@ def without_refused(section: str, data: Any) -> tuple[Any, list[dict[str, str]]]
             return data, told
         ops: dict[tuple, tuple[str, Any]] = {}
         unmended: set[tuple] = set()
+        whys: dict[tuple, list[str]] = {}
         for error in errors:
             path = _raw_path(data, error["loc"])
             found = _mend(section, data, path, error)
             if found:
                 ops |= {tuple(at): op for at, op in found}
+                if error["type"] != "value_error":  # whose text may quote the value
+                    missing = [error["loc"][-1]] if error["type"] == "missing" else []
+                    for at, _ in found:
+                        inside = _place([*path[len(at):], *missing])
+                        whys.setdefault(tuple(at), []).append(f"{inside}: {error['msg']}" if inside else error["msg"])
             else:
                 unmended.add(tuple(path))
         # A union gives an error for each of its types: one of them mended is enough.
@@ -164,7 +182,8 @@ def without_refused(section: str, data: Any) -> tuple[Any, list[dict[str, str]]]
                 continue  # what it is in goes as a whole
             if kind:
                 name, inside = (_name(data[at[0]], at[0]), at[1:]) if at and isinstance(data, list) else ("", at)
-                told.append(told_of(kind, section, name, _place(list(inside)), value[0] if isinstance(value, tuple) else ""))
+                told.append(told_of(kind, section, name, _place(list(inside)), value[0] if isinstance(value, tuple) else "",
+                                    "; ".join(dict.fromkeys(whys.get(at, ())))))
         if () in ops:
             return None, told
         # From the last index down, so a drop does not move what is still to come.
@@ -178,13 +197,29 @@ def without_refused(section: str, data: Any) -> tuple[Any, list[dict[str, str]]]
     return data, []
 
 
-def still_left_out(section: str, data: Any) -> bool:
-    """Whether a start would leave anything out of a section as it is written now; the log is told again what."""
+def reasons_of(told: list[dict[str, str]]) -> list[Reason]:
+    """What was left out, as the reasons a section is not applied in full."""
+    return [Reason(item["message"], fault=item) for item in told]
+
+
+def as_started(section: str, data: Any) -> tuple[Any, list[dict[str, str]]]:
+    """A section as a start builds it and what it leaves out of it; None and nothing when it does not start with it."""
     from boneio.core.config import models
 
     doc = {section: _copied(data)}
-    return bool(without_dead_entries(doc) or without_refused(section, doc[section])[1]
-                or models.without_unreadable(section, data)[1])
+    told = without_dead_entries(doc)
+    data, refused = without_refused(section, doc[section])
+    value = None if data is None else models.read(section, data, at_start=True, lenient=True)[0]
+    return value, [] if value is None else told + refused
+
+
+def still_left_out(section: str, data: Any) -> list[dict[str, str]]:
+    """What a start would leave out of a section as it is written now, as the panel shows it."""
+    from boneio.core.config import models
+
+    doc = {section: _copied(data)}
+    told = without_dead_entries(doc) + without_refused(section, doc[section])[1]
+    return told + [told_of("value", section, name, place) for name, place in models.without_unreadable(section, data)[1]]
 
 
 def _goes(value: Any) -> bool:
@@ -229,13 +264,13 @@ def _mend(section: str, data: Any, path: list, error: Any) -> list[tuple[list, t
     if section == "modbus" and path[1:] == ["port"] and value in _NO_SUCH_UART:
         return [(path[:1], ("port", None))]
 
-    if section in _NEW_SECTIONS:
+    if section in _NEW_SECTIONS and path[1:2] != ["actions"]:
         if section == "client_permissions" and data is not None:
             return None  # without what does not read a client might be let do more than was meant
         if not path:
             # Not a list, or no mapping; what is wrong between its entries stays an error.
             return [([], ("" if data is None else "value", None))] if kind.endswith("_type") else None
-        return [(path[:1], ("value", None))]
+        return [(path[:1], _CAREFUL.get((section, str(path[0])), ("value", None)))]
 
     # The fields it is about, each below the path; none when the path ends in the field.
     fields = context.get("fields") if kind in ("null_not_allowed", "not_allowed_here") else None
@@ -251,7 +286,7 @@ def _field_mended(section: str, path: list, error: Any) -> tuple[list, tuple[str
         new = next((n for n, part in enumerate(path) if part in _NEW_IN_ACTIONS), None)
         if new is not None:
             return path[: new + 1], ("value", None)
-        if section != "remote_inputs":  # whose actions 1.6 took as they came
+        if section not in ("remote_inputs", "threshold"):  # whose actions 1.6 took as they came
             return None
         field = next((part for part in path[4:] if isinstance(part, str)), None)
         if len(path) == 4:
@@ -262,4 +297,4 @@ def _field_mended(section: str, path: list, error: Any) -> tuple[list, tuple[str
             return path[:4], ("wrong_action", (field,))
         return path[:5], ("value", None)
     new = next((n for n, part in enumerate(path) if part in _NEW_FIELDS.get(section, ())), None)
-    return None if new is None else (path[: new + 1], ("value", None))
+    return None if new is None else (path[: new + 1], _CAREFUL.get((section, path[new]), ("value", None)))

@@ -707,49 +707,76 @@ def _without_unreadable(section: str, data: Any, told: list | None = None) -> An
     return data
 
 
-def normalize_section(section: str, data: Any, left_out: list[str] | None = None) -> Any:
+def normalize_section(
+    section: str,
+    data: Any,
+    left_out: list[str] | None = None,
+    running: Callable[[dict], bool] | None = None,
+) -> Any:
     """One section with the coercions and defaults startup applies to it.
 
     The fast reload path skips validation, so a reloaded section is raw YAML
     ("50cm", "SDM120", 30000 for 30000 ms); this gives it the values the
-    running objects were built from. An entry of a list that does not read is
-    left out, with a warning, rather than stopping the reload; ``left_out``
-    gets the entry and why.
+    running objects were built from. What does not read is told, and stops
+    neither the reload nor its entry: that is given as a start would build
+    it, without the part that does not read (see ``at_start``).
+
+    Args:
+        section: One of ``models.SECTIONS``.
+        data: The section as written. Not modified.
+        left_out: Gets each entry that does not read, and why.
+        running: Whether what an entry configures is there from before: then
+            one that does not read is left out here, and goes on as it was.
     """
     from boneio.core.config import models
+    from boneio.core.config.at_start import as_started, reasons_of, without_dead_entries
 
-    data = _without_unreadable(section, _strip_empty_strings_deep(copy.deepcopy(data)))
+    told: list[dict] = []
+    data = _without_unreadable(section, _strip_empty_strings_deep(copy.deepcopy(data)), told)
+    reasons: list[str] = reasons_of(told)
     value, errors = models.read(section, data, at_start=True)
-    if not errors:
-        return _keep_secrets(data, value)
-    _LOGGER.warning("Reloading %s: %s", section, "; ".join(errors))
-    if not isinstance(data, list):
-        if left_out is not None:
-            left_out.append(joined(errors, section))
-        return None
-    kept = []
-    for entry in data:
-        value, errors = models.read(section, [entry], at_start=True)
-        if not errors:
-            kept += _keep_secrets([entry], value)
-        elif left_out is not None:
-            name = (entry.get("id") or entry.get("name") or "") if isinstance(entry, dict) else ""
+    if errors:
+        _LOGGER.warning("Reloading %s: %s", section, "; ".join(errors))
+
+        def refused(entry: Any, why: list[str], instead: list[dict] = []) -> Reason:  # noqa: B006 - not changed
             # The errors quote what was written, whatever it was.
-            left_out.append(Reason(joined(errors, f"{section} '{name}'"), _mistyped_for_readers(section, entry)))
-    return kept
+            name = (entry.get("id") or entry.get("name") or "") if isinstance(entry, dict) else ""
+            reason = joined(why, f"{section} '{name}'")
+            reason.instead = tuple(reasons_of(instead))
+            # A reader is told the same as after a start; of what no start goes on without, that there is something.
+            mistyped = [item["message"] for item in without_dead_entries({section: [copy.deepcopy(entry)]})]
+            reason.for_readers = "; ".join(reason.instead or [*mistyped, f"{section} '{name}': {HIDDEN}"])
+            return reason
 
-
-def _mistyped_for_readers(section: str, entry: Any) -> str:
-    """What a reader is told of an entry that does not read: of a mistyped action the same as at a start."""
-    from boneio.core.config import models
-    from boneio.core.config.migrations.v8_dead_entries import left_out_at_start
-
-    name = (entry.get("id") or entry.get("name") or "") if isinstance(entry, dict) else ""
-    doc = {section: [copy.deepcopy(entry)]}
-    told = [item["message"] for item in left_out_at_start(doc)] if isinstance(entry, dict) else []
-    if models.read(section, doc[section], at_start=True)[1]:
-        told.append(f"{section} '{name}': {HIDDEN}")
-    return "; ".join(told)
+        if not isinstance(data, list):
+            value, told = as_started(section, data)
+            reasons += reasons_of(told) if value is not None else [joined(errors, section)]
+        else:
+            kept = []
+            for entry in data:
+                if running is not None and isinstance(entry, dict) and (
+                    why := models.read(section, [entry], at_start=True)[1]
+                ) and running(entry):
+                    reasons.append(refused(entry, why, as_started(section, [entry])[1]))
+                else:
+                    kept.append(entry)
+            data = kept
+            value, told = as_started(section, data)
+            if value is None:  # one of them, or what is between them, no start goes on without
+                value, between = [], True
+                for entry in data:
+                    built, of_entry = as_started(section, [entry])
+                    value += built or []
+                    if built is None:
+                        between = False
+                        reasons.append(refused(entry, models.read(section, [entry], at_start=True)[1]))
+                    told += of_entry
+                if between:
+                    reasons.append(joined(errors, section))
+            reasons += reasons_of(told)
+    if left_out is not None:
+        left_out += reasons
+    return _keep_secrets(data, value)
 
 
 def ids_unread(written: list, read: list) -> set[str]:
@@ -761,19 +788,20 @@ def ids_unread(written: list, read: list) -> set[str]:
     return ids(written) - ids(read)
 
 
-def section_as_started(config: dict, section: str, left_out: list[str] | None = None) -> list:
+def section_as_started(
+    config: dict, section: str, left_out: list[str] | None = None, running: Callable[[dict], bool] | None = None
+) -> list:
     """A section that is a list, from a configuration the fast reload read, as start-up would have built it.
 
     :func:`normalize_section` and then the board mapping, which adds to an
-    input or output what is no field of its model. An entry that does not read
-    is left out, its reason in ``left_out``. It is not a deleted one: outputs,
-    output groups, covers, inputs, virtual switches, ADC and 1-Wire sensors,
-    templates and irrigation compare with the section as written and go on as
-    they were. Schedules,
-    thresholds, remote inputs and remote outputs are built anew by each
-    reload, so those are gone until their entry reads.
+    input or output what is no field of its model. Outputs, output groups,
+    covers, cover groups, inputs, virtual switches, ADC and 1-Wire sensors,
+    templates and irrigation give ``running``: an entry of theirs that does not
+    read is not a deleted one, they compare with the section as written and it
+    goes on as it was. The others are built anew by each reload, as a start
+    would build them.
     """
-    entries = normalize_section(section, config.get(section) or [], left_out) or []
+    entries = normalize_section(section, config.get(section) or [], left_out, running) or []
     if section not in ("output", "event", "binary_sensor") or "boneio" not in config:
         return entries
     return merge_board_config({"boneio": dict(config["boneio"]), section: entries})[section]

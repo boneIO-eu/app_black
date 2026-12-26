@@ -371,14 +371,16 @@ class IrrigationManager:
         ):
             unreadable: list[str] = []
             written += listed
-            new_irrigation_config += [(section, cfg) for cfg in section_as_started({section: listed}, section, unreadable)]
+            new_irrigation_config += [(section, cfg) for cfg in section_as_started(
+                {section: listed}, section, unreadable, lambda e: str(e.get("id", "")).strip() in self._controllers
+            )]
             if unreadable:
                 failed[section, "irrigation"] = unreadable
         # A template that does not read may be a controller's, whatever its
         # platform says; TemplateManager tells of it.
         others = [e for e in templates if e.get("platform") != "irrigation" and e.get("id") in self._controllers]
         written += others
-        read = [cfg for _, cfg in new_irrigation_config] + section_as_started({"template": others}, "template")
+        read = [cfg for _, cfg in new_irrigation_config] + section_as_started({"template": others}, "template", running=bool)
         unread = ids_unread(written, read) & set(self._controllers)
         order = dict.fromkeys(str(cfg.get("id", "")).strip() for cfg in written)
 

@@ -511,3 +511,31 @@ def test_an_empty_answer_says_when_warnings_are_turned_off(device, problems, nam
         assert "turned off" not in _text(_call(device, _key(device, KeyScope.PROPOSE), "boneio_recent_problems"))
     finally:
         root.setLevel(level)
+
+
+async def test_what_a_start_left_out_of_an_entry_is_told_once_until_it_is_put_right(home, monkeypatch, tmp_path):
+    """In the panel, to an agent and by every reload the same, in one mechanism with what did not come up."""
+    import yaml
+
+    good = yaml.safe_load(application.CONFIG)
+    faulty = {
+        "event": [{"id": "btn", "boneio_input": "in_01", "actions": {"single": [
+            {"action": "output", "boneio_output": "fan", "delay": "-5s"}, {"action": "output", "boneio_ouput": "fan"}]}}],
+        "schedule": [{**good["schedule"][0], "actions": [{"action": "output"}]}],
+    }
+    monkeypatch.setattr(application, "CONFIG", yaml.safe_dump({**good, **faulty}, sort_keys=False))
+    async for ctl in home():
+        manager = ctl.manager
+        kinds = [("action", "event"), ("delay", "event"), ("action", "schedule")]
+        for _ in range(2):
+            assert sorted((e["kind"], e["section"]) for e in manager.shown_errors) == sorted(kinds)
+            said = " ".join(problem["what"] for problem in (await ctl.ask())["problems"])
+            for place in ("event 'btn', actions.single[1]: ", "event 'btn', actions.single[0].delay: ", "schedule 'night', actions[0]: "):
+                assert said.count(place) == 1
+            result = await manager.reload_config(["event", "schedule", "remote_devices"])
+            assert {f["section"] for f in result["failed_sections"]} >= {"event", "schedule"}
+
+        path = tmp_path / "config" / "config.yaml"
+        path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), "event": good["event"], "schedule": good["schedule"]}))
+        assert (await manager.reload_config(["event", "schedule"]))["status"] == "success"
+        assert manager.shown_errors == [] and (await ctl.ask())["parts"]["configuration"] == "ok"

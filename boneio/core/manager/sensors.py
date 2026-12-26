@@ -753,7 +753,10 @@ class SensorManager:
         errors: list[str] = [Reason(f"sensor '{s.get(ID) or ''}': no address") for s in entries if not s.get(ADDRESS)]
         # The fast reload reads raw YAML: a sensor needs the interval and the
         # filters startup would have made of it.
-        entries = normalize_section(SENSOR_SECTION, [s for s in entries if s.get(ADDRESS)], errors)
+        running = {sensor.id for sensor in self._dallas_sensors}
+        entries = normalize_section(
+            SENSOR_SECTION, [s for s in entries if s.get(ADDRESS)], errors, lambda s: self._dallas_id(s) in running
+        )
 
         # By address and ID: the topic is set from the ID as a sensor is
         # built, so one with another ID is another sensor.
@@ -852,7 +855,8 @@ class SensorManager:
         ]
         # The fast reload reads raw YAML: a sensor needs the interval and the
         # filters startup would have made of it.
-        entries = normalize_section(ADC, [s for s in entries if s.get(PIN)], errors)
+        running = {sensor.id for sensor in self._adc_sensors}
+        entries = normalize_section(ADC, [s for s in entries if s.get(PIN)], errors, lambda s: self._adc_id(s) in running)
 
         # By pin and ID: the topic is set from the ID as a sensor is built, so
         # one with another ID is another sensor.

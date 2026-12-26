@@ -45,6 +45,7 @@ from boneio.const import (
 )
 from boneio.core.cause import caused
 from boneio.core.config import ConfigHelper
+from boneio.core.config.at_start import reasons_of, still_left_out
 from boneio.core.config.models import SECTIONS
 from boneio.core.config.sections import RESTART_REQUIRED_SECTIONS, entry_sections
 from boneio.core.config.yaml_util import section_as_started
@@ -89,6 +90,7 @@ from boneio.exceptions import (
     Reason,
     ReloadFailed,
     StartErrors,
+    as_reason,
     joined,
     raise_failed,
     reason_of,
@@ -341,8 +343,9 @@ class Manager:
         # Off unless configured: hourly usage counts for an AI to learn from.
         self.usage_history = UsageHistory(self, Path(config_file_path).parent / USAGE_FILENAME)
         self.usage_history.configure((self._config_helper.get_config() or {}).get("usage_history"))
-        # Shown beside the hardware's until a reload looks at the section.
-        self._hardware_errors += self._config_helper.left_out
+        for reason in reasons_of(self._config_helper.left_out):
+            own = _RELOAD_ALIASES.get(reason.fault["section"], reason.fault["section"])
+            self.keep_failed({(own, own): [reason]})
 
         # 4a. Remote devices and the outputs and covers of theirs listed in
         # remote_outputs. Before anything whose actions may target one: an
@@ -1614,7 +1617,9 @@ class Manager:
         config = self._config_helper.get_config() or {}
         errors: list[str] = []
         try:
-            entries = section_as_started(config, "virtual_switch", errors)
+            entries = section_as_started(
+                config, "virtual_switch", errors, lambda entry: self.virtual_switches.get(resolve_id(entry)) is not None
+            )
             unread = {resolve_id(e) for e in config.get("virtual_switch") or []} - {resolve_id(e) for e in entries}
             await self.virtual_switches.reload(entries, unread)
         except EntriesFailed as err:
@@ -1727,7 +1732,9 @@ class Manager:
         replaced = self.unregister_remote_outputs()
         failed: dict[str, list[str]] = {section: [] for section in ("remote_devices", "remote_outputs", "remote_inputs")}
         try:
-            await self.remote_devices.reload(remote_devices_config)
+            await self.remote_devices.reload(
+                section_as_started({"remote_devices": remote_devices_config}, "remote_devices", failed["remote_devices"])
+            )
         except Exception as err:
             _LOGGER.error("Remote devices were not all configured: %s", err)
             failed["remote_devices"].append(reason_of(err))
@@ -2270,11 +2277,7 @@ class Manager:
         A :class:`Reason` each: its text is for an administrator. It counts
         from the start: also what the start went on without.
         """
-        left_out = {
-            (own := _RELOAD_ALIASES.get(error["section"], error["section"]), str(i)): Reason(error["message"])
-            for i, error in enumerate(self._hardware_errors) if error.get("type") == "config"
-        }
-        return self._reasons_by_section(left_out | self._reload_reasons)
+        return self._reasons_by_section(self._reload_reasons)
 
     @property
     def faults(self) -> dict[str, list[Reason]]:
@@ -2292,11 +2295,10 @@ class Manager:
     @property
     def shown_errors(self) -> list[dict[str, Any]]:
         """What the panel lists as not working: the hardware, and :attr:`faults`. For an administrator."""
-        # What the start left out has an entry of its own there, with its place.
-        told = {error["message"] for error in self._hardware_errors if error.get("type") == "config"}
         return self._hardware_errors + [
+            why.fault or
             {"type": "config", "id": section, "section": section, "message": f"{why} (config.yaml, {entry_sections(section)})"}
-            for section, whys in self.faults.items() for why in whys if why not in told
+            for section, whys in self.faults.items() for why in whys
         ]
 
     @staticmethod
@@ -2304,13 +2306,8 @@ class Manager:
         sections = dict.fromkeys(section for section, _ in found)
         return {name: joined(why for (section, _), why in found.items() if section == name) for name in sections}
 
-    async def _reload_section(
-        self, section: str, reload: Callable[[], Any], from_files: bool = True
-    ) -> tuple[str, ...]:
+    async def _reload_section(self, section: str, reload: Callable[[], Any]) -> tuple[str, ...]:
         """Run one section's reload; its reasons replace those it found before. Never raises.
-
-        ``from_files``: the configuration in memory was just read. If not, it is
-        still without what the start left out, which stays told of.
 
         The caller holds ``_reload_lock``. Returns whose reasons are new, as
         ``_reload_reasons`` names them.
@@ -2331,21 +2328,50 @@ class Manager:
             found = {(own, own): reason_of(err)}
             if not isinstance(err, EntriesFailed):
                 ran = (own,)  # how far it got is not known
+        found = await self._with_left_out(found, ran)
         self._reload_reasons = {
             where: why for where, why in self._reload_reasons.items() if where[1] not in ran
         } | found
-        # What the start left out of these sections is looked at too: told by ``found`` if it is still so.
-        self._hardware_errors[:] = [
-            error for error in self._hardware_errors
-            if not from_files or error.get("type") != "config" or _RELOAD_ALIASES.get(error["section"], error["section"]) not in ran
-        ]
         self._reloaded = self._reloaded | set(ran)
         return ran
+
+    async def _with_left_out(
+        self, found: dict[tuple[str, str], Reason], ran: tuple[str, ...]
+    ) -> dict[tuple[str, str], Reason]:
+        """What a reload ``found``, with what a start left out of the sections it looked at and would leave out still.
+
+        An entry that a start built without something goes on so, and is told
+        of as before. The file says whether that is still so: the
+        configuration in memory may be the one the start left it out of.
+        """
+        before = {part: part.fault for why in self._reload_reasons.values() for part in why.parts if part.fault}
+        found = {
+            where: joined(
+                told for part in as_reason(why).parts
+                for told in (part.instead if part.instead and before.keys() >= {*part.instead} else (part,))
+            )
+            for where, why in found.items()
+        }
+        parts = [part for why in found.values() for part in why.parts]
+        known = {*parts, *(told for part in parts for told in part.instead)}
+        for section in dict.fromkeys(fault["section"] for fault in before.values()):
+            own = _RELOAD_ALIASES.get(section, section)
+            if own not in ran:
+                continue
+            try:
+                written = await asyncio.to_thread(self._config_helper.get_config, as_stored=True)
+            except Exception:  # noqa: BLE001 - the files do not load now, so nothing was put right
+                still = [part for part, fault in before.items() if fault["section"] == section]
+            else:
+                still = reasons_of(still_left_out(section, (written or {}).get(section)))
+            if still := [reason for reason in still if reason not in known]:
+                found[own, own] = joined([*filter(None, [found.get((own, own))]), *still])
+        return found
 
     async def _reload_by_button(self, section: str, reload: Callable[[], Any]) -> None:
         """Reload one section for a button in Home Assistant, from the configuration in memory."""
         async with self._reload_lock:
-            await self._reload_section(section, reload, from_files=False)
+            await self._reload_section(section, reload)
 
     async def change_area(
         self, source: str, config_id: str, area: str | None, persist: Callable[[], Awaitable[None]]

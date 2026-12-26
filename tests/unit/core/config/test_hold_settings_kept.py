@@ -91,7 +91,8 @@ def test_a_value_that_cannot_be_read_does_not_stop_a_start(tmp_path, caplog, sec
     helper = ConfigHelper(name="b", serial_override="blk0001", config_file_path=str(path))
     problems: list[str] = []
     (again,) = section_as_started(helper.reload_config(), section, problems)
-    assert problems == [] and again == started
+    (problem,) = problems
+    assert where in problem and again == started
     assert len([r for r in caplog.records if "left out" in r.getMessage()]) == 1
 
 

@@ -31,11 +31,12 @@ def _read(tmp_path, section: str, entry: dict) -> tuple[dict, dict, list[str]]:
 @pytest.mark.parametrize(("section", "entry"), JUNK, ids=repr)
 def test_an_odd_value_stops_neither_a_start_nor_a_reload_and_a_save_refuses_it(tmp_path, caplog, section, entry):
     started, again, problems = _read(tmp_path, section, entry)
-    assert started == again and problems == []
+    said = f"{section} '{entry['id']}', {list(entry)[-1]}: it does not read and is left out"
+    assert started == again and problems == [said]
     assert started.get("allow_frontend_control", False) is False and started.get("area") is None
     field = list(entry)[-1]
     warned = [r.getMessage() for r in caplog.records if "left out" in r.getMessage()]
-    assert warned == [f"{section} '{entry['id']}': {field} does not read, left out"] * 2  # the start's and the reload's
+    assert warned == [f"config.yaml: {said}"] * 2  # the start's and the reload's
     assert field in " ".join(validate_section(section, [entry], BOARD))
 
 

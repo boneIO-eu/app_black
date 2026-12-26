@@ -220,25 +220,27 @@ async def test_a_cover_that_cannot_work_costs_no_other(house, bad, why):
 
 
 @pytest.mark.parametrize(("bad", "why"), [
-    ({"id": "blind", "covers": ["blind"]}, "cover group 'blind': a cover has this id"),
-    ({"id": "bad", "covers": ["gone"]}, "cover group 'bad': none of its covers exists: gone"),
-    ({"covers": ["blind"]}, "cover group '': no id"),
+    ({"id": "blind", "covers": ["blind", "far"]}, "cover group 'blind': a cover has this id"),
+    ({"id": "bad", "covers": ["gone", "lost"]}, "cover group 'bad': none of its covers exists: gone, lost"),
+    ({"covers": ["blind", "far"]}, "cover_group '0': it does not read (id: Field required) and is left out"),
+    ({"id": "bad", "covers": ["blind"]},
+     "cover_group 'bad': it does not read (covers: List should have at least 2 items after validation, not 1) and is left out"),
 ])
 async def test_a_cover_group_that_cannot_work_costs_no_other(house, bad, why):
     covers = CoverManager(house, [])
     house.config = {"cover": [BLIND]}
     covers.reload_covers()
-    house.config = {"cover_group": [bad, {"id": "all", "covers": ["blind"]}]}
+    house.config = {"cover_group": [bad, {"id": "all", "covers": ["blind", "far"]}]}
     assert failed(covers.reload_cover_groups) == why
     assert "all" in covers.get_all_cover_groups()
 
 
 async def test_a_cover_group_is_looked_at_again_when_covers_change(house, manager):
     covers = manager.covers = CoverManager(house, [])
-    group = {"id": "all", "covers": ["blind"]}
+    group = {"id": "all", "covers": ["blind", "far"]}
     house.config = {"cover_group": [group], "cover": []}
     result = await manager.reload_config(["cover_group"])
-    why = "cover group 'all': none of its covers exists: blind"
+    why = "cover group 'all': none of its covers exists: blind, far"
     assert result["failed_sections"] == [{"section": "cover_group", "error": why}]
 
     house.config = {"cover_group": [group], "cover": [BLIND]}
@@ -256,7 +258,7 @@ async def test_a_cover_group_is_looked_at_again_when_covers_change(house, manage
 
 async def test_a_cover_group_waits_for_a_remote_cover(house):
     covers = CoverManager(house, [])
-    house.config = {"cover_group": [{"id": "all", "covers": ["far"]}],
+    house.config = {"cover_group": [{"id": "all", "covers": ["far", "farther"]}],
                     "remote_outputs": [{"id": "far", "output_type": "cover", "device_id": "d", "output_id": "c"}]}
     covers.reload_cover_groups()
     assert "all" in covers.get_all_cover_groups()

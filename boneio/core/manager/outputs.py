@@ -902,14 +902,17 @@ class OutputManager:
         
         # Get new relay pins and output groups, as start-up would have read them
         errors: list[str] = []
-        relay_pins = section_as_started(config, OUTPUT, errors)
-        output_groups = section_as_started(config, "output_group", errors)
-        
-        # Build map of new areas from config for outputs
         def output_id_of(cfg: dict) -> str:
             """An output's ID (same logic as in _initialize_outputs)."""
             return str(cfg.get(ID) or cfg.get("boneio_output") or strip_accents(str(cfg.get("name") or "")))
 
+        relay_pins = section_as_started(config, OUTPUT, errors, lambda cfg: output_id_of(cfg) in self._outputs)
+        output_groups = section_as_started(
+            config, "output_group", errors,
+            lambda cfg: sanitize_string(str(cfg.get(ID))) in self._configured_output_groups,
+        )
+
+        # Build map of new areas from config for outputs
         new_output_areas = {output_id_of(cfg): cfg.get("area") for cfg in relay_pins}
         # An output whose entry does not read goes on as it was.
         unread = {output_id_of(cfg) for cfg in config.get(OUTPUT) or []} - new_output_areas.keys()

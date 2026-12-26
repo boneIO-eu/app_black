@@ -322,12 +322,12 @@ class TemplateManager:
         # Irrigation is IrrigationManager's, though it stands in this section.
         listed = config.get("template") or []
         written = [e for e in listed if e.get("platform") != "irrigation"]
-        entries = section_as_started({"template": written}, "template", errors)
+        live = {item.id for _, manager in kinds.values() for item in manager.items}
+        entries = section_as_started({"template": written}, "template", errors, lambda e: e.get("id") in live)
         # An entry of irrigation that does not read may be one of these all the
         # same; IrrigationManager tells of it.
-        live = {item.id for _, manager in kinds.values() for item in manager.items}
         others = [e for e in listed if e.get("platform") == "irrigation" and e.get("id") in live]
-        unread = ids_unread([*written, *others], entries + section_as_started({"template": others}, "template"))
+        unread = ids_unread([*written, *others], entries + section_as_started({"template": others}, "template", running=bool))
 
         # Build maps of new entities by ID
         new: dict[str, dict[str, dict[str, Any]]] = {platform: {} for platform in kinds}

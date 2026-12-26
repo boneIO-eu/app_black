@@ -59,21 +59,28 @@ class Reason(str):
     ``parts``: the reasons a list of them is made of, else only this one.
     ``lacks``: ids of the outputs it is only for want of, none when it follows
     from what is told beside it; None for a fault of the entry itself.
+    ``fault``: what of config.yaml is left out, as the panel shows it (see
+    ``config.at_start``). ``instead``: what a start would leave out of this
+    entry, which a reload lets go on as it was.
     """
 
     for_readers: str
     restart: bool
     parts: tuple[Reason, ...]
     lacks: frozenset[str] | None
+    fault: dict[str, str] | None
+    instead: tuple[Reason, ...] = ()
 
     def __new__(
-        cls, text: str, for_readers: str | None = None, restart: bool = False, lacks: Iterable[str] | None = None
+        cls, text: str, for_readers: str | None = None, restart: bool = False, lacks: Iterable[str] | None = None,
+        fault: dict[str, str] | None = None,
     ) -> Reason:
         reason = super().__new__(cls, text)
         reason.for_readers = text if for_readers is None else for_readers
         reason.restart = restart
         reason.lacks = None if lacks is None else frozenset(lacks)
         reason.parts = (reason,)
+        reason.fault = fault
         return reason
 
     def told(self) -> Reason:

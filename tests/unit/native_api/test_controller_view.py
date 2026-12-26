@@ -279,9 +279,11 @@ THINGS = {
     "binary_sensor": ({"id": "door", "pin": "P8_31", "name": "Door"}, f"{UID}inputdoor", "binary_sensor"),
     "cover": ({"id": "blind", "name": "Blind", "open_relay": "up", "close_relay": "down", "open_time": "10s",
                "close_time": "10s", "restore_state": False}, f"{UID}coverblind", "cover"),
-    "cover_group": ({"id": "all", "name": "All", "covers": ["blind"]}, f"{UID}coverall", "cover"),
+    "cover_group": ({"id": "all", "name": "All", "covers": ["blind", "shade"]}, f"{UID}coverall", "cover"),
     "virtual_switch": ({"id": "away", "name": "Away"}, f"{UID}virtual_switchaway", "switch"),
 }
+#: The other cover of the group, which has to have two.
+SHADE = {**THINGS["cover"][0], "id": "shade", "name": "Shade", "open_relay": "up2", "close_relay": "down2"}
 #: What has a device of its own.
 WITH_DEVICE = {"event", "cover", "cover_group"}
 
@@ -313,7 +315,7 @@ def _make(config: dict, native_api: bool = True, child_devices: bool = False) ->
     mgr._event_bus = MagicMock()
     mgr._state_manager = MagicMock(get=lambda attr_type=None, attr=None, default_value=None: default_value)
     mgr._pending_delayed_actions = {}
-    relays = {name: MagicMock(id=name) for name in ("up", "down")}
+    relays = {name: MagicMock(id=name) for name in ("up", "down", "up2", "down2")}
     for relay in relays.values():
         relay.id = relay._mock_name or relay.id
     mgr.outputs = MagicMock(get_output=relays.get)
@@ -357,6 +359,7 @@ async def _house(make, section: str, child_devices: bool = False, **changes) -> 
     """Every thing of THINGS, ``changes`` on the entry of ``section``, announced, with both kinds connected."""
     config = {name: [dict(entry)] for name, (entry, _, _) in THINGS.items()}
     config[section][0].update(changes)
+    config["cover"].append(dict(SHADE))
     house = make(config, child_devices=child_devices)
     await house.announce()
     await house.mgr.virtual_switches.republish_states()
@@ -381,7 +384,7 @@ async def _quiet() -> None:
 @pytest.mark.parametrize("section", THINGS)
 async def test_hiding_and_showing_live(make, section):
     house = await _house(make, section)
-    everything = {uid for _, uid, _ in THINGS.values()}
+    everything = {uid for _, uid, _ in THINGS.values()} | {f"{UID}covershade"}
     assert _ids(house.ha_first) == _ids(house.other_first) == everything
     assert house.helper.is_topic_in_autodiscovery(house.topic)
 
@@ -423,7 +426,7 @@ async def test_deleting_live(make, section, shown):
         await house.reload()
         await _quiet()
         received(house.ha), received(house.other)
-    house.config[section].clear()
+    house.config[section].remove(house.entry)
     await house.reload()
     assert received(house.ha) == received(house.other) == []             # the quiet period
     await _quiet()
@@ -515,7 +518,7 @@ async def _cover_group(make) -> SimpleNamespace:
     house.mgr.covers._covers |= {"far": _remote_cover("far", "mqtt"), "slave": _remote_cover("slave", "can")}
 
     async def regroup(*members):
-        house.entry["covers"] = list(members)
+        house.entry["covers"] = [*members, "shade"]
         house.mgr.covers.reload_cover_groups()
 
     house.regroup, house.own, house.command = regroup, "blind", "open"

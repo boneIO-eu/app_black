@@ -348,18 +348,18 @@ async def test_what_1_6_ran_starts_and_goes_on_through_a_reload(application):
            .replace("actions: [{action: Output, boneio_output: fan, action_output: 'on'}]}", "actions: [{action: output}]}"))
     async with application(old) as ctl:
         manager = ctl.manager
-        shown = {(e["kind"], e["section"], e["id"]) for e in manager._hardware_errors}
+        shown = {(e["kind"], e["section"], e["id"]) for e in manager.shown_errors}
         assert shown == {("twice", "output_group", "3"), ("delay", "event", "btn"), ("action", "schedule", "eve")}
         single = settings(manager)["input 'btn'"]["_actions"]["single"]
         assert single and "delay" not in single[0]
         assert manager.scheduler.status()[0]["actions"] == 0
 
         assert {"event", "schedule"} <= (await reload(manager, old)).keys()
-        assert {(e["kind"], e["section"], e["id"]) for e in manager._hardware_errors} == shown
+        assert {(e["kind"], e["section"], e["id"]) for e in manager.shown_errors} == shown
         assert settings(manager)["input 'btn'"]["_actions"]["single"] == single
 
         assert await reload(manager, WRITTEN) == {}
-        assert manager._hardware_errors == []
+        assert manager.shown_errors == []
 
 
 async def test_a_mistyped_action_left_out_at_a_start_is_shown_until_it_is_put_right(application):
@@ -377,15 +377,102 @@ async def test_a_mistyped_action_left_out_at_a_start_is_shown_until_it_is_put_ri
         at_start = manager.failed_reloads["input"].for_readers
         assert "event" in await reload(manager, MISTYPED)
         assert manager.failed_reloads["input"].for_readers == at_start and "it has no 'boneio_output'" in at_start
+        # Told once and as the start did: the input runs on without the action.
+        assert [(e["section"], e["id"], e["place"]) for e in manager.shown_errors] == shown
+        assert settings(manager)["input 'btn'"]["_actions"] == held
         # Another fault beside it, whose words quote what was written, is not for a reader; that there is one is.
         await reload(manager, MISTYPED.replace("id: btn\n", "id: btn\n    bounce_time: hunter2\n", 1))
         told = manager.failed_reloads["input"]
         assert at_start in told.for_readers and "administrator" in told.for_readers
         assert "hunter2" in told and "hunter2" not in told.for_readers
-        await reload(manager, MISTYPED)
-        (shown,) = manager.shown_errors  # told once, now as the reload found it
-        assert shown["section"] == "input" and "event 'btn': event[0].actions.single[0].boneio_output" in shown["message"]
 
         assert await reload(manager, WRITTEN) == {}
         assert manager.shown_errors == []
         assert settings(manager)["input 'btn'"]["_actions"]["single"]
+
+
+#: Something of each section a reload builds anew that a start goes on without, beside what works.
+FAULTY = (WRITTEN
+          .replace("actions: {single: [{action: Output, boneio_output: fan, repeat: true}]}}",
+                   "actions: {single: [{action: Output, boneio_output: fan, repeat: true, topic: a/b}, {acton: output}]}}")
+          .replace("actions: [{action: Output, boneio_output: fan, action_output: 'on'}]}",
+                   "actions: [{action: Output, boneio_output: fan, action_output: 'on', delay: -5s}, {action: output}]}")
+          .replace("actions: {pressed: [{action: Output, boneio_output: fan, delay: 1500}]}",
+                   "actions: {pressed: [{action: Output, boneio_output: fan, delay: 1500, effect_speed: fast}]}"))
+LEFT_OUT = {("value", "remote_inputs", "garage_btn"), ("action", "remote_inputs", "garage_btn"),
+         ("action", "schedule", "eve"), ("delay", "schedule", "eve"), ("value", "threshold", "8")}
+
+
+def shown(manager: Any) -> set[tuple[str, str, str]]:
+    return {(error["kind"], error["section"], error["id"]) for error in manager.shown_errors}
+
+
+@pytest.mark.parametrize("sections", [["remote_devices"], ["remote_inputs"], ["schedule"], ["threshold"], SECTIONS],
+                         ids=lambda s: s[0] if len(s) == 1 else "all")
+async def test_what_a_start_built_is_there_after_a_reload(application, sections):
+    """A reload somebody asked for something else, as saving a device does, takes nothing away."""
+    async with application(FAULTY) as ctl:
+        manager = ctl.manager
+        assert shown(manager) == LEFT_OUT
+        started, threshold = settings(manager), manager.inputs._inputs["8"]
+        assert len(started["input 'garage_btn'"]["_actions"]["single"]) == 1 and len(started["schedule 'eve'"]["actions"]) == 1
+        assert len(threshold._actions["pressed"]) == 1
+
+        for _ in range(2):
+            result = await manager.reload_config(sections)
+            assert settings(manager) == started
+            assert shown(manager) == LEFT_OUT
+            named = {failed["section"]: failed["error"] for failed in result["failed_sections"]}
+            reloaded = {"remote_inputs"} if sections == ["remote_devices"] else {"remote_inputs", "schedule", "threshold"} & {*sections}
+            assert reloaded <= named.keys() and result["status"] != "success"
+
+        assert await reload(manager, WRITTEN) == {}
+        assert manager.shown_errors == [] and len(settings(manager)["schedule 'eve'"]["actions"]) == 1
+        assert manager.inputs._inputs["garage_btn"]._actions["single"][0]["repeat"] is True
+
+
+async def test_a_reload_by_a_button_keeps_what_is_left_out_told(application):
+    """It takes the configuration in memory, where the start left it out."""
+    async with application(FAULTY.replace("action_output: 'on', delay: 2000}]", "action_output: 'on', delay: -5s}]")) as ctl:
+        manager = ctl.manager
+        parts, started = shown(manager), settings(manager)
+        assert ("delay", "event", "btn") in parts
+        await manager._reload_by_button("input", manager.inputs.reload_inputs)
+        await manager._reload_by_button("output", manager.outputs.reload_outputs)
+        assert shown(manager) == parts and settings(manager) == started
+        assert "event 'btn', actions.single[0].delay" in manager.failed_reloads["input"]
+
+
+async def test_a_cover_group_that_does_not_read_goes_on_and_a_new_one_is_built(application):
+    groups = "cover_group: [{{id: 9, covers: ['5', slats]{}}}{}]\n"
+    old = WRITTEN.replace("cover_group: [{id: 9, covers: ['5', slats]}]\n", groups.format("", ""))
+    async with application(old) as ctl:
+        manager = ctl.manager
+        group = manager.covers.get_cover_group("9")
+        why = await reload(manager, WRITTEN.replace(
+            "cover_group: [{id: 9, covers: ['5', slats]}]\n", groups.format(", show_in_ha: maybe", ", {id: 10, covers: [slats, '5']}, 7")))
+        assert "cover_group '9': " in why["cover_group"] and "show_in_ha" in why["cover_group"]
+        assert manager.covers.get_cover_group("9") is group and manager.covers.get_cover_group("10") is not None
+        assert await reload(manager, WRITTEN) == {}
+        assert manager.covers.get_cover_group("10") is None
+
+
+async def test_an_entry_new_to_a_reload_is_built_as_by_a_start(application):
+    """It did not run before, so there is nothing that could go on as it was."""
+    added = "  - {id: new, boneio_input: in_09, actions: {single: [{action: output, boneio_output: fan, delay: -1s}, {acton: x}]}}\n"
+    async with application(WRITTEN) as ctl:
+        why = await reload(ctl.manager, WRITTEN.replace("binary_sensor:\n", added + "binary_sensor:\n"))
+        assert "event 'new', actions.single[0].delay: " in why["event"]
+        assert len(settings(ctl.manager)["input 'new'"]["_actions"]["single"]) == 1
+
+
+async def test_switches_that_would_set_each_other_for_ever_do_not_by_a_reload(application):
+    flag = "{{id: {0}, name: {0}, actions: {{on_turn_on: [{2}], on_turn_off: [{2}]}}}}"
+    step = "{{action: virtual_switch, boneio_virtual_switch: {0}{1}}}"
+    loop = "virtual_switch: [" + ", ".join(
+        (flag.format("a", "", step.format("b", ", delay: 5s")), flag.format("b", "", step.format("a", "")))) + "]\n"
+    old = WRITTEN[:WRITTEN.index("virtual_switch: [")] + loop + WRITTEN[WRITTEN.index("schedule:\n"):]
+    async with application(WRITTEN) as ctl:
+        assert "for ever" in (await reload(ctl.manager, old))["virtual_switch"]
+        flags = settings(ctl.manager)
+        assert flags["flag 'a'"]["_actions"]["on_turn_on"] == [] and flags["flag 'b'"]["_actions"]["on_turn_on"]
