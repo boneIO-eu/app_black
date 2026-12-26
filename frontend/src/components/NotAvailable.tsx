@@ -1,30 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useAppInit } from '@/contexts/AppInitContext';
 import { useTranslation } from '@/hooks/useTranslation';
+import { reloadWithoutServiceWorker } from '@/utils/freshReload';
 import { alreadyReloadedFor, noteReloadFor, readUpdateMark } from '@/utils/updateGuard';
-
-/**
- * Drop this page's service worker and its precache, then reload.
- *
- * Only this scope's: behind a proxy several controllers can share the origin.
- * index.html is served no-store, so the reload gets the new shell straight
- * from the network instead of waiting for a new service worker to download
- * the whole build from a controller that is still starting up.
- */
-async function reloadWithoutServiceWorker(): Promise<void> {
-  try {
-    const registration = await navigator.serviceWorker?.getRegistration();
-    if (registration) {
-      const scope = registration.scope;
-      await registration.unregister();
-      const names = await window.caches?.keys() ?? [];
-      await Promise.all(names.filter(n => n.includes(scope)).map(n => window.caches.delete(n)));
-    }
-  } catch {
-    // Reload anyway: on plain http there is no service worker to begin with.
-  }
-  window.location.reload();
-}
 
 /** Full screen for a controller that does not answer, or a panel that is stale. */
 const NotAvailable = () => {

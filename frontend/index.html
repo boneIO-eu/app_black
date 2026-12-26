@@ -3,6 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <script>
+      function boneioReload() {
+        var reload = function () { location.reload(); };
+        var sw = navigator.serviceWorker;
+        if (!sw) return reload();
+        sw.getRegistration().then(function (r) { return r && r.unregister(); }).then(reload, reload);
+      }
       // A service worker that took over mid-load can leave this page asking
       // for scripts of a build that is gone: the server answers with
       // index.html, the module fails its MIME check, and the page stays
@@ -18,10 +24,7 @@
         } catch (_) {
           return;
         }
-        var reload = function () { location.reload(); };
-        var sw = navigator.serviceWorker;
-        if (!sw) return reload();
-        sw.getRegistration().then(function (r) { return r && r.unregister(); }).then(reload, reload);
+        boneioReload();
       }, true);
     </script>
     <link rel="icon" type="image/svg+xml" href="/boneio_fav.svg" />
@@ -44,6 +47,55 @@
       }
     </script>
     <div id="root"></div>
+    <script>
+      // Says why the panel did not open, instead of an empty page. In plain old
+      // JavaScript, since the browser may be too old for the rest. The first
+      // thing the panel draws takes the place of this message.
+      (function () {
+        var root = document.getElementById('root');
+        var language = '';
+        try { language = localStorage.getItem('boneio-language') || ''; } catch (_) { /* none */ }
+        var pl = /^pl/i.test(language || navigator.language || '');
+        var reasons = {
+          script: pl ? 'Skrypt panelu się nie wczytał.' : 'A script of the panel did not load.',
+          old: pl ? 'Ta przeglądarka jest za stara dla panelu.' : 'This browser is too old for the panel.',
+          slow: pl ? 'Panel wczytuje się dłużej niż 30 s.' : 'The panel has been loading for more than 30 s.'
+        };
+        function show(reason) {
+          if (root.firstChild) return;
+          var box = document.createElement('div');
+          box.setAttribute('role', 'alert');
+          box.style.cssText = 'min-height:100vh;display:flex;flex-direction:column;align-items:center;' +
+            'justify-content:center;gap:16px;padding:24px;box-sizing:border-box;text-align:center;' +
+            'background:#1a1a2e;color:#e0e0e0;font:16px/1.5 system-ui,sans-serif';
+          function add(tag, text) {
+            var element = document.createElement(tag);
+            element.style.cssText = 'margin:0;max-width:36rem;overflow-wrap:anywhere';
+            element.textContent = text;
+            box.appendChild(element);
+            return element;
+          }
+          add('h1', pl ? 'Panel się nie otworzył' : 'The panel did not open').style.fontSize = '24px';
+          add('p', reason);
+          add('p', pl ? 'Sterownik może działać normalnie: to dotyczy tylko tej strony.'
+            : 'The controller may well be working: this is about this page only.');
+          add('p', (pl ? 'Wersja panelu: ' : 'Panel version: ') + '__APP_VERSION__');
+          var button = add('button', pl ? 'Odśwież' : 'Reload');
+          button.style.cssText = 'padding:10px 24px;border:0;border-radius:8px;background:#c22b46;color:#fff;' +
+            'font:inherit;font-weight:600;cursor:pointer';
+          button.addEventListener('click', boneioReload);
+          root.appendChild(box);
+        }
+        addEventListener('error', function (e) {
+          var script = e.target && e.target.tagName === 'SCRIPT';
+          if (!script && !e.message) return;
+          // Not at once: the handler above may be reloading the page already.
+          setTimeout(function () { show(script ? reasons.script : e.message); }, 3000);
+        }, true);
+        if (!('noModule' in document.createElement('script'))) show(reasons.old);
+        setTimeout(function () { show(reasons.slow); }, 30000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

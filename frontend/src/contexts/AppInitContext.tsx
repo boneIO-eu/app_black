@@ -11,6 +11,7 @@ import { createContext, useContext, useState, useEffect, useCallback, useRef, ty
 import axios from '@/api/axios';
 import { prefetchConfig } from '@/api/configCache';
 import { forgetNotApplied } from '@/api/notApplied';
+import { showFailureOf } from '@/utils/freshReload';
 import { writeProvisioningHint } from '@/utils/provisioning';
 import {
   clearUpdateMark,
@@ -196,6 +197,7 @@ export function AppInitProvider({ children }: { children: ReactNode }) {
   const bootId = useRef<string | undefined>(undefined);
 
   const fetchInit = useCallback(async () => {
+    let failure: unknown;
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
       try {
         const { data: initData } = await axios.get('/api/init');
@@ -223,13 +225,15 @@ export function AppInitProvider({ children }: { children: ReactNode }) {
         // Warm /api/config cache in background so UISettings loads instantly
         prefetchConfig();
         return;
-      } catch {
+      } catch (error) {
+        failure = error;
         if (attempt < MAX_RETRIES) {
           await new Promise(resolve => setTimeout(resolve, RETRY_DELAY));
         }
       }
     }
     // All retries exhausted
+    showFailureOf(failure);
     updatePanelState(false, null);
     setIsApiAvailable(false);
     setIsLoading(false);

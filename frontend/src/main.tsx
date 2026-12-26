@@ -5,6 +5,7 @@ import './index.css'
 import 'uplot/dist/uPlot.min.css'
 
 import App from './App.tsx'
+import ErrorBoundary from './components/ErrorBoundary'
 
 // Register service worker after initial load to avoid competing with
 // critical /api/init and /api/config requests on BBB's single-threaded backend.
@@ -55,6 +56,8 @@ window.addEventListener('vite:preloadError', (event) => {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
+    <ErrorBoundary>
       <App />
+    </ErrorBoundary>
   </StrictMode>,
 )

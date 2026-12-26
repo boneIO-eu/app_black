@@ -6,6 +6,19 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+### 🛟 When boneIO does not start
+
+- **The panel's address says why**, and so does the display: an error in the configuration
+  with its file and line, a crash, a damaged installation, or a start that hangs. The page
+  needs no account and never shows the full message; for that, sign in to recovery or read
+  the log.
+- **A panel that fails no longer takes the outputs down.** boneIO used to restart over and
+  over when only the panel did not work, for example with its port taken. Now the panel
+  alone is started again. A browser that connected during a start and sent nothing can no
+  longer keep the panel from opening.
+- **An error in the panel itself shows a message** and a Reload button instead of an empty
+  page, and the other pages keep working.
+
 ### 🔌 Modbus
 
 - **A changed or damaged Modbus definition file is named**, with what helps: installing

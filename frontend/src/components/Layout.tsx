@@ -1,4 +1,6 @@
 import { ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
+import ErrorBoundary from './ErrorBoundary';
 import Navigation, { BottomNav } from './Navigation';
 import ControllerAlarmBanner from './ControllerAlarmBanner';
 import StartupBanner from './StartupBanner';
@@ -22,6 +24,7 @@ interface LayoutProps {
 
 
 export default function Layout({ children, fullHeight = false }: LayoutProps) {
+  const { pathname } = useLocation();
 
   return (
     // A one-cell grid, as the daisyUI drawer that used to wrap this was: the
@@ -44,7 +47,7 @@ export default function Layout({ children, fullHeight = false }: LayoutProps) {
             fullHeight ? "overflow-hidden" : "overflow-y-auto stg-backdrop",
           )}
         >
-          {children}
+          <ErrorBoundary page={pathname}>{children}</ErrorBoundary>
         </main>
         <BottomNav />
       </div>

@@ -30,6 +30,8 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
+      // index.html names the version too, for when the bundle does not run.
+      { name: 'panel-version', transformIndexHtml: (html: string) => html.replace('__APP_VERSION__', appVersion()) },
       // basicSsl(),
       VitePWA({
         registerType: 'autoUpdate',
