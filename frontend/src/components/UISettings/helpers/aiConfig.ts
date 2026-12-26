@@ -11,7 +11,7 @@ import type { JsonSchema } from '@/types/jsonSchema';
 import type { OutputGroupRecord } from '../ActionFields/types';
 import { normalizeOutputs } from './outputUtils';
 import { normalizeCovers } from './coverUtils';
-import { ACTION_FIELDS, remoteCoverEntities, validateAction } from '../ActionFields/helpers';
+import { ACTION_FIELDS, MELODIES, isBuzzer, remoteCoverEntities, validateAction } from '../ActionFields/helpers';
 
 export type AiEntityType = 'event' | 'binary_sensor';
 
@@ -159,6 +159,7 @@ function getLocalOutputOptions(allOutputs: OutputEntity[] = [], allOutputGroups:
     id: output.id,
     name: output.name || output.id,
     output_type: output.kind || 'switch',
+    plays_melodies: isBuzzer(output) || undefined,
     area: output.area,
     area_name: output.area ? areaMap.get(output.area) || output.area : undefined,
     kind: 'output',
@@ -292,7 +293,7 @@ export function buildAiConfigContext<T extends SupportedEntity>({
       for (const [slot, slotActions] of Object.entries(actions)) {
         if (Array.isArray(slotActions) && slotActions.length > 0) {
           actionSummary[slot] = slotActions.map((a) => {
-            if (a.action === 'output') return `output:${a.boneio_output || '?'} ${a.action_output || 'TOGGLE'}`;
+            if (a.action === 'output') return `output:${a.boneio_output || '?'} ${a.action_output || (a.melody ? 'ON' : 'TOGGLE')}${a.melody ? ` melody:${a.melody}` : ''}`;
             if (a.action === 'cover') return `cover:${a.boneio_cover || '?'} ${a.action_cover || 'TOGGLE'}`;
             if (a.action === 'mqtt') return `mqtt:${a.topic || '?'}`;
             return a.action || '?';
@@ -321,6 +322,7 @@ export function buildAiConfigContext<T extends SupportedEntity>({
     available_action_types: actionTypeOptions,
     action_output_options: actionOutputOptions,
     action_cover_options: actionCoverOptions,
+    melody_options: [...MELODIES],
     available_outputs: getLocalOutputOptions(allOutputs, allOutputGroups, allAreas),
     available_covers: getLocalCoverOptions([...allCovers, ...remoteCoverEntities(allOutputs, allRemoteDevices)], allAreas),
     available_areas: allAreas.map((area) => ({ id: area.id, name: area.name })),
@@ -356,6 +358,7 @@ export function buildAiConfigPrompt<T extends SupportedEntity>(params: BuildAiCo
     '- Each output in available_outputs has an output_type field: "light" or "switch".',
     '- For "switch" outputs: use action_output values like TOGGLE, ON, OFF.',
     '- For "light" outputs: you can also use BRIGHTNESS_UP, BRIGHTNESS_DOWN, BRIGHTNESS_UP_CYCLE, BRIGHTNESS_DOWN_CYCLE, SET_BRIGHTNESS, CYCLE_COLOR, CYCLE_PRESET.',
+    '- An output with plays_melodies is the buzzer: with action_output ON and melody set to one of melody_options it plays that once instead of staying on.',
     '- Use the action_output_options list from the context to see all valid values.',
     '',
     'Remote devices:',
@@ -432,6 +435,10 @@ function validateAndNormalizeAction(
       errors.push(`${slot}[${actionIndex + 1}]: ${t('event_form.ai_invalid_cover_action')}`);
     }
     sanitized.action_cover = actionCover as Action['action_cover'];
+  }
+
+  if (sanitized.melody !== undefined && !(MELODIES as readonly unknown[]).includes(sanitized.melody)) {
+    errors.push(`${slot}[${actionIndex + 1}]: ${t('event_form.ai_invalid_melody')}`);
   }
 
   // Whether the outputs, covers and remote devices it names exist is the

@@ -11,6 +11,17 @@ export const LIGHT_FIELDS = [
   'colors', 'presets',
 ];
 
+/** The melodies a buzzer plays, as boneio/const.py MELODIES. */
+export const MELODIES = ['click', 'confirm', 'error', 'doorbell', 'entry', 'warning', 'fanfare', 'sos'] as const;
+
+/** Whether an `output` entry is the buzzer, by its kind or by its terminal. */
+export const isBuzzer = (output: OutputEntity): boolean =>
+  !output.device_id && (output.kind === 'buzzer' || output.boneio_output?.toLowerCase() === 'buzzer');
+
+/** "Melody SOS": what an action with a melody does. */
+export const melodyLabel = (melody: string, t: (key: string) => string): string =>
+  `${t('actions.melody')} ${formatActionLabel(`melody_${melody}`, t)}`;
+
 /**
  * The id the controller registers a remote_outputs entry under: its own, or
  * the device and its output joined, as boneio/core/manager/manager.py builds it.
@@ -23,7 +34,7 @@ export const remoteOutputId = (entry: { id?: string; device_id?: string; output_
  * only these fields (plus 'action') are preserved.
  */
 const ALLOWED_FIELDS_BY_ACTION: Record<string, string[]> = {
-  output: ['boneio_output', 'action_output', ...LIGHT_FIELDS],
+  output: ['boneio_output', 'action_output', 'melody', ...LIGHT_FIELDS],
   cover: ['boneio_cover', 'action_cover', 'data', 'restore_tilt'],
   mqtt: ['topic', 'action_mqtt_msg'],
   virtual_switch: ['boneio_virtual_switch', 'action_output'],

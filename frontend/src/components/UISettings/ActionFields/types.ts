@@ -65,6 +65,8 @@ export type ActionDef = {
   boneio_output?: string;
   boneio_virtual_switch?: string;
   action_output?: string;
+  /** Played once by a buzzer, with action_output ON. */
+  melody?: string;
 
   // cover
   boneio_cover?: string;

@@ -73,6 +73,8 @@ export interface Action {
   action_cover?: CoverAction;
   /** Output action type */
   action_output?: OutputAction;
+  /** Melody a buzzer plays once */
+  melody?: string;
   /** MQTT message payload */
   action_mqtt_msg?: string;
   /** Extra data (for cover position/tilt) */

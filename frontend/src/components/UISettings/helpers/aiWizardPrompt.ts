@@ -95,7 +95,7 @@ export function buildAiWizardPrompt<T extends SupportedEntity>(params: WizardPro
     '- "actions": object with click type keys, each containing an array of action objects',
     '',
     'Action object fields: action, boneio_output, action_output, boneio_cover, action_cover,',
-    'brightness, color_temp, transition, topic, action_mqtt_msg.',
+    'brightness, color_temp, transition, topic, action_mqtt_msg, melody (one of melody_options, with action_output ON, only on an output with plays_melodies).',
     'Only include fields relevant to the action type.',
     '',
     '=== EXAMPLE FINAL JSON ===',

@@ -5,7 +5,7 @@
  * is ~250px tall whether it says one thing or ten, which turned "this switch
  * turns on two lights" into a page of scrolling.
  */
-import { formatActionLabel, remoteOutputId } from '../ActionFields/helpers';
+import { formatActionLabel, melodyLabel, remoteOutputId } from '../ActionFields/helpers';
 import { resolveId } from './slugifyId';
 
 /** One action, as the config carries it. Its fields depend on `action`. */
@@ -85,7 +85,10 @@ export function actionSummary(
   let line: string;
   switch (kind) {
     case 'output':
-      line = join(verb('action_output', 'TOGGLE'), nameOf(str(action.boneio_output), entities.allOutputs));
+      line = join(
+        action.melody ? melodyLabel(str(action.melody), t) : verb('action_output', 'TOGGLE'),
+        nameOf(str(action.boneio_output), entities.allOutputs),
+      );
       break;
     case 'cover':
       // A remote cover is a remote_outputs entry, listed with the outputs.

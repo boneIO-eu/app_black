@@ -10,7 +10,8 @@ import SearchableEntityPicker from '../SearchableEntityPicker';
 import type { EntityItem } from '../EntitySelectDropdown';
 import type { OutputActionProps, OutputGroupEntity, OutputGroupRecord } from './types';
 import type { OutputEntity } from '@/types/config';
-import { LIGHT_FIELDS, formatActionLabel } from './helpers';
+import { LIGHT_FIELDS, formatActionLabel, isBuzzer } from './helpers';
+import MelodyField from './MelodyField';
 import RemoteOutputFields from './RemoteOutputFields';
 import { findZigbeeTarget } from '../helpers/zigbeeEntries';
 import { outputBadgeClass, outputId, outputTypeBadge, useRemoteOutputPicker } from '../helpers/outputPicker';
@@ -51,10 +52,12 @@ const OutputAction: React.FC<OutputActionProps> = ({
   // A remote cover may carry the same id; it is not what an output action drives.
   const remoteEntry = allOutputs.find((o) => !!o.device_id && o.output_type !== 'cover' && outputId(o) === target);
 
+  const plays = !!action.melody || allOutputs.some((o) => isBuzzer(o) && outputId(o) === target);
+
   /** A new target: drop the deprecated 'pin' and what only the old target took. */
   const selectTarget = (picked: string) => {
     const value = picker.pick(picked, allOutputGroups.filter(isOutputGroup).map((g) => g.id));
-    const changes: Record<string, unknown> = { pin: undefined, boneio_output: value };
+    const changes: Record<string, unknown> = { pin: undefined, boneio_output: value, melody: undefined };
     for (const key of LIGHT_FIELDS) changes[key] = undefined;
     if (action.action_output && !OUTPUT_ONLY_ACTIONS.includes(action.action_output)) {
       changes.action_output = 'TOGGLE';
@@ -153,8 +156,8 @@ const OutputAction: React.FC<OutputActionProps> = ({
             <span className="label-text font-medium">{t('event_form.action_output')}</span>
           </label>
           <Select
-            value={action.action_output || 'TOGGLE'}
-            onValueChange={(value) => onUpdate('action_output', value)}
+            value={action.action_output || (action.melody ? 'ON' : 'TOGGLE')}
+            onValueChange={(value) => onUpdate('__batch', { action_output: value, ...(value !== 'ON' && { melody: undefined }) })}
           >
             <SelectTrigger className="w-full">
               <SelectValue placeholder="Select action..." />
@@ -169,6 +172,7 @@ const OutputAction: React.FC<OutputActionProps> = ({
           </Select>
         </div>
       )}
+      {plays && <MelodyField output={target} melody={action.melody} onUpdate={onUpdate} t={t} />}
     </>
   );
 };

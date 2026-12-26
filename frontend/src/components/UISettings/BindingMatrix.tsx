@@ -19,7 +19,7 @@ import type { Action, AreaEntity, RemoteDeviceEntity } from '@/types/config';
 import type { ConfigRecord, JsonSchema } from '@/types/jsonSchema';
 import type { OutputGroupRecord } from './ActionFields/types';
 import { useWithLiveLists } from '@/hooks/useLiveLists';
-import { remoteOutputId } from './ActionFields/helpers';
+import { melodyLabel, remoteOutputId } from './ActionFields/helpers';
 import { normalizeCover, normalizeCovers } from './helpers/coverUtils';
 
 // ---------------------------------------------------------------------------
@@ -32,6 +32,8 @@ interface Binding {
   actionType: string; // 'output' | 'cover'
   targetId: string;   // boneio_output / boneio_cover
   actionValue: string; // TOGGLE / ON / OFF / OPEN / CLOSE / STOP
+  /** What a buzzer plays instead of being turned on. */
+  melody?: string;
 }
 
 /** Resolved input row. */
@@ -225,9 +227,9 @@ const CLICK_TYPE_TO_TAB: Record<string, string> = {
  * Get a short label for a binding cell using i18n.
  * e.g. "1× PRZ" for single-click toggle (PL).
  */
-function bindingLabel(b: Binding, t: (key: string) => string): string {
+export function bindingLabel(b: Binding, t: (key: string) => string): string {
   const click = CLICK_TYPE_LABELS[b.clickType] || b.clickType;
-  const shortKey = ACTION_SHORT_KEYS[b.actionValue];
+  const shortKey = b.melody ? 'short_melody' : ACTION_SHORT_KEYS[b.actionValue];
   const act = shortKey ? t(`actions.${shortKey}`) : b.actionValue;
   return `${click} ${act}`;
 }
@@ -236,7 +238,8 @@ function bindingLabel(b: Binding, t: (key: string) => string): string {
  * Get a verbose label for tooltip using i18n.
  * e.g. "single → Przełącz"
  */
-function bindingTooltip(b: Binding, t: (key: string) => string): string {
+export function bindingTooltip(b: Binding, t: (key: string) => string): string {
+  if (b.melody) return `${b.clickType} → ${melodyLabel(b.melody, t)}`;
   const actionKey = `actions.${b.actionValue.toLowerCase()}`;
   const translated = t(actionKey);
   const actionLabel = translated !== actionKey ? translated : b.actionValue;
@@ -281,7 +284,7 @@ export function extractInputs(formData: BindingFormData): InputRow[] {
       for (const action of actions) {
         const { targetId, actionType, actionValue } = extractTargetId(action);
         if (targetId) {
-          bindings.push({ clickType: ct, actionType, targetId, actionValue });
+          bindings.push({ clickType: ct, actionType, targetId, actionValue, ...(action.melody && { melody: action.melody }) });
         }
       }
     }
@@ -309,7 +312,7 @@ export function extractInputs(formData: BindingFormData): InputRow[] {
       for (const action of actions) {
         const { targetId, actionType, actionValue } = extractTargetId(action);
         if (targetId) {
-          bindings.push({ clickType: ct, actionType, targetId, actionValue });
+          bindings.push({ clickType: ct, actionType, targetId, actionValue, ...(action.melody && { melody: action.melody }) });
         }
       }
     }

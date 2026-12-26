@@ -6,6 +6,7 @@ import React from 'react';
 import { useTranslation } from '@/hooks/useTranslation';
 import { normalizeCovers } from '../helpers/coverUtils';
 import { normalizeOutputs } from '../helpers/outputUtils';
+import { melodyLabel } from '../ActionFields/helpers';
 import type { AreaEntity, CoverEntity, OutputEntity } from '@/types/config';
 import type { ActionCondition, ActionDef } from '../ActionFields/types';
 
@@ -169,7 +170,7 @@ function resolveActionTarget(
     target = action.topic;
   }
 
-  const verb = action.action_output || action.action_cover || '';
+  const verb = action.action_output || action.action_cover || (action.melody ? 'ON' : '');
 
   return { target, verb, areaName };
 }
@@ -214,7 +215,9 @@ const ActionDetails: React.FC<ActionDetailsProps> = ({ item, allAreas, allOutput
                       <span className="text-base-content/80 break-all">{target}</span>
                     )}
                     {verb && (
-                      <span className="badge badge-ghost badge-xs font-mono uppercase shrink-0">{verb}</span>
+                      <span className="badge badge-ghost badge-xs font-mono uppercase shrink-0">
+                        {action.melody ? melodyLabel(action.melody, t) : verb}
+                      </span>
                     )}
                     {areaName && (
                       <span className="text-base-content/50 shrink-0">📍 {areaName}</span>

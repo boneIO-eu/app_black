@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { extractInputs, extractOutputs } from './BindingMatrix';
+import { bindingLabel, bindingTooltip, extractInputs, extractOutputs } from './BindingMatrix';
 
 /** A remote output is bound by an output or cover action on its remote_outputs id. */
 describe('BindingMatrix - remote outputs', () => {
@@ -25,6 +25,20 @@ describe('BindingMatrix - remote outputs', () => {
     expect(row.bindings.map((b) => b.targetId)).toEqual(['esp_hall_lamp', 'blind']);
     for (const b of row.bindings) expect(columnIds.has(b.targetId)).toBe(true);
     expect(columns.find((c) => c.id === 'esp_hall_lamp')?.remoteDevice).toBe('esp-hall');
+  });
+});
+
+describe('BindingMatrix - melodies', () => {
+  it('tells a melody from turning the buzzer on', () => {
+    const [row] = extractInputs({
+      local_inputs: [{ id: 'in_01', actions: { single: [
+        { action: 'output', boneio_output: 'buzzer', action_output: 'ON', melody: 'sos' },
+        { action: 'output', boneio_output: 'buzzer', action_output: 'ON' },
+      ] } }],
+    } as Parameters<typeof extractInputs>[0]);
+    const t = (key: string) => key;
+    expect(row.bindings.map((b) => bindingLabel(b, t))).toEqual(['1× actions.short_melody', '1× actions.short_on']);
+    expect(row.bindings.map((b) => bindingTooltip(b, t))).toEqual(['single → actions.melody melody sos', 'single → ON']);
   });
 });
 
