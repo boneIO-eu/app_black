@@ -6,272 +6,124 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
-- **No siren, heater or gate relay stays on after a change.** An alarm disarmed or
-  saved just as its siren came on left the siren sounding. A thermostat that was
-  changed or removed while heating left its heater on, and a gate saved during its
-  pulse left its relay on. They are turned off now, also when the application
-  stops. A changed thermostat goes on heating as long as it knows the
-  temperature. An alarm that is triggered cannot be armed before it is disarmed.
-- **Two thermostats can share one heater, and two alarms one siren.** The heater
-  stays on until the last room that calls for heat is warm, and the siren until
-  the last alarm that sounds it ends. Before, the first to finish turned it off
-  for both.
-- **After a power cut or a restart nothing that was on is left without an end.**
-  - Alarm: one that was triggered is triggered again. Its siren sounds for its
-    full time, unless you disarm it, and then the alarm is as before: armed, or
-    disarmed after a panic trigger. A siren on another device sounds once that
-    device is connected again, except over MQTT, which does not tell whether a
-    controller got the command. An entry delay starts anew. A siren that is on
-    although no alarm was triggered is turned off. Arming and disarming are
-    stored at once; a power cut in the next seconds could undo them.
-  - Valves and pumps of irrigation are turned off. An interrupted cycle does not
-    go on; the next one starts as scheduled.
-  - Heater: it stays on until its thermostat reads the temperature and decides. It
-    is turned off if no temperature comes within 5 minutes, or at once if the
-    thermostat is off.
-  - Gate relays are turned off.
-- **Disarming leaves alone what the alarm did not turn on.** A light that belongs to
-  an alarm was turned off by every disarm, also when the alarm had not been
+### ⚠️ After the update
+
+Worth a look on every controller; the rest needs nothing from you.
+
+- **Alarm: "Allow control from the panel" now holds after a restart.** It was lost at
+  each restart. An alarm where it was ever switched on can be armed and disarmed in
+  the panel again, by every account, and without a code if the alarm has none.
+- **A triggered alarm sounds again after a restart or a power cut**, for its full
+  time, until you disarm it.
+- **`probability` on an action works.** Until now the action always ran. Remove it
+  from an action that should run every time.
+- **The shortest and longest hold of a long press hold after a restart.** Until now
+  they worked only until the next restart, and then the action ran on every long press.
+- **Actions that nobody can run are taken out of config.yaml**: those without a target
+  or with a misspelt key, such as `acton: output`. They never did anything. Settings →
+  Maintenance → Hardware errors lists each until the next restart, and the original is
+  in the `backups` folder, for example in `backups/config.yaml.pre-v8`.
+- **Watering times such as `18:00:00` or `6` are read as they are meant.** Schedules
+  written so did not water at that time before. A time that does not read, such as
+  `noon`, waters no more at 06:00: that run is left out and listed.
+- **At every start the valves and pumps of irrigation that is not running are turned
+  off**, and so is the relay of a gate.
+- **A remote input's action with `repeat` and no `repeat_interval` repeats every 0.8 s**,
+  as everywhere else. It was 1 s.
+- **If you ran a development build of 1.7:**
+  - Look under `remote_inputs` in config.yaml for a `delay` or `transition` that is a
+    bare number, and give it its unit. 1.6 took `delay: 120` there for two minutes,
+    1.7 for 0.12 s. An update from 1.6 writes `120s`; a development build has already
+    passed that step.
+  - Actions that named their output or cover by `pin`, as configurations from before
+    1.0 do, were removed. They are in the `.pre-v8` copy in `backups`. An update from
+    1.6 keeps them, as `boneio_output` or `boneio_cover`.
+
+### 🛠️ The update
+
+- **Whatever configuration 1.6 started with, the update starts with.** An unfinished
+  action, a delay below 0, two groups with one ID, a misspelt key and the like ended in
+  recovery mode. The controller now starts without the part that does not read, leaves
+  config.yaml as it is and lists the place under Settings → Maintenance → Hardware
+  errors. A save still refuses it. An empty field, such as `min_duration:`, is nothing
+  written.
+- **An upgrade never leaves a config.yaml that does not load**, nor half of one after a
+  power cut or with a full disk. Going back to an older 1.7 warns you when that version
+  would not start on the files.
+
+### 🚨 Alarm, heating, gates and irrigation
+
+- **Saving one template leaves the others running.** A save of a thermostat used to
+  silence a sounding siren, break off an entry or exit delay and stop watering. An alarm
+  that is itself changed still starts from its last armed or disarmed state.
+- **An alarm goes on when one of its outputs is deleted or comes back.** The missing
+  output is named. One that is there again joins at once, and sounds if the alarm is
   triggered.
-- **No valve or pump stays open when watering is stopped, paused or changed while
-  it starts.** An OFF or a save that came during a pump or valve delay, or while
-  a relay was just switching, let the start go on: the valve opened afterwards and
-  nothing closed it. A pause now turns off the pump too, the last zone is closed
-  before a cycle repeats, and a water source chosen during a cycle no longer
-  leaves the running one on. When an idle irrigation controller is saved or
-  removed, its valves and pumps that are on are turned off.
-- **Saving templates or irrigation reads times as a start does.** A time without a
-  unit is in milliseconds, but a save took it for seconds until the next restart:
-  `run_duration: 300000` watered for days instead of five minutes. An entry that
-  cannot be read is named, and what it configured goes on as it was.
-- **"Allow control from the panel" of an alarm survives a restart.** It worked only
-  from a save of the templates until the next restart. Check your alarms after
-  this update: one where the option was ever switched on can be armed and
-  disarmed in the panel again, by every account, and without a code if the alarm
-  has none.
-- **Saving one template leaves the others running.** A save of a thermostat used
-  to build every thermostat, alarm, gate and irrigation controller again: it
-  silenced a sounding siren, broke off the exit or entry delay of an alarm and
-  stopped watering. Now only the entry that changed is built again, also one
-  whose output was missing and is there now. The others keep their state and
-  timers, and thermostats the temperature and mode set from Home Assistant. An
-  alarm entry that is itself changed still starts from its last armed or disarmed
-  state.
-- **An alarm goes on when one of its outputs is deleted or comes back.** With its
-  siren deleted, the next save of any template built the alarm again: a triggered
-  one fell silent, and an entry or exit delay was over. Now it keeps its state, the
-  save and Hardware errors name the output that is missing, and a siren that sounds
-  is turned off when the alarm ends. An output that is there again joins the alarm
-  at once, and sounds if the alarm is triggered.
-- **A save of the ADC sensors takes effect at once.** It used to wait for the
-  next restart, with nothing saying so. A sensor you remove stops sending
-  readings, and one with a new ID sends them under that ID.
-- **Saving the 1-Wire sensors no longer restarts the application.** With an
-  interval written in config.yaml, the next reading after a save ended the
-  whole application, and a sensor added by a save showed all its decimals
-  until a restart. A changed filter, interval or ID now applies at once, and a
-  removed sensor stops being read.
-- **A sensor whose reading fails unexpectedly shows no value** and is read
-  again a minute later. It used to stop the application.
-- **An ADC or 1-Wire sensor set not to show in Home Assistant leaves it with
-  the save**, not with the next restart.
-- **An upgrade never leaves a config.yaml that does not load.** In a file
-  written by hand with a section on one line, such as `boneio: {name: black}`,
-  the first start after an upgrade broke the file, and the next one ended in
-  recovery mode. Every change an upgrade makes is now read back before it is
-  written, and a form that cannot be changed stays as it is. A power cut, a full
-  disk or a folder that cannot be written in the middle of an upgrade loses
-  nothing either: the controller starts with the whole configuration, and a
-  later start writes the rest. What is still to be written is not lost when you
-  save a section, and going back to an older 1.7 warns you when that version
-  would not start on the files as they are.
-- **An action with a misspelt key in config.yaml no longer ends in recovery
-  mode.** The controller starts without that one action and says under Settings
-  > Hardware errors which it is. The configuration check and a reload name it
-  too, and a reload leaves the input doing what it did before.
-- **Whatever configuration 1.6 started with, the update starts with.** A
-  schedule whose only action drove a device no longer in the remote devices, an
-  action nobody finished filling in, a delay below 0, an action both repeated
-  and delayed, two output groups with one ID, or a remote input with a field its
-  action does not take ended in recovery mode after the update to 1.7. The
-  controller now starts without the part that does not read, leaves
-  config.yaml as it is, and lists each such place under Settings > Hardware
-  errors until you correct it. A save still refuses them, and saving something
-  else does not take the entry away. The same mistake in many entries is one
-  line, and the place is in words: "single click, action 1".
-- **Actions that nobody can run are taken out by the update, and it says which.** An
-  action without a target or with a misspelt key, such as `acton: output`, never did
-  anything. Settings → Maintenance → Hardware errors lists each until the next
-  restart: the entry, the place, and the copy in the `backups` folder that has the
-  original, such as `backups/config.yaml.pre-v8`.
-- **A remote output or input whose device is not in the remote devices is named**
-  under Hardware errors and by `boneio_diagnose`. The update makes such an entry of an
-  old action on a device that is gone; nothing said why it did nothing.
-- **An empty field in config.yaml, such as `min_duration:` with nothing after it, is
-  nothing written.** It was listed as a value that does not read.
-- **A `delay` without a unit in an action of a remote input is seconds again
-  after the update.** 1.6 took `delay: 120` there for two minutes, and 1.7 for
-  0.12 s. The update now writes `120s`, and does the same for `transition`.
-  **If you ran a development build of 1.7**, it has already passed that step:
-  look for a `delay` or `transition` that is a bare number under
-  `remote_inputs` in config.yaml, and give it its unit.
-- **An action that names its output or cover by `pin`, as configurations from
-  before 1.0 do, keeps working after the update.** It was taken for one that
-  does nothing and removed. The update now writes `boneio_output` or
-  `boneio_cover` in its place. If a development build of 1.7 has removed such
-  actions, they are in the `.pre-v8` copy in the `backups` folder.
-- **Saving a section kept in config.yaml keeps the comments at the left margin
-  inside it**, above the section. Such a comment used to end the section, and
-  the rest of it was left in the file. A form that cannot be saved is refused
-  with what to change in it.
-- **The shortest and longest hold of a long press action work after a restart
-  too**, and so do the click sequences a remote input sends over MQTT. The
-  panel offered them, but a start left them out, so the action ran on every
-  long press until the input was saved again. After a double or single click
-  the hold that follows counts, and 0 is no limit. For a button on a CAN module
-  or on another boneIO Black over CAN the time of a hold is not known: the
-  action runs on every long press, and the panel says so instead of offering
-  the limits. A value in config.yaml that is no time is left out with a warning
-  in the log, and a shortest hold that is not below the longest is refused when
-  you save it.
-- **A save applies the same settings as a restart.** After saving the inputs,
-  an action with a condition such as "30 minutes after sunset" ran at any
-  time of day, and saving the schedules stopped those with an offset or a random
-  spread, until the next restart. Durations written in config.yaml without a
-  unit were read as seconds after a save instead of milliseconds: a cover could
-  keep its relay on for hours. A setting you take out goes back to its default,
-  and a save that changes nothing no longer cancels a delayed action.
-- **The panel says when not everything saved works, and why.** After saving a
-  section, approving a proposal or adding a device, an entry that the
-  controller could not apply is listed with the reason at the top of the panel,
-  until you close it, save that section again without errors or the controller
-  restarts. Before, the
-  panel showed such a save as done.
-- **Settings → Backups loads a whole configuration from one YAML text.** Paste
-  it or choose a `.yaml` file, for example one downloaded from the demo. The
-  panel shows what would change section by section, and the ticked sections are
-  saved together or not at all, after a backup. The board, broker, panel and
-  access settings of the controller stay as they are, and a file made for
-  another controller type is refused.
-- **Outputs on a PCF8575 come back as they were saved.** After a start and after
-  every save of the outputs they used to be the other way round: what was off
-  came on and what was on went off. The relays of a cover now always start
-  released (both used to be switched on), and of two interlocked outputs saved
-  as on only the first one comes on.
-- **A LED on a PCA9685 works without `percentage_default_brightness`.** The
-  field is optional, but without it the controller did not start. Such a LED
-  turns on at 1%.
-- **One wrong output no longer costs the others when the outputs are saved.**
-  The reload used to stop at the first output or group that could not be set
-  up, and everything after it was gone until a restart. Now all the others are
-  reloaded, an output that failed keeps working as before the save, and the
-  log names it.
-- **A reload says what could not be applied, and one wrong entry no longer costs
-  the others.** A cover group with the ID of a cover, a thermostat on an output
-  that is gone, a second device with the same ID and the like were only written
-  to the log, and the reload was reported as done. Now every section works this
-  way: all that can work is reloaded, and the answer names each entry that does
-  not work and why. An alarm without one of its sirens keeps working and is
-  named too. A device that is offline is not an error, as before.
-- **An area that is empty or no text in a template no longer stops the start.**
-  The controller came up in recovery mode because of `area:` with nothing after
-  it. The template starts without an area now, and saving an empty one works. A
-  template and an irrigation controller with the same ID no longer stop each
-  other when one of the two entries is wrong.
-- **An AI agent adds, changes and removes single entries.** Over MCP it names
-  the entry by its ID and sends only what changes; before, a new or a removed
-  entry took the whole section. The rest of the file stays as you wrote it, with
-  its comments and order, and no pins and defaults of the running configuration
-  end up in it. What still uses a removed entry is told to the agent, and so
-  are fields the controller does not know. Sending the same change again writes
-  nothing. Two
-  proposals for different entries of one section can both be approved, and the
-  panel shows only the entries they change. An agent can also read only the
-  entries it needs. The same is there over HTTP:
+- **After a power cut or a restart nothing is left on without an end.** A triggered
+  alarm goes on and then is as before, an entry delay starts anew, and a heater stays on
+  until its thermostat knows the temperature, at most 5 minutes. An interrupted watering
+  cycle does not go on. A siren on another device sounds once that device is connected,
+  except over MQTT, which does not tell whether the command arrived.
+- **No siren, heater, gate relay, valve or pump stays on after a change** made just as it
+  was being switched. A pause of the watering turns off the pump too.
+- **Two thermostats can share one heater, and two alarms one siren.** It stays on until
+  the last one is done with it.
+- **Disarming leaves alone what the alarm did not turn on.** A triggered alarm cannot be
+  armed before it is disarmed.
+- **A PIN typed into config.yaml is hashed in its own line**, and the comments of the
+  section stay. One without quotes is hidden from read-only accounts and API keys too.
+
+### 💾 Saving
+
+- **The panel says when not everything saved works, and why.** One wrong entry no longer
+  costs the others: each that does not work is named at the top of the panel and under
+  Hardware errors until it is put right. So is what did not come up at a start, and a
+  remote output or input whose device is not in the remote devices.
+- **A save applies the same settings as a restart.** Conditions such as "30 minutes after
+  sunset", offsets of schedules, and durations without a unit were read differently after
+  a save: a cover could keep its relay on for hours. The click sequences a remote input
+  sends over MQTT hold after a restart now.
+- **ADC and 1-Wire sensors take a save at once.** Saving 1-Wire sensors could end the
+  application. A sensor whose reading fails shows no value and is read again a minute
+  later.
+- **config.yaml stays as you wrote it.** Comments at the left margin inside a section are
+  kept, above it, and a number kept in secrets.yaml keeps its `!secret`.
+- **Settings → Backups loads a whole configuration from one YAML text**, for example from
+  the demo. The panel shows what would change and saves the sections you tick, after a
+  backup. Board, broker, panel and access settings stay as they are.
+
+### 🤖 AI agents (MCP)
+
+- **An agent adds, changes and removes single entries**, and the rest of the file stays as
+  it is. It is told what still uses a removed entry and which fields the controller does
+  not know. Two proposals for one section can both be approved. Over HTTP:
   `POST /api/config/{section}/entries`.
-- **A changed number behind `!secret` stays a number.** Coordinates, a threshold
-  or a switch kept in secrets.yaml keep their reference when their entry is
-  saved, and secrets.yaml is written only when it still reads.
-- **A watering time that does not read no longer waters at 06:00.** A time such
-  as `noon` or `25:00` in a schedule, for example from a pasted AI answer, was
-  taken for six in the morning, or stopped that schedule with an error. That run
-  is left out now and the others go on; the save, the log and Hardware errors
-  say which one it is. `6:00`, `18:00:00` and `6` are read as they are meant,
-  and a time without quotes in config.yaml no longer stops the start.
-- **An AI agent sets thermostats, gates and irrigation.** It adds, changes and
-  removes them in the templates one by one, saved at once or as a proposal,
-  depending on its key. It reads which fields each kind has and which
-  temperature sensors there are, and is told before the save when something is
-  missing or an output, sensor or input does not exist. An alarm stays yours
-  alone: no key and no proposal can add, change or remove one, touch its codes
-  or give its siren to something else, and an armed or triggered alarm goes on while something beside it is
-  saved.
-- **A PIN or password written in config.yaml without quotes is hidden too** from
-  read-only accounts, API keys and, for passwords, in the panel.
-- **An output that cannot be set up says what to correct, to an AI agent too**: a pin
-  that is out of range, an expander that is not there and which ones are, or another
-  output on the same terminal. It read only that an administrator is shown the reason.
-- **An AI agent is told when its save is stored but not applied.** The MCP tools
-  that save, and the approval of a proposal, answer with `applied` and, when it
-  is false, with the reason for each section - a restart it waits for, too. A
-  key and a read-only account read which entry does not work and why; the text
-  of an unexpected error, which may quote anything, only an administrator reads.
-- **Hiding a PIN typed into config.yaml changes that one line.** The controller
-  replaces it with its hash; it used to write the whole `template` section anew,
-  without its comments.
-- **An alarm panel entry without an ID no longer writes its codes to the log.**
-- **An output deleted while it waited to turn off stays off when it is added
-  back.** It was turned off with the deletion but remembered as on, so it came on
-  by itself and did not turn off again.
-- **An output that drives a cover opens that cover.** Its type and terminal are
-  locked while the cover uses it, and the notice now has an "Open the cover"
-  button. The lock also works for an output with its own ID; until now such an
-  output could be changed under the cover.
-- **An AI agent can find out what is wrong with the controller.** With the new MCP
-  tool `boneio_diagnose` every key reads what does not work now, since when if that
-  is known, and what to do: a low supply, an expander or inputs that did not
-  start, entries that were not applied, a restart that is waiting, devices that
-  are offline, MQTT, Modbus, CAN, the clock and a nearly full disk. With
-  `boneio_recent_problems` a key that may propose or save reads the warnings and
-  errors since the start of the application. Names, addresses and other values are
-  left out of them; the whole log stays in the panel under Diagnostics.
-- **`probability` on an action works.** It could be set, also by the presence
-  simulation wizard, but the action always ran. Now it runs in that share of the
-  firings: with 0.7 seven times out of ten, drawn once for each press, hold or
-  firing of a schedule. If you have set it on an action that should always run,
-  remove it. The test button of an action runs it every time. A save of the inputs
-  no longer deletes it, nor does the AI assistant of the input editor, which also
-  lost conditions, delays and the target of a virtual switch.
-- **A press sequence that ends with a hold runs its waiting actions although a report
-  is late.** An action with a minimum time on `single_then_long` or
-  `double_then_long` of a remote input was lost for good when one report of the
-  hold was held up on the network for half a second.
-- **An action added, changed or deleted right from an input says when it does not
-  run.** It was saved, but when the controller could not apply it only the log said
-  so, also when the input only works after a restart. The panel now shows the reason
-  as after any other save. An input whose ID
-  has a capital letter takes the change at once too; before, it waited for a restart.
-- **What did not come up at a start is told, not only logged.** A cover, group,
-  thermostat, alarm, gate, irrigation controller, schedule, threshold, sensor,
-  input or remote entry that a start had to go on without is listed under
-  Settings → Maintenance → Hardware errors with the reason, until a save puts it
-  right, and `boneio_diagnose` names it. So does an entry that a save could not
-  apply. Without a single working output, covers used to be left out without a word.
-- **A configuration that is wrong shows its content to an administrator only.** A
-  read-only account and an API key read which sections are wrong, not the
-  values quoted in the errors. The log and an administrator get every error as before.
-- **A quick action that puts a mistyped action right takes its notice away**, and a
-  fault that two reloads look at is listed once.
-- **A usage history setting that does not read turns the history off after a save
-  too**, as it does at a start; a save used to turn it on.
-- **The hardware errors list only what does not work now.** An output without its
-  expander was added again with every save of the outputs, and stayed in the list
-  after it was moved to another terminal or deleted. A display that did not start
-  leaves the list once it is turned off.
-- **The map on the Location page shows the map again.** OpenStreetMap answered
-  every tile with an "Access blocked" picture, because the panel did not say
-  where the request came from. The tiles now send the address the panel is opened
-  at, without the page; nothing else in the panel does.
+- **An agent sets thermostats, gates and irrigation.** An alarm and its codes stay yours:
+  no key and no proposal changes one, or gives its outputs to a thermostat, a gate or
+  irrigation. A key that may save can still use or change such an output elsewhere: in a
+  button action, a schedule, a group or the output's own settings.
+- **An agent finds out what is wrong**: `boneio_diagnose` names what does not work now
+  and what to do about it. `boneio_recent_problems` gives a key that may propose or save
+  the recent warnings, without names and values.
+- **A save answers whether it is applied**, and if not, why. What an unexpected error or
+  a broken configuration quotes, only an administrator reads.
+
+### 🔌 Inputs and outputs
+
+- **Outputs on a PCF8575 come back as they were saved.** They used to be the other way
+  round. The relays of a cover always start released, and of two interlocked outputs
+  saved as on only the first comes on.
+- **An output that fails to be set up works on as before the save**, and one deleted while
+  it waited to turn off stays off when it is added back. A LED on a PCA9685 works without
+  `percentage_default_brightness`.
+- **Limits of a long press:** after a double or single click the hold that follows counts,
+  and 0 is no limit. For a button on a CAN module or on another boneIO Black over CAN the
+  time of a hold is not known, and the panel says so.
+- **The input editor's AI assistant keeps the whole action**: conditions, delays,
+  `probability` and the target of a virtual switch.
+- **An output that drives a cover has a button that opens the cover.**
+- **The map on the Location page shows the map again.** OpenStreetMap blocked its tiles.
+  They now send the address the panel is opened at, and nothing else.
 
 ## v1.7.0.dev7 (2026-12-21) — 1.7 development line
 

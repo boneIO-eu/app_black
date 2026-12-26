@@ -195,7 +195,12 @@ def _is_awaited(name: str, config: dict, manager: Any) -> bool:
 
 
 def _alarm_outputs(config: dict) -> tuple[set[str], set[tuple]]:
-    """What the configured alarms turn on: the ids of the outputs, and where each is connected."""
+    """What the configured alarms turn on: the ids of the outputs, and where each is connected.
+
+    The one place that knows. It is asked for thermostats, gates and
+    irrigation only: an action, a schedule, a group and the output itself are
+    not kept from a key that may save.
+    """
     platforms = AGENT_ENTRY_PLATFORMS["template"]
     ids = {_same_name(output["id"]) for entry in _listed(config.get("template"))
            if isinstance(entry, dict) and is_alarm(entry, platforms)
@@ -413,8 +418,8 @@ def entry_errors(
             if name not in manager.inputs.get_all_inputs():
                 errors.append((path, f"no input '{name}'; boneio_list_inputs lists them"))
         elif _is_an_alarms(name, config, alarms):
-            errors.append((path, f"'{name}': an alarm uses it, or an output in this group, and nothing else may turn it "
-                                 "off: choose another output"))
+            errors.append((path, f"'{name}': an alarm uses it, or an output in this group, and no thermostat, gate or "
+                                 "irrigation may turn it off: choose another output"))
         elif outputs.get_output(name) is None:
             group = outputs.get_output_group(name) is not None
             if kind == "output" and group:
