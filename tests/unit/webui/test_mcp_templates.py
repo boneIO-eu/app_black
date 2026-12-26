@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import logging
 from datetime import date
 from pathlib import Path
@@ -35,6 +36,11 @@ from tests.unit.webui.test_mcp import _call, _key, _text
 device = test_mcp.device
 
 HASH = "a5b1e3f0" * 8
+def _tells_the_code(text: str) -> bool:
+    """Whether the PIN or its hash is in the text; ids are hex and hold any four digits now and then."""
+    return HASH in text or re.search(r"(?<![0-9a-f])9753(?![0-9a-f])", text) is not None
+
+
 CODES = {"plain": '"9753"', "hashed": HASH, "secret": "!secret pin"}
 CONFIG = """\
 boneio:
@@ -196,7 +202,7 @@ async def test_no_way_leads_to_an_alarm(house, op, caplog):
     assert said == {template_entries.ALARM_IS_A_PERSONS}
     assert _file(house) == house.text and not (house.config_file.parent / "backups").exists()
     house.state.manager.reload_config.assert_not_awaited()
-    assert "9753" not in caplog.text and HASH not in caplog.text
+    assert not _tells_the_code(caplog.text)
 
 
 async def test_whole_sections_stay_refused(house):
@@ -241,7 +247,7 @@ def test_the_codes_are_never_told(house):
     house.config_file.write_text(house.text.replace("code: CODE", "code: 9753"), encoding="utf-8")
     for args in ({}, {"ids": ["Dom"]}):
         failed, text = _ask(house, "boneio_get_config", KeyScope.READ, **args)
-        assert not failed and "9753" not in text and HASH not in text and "__boneio_masked_secret__" in text
+        assert not failed and not _tells_the_code(text) and "__boneio_masked_secret__" in text
 
 
 @pytest.mark.parametrize("codes", [
@@ -348,7 +354,7 @@ def test_what_is_changed_beside_an_alarm_leaves_its_lines(house, order, caplog):
     entries = load_yaml_file(str(house.config_file))["template"]
     assert {e.get("id"): e.get("name") for e in entries} == {None: "Shed", "Dom": None, "heating": "Salon", "garden": None}
     assert answers[1]["ids"] == ["x"] and all(a["applied"] for a in answers)
-    assert "9753" not in json.dumps(answers) + caplog.text and HASH not in json.dumps(answers) + caplog.text
+    assert not _tells_the_code(json.dumps(answers) + caplog.text)
 
 
 @each_code
@@ -360,7 +366,8 @@ async def test_a_proposal_shows_the_entry_it_touches_and_no_code(house):
     (entry,) = (await proposal_routes.list_proposals())["proposals"]
     assert "problem" not in entry and entry["stale"] is False
     assert entry["diff"].splitlines()[3] == " - id: heating" and "+  target_temperature: 22" in entry["diff"]
-    assert not any(part in entry["diff"] + queue + text for part in ("Dom", "9753", HASH, "code"))
+    assert not any(part in entry["diff"] + queue + text for part in ("Dom", "code"))
+    assert not _tells_the_code(entry["diff"] + queue + text)
     answer = await proposal_routes.approve_proposal(entry["id"], _person(), None)
     assert answer["applied"] is True
     assert _file(house) == house.text.replace("  output_id: heater\n", "  output_id: heater\n  target_temperature: 22\n")
