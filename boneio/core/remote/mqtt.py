@@ -315,8 +315,10 @@ class MQTTRemoteDevice(RemoteDevice):
         if cover_id is not None:
             self._read_cover(cover_id, told, word, retained)
         elif word == ONLINE:
-            if not retained:  # a kept one does not say when the device came
-                self._online_at = monotonic()
+            # A kept one does not say when the device came: after a power cut of
+            # both controllers it may be just before this one heard of it, with
+            # the last will of its old session still to come.
+            self._online_at = monotonic()
             self._set_online(True)
         elif word == OFFLINE:
             if retained:

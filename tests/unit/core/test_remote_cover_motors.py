@@ -163,13 +163,15 @@ async def test_a_clean_stop_soon_after_the_start_is_believed(broker, here):  # n
     assert manager.covers.get_cover("far_blind").available is False
 
 
-async def test_a_kept_online_does_not_make_a_will_doubtful(broker, here):  # noqa: F811
-    """What the broker replays after a restart here says nothing of when the peer came."""
+async def test_a_will_after_a_power_cut_of_both_is_asked_about(broker, here, monkeypatch):  # noqa: F811
+    """The peer was back first: this controller hears only its kept "online", then the will of its old session."""
+    monkeypatch.setattr(mqtt_device, "ANSWER_SECONDS", 0.01)
     broker.retained[ONLINE_TOPIC] = "online"
     manager = controller(config(), here)
     await start(manager)
     await broker.publish(ONLINE_TOPIC, "offline")
-    assert manager.covers.get_cover("far_blind").available is False
+    await asyncio.sleep(0.05)
+    assert manager.covers.get_cover("far_blind").available is True
 
 
 async def test_a_will_long_after_the_start_is_believed(broker, here, monkeypatch):  # noqa: F811
