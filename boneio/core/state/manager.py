@@ -52,6 +52,7 @@ class StateManager:
         # Set by the final save; nothing is written after it.
         self._shutting_down = False
         self._final_saved = False
+        self._final_state: dict = {}
         # Set by start_over() and restore(): what every later save writes,
         # whatever the running application holds.
         self._held: dict | None = None
@@ -147,6 +148,17 @@ class StateManager:
             self._state[attr_type] = {}
         self._state[attr_type][attribute] = value
         self._save_soon()
+
+    def save_to_the_end(self, attr_type: str, attribute: str, value: Any) -> None:
+        """:meth:`save_attribute` that also reaches the file after the final save, by itself.
+
+        What else changes after it is only how the application ends.
+        """
+        self.save_attribute(attr_type, attribute, value)
+        if self._shutting_down and self._held is None:
+            self._final_state.setdefault(attr_type, {})[attribute] = value
+            self._snapshot_seq += 1
+            self._write(self._snapshot_seq, json.dumps(self._final_state, indent=2))
 
     def _save_soon(self) -> None:
         """Schedule a save, putting off the one scheduled before."""
@@ -399,5 +411,7 @@ class StateManager:
             self._save_attributes_callback.cancel()
             self._save_attributes_callback = None
         # Final synchronous save to persist any in-memory changes
-        self._final_saved = self._save_state()
+        snapshot = self._snapshot()
+        self._final_state = json.loads(snapshot[1])
+        self._final_saved = self._write(*snapshot)
         _LOGGER.debug("StateManager: pending save cancelled, final state written: %s", self._final_saved)

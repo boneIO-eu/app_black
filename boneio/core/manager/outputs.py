@@ -12,6 +12,7 @@ This module manages all output devices including:
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import time
 from collections.abc import Iterable
@@ -1035,6 +1036,9 @@ class OutputManager:
             unread=unread,
         )
         self._take_over_timed_turns(replaced)
+        for output_id, old in replaced.items():
+            if output_id not in self._outputs and not getattr(old, "is_remote", False):
+                old.gone = functools.partial(self._gone_is_turned_off, output_id, old)
         
         # FOURTH: Reload output groups with new output references
         self._outputs_group = output_groups
@@ -1088,13 +1092,31 @@ class OutputManager:
                 current.take_over_momentary(old)
                 goes_on = current.output_type != COVER
             if to_turn_off and not goes_on:
-                # Saved as on, it would come on by itself when it is added back.
-                self._manager._state_manager.save_attribute(attr_type=OUTPUT, attribute=output_id, value=False)
+                self.leave_off(output_id)
             if to_turn_off and old.terminal not in kept:
                 try:
                     old.turn_off(timestamp=time.time())  # a time given: no turn on is armed after it
                 except Exception:
                     _LOGGER.exception("Could not turn off the terminal output '%s' was on", output_id)
+
+    def leave_off(self, output_id: str) -> None:
+        """Save an output that is gone, or drives a cover now, as off: saved as on, it would come on by itself when it is back.
+
+        Its state is followed no more, so whoever ends what it was on for says so here.
+        """
+        self._manager._state_manager.save_to_the_end(attr_type=OUTPUT, attribute=output_id, value=False)
+
+    def _gone_is_turned_off(self, output_id: str, output: BasicOutput) -> bool:
+        """Leave an output that is gone off; whether its terminal is to be switched, which another output may drive by now.
+
+        One that is there again under this id is no other: whoever turned the
+        old one on, as a gate with its pulse, still turns that one off.
+        """
+        if output_id not in self._outputs:  # else it came back, and is followed again
+            self.leave_off(output_id)
+        return not any(
+            name != output_id and getattr(other, "terminal", None) == output.terminal for name, other in self._outputs.items()
+        )
 
     def _prune_expander_groups(self) -> None:
         """Drop deleted or moved outputs from ``grouped_outputs_by_expander``.

@@ -243,6 +243,7 @@ class AlarmManager:
         )
 
         alarm.named_outputs = named_outputs
+        alarm.leave_off = self._manager.outputs.leave_off
         alarm.sounds_elsewhere = lambda output_id: any(
             a is not alarm and a.sounds(output_id) for a in self._items
         )
@@ -325,7 +326,12 @@ class AlarmManager:
             alarm = self.get(entity_id)
             own = {o.output.id for o in alarm.outputs} if alarm else set()
             named = stored.get("outputs") if isinstance(stored, dict) else None
-            left += [self._manager.outputs.get_output(i) for i in named or [] if i not in own]
+            for output_id in named or []:
+                output = self._manager.outputs.get_output(output_id)
+                if output is None and alarm is None and entity_id not in configured:
+                    self._manager.outputs.leave_off(output_id)
+                elif output_id not in own:
+                    left.append(output)
             if entity_id not in configured:
                 _LOGGER.info("Alarm '%s' is not configured any more, dropping what it was doing", entity_id)
                 states.del_attribute(attr_type=ALARM_PHASE_SECTION, attribute=entity_id)

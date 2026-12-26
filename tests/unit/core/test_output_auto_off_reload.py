@@ -85,6 +85,7 @@ def controller(tmp_path, monkeypatch):
             get=lambda attr_type, attr, default_value=None: saved.get(attr, default_value),
             del_attribute=lambda attr_type, attribute: saved.pop(attribute, None),
             save_attribute=lambda attr_type, attribute, value: saved.__setitem__(attribute, value),
+            save_to_the_end=lambda attr_type, attribute, value: saved.__setitem__(attribute, value),
         ),
         publish_ha_discovery=MagicMock(),
         send_message=MagicMock(),

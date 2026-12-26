@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Callable
 from datetime import datetime
 
 from boneio.const import COVER, LIGHT, NONE, OFF, ON, OUTPUT, STATE, SWITCH
@@ -93,6 +94,9 @@ class BasicOutput(BasicMqtt):
             self._momentary_turn_off = None
             self._adjustable_duration_enabled = False
         self._state = ON if restored_state else OFF
+        #: Set once no output has this id any more; asked as whoever still
+        #: holds this one turns it off, and says whether to switch the terminal.
+        self.gone: Callable[[], bool] | None = None
         self._momentary_action = None
         #: (ON or OFF it follows, when it runs) of the timed turn still to be done.
         self._momentary_due: tuple[str, datetime] | None = None
@@ -224,7 +228,12 @@ class BasicOutput(BasicMqtt):
         return can_turn_on
 
     async def async_turn_off(self, timestamp=None) -> None:
-        """Turn off the relay asynchronously."""
+        """Turn off the relay asynchronously; one taken out of the configuration only if its terminal is still its own."""
+        if self.gone is not None:
+            timestamp = timestamp or time.time()  # a time given: no turn on is armed after it
+            if not self.gone():
+                self._state = OFF
+                return
         try:
             await self._loop.run_in_executor(None, self.turn_off, timestamp)
         except RuntimeError as err:

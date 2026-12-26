@@ -342,6 +342,8 @@ class BoneIOAlarmPanel:
         self._turning_off: asyncio.Future | None = None
         #: Whether another alarm sounds an output, set by their manager.
         self.sounds_elsewhere: Callable[[str], bool] = lambda _output_id: False
+        #: Saves an output that is not in the configuration as off, set by their manager.
+        self.leave_off: Callable[[str], None] = lambda _output_id: None
 
         # Wrong-code throttling. One counter for the panel, whatever the code
         # came through — HA, the web UI, a keypad — so switching paths does
@@ -493,14 +495,32 @@ class BoneIOAlarmPanel:
         self._state_manager.save_attribute(attr_type=ALARM_PHASE_SECTION, attribute=self._id, value=value)
         self._state_manager.write_now()
 
+    def _keep_triggered(self) -> None:
+        """Store that the alarm is triggered, with its outputs and those it had on before a restart that are missing since."""
+        stored = self._state_manager.get(attr_type=ALARM_PHASE_SECTION, attr=self._id) if self._state_manager else None
+        self._keep_phase(TRIGGERED, [*(o.output.id for o in self.outputs), *self._still_missing(stored)])
+
     def _forget_phase(self) -> None:
-        """Store that nothing goes on any more; with it goes whatever state was saved just before."""
+        """Store that nothing goes on any more; with it goes whatever state was saved just before.
+
+        What it had on before a restart and is missing since is left off too:
+        nothing is held of that, which could be turned off.
+        """
         if self._state_manager is None or self._stopped:
             return
-        if self._state_manager.get(attr_type=ALARM_PHASE_SECTION, attr=self._id) is None:
+        stored = self._state_manager.get(attr_type=ALARM_PHASE_SECTION, attr=self._id)
+        if stored is None:
             return
+        for output_id in self._still_missing(stored):
+            self.leave_off(output_id)
         self._state_manager.del_attribute(attr_type=ALARM_PHASE_SECTION, attribute=self._id)
         self._state_manager.write_now()
+
+    def _still_missing(self, stored: Any) -> list[str]:
+        """The outputs of a stored phase that are not there and were not since this alarm was built."""
+        outputs = stored.get("outputs") if isinstance(stored, dict) else None
+        held = {o.output.id for o in self._outputs}
+        return [i for i in outputs or [] if i in self.missing_outputs and i not in held]
 
     # -- PIN code validation -------------------------------------------------
 
@@ -910,7 +930,7 @@ class BoneIOAlarmPanel:
         self._cancel_all_timers()
         self._state = TRIGGERED
         # Before the first relay: that one tells nobody why it is on.
-        self._keep_phase(TRIGGERED, [o.output.id for o in self.outputs])
+        self._keep_triggered()
         self._triggered_zone = zone_name
         self._triggered_input = input_id
         self._publish_state()
@@ -1022,7 +1042,11 @@ class BoneIOAlarmPanel:
         if self.sounds_elsewhere(alarm_output.output.id):
             return
         try:
-            await alarm_output.output.async_turn_off()
+            while True:
+                output = alarm_output.output
+                await output.async_turn_off()
+                if alarm_output.output is output or self._outputs_on:
+                    break  # else the output came back meanwhile, as it was
             _LOGGER.debug("Alarm output %s (%s) deactivated",
                            alarm_output.output.id, alarm_output.output_type)
         except Exception as err:
@@ -1123,8 +1147,11 @@ class BoneIOAlarmPanel:
         self._outputs = [held[output_id] for output_id in dict.fromkeys(i for i, _ in self.named_outputs) if output_id in held]
         # An alarm that is just being disarmed still has its outputs on, and must not be stored as triggered.
         if joined and self._outputs_on and self._state == TRIGGERED:
-            self._keep_phase(TRIGGERED, [o.output.id for o in self.outputs])
+            self._keep_triggered()
             asyncio.ensure_future(self._turn_on(joined))
+        elif joined:
+            # As at a start: it may come back on from before.
+            asyncio.ensure_future(self._turn_off_sirens(joined))
 
     async def go_on(self) -> None:
         """Go on with what a restart broke off: pending or triggered, each with its full time again.
@@ -1149,7 +1176,10 @@ class BoneIOAlarmPanel:
 
     async def turn_off_leftovers(self) -> None:
         """Turn off the sirens a restart brought back on although the alarm is not triggered."""
-        for alarm_output in self._outputs:
+        await self._turn_off_sirens(self._outputs)
+
+    async def _turn_off_sirens(self, alarm_outputs: list[AlarmOutput]) -> None:
+        for alarm_output in alarm_outputs:
             output = alarm_output.output
             if (
                 alarm_output.output_type == OUTPUT_SIREN and not alarm_output.gone and output.state == ON
@@ -1160,8 +1190,10 @@ class BoneIOAlarmPanel:
                 await self._turn_off(alarm_output)
 
     def sounds(self, output_id: str) -> bool:
-        """Whether this alarm has the output on."""
-        return self._outputs_on and any(o.output.id == output_id for o in self._outputs)
+        """Whether this alarm has the output on; one that is gone it may never have had."""
+        return self._outputs_on and any(
+            o.output.id == output_id and (not o.gone or output_id in self._turned_on) for o in self._outputs
+        )
 
     async def stop(self, removed: bool = False) -> None:
         """Stop alarm panel for good — cancel timers, turn off outputs and unsubscribe.
