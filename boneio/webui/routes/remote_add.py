@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import functools
 import re
 import unicodedata
 from typing import Literal
@@ -381,6 +382,7 @@ async def _save_or_propose(
     key = getattr(request.state, "api_key", None)
     # Only a write key saves; any other key that gets here files a proposal.
     saves = key is None or key.scope is KeyScope.WRITE
+    stamp = await config_core.files_stamp() if key is not None else None
     boneio = await config_core._stored_boneio()
     for section, data in sections.items():
         errors = await asyncio.to_thread(validate_section, section, data, boneio)
@@ -401,8 +403,13 @@ async def _save_or_propose(
     ):
         raise HTTPException(status_code=503, detail="Could not back up the configuration first, so nothing was saved.")
     try:
-        await asyncio.to_thread(_append_to_file, config_core._get_app_state().yaml_config_file,
-                                {section: new for section, (_, new) in changes.items()})
+        write = functools.partial(_append_to_file, config_core._get_app_state().yaml_config_file,
+                                  {section: new for section, (_, new) in changes.items()})
+        if key is not None:
+            write = functools.partial(config_core.still_a_keys, stamp, sections, write)
+        await asyncio.to_thread(write)
+    except HTTPException:
+        raise
     except _Taken as err:
         raise HTTPException(status_code=409, detail=str(err)) from None
     except Exception as err:  # noqa: BLE001 - say why, as a section save does

@@ -7,14 +7,16 @@ section as it will be; :func:`names` is for what switches an output itself.
 Closed are the outputs the alarms name, every other entry on the same
 terminal, what they work through (an expander, a remote device), and every new
 reference to one: by an action, a group, a cover, a virtual switch, a template
-or the topic that switches it. A reference that is there stays, and may be
-taken away.
+or the topic that switches it, and so are the topics an alarm itself takes
+commands on. A reference that is there stays, and may be taken away; as long
+as it is there, what makes it run stays as well.
 """
 
 from __future__ import annotations
 
 import contextlib
 import copy
+import ipaddress
 import json
 import re
 from collections import Counter
@@ -38,18 +40,53 @@ from boneio.webui.template_entries import _listed, _same_name, is_alarm
 
 #: Said of every such output, and nothing else of the alarm.
 REFUSAL = "an alarm uses it, so only a person changes it or puts it to use, in the panel"
+#: Said of a topic an alarm takes commands on.
+ALARM_TOPIC_REFUSAL = "an alarm takes commands there, so only a person has something sent to it, in the panel"
 
 #: The expander behind an output, by its ``kind``: the field that names it, and its section.
 _EXPANDERS = {"mcp": ("mcp_id", "mcp23017"), "pcf": ("pcf_id", "pcf8575"), "pca": ("pca_id", "pca9685")}
 _EXPANDER_SECTIONS = frozenset(section for _, section in _EXPANDERS.values())
 #: Sections whose entries switch the outputs they name, and what they are to those that name them.
-_DRIVERS = {"output_group": "output", "cover": "cover", "cover_group": "cover", "virtual_switch": "virtual_switch"}
-#: What a command topic of this controller switches, by its kind.
-_COMMANDS = {"output": "output", "group": "output", "cover": "cover", "virtual_switch": "virtual_switch"}
+_DRIVERS = {
+    "output_group": "output", "cover": "cover", "cover_group": "cover", "virtual_switch": "virtual_switch",
+    "schedule": "schedule", "irrigation": "irrigation",
+}
+#: The same of the entries of the ``template`` section, by platform.
+_TEMPLATES = {"thermostat": "climate", "gate_cover": "gate", "irrigation": "irrigation"}
+#: What a command topic of this controller switches, by the kind in it.
+_COMMANDS = {
+    "output": ("output",), "group": ("output",), "cover": ("cover", "gate"), "virtual_switch": ("virtual_switch",),
+    "schedule": ("schedule",), "climate": ("climate",), "irrigation": ("irrigation",),
+}
+#: Where an alarm takes commands, of this controller or another one.
+_ALARM_TOPIC = re.compile(r"(?:^|/)cmd/alarm/", re.IGNORECASE)
+#: Where an output of another controller, or of an ESPHome device over MQTT, takes commands: whose it is, and which.
+_REMOTE_TOPIC = re.compile(r"(.+?)/(?:cmd/output|switch)/([^/]+)/", re.IGNORECASE)
 #: Action types that name an output of another device themselves; a start rewrites them.
 _OLDER_ACTIONS = frozenset({"remote_output", "remote_cover", "output_over_mqtt", "cover_over_mqtt"})
 #: An action, by the list it is in: that of a click, or the one a schedule has.
 _ACTION = re.compile(r"(actions(?:[._]\w+)?)\[\d+\]")
+#: References that only read: the state in a condition, the window a schedule waits for.
+_READS = re.compile(r"(?:^|\.)(?:entity_id|trigger\.cover)$")
+#: Sections whose entries run something themselves, and their fields that say nothing of when they do. Their actions
+#: are looked at one by one.
+_RUN_THEMSELVES = frozenset({
+    "event", "binary_sensor", "remote_inputs", "threshold", "schedule", "virtual_switch", "template", "irrigation"})
+_BESIDE = frozenset({"id", "name", "description", "area", "icon", "show_in_ha", "device_class"})
+
+
+@dataclass(frozen=True)
+class _Remote:
+    """An output of another device, as far as what is known tells which one it is."""
+
+    #: The id of the device in the configuration.
+    device: str
+    #: What kind of device it is, whatever link it is reached over, and what tells it from others; None when nothing does.
+    family: str
+    key: str | None
+    #: The output by its number and by its id there; None when that is not known.
+    number: int | None = None
+    name: str | None = None
 
 
 @dataclass
@@ -58,15 +95,16 @@ class _Closed:
 
     #: Every id the outputs are called by.
     names: dict[str, str] = field(default_factory=dict)
-    #: Where they are connected.
+    #: The terminals they are connected to, and the outputs of other devices.
     places: dict[tuple, str] = field(default_factory=dict)
+    remotes: dict[_Remote, str] = field(default_factory=dict)
     interlocks: dict[str, str] = field(default_factory=dict)
     #: The expanders and remote devices they work through, as (section, id), and the addresses of the expanders,
     #: which are on one bus whatever kind they are, as ("address", address).
     behind: dict[tuple[str, Any], str] = field(default_factory=dict)
-    #: By kind, what switches one when it is switched itself: the outputs, groups, covers and virtual switches.
+    #: By kind, what switches one when it is switched itself: the outputs, groups, covers, thermostats and so on.
     reach: dict[str, dict[str, str]] = field(default_factory=dict)
-    #: The topics of other devices that switch one.
+    #: The beginnings of the topics of Zigbee devices that switch one.
     topics: dict[str, str] = field(default_factory=dict)
 
 
@@ -74,40 +112,121 @@ def _entries(config: dict, section: str) -> list[dict]:
     return [entry for entry in _listed(config.get(section)) if isinstance(entry, dict)]
 
 
-def _alarm_names(config: dict) -> dict[str, str]:
-    """The ids the alarms name their outputs by."""
+def _alarms(config: dict) -> list[dict]:
     platforms = AGENT_ENTRY_PLATFORMS["template"]
-    return {_same_name(output["id"]): str(output["id"]) for entry in _entries(config, "template") if is_alarm(entry, platforms)
-            for output in _listed(entry.get("outputs")) if isinstance(output, dict) and output.get("id")}
+    return [entry for entry in _entries(config, "template") if is_alarm(entry, platforms)]
+
+
+def _ids_in(value: Any) -> Iterator[str]:
+    """The ids in an alarm's ``outputs``, also in one written another way than as a list of blocks."""
+    if isinstance(value, list):
+        for one in value:
+            yield from _ids_in(one)
+    elif isinstance(value, dict):
+        named = [one for key, one in value.items() if str(key).lower() == "id"]
+        yield from _ids_in(named or list(value.values()))
+    elif value not in (None, "") and not isinstance(value, bool):
+        yield str(value)
+
+
+def _alarm_names(config: dict, manager: Any) -> dict[str, str]:
+    """The ids the alarms name their outputs by: those configured, and those that run.
+
+    An alarm whose entry does not read goes on as it was.
+    """
+    running = getattr(getattr(getattr(manager, "templates", None), "alarm_manager", None), "items", None) or ()
+    names = [str(name) for alarm in running for name, _ in getattr(alarm, "named_outputs", ())]
+    names += [name for entry in _alarms(config) for name in _ids_in(entry.get("outputs"))]
+    return {_same_name(name): name for name in names}
 
 
 def _names(section: str, entry: dict) -> set[str]:
-    """Everything an entry is called by: its id, the one it runs under, and its terminal on the board."""
+    """Everything an entry is called by: its id, and the one it runs under."""
     from boneio.webui.routes.config_core import _slug
     from boneio.webui.routes.config_entries import runtime_id
 
     names = [entry.get("id"), runtime_id(section, entry)]
-    if section == "output":
-        names.append(entry.get("boneio_output"))
-        if entry.get("name") and entry.get("id") == _slug(str(entry["name"])):
-            names.append(entry["name"])  # the id is made up for who reads it; it runs under its name
+    if section == "output" and entry.get("name") and entry.get("id") == _slug(str(entry["name"])):
+        names.append(entry["name"])  # the id is made up for who reads it; it runs under its name
     return {_same_name(name) for name in names if name}
 
 
-def _places(section: str, entry: dict, config: dict) -> set[tuple]:
-    """Where an output is connected: its terminal, or the output of another device by each way that device is known."""
-    if section == "output":
-        if (kind := entry.get("kind")) == "buzzer":
-            return {("buzzer",)}  # there is one, whatever an entry says of it
-        return {(kind, str(entry.get(_EXPANDERS[kind][0])) if kind in _EXPANDERS else "", str(entry.get("pin")))} if kind else set()
-    if not entry.get("device_id") or not entry.get("output_id"):
-        return set()
-    known = {str(entry["device_id"])}
-    for device in _entries(config, "remote_devices"):
-        if str(device.get("id")) == str(entry["device_id"]):
-            blocks = [device[key] for key in ("boneio_api", "esphome_api", "wled", "can") if isinstance(device.get(key), dict)]
-            known |= {str(block[key]) for block in blocks for key in ("serial", "host") if block.get(key)}
-    return {("remote", serial_key(name), _same_name(entry["output_id"])) for name in known}
+def _place(entry: dict) -> tuple | None:
+    """The terminal an output of this controller is connected to."""
+    if (kind := entry.get("kind")) == "buzzer":
+        return ("buzzer",)  # there is one, whatever an entry says of it
+    at = _same_name(entry.get(_EXPANDERS[kind][0])) if kind in _EXPANDERS else ""
+    return (kind, at, str(entry.get("pin"))) if kind else None
+
+
+def _black(name: Any) -> str:
+    """A boneIO Black by its serial, from that or from the beginning of its topics."""
+    return serial_key(str(name).lower().removeprefix("boneio/"))
+
+
+def _remote(entry: dict, config: dict, manager: Any) -> _Remote:
+    """Which output of which other device an entry of ``remote_outputs`` is."""
+    name, output = str(entry.get("device_id")), str(entry.get("output_id")).strip()
+    device = next((one for one in _entries(config, "remote_devices") if str(one.get("id")) == name), {})
+    protocol = str(device.get("protocol") or "")
+    block = device.get(protocol) if isinstance(device.get(protocol), dict) else {}
+    if protocol == "wled":
+        # "main" is the whole device, every segment of it.
+        return _Remote(name, "wled", block.get("host"), int(output) if output.isdecimal() else None)
+    if protocol == "esphome_api" or protocol == "mqtt" and device.get("device_type") == "esphome":
+        return _Remote(name, "esphome", block.get("host"), name=_same_name(output))
+    if protocol == "zigbee2mqtt":
+        return _Remote(name, "zigbee", str(block.get("base_topic") or "zigbee2mqtt"), name=_same_name(output))
+    if protocol == "can":
+        # The serial there is the low half of the MAC address, that of everything else its end.
+        serial = str(block.get("serial") or "")
+        described = _description(name, manager)
+        found = next((one for one in described if one.id == output), None)
+        number = found.index if found else int(output) if output.isdecimal() else None
+        found = found or next((one for one in described if one.index == number), None)
+        known = found.id if found else None if output.isdecimal() else output
+        return _Remote(name, "black", f"blk{serial[-6:].lower()}" if serial else None, number,
+                       _same_name(known) if known else None)
+    return _Remote(name, "black" if protocol else "", _black((device.get("boneio_api") or {}).get("serial") or name),
+                   name=_same_name(output))
+
+
+def _description(device: str, manager: Any) -> list:
+    """The outputs a boneIO Black on CAN told of; none when it was not heard."""
+    running = getattr(getattr(manager, "remote_devices", None), "get_device", lambda _name: None)(device)
+    nodes = getattr(getattr(manager, "canopen", None), "nodes", None)
+    node = nodes.get(getattr(running, "node_id", None)) if isinstance(nodes, dict) else None
+    return list(getattr(getattr(node, "description", None), "outputs", None) or ())
+
+
+def _is_other(one: _Remote, two: _Remote) -> bool:
+    """Whether it is certain that these are two outputs."""
+    if one.device != two.device:
+        if one.family != two.family:
+            return True
+        if one.family in ("wled", "esphome"):
+            # Two without an address are told by their ids, which begin their topics.
+            if one.key == two.key is None or _other_host(one.key, two.key):
+                return True
+        elif one.key and two.key and one.key != two.key:
+            return True
+    if one.number is not None and two.number is not None:
+        return one.number != two.number
+    return one.name is not None and two.name is not None and one.name != two.name
+
+
+def _other_host(one: str | None, two: str | None) -> bool:
+    """Whether two addresses are certainly two devices: a name and an IP address may be one."""
+    if not one or not two:
+        return False
+    hosts = [str(host).strip().lower().rstrip(".").removesuffix(".local") for host in (one, two)]
+
+    def is_ip(host: str) -> bool:
+        with contextlib.suppress(ValueError):
+            return bool(ipaddress.ip_address(host))
+        return False
+
+    return hosts[0] != hosts[1] and is_ip(hosts[0]) == is_ip(hosts[1])
 
 
 def _outputs(section: str, config: dict) -> Iterator[tuple[int, dict]]:
@@ -117,9 +236,9 @@ def _outputs(section: str, config: dict) -> Iterator[tuple[int, dict]]:
             yield index, entry
 
 
-def _with_board(config: dict) -> dict:
-    """The configuration with what the board's map says of its outputs and expanders."""
-    own = {section: copy.deepcopy(config[section]) for section in ("boneio", "output", "mcp23017") if config.get(section)}
+def _with_board(config: dict, *sections: str) -> dict:
+    """The configuration with what the board's map says of these sections: outputs, inputs, its expanders."""
+    own = {section: copy.deepcopy(config[section]) for section in ("boneio", *sections) if config.get(section)}
     # A terminal the board has not is refused by the save's own checks.
     with contextlib.suppress(ConfigurationException, AttributeError, KeyError, TypeError):
         own = merge_board_config(own)
@@ -127,24 +246,29 @@ def _with_board(config: dict) -> dict:
 
 
 def _closed(config: dict, manager: Any) -> _Closed | None:
-    """What the alarms of ``config``, which has its board's map in it, turn on; None when they turn on nothing."""
+    """What the alarms of ``config`` turn on; None when there is no alarm."""
     from boneio.webui.routes.config_entries import _references
 
-    if not (named := _alarm_names(config)):
+    named = _alarm_names(config, manager)
+    if not named and not _alarms(config):
         return None
+    config = _with_board(config, "output", "mcp23017")
     held = _Closed(names=dict(named))
     outputs = [(section, entry) for section in ("output", "remote_outputs") for _, entry in _outputs(section, config)]
     for section, entry in outputs:
         if found := next((named[name] for name in _names(section, entry) if name in named), None):
-            held.places |= dict.fromkeys(_places(section, entry, config), found)
+            if section == "remote_outputs":
+                held.remotes[_remote(entry, config, manager)] = found
+            elif place := _place(entry):
+                held.places[place] = found
     for section, entry in outputs:
-        if (found := _one_of(held, section, entry, config)) is None:
+        if (found := _one_of(held, section, entry, config, manager)) is None:
             continue
         held.names |= dict.fromkeys(_names(section, entry), found)
         held.interlocks |= dict.fromkeys(_interlocks(entry), found)
         if section == "remote_outputs":
             held.behind["remote_devices", str(entry.get("device_id"))] = found
-            held.topics |= dict.fromkeys(_topics(entry, config, manager), found)
+            held.topics |= dict.fromkeys(_zigbee_topics(_remote(entry, config, manager), manager), found)
         elif entry.get("kind") in _EXPANDERS:
             by, where = _EXPANDERS[entry["kind"]]
             held.behind[where, str(entry.get(by))] = found
@@ -152,27 +276,42 @@ def _closed(config: dict, manager: Any) -> _Closed | None:
         for entry in _entries(config, section) if section != "remote_devices" else ():
             if name in (str(entry.get("id")), str(entry.get("address"))):
                 held.behind["address", _i2c_address(entry.get("address"))] = found
-    held.reach = {"output": dict(held.names), "cover": {}, "virtual_switch": {}}
-    drivers = [(section, entry) for section in _DRIVERS for entry in _entries(config, section)]
+    held.reach = {kind: {} for kind in {*_DRIVERS.values(), *_TEMPLATES.values()}} | {"output": dict(held.names)}
+    drivers = [(section, kind, entry) for section, kind in _DRIVERS.items() for entry in _entries(config, section)]
+    drivers += [("template", _TEMPLATES[entry["platform"]], entry) for entry in _entries(config, "template")
+                if entry.get("platform") in _TEMPLATES]
     grown = True
     while grown:
         grown = False
-        for section, entry in drivers:
-            reach, names = held.reach[_DRIVERS[section]], _names(section, entry)
+        for section, kind, entry in drivers:
+            reach, names = held.reach[kind], _names(section, entry)
             if names <= reach.keys():
                 continue
-            found = next((found for path, kind, name in _references(section, entry) if not path.endswith("entity_id")
-                          and (found := _reached(held, kind, name, manager))), None)
+            found = next((found for path, what, name in _references(section, entry)
+                          if (found := _reached(held, path, what, name, manager)) and not _READS.search(path)), None)
             if found:
                 reach |= dict.fromkeys(names, found)
                 grown = True
     return held
 
 
-def _one_of(held: _Closed, section: str, entry: dict, config: dict) -> str | None:
+def _one_of(held: _Closed, section: str, entry: dict, config: dict, manager: Any) -> str | None:
     """The alarm's output an entry is, or shares its terminal with."""
-    return next((held.names[name] for name in _names(section, entry) if name in held.names), None) or next(
-        (held.places[place] for place in _places(section, entry, config) if place in held.places), None)
+    if found := next((held.names[name] for name in _names(section, entry) if name in held.names), None):
+        return found
+    return _switched(held, _remote(entry, config, manager), manager) if section == "remote_outputs" else held.places.get(
+        _place(entry) or ())
+
+
+def _switched(held: _Closed, remote: _Remote, manager: Any) -> str | None:
+    """The alarm's output that an output of another device is, or cannot be told from."""
+    if remote.key and remote.key == _black(_own_topics(manager)) and remote.family == "black" and remote.name in held.names:
+        return held.names[remote.name]  # the other controller is this one
+    return next((found for one, found in held.remotes.items() if not _is_other(one, remote)), None)
+
+
+def _own_topics(manager: Any) -> str:
+    return str(getattr(getattr(manager, "config_helper", None), "topic_prefix", None))
 
 
 def _interlocks(entry: dict) -> set[str]:
@@ -180,45 +319,56 @@ def _interlocks(entry: dict) -> set[str]:
     return {str(group).strip() for group in (groups if isinstance(groups, list) else [groups]) if group}
 
 
-def _topics(entry: dict, config: dict, manager: Any) -> Iterator[str]:
-    """The beginnings of the topics another device takes commands for an output on."""
-    name, output = str(entry.get("device_id")), str(entry.get("output_id"))
-    device = next((one for one in _entries(config, "remote_devices") if str(one.get("id")) == name), {})
-    protocol = device.get("protocol")
-    if protocol == "mqtt":
-        yield f"boneio/{name}/cmd/output/{output}/"
-        yield f"{name}/cmd/output/{output}/"
-        yield f"{name}/switch/{output}/"
-    elif protocol == "boneio_api":
-        yield f"boneio/{(device.get('boneio_api') or {}).get('serial')}/cmd/output/{output}/"
-    elif protocol == "zigbee2mqtt":
-        base = (device.get("zigbee2mqtt") or {}).get("base_topic") or "zigbee2mqtt"
-        ieee = output.split("/", 1)[0]
-        yield f"{base}/{ieee}/"
-        # The bridge takes the name people gave the device as well.
-        running = getattr(getattr(manager, "remote_devices", None), "get_device", lambda _name: None)(name)
-        known = getattr(running, "_by_ieee", None)
-        if isinstance(known, dict) and ieee in known:
-            yield f"{base}/{known[ieee].friendly_name}/"
+def _zigbee_topics(remote: _Remote, manager: Any) -> Iterator[str]:
+    """The beginnings of the topics a bridge takes commands for a Zigbee device on: by its address, and by its name."""
+    if remote.family != "zigbee":
+        return
+    ieee = str(remote.name).split("/", 1)[0]
+    yield f"{remote.key}/{ieee}/"
+    running = getattr(getattr(manager, "remote_devices", None), "get_device", lambda _name: None)(remote.device)
+    known = getattr(running, "_by_ieee", None)
+    if isinstance(known, dict):
+        yield from (f"{remote.key}/{one.friendly_name}/" for name, one in known.items() if str(name).lower() == ieee)
 
 
-def _reached(held: _Closed, kind: str, name: str, manager: Any) -> str | None:
-    """The alarm's output that what a reference names is, or switches."""
+def _reached(held: _Closed, path: str, kind: str, name: str, manager: Any) -> str | None:
+    """The alarm's output that what a reference names is, or switches; of one that only reads, that it is.
+
+    For a topic an alarm takes commands on, the topic itself.
+    """
+    if _READS.search(path):
+        return held.names.get(_same_name(name)) if kind == "output" else None
     if kind != "topic":
         return held.reach.get(kind, {}).get(_same_name(name))
+    if not _ACTION.match(path):
+        return None  # one that is listened to
+    if _ALARM_TOPIC.search(name):
+        return name
     if found := next((found for topic, found in held.topics.items() if name.lower().startswith(topic.lower())), None):
         return found
-    own = f"{getattr(manager.config_helper, 'topic_prefix', None)}/cmd/"
-    what, _, rest = name.removeprefix(own).partition("/")
-    if not name.startswith(own) or not rest:
-        return None
-    thing = rest.split("/", 1)[0]
-    if what == "can_output":
-        # An output of a boneIO Black on CAN, by the name Home Assistant knows it by.
-        keys = getattr(getattr(getattr(manager, "canopen", None), "slave_entities", None), "keys", None)
-        target = keys.get(thing) if isinstance(keys, dict) else None
-        return held.places.get(("remote", serial_key(target[0]), _same_name(target[2]))) if target else None
-    return held.reach.get(_COMMANDS.get(what, ""), {}).get(_same_name(thing))
+    own = f"{_own_topics(manager)}/cmd/"
+    if not name.lower().startswith(own.lower()):
+        if not (at := _REMOTE_TOPIC.match(name)):
+            return None
+        whose = at[1].lower().removeprefix("boneio/")
+        output = _same_name(at[2])
+        device = next((one.device for one in held.remotes if _same_name(one.device) == whose), at[1])
+        families = [_Remote(device, "black", _black(at[1]), name=output), _Remote(device, "esphome", at[1], name=output)]
+        return next((found for one in families if (found := _switched(held, one, manager))), None)
+    what, _, rest = name[len(own):].partition("/")
+    thing = _same_name(rest.split("/", 1)[0])
+    if what.lower() == "can_output":
+        return next((found for one, found in held.remotes.items() if _is_can_key(thing, one)), None)
+    return next((held.reach[kind][thing] for kind in _COMMANDS.get(what.lower(), ()) if thing in held.reach[kind]), None)
+
+
+def _is_can_key(key: str, remote: _Remote) -> bool:
+    """Whether Home Assistant's name for an output of a boneIO Black on CAN may be this one's."""
+    from boneio.core.manager.can_slave_ha import entity_key
+
+    if remote.name is None:
+        return key.startswith(_same_name(entity_key(remote.device, "")))
+    return key == _same_name(entity_key(remote.device, remote.name))
 
 
 # ------------------------------------------------------------------ a change
@@ -242,21 +392,21 @@ def _called(section: str, entry: dict) -> str:
     return str(entry.get("id") or runtime_id(section, entry) or entry.get("name") or "")
 
 
-def _of_an_alarm(section: str, config: dict, held: _Closed) -> list[tuple[int, dict, str]]:
+def _of_an_alarm(section: str, config: dict, held: _Closed, manager: Any) -> list[tuple[int, dict, str]]:
     """The entries of a section that are closed themselves: index, entry, and the output it is about."""
     if section in ("output", "remote_outputs"):
         return [(index, entry, found) for index, entry in _outputs(section, config)
-                if (found := _one_of(held, section, entry, config))]
+                if (found := _one_of(held, section, entry, config, manager))]
     return [(index, entry, found) for index, entry in enumerate(_listed(config.get(section))) if isinstance(entry, dict)
             and (found := held.behind.get((section, str(entry.get("id"))))
                  or "address" in entry and held.behind.get(("address", _i2c_address(entry["address"]))))]
 
 
-def _changed(section: str, before: dict, after: dict, held: _Closed) -> list[str]:
+def _changed(section: str, before: dict, after: dict, held: _Closed, manager: Any) -> list[str]:
     """Closed entries that are not as they were, are gone, or are new."""
-    old = [(_normal(section, entry), entry, found) for _, entry, found in _of_an_alarm(section, before, held)]
+    old = [(_normal(section, entry), entry, found) for _, entry, found in _of_an_alarm(section, before, held, manager)]
     errors, new = [], []
-    for index, entry, found in _of_an_alarm(section, after, held):
+    for index, entry, found in _of_an_alarm(section, after, held, manager):
         normal = _normal(section, entry)
         same = next((one for one in old if _text(one[0]) == _text(normal)), None)
         if same is None:
@@ -284,20 +434,33 @@ def _changed(section: str, before: dict, after: dict, held: _Closed) -> list[str
                      for _, entry, found in old]
 
 
-def _joined(section: str, before: dict, after: dict, held: _Closed) -> list[str]:
+def _joined(section: str, before: dict, after: dict, held: _Closed, manager: Any) -> list[str]:
     """Outputs that join an interlock group of a closed one, which one of them on keeps off."""
     was = {_called(section, entry): _interlocks(entry) for _, entry in _outputs(section, before)}
     return [
         f"{section}[{index}].interlock_group: '{group}' is the interlock group of '{held.interlocks[group]}': {REFUSAL}."
-        for index, entry in _outputs(section, after) if not _one_of(held, section, entry, after)
+        for index, entry in _outputs(section, after) if not _one_of(held, section, entry, after, manager)
         for group in sorted((_interlocks(entry) & held.interlocks.keys()) - was.get(_called(section, entry), set()))
     ]
 
 
-def _uses(section: str, entry: dict, held: _Closed, manager: Any) -> list[tuple[str, str, str, str]]:
-    """What in an entry refers to a closed output: the path, the name there, the output, and what makes it the same use.
+@dataclass
+class _Entry:
+    """What an entry has to do with the alarms' outputs."""
 
-    An action is the same use as long as the whole of it is, on the same click.
+    called: str
+    has_id: bool
+    #: Each reference: the path, the name there, the output, and what makes it the same one.
+    uses: list[tuple[str, str, str, str]]
+    #: What says when its own actions, or the entry itself, switch one; None when they switch none.
+    runs: dict | None
+
+
+def _read(section: str, entry: dict, held: _Closed, manager: Any) -> _Entry | None:
+    """An entry that refers to a closed output, None for another one.
+
+    An action is the same reference as long as the whole of it is, on the same
+    click; one that only reads, as long as it names the same.
     """
     from boneio.webui.routes.config_entries import _references
 
@@ -312,44 +475,80 @@ def _uses(section: str, entry: dict, held: _Closed, manager: Any) -> list[tuple[
         return "pin" in action or str(action.get("action")).lower() in _OLDER_ACTIONS
 
     # Reading one as the application does takes time: only of what may be one.
-    if not any(_reached(held, kind, name, manager) for _, kind, name in _references(section, entry)) and not any(
+    if not any(_reached(held, *one, manager) for one in _references(section, entry)) and not any(
         older(action) for _, action in actions(entry)
     ):
-        return []
-    entry = _normal(section, entry)
+        return None
+    # A click's actions written beside ``actions`` are no field of an entry, and are looked at all the same.
+    entry = _normal(section, entry) | {name: value for name, value in entry.items() if str(name).startswith("actions_")}
     by_path = dict(actions(entry))
 
     def use(path: str, name: str) -> str:
         at = _ACTION.match(path)
-        if at and not path.endswith("entity_id"):
+        if at and not _READS.search(path):
             return _text([at[1], by_path[at[0]]])
         return _text([re.sub(r"\[\d+\]", "", path), name])
 
     uses = [(path, name, found, use(path, name)) for path, kind, name in _references(section, entry)
-            if (found := _reached(held, kind, name, manager))]
-    return uses + [(path, "", "", _text(action)) for path, action in by_path.items() if older(action)]
+            if (found := _reached(held, path, kind, name, manager))]
+    runs = None
+    if section in _RUN_THEMSELVES and any(not _READS.search(path) for path, *_ in uses):
+        # What follows from the terminal on the board is told by that.
+        beside = _BESIDE | {"pin", "gpiochip", "line"} if entry.get("boneio_input") else _BESIDE
+        runs = {name: value for name, value in entry.items() if name not in beside and not name.startswith("actions")}
+    uses += [(path, "", "", _text(action)) for path, action in by_path.items() if older(action)]
+    return _Entry(_called(section, entry), bool(entry.get("id")), uses, runs)
 
 
 def _new_uses(section: str, before: dict, after: dict, held: _Closed, manager: Any) -> list[str]:
-    """References to a closed output, or to what switches one, that were not there."""
-    was: Counter = Counter()
-    for entry in _listed(before.get(section)):
-        if isinstance(entry, dict) and (uses := _uses(section, entry, held, manager)):
-            was.update((_called(section, entry), same) for *_, same in uses)
+    """References to a closed output, or to what switches one, that were not there, and another moment for one that was."""
+    entries = [_listed(config.get(section)) for config in (before, after)]
+    # Most entries are as they were: those are not read.
+    same = Counter(map(_plain, entries[0])) & Counter(map(_plain, entries[1]))
+    changed: tuple[list, list] = ([], [])
+    for side, listed in enumerate(entries):
+        left = same.copy()
+        for index, entry in enumerate(listed):
+            if left[text := _plain(entry)]:
+                left[text] -= 1
+            elif isinstance(entry, dict) and (read := _read(section, entry, held, manager)):
+                changed[side].append((index, read))
+    was = [read for _, read in changed[0]]
     errors = []
-    for index, entry in enumerate(_listed(after.get(section))):
-        for path, name, found, same in _uses(section, entry, held, manager) if isinstance(entry, dict) else ():
-            use = (_called(section, entry), same)
-            if was[use]:
-                was[use] -= 1
+    for index, entry in changed[1]:
+        old = next((one for one in was if one.called == entry.called), None) or next(
+            # Known by its name alone, it may get another: the rest says that it is the same.
+            (one for one in was if not (one.has_id or entry.has_id) and one.runs == entry.runs
+             and Counter(use[-1] for use in one.uses) == Counter(use[-1] for use in entry.uses)), None)
+        if old is not None:
+            was.remove(old)
+        had = Counter(use[-1] for use in old.uses) if old else Counter()
+        kept = None
+        for path, name, found, use in entry.uses:
+            where = f"{section}[{index}].{path}"
+            if had[use]:
+                had[use] -= 1
+                kept = kept or (None if _READS.search(path) else found)
             elif not name:
-                errors.append(f"{section}[{index}].{path}: an action in an older form; send it as boneio_get_config "
-                              "shows actions, with boneio_output or boneio_cover.")
+                errors.append(f"{where}: an action in an older form; send it as boneio_get_config shows actions, with "
+                              "boneio_output or boneio_cover.")
+            elif _ALARM_TOPIC.search(found):
+                errors.append(f"{where}: '{name}': {ALARM_TOPIC_REFUSAL}.")
             elif _same_name(name) == _same_name(found):
-                errors.append(f"{section}[{index}].{path}: '{name}': {REFUSAL}.")
+                errors.append(f"{where}: '{name}': {REFUSAL}.")
             else:
-                errors.append(f"{section}[{index}].{path}: '{name}' is, or switches, '{found}': {REFUSAL}.")
+                errors.append(f"{where}: '{name}' is, or switches, '{found}': {REFUSAL}.")
+        if kept and old is not None and old.runs is not None and entry.runs is not None:
+            what = ALARM_TOPIC_REFUSAL if _ALARM_TOPIC.search(kept) else REFUSAL
+            errors += [f"{section}[{index}].{name}: it says when this entry switches '{kept}': {what}. Its name, its area "
+                       "and its other actions are free, and so is taking that one out."
+                       for name in sorted(old.runs.keys() | entry.runs.keys())
+                       if _text(old.runs.get(name)) != _text(entry.runs.get(name))]
     return errors
+
+
+def _plain(entry: Any) -> str:
+    return _text(plain_time_periods(entry))
 
 
 def errors(section: str, data: Any, config: dict, manager: Any) -> list[str]:
@@ -366,15 +565,13 @@ def errors(section: str, data: Any, config: dict, manager: Any) -> list[str]:
     """
     from boneio.webui.routes.config_core import api_shape
 
-    if not _alarm_names(config):
+    if (held := _closed(config, manager)) is None:
         return []
-    before = _with_board(config)
-    held = _closed(before, manager)
-    if held is None:
-        return []
+    mapped = section in ("output", "mcp23017", "event", "binary_sensor")
+    before = _with_board(config, section) if mapped else config
     if section == "boneio":
         old, new = config.get("boneio") or {}, data if isinstance(data, dict) else {}
-        found = next((found for (kind, *_), found in held.places.items() if kind != "remote"), None)
+        found = next(iter(held.places.values()), None)
         return [f"boneio.{name}: another board has other terminals, and it is about '{found}': {REFUSAL}."
                 for name, read in (("device_type", str), ("version", normalize_version))
                 if found and read(old.get(name) or "") != read(new.get(name) or "")]
@@ -382,16 +579,16 @@ def errors(section: str, data: Any, config: dict, manager: Any) -> list[str]:
         return []
     # As it would be served, as the other sections are: ids filled in, a click's actions in one place.
     after = {**config, **api_shape({section: copy.deepcopy(data)})}
-    if section in ("output", "mcp23017"):
-        after = _with_board(after)
+    if mapped:
+        after = _with_board(after, section)
     if section in ("output", "remote_outputs"):
-        return _changed(section, before, after, held) + _joined(section, before, after, held)
+        return _changed(section, before, after, held, manager) + _joined(section, before, after, held, manager)
     if section == "remote_devices" or section in _EXPANDER_SECTIONS:
-        return _changed(section, before, after, held)
+        return _changed(section, before, after, held, manager)
     return _new_uses(section, before, after, held, manager)
 
 
 def names(config: dict, manager: Any) -> frozenset[str]:
     """Every id the outputs the alarms turn on are called by, as :func:`_same_name` writes them."""
-    held = _closed(_with_board(config), manager) if _alarm_names(config) else None
+    held = _closed(config, manager)
     return frozenset(held.names) if held else frozenset()

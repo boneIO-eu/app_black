@@ -120,17 +120,17 @@ def _save(house, section, *changes, **args):
     return json.loads(text)
 
 
-def _refused(house, section, **what) -> str:
+def _refused(house, section, because=ALARMED, **what) -> str:
     """The change is refused in every way a key can ask for it, in words that tell of the alarm no more than that."""
     before, said = _file(house), []
     for tool, args in (("boneio_save", {}), ("boneio_propose", {"rationale": "r"})):
         failed, text = _ask(house, tool, section, **what, **args)
-        assert failed and ALARMED in text, text
+        assert failed and because in text, text
         said.append(text)
     told = json.loads(_ask(house, "boneio_validate", section, **what)[1])
-    assert told["valid"] is False and ALARMED in str(told["errors"])
+    assert told["valid"] is False and because in str(told["errors"])
     assert _file(house) == before and not proposal_routes._store().list()
-    assert "house" not in said[0] and "9753" not in said[0] and "door" not in said[0]
+    assert ("house" not in said[0] or "house" in str(what)) and "9753" not in said[0] and "door" not in said[0]
     return said[0]
 
 
@@ -167,10 +167,10 @@ REFUSED = {
     "expander doubled": ("pcf8575", {"add": {"id": "pcf3", "address": 0x20}}, "pcf3"),
     "expander, another kind at its address": ("pca9685", {"add": {"id": "x", "address": 0x20}}, "bell"),
     "expander, another kind at the board's": ("pcf8575", {"add": {"id": "x", "address": 35}}, "siren"),
+    "expander id, a blank after it": (
+        "output", {"add": {"id": "twin", "kind": "pcf", "pcf_id": "pcf1 ", "pin": 3, "output_type": "switch"}}, "bell"),
     # What refers to it
     "button": ("event", {"id": "other", "set": {"actions": {"single": [SIREN_ON]}}}, "siren"),
-    "button, its board id": (
-        "event", {"id": "other", "set": {"actions": {"single": [{**SIREN_ON, "boneio_output": "out_02"}]}}}, "out_02"),
     "button, a group": (
         "event", {"id": "other", "set": {"actions": {"single": [{**SIREN_ON, "boneio_output": "both"}]}}}, "both"),
     "button, a cover on it": (
@@ -181,6 +181,8 @@ REFUSED = {
         "single": [{"action": "output", "boneio_output": "lamp"}], "long": [{**SIREN_ON, "action_output": "OFF"}]}}}, "siren"),
     "button, on another click": ("event", {"id": "button", "set": {"actions": {"single": [SIREN_ON]}}}, "siren"),
     "sensor": ("binary_sensor", {"add": {"id": "b", "boneio_input": "IN_05", "actions": {"pressed": [SIREN_ON]}}}, "siren"),
+    "sensor, beside its actions": ("binary_sensor", {"add": {
+        "id": "b", "boneio_input": "IN_05", "actions_pressed": [SIREN_ON]}}, "siren"),
     "threshold": ("threshold", {"add": {"id": "hot", "sensor_id": "t1", "above": 1, "actions": {"pressed": [SIREN_ON]}}},
                   "siren"),
     "schedule": ("schedule", {"add": {"id": "s", "name": "s", "trigger": {"type": "time", "at": "18:00"},
@@ -218,7 +220,7 @@ def test_nor_by_the_topic_that_switches_it(house, topic):
     _save(house, "event", {"id": "other", "set": {"actions": actions}})
 
 
-def test_nor_by_the_topic_of_a_device_behind_a_bridge_or_on_can(house):
+def test_nor_by_the_topic_of_a_device_behind_a_bridge(house):
     ieee = "0x00124b0012345678"
     text = CONFIG.replace("device_id: blkfar, output_id: out_07", f"device_id: bridge, output_id: {ieee}/state").replace(
         "remote_source: mqtt, device_id: bridge", "remote_source: zigbee2mqtt, device_id: bridge").replace("remote_devices:\n",
@@ -226,9 +228,7 @@ def test_nor_by_the_topic_of_a_device_behind_a_bridge_or_on_can(house):
     house.config_file.write_text(text, encoding="utf-8")
     manager = house.state.manager
     manager.remote_devices.get_device.return_value._by_ieee = {ieee: SimpleNamespace(friendly_name="Horn upstairs")}
-    manager.canopen.slave_entities.keys = {"slave_1": ("bridge", "can_output", f"{ieee}/state")}
-    own = manager.config_helper.topic_prefix
-    for topic in (f"zigbee2mqtt/{ieee}/set", "zigbee2mqtt/Horn upstairs/set", f"{own}/cmd/can_output/slave_1/set"):
+    for topic in (f"zigbee2mqtt/{ieee}/set", "zigbee2mqtt/Horn upstairs/set"):
         action = {"action": "mqtt", "topic": topic, "action_mqtt_msg": "ON"}
         _refused(house, "event", changes=[{"id": "other", "set": {"actions": {"single": [action]}}}])
 
@@ -239,6 +239,280 @@ def test_an_action_a_schedule_has_is_not_turned_round(house):
     house.config_file.write_text(CONFIG + yaml.safe_dump({"schedule": [entry]}, sort_keys=False), encoding="utf-8")
     _save(house, "schedule", {"id": "test", "set": {"name": "Próba", "actions": [SIREN_ON]}})
     _refused(house, "schedule", changes=[{"id": "test", "set": {"actions": [{**SIREN_ON, "action_output": "OFF"}]}}])
+
+
+@pytest.mark.parametrize("topic", ["{own}/cmd/alarm/house/set", "{own}/CMD/Alarm/other/set", "boneio/blkfar/cmd/alarm/x/set"])
+def test_nothing_new_is_sent_to_an_alarm(house, topic):
+    # Whatever it is sent: some of it takes no code, and an alarm may have none.
+    action = {"action": "mqtt", "topic": topic.format(own=house.state.manager.config_helper.topic_prefix)}
+    for text in ("TRIGGER", "DISARM", '{"action": "ARM_AWAY"}'):
+        actions = [{**action, "action_mqtt_msg": text}]
+        said = _refused(house, "schedule", "an alarm takes commands there", changes=[{"add": {
+            "id": "s", "name": "s", "trigger": {"type": "time", "at": "03:00"}, "actions": actions}}])
+        assert "schedule[0].actions[0].topic" in said
+    _refused(house, "event", "an alarm takes commands there",
+             changes=[{"id": "other", "set": {"actions": {"single": actions}}}])
+    # An alarm that turns on nothing is one as well.
+    house.config_file.write_text(CONFIG.replace("  outputs: [{id: siren}, {id: far_siren}, {id: bell}]\n", ""), encoding="utf-8")
+    _refused(house, "event", "an alarm takes commands there",
+             changes=[{"id": "other", "set": {"actions": {"single": actions}}}])
+
+
+@pytest.mark.parametrize("topic", ["cover/gate/set", "climate/heat2/mode/set", "climate/heat2/temperature/set",
+                                   "irrigation/garden/zone/z/set", "irrigation/yard/set", "schedule/drill/set"])
+def test_nor_by_the_topic_of_what_switches_it(house, topic):
+    text = CONFIG + """\
+- {id: gate, platform: gate_cover, control_mode: cycle, pulse_output: siren}
+- {id: heat2, platform: thermostat, sensor_ids: [t1], output_id: both}
+- {id: garden, platform: irrigation, zones: [{id: z, valve_id: siren, run_duration: 5min}]}
+irrigation:
+- {id: yard, zones: [{id: z, valve_id: siren, run_duration: 5min}]}
+schedule:
+- {id: drill, name: Drill, trigger: {type: time, at: "12:00"}, enabled: false, actions: [{action: output, boneio_output: siren}]}
+"""
+    house.config_file.write_text(text, encoding="utf-8")
+    own = house.state.manager.config_helper.topic_prefix
+    action = {"action": "mqtt", "topic": f"{own}/cmd/{topic}", "action_mqtt_msg": "ON"}
+    _refused(house, "event", changes=[{"id": "other", "set": {"actions": {"single": [action]}}}])
+
+
+CAN = "- {id: slave, name: S, protocol: can, device_type: boneio_black, can: {serial: d53361e9}}\n"
+
+
+def _remote_siren(house, devices, **siren):
+    """The far siren as another entry of ``remote_outputs``."""
+    text = CONFIG.replace("remote_outputs:\n", f"{devices}remote_outputs:\n").replace(
+        "{id: far_siren, remote_source: mqtt, device_id: blkfar, output_id: out_07}", json.dumps({"id": "far_siren", **siren}))
+    assert text.count("far_siren") == CONFIG.count("far_siren")
+    house.config_file.write_text(text, encoding="utf-8")
+
+
+def _hear_the_slave(house):
+    """The slave told that its output number 3 is called out_04."""
+    manager = house.state.manager
+    manager.remote_devices.get_device.side_effect = lambda name: SimpleNamespace(node_id=2) if name == "slave" else None
+    outputs = [SimpleNamespace(id="out_04", index=3), SimpleNamespace(id="out_05", index=4)]
+    manager.canopen.nodes = {2: SimpleNamespace(description=SimpleNamespace(outputs=outputs))}
+
+
+@pytest.mark.parametrize("heard", [True, False])
+@pytest.mark.parametrize("named", ["3", "out_04"])
+def test_an_output_on_can_is_the_same_by_its_number_its_id_and_over_mqtt(house, named, heard):
+    mqtt = "- {id: blk3361e9, name: S, protocol: mqtt, device_type: boneio_black}\n"
+    api = "- {id: a, name: S, protocol: boneio_api, device_type: boneio_black, boneio_api: {host: h, serial: BLK_3361E9}}\n"
+    _remote_siren(house, CAN + mqtt + api, remote_source="can", device_id="slave", output_id=named)
+    if heard:
+        _hear_the_slave(house)
+    for source, device, output in (("can", "slave", "3"), ("can", "slave", "03"), ("can", "slave", "out_04"),
+                                   ("mqtt", "blk3361e9", "out_04"), ("boneio_api", "a", "out_04")):
+        said = _refused(house, "remote_outputs", changes=[{"add": {
+            "id": "twin", "remote_source": source, "device_id": device, "output_id": output}}])
+        assert "far_siren" in said
+    own = house.state.manager.config_helper.topic_prefix
+    for topic in ("boneio/blk3361e9/cmd/output/out_04/set", f"{own}/cmd/can_output/can_slave_out_04/set"):
+        action = {"action": "mqtt", "topic": topic, "action_mqtt_msg": "ON"}
+        _refused(house, "event", changes=[{"id": "other", "set": {"actions": {"single": [action]}}}])
+    if heard:
+        _save(house, "remote_outputs", *({"add": {"id": f"t{n}", "remote_source": source, "device_id": device, "output_id": n}}
+                                         for source, device, n in (("can", "slave", "4"), ("mqtt", "blk3361e9", "out_05"))))
+
+
+@pytest.mark.parametrize("named", ["0", "main"])
+def test_the_whole_of_a_wled_is_each_of_its_segments(house, named):
+    devices = ("- {id: w, name: W, protocol: wled, device_type: wled, wled: {host: 10.0.0.5}}\n"
+               "- {id: again, name: W, protocol: wled, device_type: wled, wled: {host: strip.local}}\n"
+               "- {id: w2, name: W, protocol: wled, device_type: wled, wled: {host: 10.0.0.6}}\n")
+    _remote_siren(house, devices, remote_source="wled", device_id="w", output_id=named, output_type="light")
+    twin = {"id": "twin", "remote_source": "wled", "output_type": "light"}
+    # A name and an address may be one device.
+    for device, output in (("w", "0"), ("w", "00"), ("w", "main"), ("again", "0")):
+        _refused(house, "remote_outputs", changes=[{"add": {**twin, "device_id": device, "output_id": output}}])
+    _save(house, "remote_outputs", {"add": {**twin, "device_id": "w2", "output_id": "0"}})
+    if named == "0":
+        _save(house, "remote_outputs", {"add": {**twin, "id": "t1", "device_id": "w", "output_id": "1"}})
+
+
+def test_an_output_of_this_controller_by_way_of_itself(house):
+    own = house.state.manager.config_helper.topic_prefix.removeprefix("boneio/")
+    text = CONFIG.replace("remote_outputs:\n", f"- {{id: {own}, name: Me, protocol: mqtt, device_type: boneio_black}}\nremote_outputs:\n")
+    house.config_file.write_text(text, encoding="utf-8")
+    _refused(house, "remote_outputs", changes=[{"add": {
+        "id": "twin", "remote_source": "mqtt", "device_id": own, "output_id": "siren"}}])
+
+
+@pytest.mark.parametrize("outputs", ["[siren, bell]", "{id: siren}", "siren", "[{ID: siren}]", "[{id: siren, type: nonsense}]",
+                                     "[{type: siren}, {id: ' siren '}]"])
+def test_an_alarm_written_otherwise_keeps_its_outputs(house, outputs):
+    house.config_file.write_text(CONFIG.replace("[{id: siren}, {id: far_siren}, {id: bell}]", outputs), encoding="utf-8")
+    _refused(house, "output", changes=[{"id": "siren", "set": {"name": "x"}}])
+
+
+def test_an_alarm_that_goes_on_as_it_was_keeps_its_outputs(house):
+    # Its entry does not read, or is gone and not reloaded yet.
+    house.config_file.write_text(CONFIG.replace("[{id: siren}, {id: far_siren}, {id: bell}]", "7"), encoding="utf-8")
+    house.state.manager.templates.alarm_manager.items = [SimpleNamespace(named_outputs=[("siren", "siren")])]
+    _refused(house, "output", changes=[{"id": "siren", "set": {"name": "x"}}])
+
+
+STATE = {"type": "state", "state": "is_on"}
+
+
+def test_what_only_reads_what_switches_it_is_a_keys(house):
+    house.config_file.write_text(CONFIG + "location: {latitude: 52.0, longitude: 17.0}\n", encoding="utf-8")
+    house.state.manager.covers.get_cover.side_effect = lambda name: SimpleNamespace(facade_azimuth=180) if name == "horn" else None
+    lamp = {"action": "output", "boneio_output": "lamp"}
+    for condition in ({**STATE, "entity": "virtual_switch", "entity_id": "panic"}, {**STATE, "entity": "output", "entity_id": "both"},
+                      {**STATE, "entity": "cover", "entity_id": "horn", "state": "is_open"}):
+        _save(house, "event", {"id": "other", "set": {"actions": {"single": [{**lamp, "condition": condition}]}}})
+    _save(house, "schedule", {"add": {"id": "s", "name": "s", "trigger": {"type": "sun", "event": "facade_sun_enter", "cover": "horn"},
+                                      "condition": {**STATE, "entity": "virtual_switch", "entity_id": "panic"}, "actions": [lamp]}})
+
+
+def test_another_output_called_as_the_terminal_of_the_siren_is_another(house):
+    # An output with an id of its own is found by that alone, never by its terminal.
+    text = CONFIG.replace("{id: spare, boneio_output: OUT_03,", "{id: out_02, boneio_output: OUT_03,").replace("spare", "out_02")
+    house.config_file.write_text(text, encoding="utf-8")
+    _save(house, "output", {"id": "out_02", "set": {"name": "Kitchen"}})
+    _save(house, "event", {"id": "other", "set": {"actions": {"single": [{"action": "output", "boneio_output": "out_02"}]}}})
+
+
+def test_an_output_without_an_id_is_known_by_its_terminal(house):
+    house.config_file.write_text(CONFIG.replace("{id: bell, kind: pcf, pcf_id: pcf1, pin: 3,", "{boneio_output: OUT_05,").replace(
+        "{id: bell}", "{id: OUT_05}"), encoding="utf-8")
+    _refused(house, "output_group", changes=[{"id": "quiet", "set": {"outputs": ["out_05"]}}])
+    _refused(house, "output", changes=[{"id": "OUT_05", "set": {"name": "x"}}])
+
+
+# ------------------------------------------------------- what makes it run
+
+RUNS = CONFIG + """\
+- {id: heat2, platform: thermostat, sensor_ids: [t1], output_id: siren}
+schedule:
+- name: Night
+  trigger: {type: time, at: "22:00"}
+  actions:
+  - {action: output, boneio_output: siren, action_output: "OFF"}
+- name: Lights
+  trigger: {type: time, at: "21:00"}
+  actions:
+  - {action: output, boneio_output: lamp}
+threshold:
+- id: hot
+  sensor_id: t1
+  above: 30
+  actions:
+    pressed:
+    - {action: output, boneio_output: siren, action_output: "ON"}
+binary_sensor:
+- id: contact
+  boneio_input: IN_09
+  actions:
+    pressed:
+    - {action: virtual_switch, boneio_virtual_switch: panic}
+remote_inputs:
+- id: far
+  name: Far
+  remote_source: mqtt
+  device_id: blkfar
+  input_id: in_1
+  actions:
+    single:
+    - {action: output, boneio_output: siren}
+"""
+MOMENTS = {
+    "schedule, time": ("schedule", {"id": "night", "set": {"trigger": {"type": "time", "at": "03:00"}}}, "trigger"),
+    "schedule, off": ("schedule", {"id": "night", "set": {"enabled": False}}, "enabled"),
+    "schedule, condition": ("schedule", {"id": "night", "set": {"condition": {
+        "type": "time", "after": "10:00", "before": "12:00"}}}, "condition"),
+    "threshold, value": ("threshold", {"id": "hot", "set": {"above": -100}}, "above"),
+    "threshold, sensor": ("threshold", {"id": "hot", "set": {"sensor_id": "t2"}}, "sensor_id"),
+    "threshold, hysteresis": ("threshold", {"id": "hot", "set": {"hysteresis": 5}}, "hysteresis"),
+    "button, terminal": ("event", {"id": "button", "set": {"boneio_input": "IN_07"}}, "boneio_input"),
+    "button, press time": ("event", {"id": "button", "set": {"long_press_duration": "100ms"}}, "long_press_duration"),
+    "sensor, inverted": ("binary_sensor", {"id": "contact", "set": {"inverted": True}}, "inverted"),
+    "remote input": ("remote_inputs", {"id": "far", "set": {"input_id": "in_2"}}, "input_id"),
+    "virtual switch": ("virtual_switch", {"id": "panic", "set": {"initial": True}}, "initial"),
+    "thermostat": ("template", {"id": "heat2", "set": {"target_temperature": 30}}, "target_temperature"),
+}
+
+
+@pytest.mark.parametrize("name", MOMENTS)
+def test_what_makes_it_run_is_not_changed(house, name):
+    house.config_file.write_text(RUNS, encoding="utf-8")
+    section, change, field = MOMENTS[name]
+    said = _refused(house, section, changes=[change])
+    assert f"].{field}: it says when" in said and "change 1" in said
+
+
+def test_what_says_nothing_of_the_moment_stays_free(house):
+    house.config_file.write_text(RUNS, encoding="utf-8")
+    lamp = {"action": "output", "boneio_output": "lamp"}
+    for section, name, actions in (
+        ("schedule", "night", [{**SIREN_ON, "action_output": "OFF"}, lamp]),
+        ("threshold", "hot", {"pressed": [lamp, SIREN_ON], "released": [lamp]}),
+        ("event", "button", {"double": [lamp], "long": [SIREN_ON]})):
+        area = {} if section == "schedule" else {"area": "hall"}
+        _save(house, section, {"id": name, "set": {"name": "x", "actions": actions, **area}})
+    _save(house, "template", {"id": "heat2", "set": {"name": "x", "area": "hall"}})
+    # With the action taken out, now or before, it is an entry as any other.
+    _save(house, "threshold", {"id": "hot", "set": {"above": 1, "actions": {"pressed": [lamp]}}})
+    _save(house, "threshold", {"id": "hot", "set": {"above": 2}})
+    _save(house, "event", {"id": "button", "remove": True})
+    _save(house, "template", {"id": "heat2", "set": {"output_id": "spare", "target_temperature": 25}})
+
+
+def test_a_schedule_known_by_its_name_alone_is_renamed_either_way(house):
+    for how in ("data", "changes"):
+        house.config_file.write_text(RUNS, encoding="utf-8")
+        listed = _shown(house, "schedule")
+        what = {"data": [{**listed[0], "name": "Noc"}, listed[1]]} if how == "data" else {
+            "changes": [{"id": "night", "set": {"name": "Noc"}}]}
+        failed, text = _ask(house, "boneio_save", "schedule", **what)
+        assert not failed and "Noc" in _file(house), text
+    house.config_file.write_text(RUNS, encoding="utf-8")
+    _refused(house, "schedule", data=[{**listed[0], "name": "Noc", "trigger": {"type": "time", "at": "03:00"}}, listed[1]])
+
+
+def test_every_section_goes_back_as_it_was_shown(house):
+    house.config_file.write_text(RUNS, encoding="utf-8")
+    for section in ("output", "event", "output_group", "cover", "virtual_switch", "remote_outputs", "schedule", "threshold",
+                    "binary_sensor", "remote_inputs", "pcf8575", "areas"):
+        _save(house, section, data=_shown(house, section))
+
+
+@pytest.mark.parametrize("how", ["changes", "data", "approved", "approved data", "discovered"])
+def test_an_alarm_set_while_the_way_back_is_made_counts(house, monkeypatch, how):
+    text = _file(house)
+    house.config_file.write_text(text.replace("[{id: siren}, {id: far_siren}, ", "["), encoding="utf-8")
+    from boneio.webui.routes import config_backups
+
+    async def restore_point(_why):
+        house.config_file.write_text(_file(house).replace("outputs: [{id: bell}", "outputs: [{id: siren}, {id: far_siren}, {id: bell}"),
+                                     encoding="utf-8")
+        return True
+
+    outputs = [o for o in _shown(house, "output") if o["id"] != "siren"]
+    what = {"data": outputs} if "data" in how else {"changes": [{"id": "siren", "remove": True}]}
+    if how == "discovered":
+        house.config_file.write_text(_file(house).replace(
+            "- {id: blkfar, name: Far, protocol: mqtt, device_type: boneio_black}\n", ""), encoding="utf-8")
+        house.state.manager.remote_devices.get_autodiscovered_device.return_value = SimpleNamespace(
+            to_dict=lambda: {"id": "blkfar", "name": "Far"})
+        monkeypatch.setattr(config_backups, "restore_point", restore_point)
+        reply = _call(house, _key(house, KeyScope.WRITE), "boneio_add_discovered_device", kind="boneio", device_id="blkfar")
+        assert reply["result"]["isError"] and ALARMED in _text(reply), _text(reply)
+        assert "name: Far, protocol: mqtt" not in _file(house) and "protocol: mqtt" not in _file(house)
+        return
+    if how.startswith("approved"):
+        filed = json.loads(_ask(house, "boneio_propose", "output", rationale="r", **what)[1])["id"]
+        monkeypatch.setattr(config_backups, "restore_point", restore_point)
+        reply = _person(house, "POST", f"/api/proposals/{filed}/approve")
+        assert (reply.status_code, ALARMED in reply.text) == (422, True), reply.text
+    else:
+        monkeypatch.setattr(config_backups, "restore_point", restore_point)
+        failed, said = _ask(house, "boneio_save", "output", **what)
+        assert failed and ALARMED in said, said
+    assert _file(house) == text
 
 
 def test_an_action_in_an_older_form_is_no_way_round(house):
@@ -258,7 +532,7 @@ def test_a_whole_section_is_judged_alike(house):
     _refused(house, "output", data=[o for o in outputs if o["id"] != "siren"])
     _refused(house, "output", data=[{**o, "name": "x"} if o["id"] == "siren" else o for o in outputs])
     _refused(house, "output", data=[*outputs, {"id": "t", "boneio_output": "OUT_02", "output_type": "light"}])
-    _refused(house, "output_group", data=[{"id": "quiet", "outputs": ["OUT_02"]}])
+    _refused(house, "output_group", data=[{"id": "quiet", "outputs": ["SIREN"]}])
     _refused(house, "pcf8575", data=[{"id": "pcf2", "address": 0x21}])
     _refused(house, "irrigation", data=[{"id": "g", "zones": [{"id": "z", "valve_id": "siren", "run_duration": "5min"}]}])
 

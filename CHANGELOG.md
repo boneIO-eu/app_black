@@ -37,8 +37,10 @@ All notable changes to boneIO Black are documented in this file.
 - **What an alarm turns on, such as its siren, is yours alone.** An API key can no
   longer change, remove or switch an output that an alarm uses, or give it to a
   button, schedule, group, cover, thermostat or anything else; not as a proposal
-  either. What uses it already stays as you set it. You change it in the panel as
-  before, and Home Assistant switches it as before.
+  either. A button, schedule or threshold that switches it already keeps the input,
+  time or value you set, and no key can make an action send a command to an alarm.
+  You change all of it in the panel as before, and Home Assistant switches the
+  output as before.
 
 ## v1.7.0.dev8 (2026-12-26) — 1.7 development line
 

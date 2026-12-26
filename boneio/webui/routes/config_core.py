@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import functools
 import hashlib
 import json
 import logging
@@ -11,8 +12,9 @@ import re
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -38,6 +40,7 @@ from boneio.core.config.models.remote_devices import (
 )
 from boneio.core.config.secret_masking import mask_secrets, restore_secrets
 from boneio.core.config.sections import ACCESS_SECTIONS, AGENT_SECRET_KEYS, RELOADED_AS, RESTART_REQUIRED_SECTIONS
+from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
 from boneio.core.config.yaml_util import (
     _strip_empty_strings_deep,
     clear_config_cache,
@@ -1013,6 +1016,39 @@ async def alarm_output_errors(section: str, data: dict | list) -> list[str]:
     return await asyncio.to_thread(alarm_outputs.errors, section, data, config, _get_app_state().manager)
 
 
+async def files_stamp() -> str | None:
+    """What the files hold now, for :func:`still_a_keys`; taken before the change is checked."""
+    return await asyncio.to_thread(config_stamp, _get_app_state().yaml_config_file)
+
+
+def still_a_keys(stamp: str | None, sections: dict[str, Any], write: Callable[..., Any], *args: Any) -> Any:
+    """Write what a key changes, unless an alarm was given the outputs since it was checked; not on the event loop.
+
+    No other writer comes between the question and the write.
+
+    Args:
+        stamp: :func:`files_stamp` from before the check; the same files are not asked again.
+        sections: Each section as it will be.
+        write: Writes them, called with ``args``.
+
+    Raises:
+        HTTPException: 422 as the check itself; nothing is written.
+    """
+    with CONFIG_WRITE_LOCK:
+        if stamp is None or config_stamp(_get_app_state().yaml_config_file) != stamp:
+            config = api_shape(_read_config())
+            for section, data in sections.items():
+                if errors := alarm_outputs.errors(section, data, config, _get_app_state().manager):
+                    raise refused_save(section, errors)
+        return write(*args)
+
+
+def refused_save(section: str, errors: list[str]) -> HTTPException:
+    """The refusal of a section with every reason."""
+    return HTTPException(
+        status_code=422, detail={"message": f"Invalid {section} configuration", "errors": errors})
+
+
 @router.post("/config/{section}/validate")
 async def validate_section_content(section: str, data: dict | list = Body(...), request: Request = None):  # type: ignore[assignment]
     """Whether a section would be saved, and every reason it would not.
@@ -1153,6 +1189,16 @@ async def finish_save(
 @router.put("/config/{section}")
 async def update_section_content(section: str, data: dict | list = Body(...), request: Request = None):  # type: ignore[assignment]
     """Update content of a configuration section."""
+    return await save_section(section, data, request)
+
+
+async def save_section(section: str, data: dict | list, request: Request | None = None, by_key: bool = False) -> dict:
+    """Save a whole section; nothing is reloaded.
+
+    Args:
+        by_key: What is saved is a key's, whoever saves it: what an alarm
+            turns on is closed to it. A key that saves is one.
+    """
     if not _SECTION_NAME.match(section):
         raise HTTPException(status_code=404, detail=f"Not a configuration section: '{section}'")
     if section in ACCESS_SECTIONS:
@@ -1162,6 +1208,9 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
     # posts the whole section back. Anything still carrying the placeholder is
     # resolved from what is stored, so saving an unrelated field cannot
     # overwrite a password with the mask that stood in for it.
+    key = getattr(getattr(request, "state", None), "api_key", None)
+    by_key = by_key or key is not None
+    stamp = await files_stamp() if by_key else None
     current, unreadable = await known_config()
     try:
         data = restore_secrets(data, current.get(section))
@@ -1182,7 +1231,6 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
         stored = raw.get(section)
         data = _without_served_ids(stored, data)
 
-    key = getattr(getattr(request, "state", None), "api_key", None)
     if key is not None:
         _refuse_unless_permitted(key, section, stored, data)
 
@@ -1191,13 +1239,10 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
         errors = await check_section(section, data)
     else:
         errors = await _section_errors(section, data)
-    if key is not None and not errors:
+    if by_key and not errors:
         errors = await alarm_output_errors(section, data)
     if errors:
-        raise HTTPException(
-            status_code=422,
-            detail={"message": f"Invalid {section} configuration", "errors": errors},
-        )
+        raise refused_save(section, errors)
 
     if key is not None:
         await back_up_for(key, section)
@@ -1229,13 +1274,10 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
         app_state = _get_app_state()
 
         loop = asyncio.get_running_loop()
-        result = await loop.run_in_executor(
-            None,
-            update_config_section,
-            app_state.yaml_config_file,
-            section,
-            data,
-        )
+        write = functools.partial(update_config_section, app_state.yaml_config_file, section, data)
+        if by_key:
+            write = functools.partial(still_a_keys, stamp, {section: data}, write)
+        result = await loop.run_in_executor(None, write)
         t_after_executor = time.perf_counter()
         _LOGGER.info(
             "[ROUTE] run_in_executor took %.3fs for section='%s'",
@@ -1287,6 +1329,8 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
         )
         return result
 
+    except HTTPException:
+        raise
     except Exception as e:
         _LOGGER.error(f"Error saving section '{section}': {str(e)}")
         raise ReasonError("Error saving section", e) from e

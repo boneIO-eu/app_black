@@ -178,10 +178,7 @@ async def propose_section(section: str, body: NewProposal, request: Request):
     if by_key and not errors:
         errors = await config_core.alarm_output_errors(section, data)
     if errors:
-        raise HTTPException(
-            status_code=422,
-            detail={"message": f"Invalid {section} configuration", "errors": errors},
-        )
+        raise config_core.refused_save(section, errors)
     return {"proposal": await file_proposal(section, data, body.rationale, request)}
 
 
@@ -282,8 +279,7 @@ async def approve_proposal(proposal_id: str, request: Request, body: Approval | 
     if by_key and proposal.data is not None and (
         errors := await config_core.alarm_output_errors(proposal.section, proposal.data)
     ):
-        raise HTTPException(
-            status_code=422, detail={"message": f"Invalid {proposal.section} configuration", "errors": errors})
+        raise config_core.refused_save(proposal.section, errors)
     if proposal.changes is not None:
         if not forced and _entries_stale(
             proposal, await asyncio.to_thread(config_entries.read_stored, proposal.section)
@@ -317,7 +313,7 @@ async def approve_proposal(proposal_id: str, request: Request, body: Approval | 
                                                    by_key=by_key)
     else:
         await back_up()
-        result = await config_core.update_section_content(proposal.section, copy.deepcopy(proposal.data))
+        result = await config_core.save_section(proposal.section, copy.deepcopy(proposal.data), by_key=by_key)
     _LOGGER.info(
         "Proposal %s for '%s' from %s approved by %s",
         proposal.id, proposal.section, proposal.author, getattr(request.state, "user", None),

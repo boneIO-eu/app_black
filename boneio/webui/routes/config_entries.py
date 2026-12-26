@@ -1005,8 +1005,10 @@ async def save_entries(
     if key is not None:
         back_up = functools.partial(config_core.back_up_for, key, section)
     config_file = config_core._get_app_state().yaml_config_file
+    by_key = by_key or key is not None
     for _ in range(2):
-        edit, held, new = await _prepared(section, ops, key, filed, by_key or key is not None)
+        stamp = await config_core.files_stamp() if by_key else None
+        edit, held, new = await _prepared(section, ops, key, filed, by_key)
         if new is None:
             return {"status": "success", "message": f"Nothing to change: '{section}' holds this already",
                     **await config_core.standing(section), **edit.answer()}
@@ -1014,11 +1016,14 @@ async def save_entries(
             await back_up()
             back_up = None
         previous = config_core.running_section(section, {section: edit.shown})
+        write = functools.partial(edit_section_entries, config_file, section, edit.stored, held, edit.fields(),
+                                  edit.removed, edit.new(), new)
+        if by_key:
+            write = functools.partial(config_core.still_a_keys, stamp, {section: edit.data}, write)
         try:
-            written = await asyncio.to_thread(
-                edit_section_entries, config_file, section, edit.stored, held, edit.fields(), edit.removed,
-                edit.new(), new
-            )
+            written = await asyncio.to_thread(write)
+        except HTTPException:
+            raise
         except YamlPatchError as err:
             raise _not_by_entry(section, err) from err
         except Exception as err:
