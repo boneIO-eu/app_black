@@ -528,6 +528,7 @@ def edit_scalars(
         False when a file was left as it was though something in it needs changing.
     """
     from boneio.core.config.migrations.v8_dead_entries import _section_roots
+    from boneio.core.config.yaml_patch import read_exactly
 
     done = True
     roots = _section_roots(Path(config_file))
@@ -536,7 +537,7 @@ def edit_scalars(
         edits = [edit for name in held for edit in change(name, roots[name][1])]
         if not edits:
             continue
-        text = file.read_text(encoding="utf-8-sig")
+        text = read_exactly(file)
         for start, end, new in sorted(edits, reverse=True):
             text = text[:start] + new + text[end:]
         done &= rewrite(file, text, migrate, None if file == Path(config_file) else held[0])

@@ -216,6 +216,9 @@ All notable changes to boneIO Black are documented in this file.
   is false, with the reason for each section - a restart it waits for, too. A
   key and a read-only account read which entry does not work and why; the text
   of an unexpected error, which may quote anything, only an administrator reads.
+- **Hiding a PIN typed into config.yaml changes that one line.** The controller
+  replaces it with its hash; it used to write the whole `template` section anew,
+  without its comments.
 - **An alarm panel entry without an ID no longer writes its codes to the log.**
 - **An output deleted while it waited to turn off stays off when it is added
   back.** It was turned off with the deletion but remembered as on, so it came on

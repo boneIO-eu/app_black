@@ -44,6 +44,59 @@ def _hash_plain_codes(template_list: list) -> bool:
     return changed
 
 
+def _hash_codes_in_file(config_file: str) -> None:
+    """Write each plain PIN code of an alarm as its hash, in its own place; every other byte stays.
+
+    One behind ``!secret`` is written in place of the reference. Codes that
+    are in another file than the section are written with the whole section.
+    """
+    import yaml
+
+    from boneio.core.config.migrations import edit_scalars, in_place_of
+    from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
+    from boneio.core.config.yaml_patch import quote_scalar, read_plain
+    from boneio.core.config.yaml_util import _load_secrets_for, edit_config_section
+
+    secrets = _load_secrets_for(config_file)
+
+    def with_secrets(entry: dict) -> dict:
+        """The entry as :func:`read_plain` gives it, with what ``!secret`` codes stand for."""
+        for code in entry.get("codes") or []:
+            if isinstance(code, dict) and isinstance(held := code.get("code"), tuple) and held[0] == "!secret":
+                code["code"] = secrets.get(held[1], "")
+        return entry
+
+    def hashed(content: dict) -> dict:
+        entries = [with_secrets(entry) for entry in content.get("template") or [] if isinstance(entry, dict)]
+        _hash_plain_codes(entries)
+        return content
+
+    def change(_section: str, node: yaml.Node) -> list[tuple[int, int, str]]:
+        edits = []
+        for item in node.value if isinstance(node, yaml.SequenceNode) else []:
+            held = {key.value: value for key, value in item.value} if isinstance(item, yaml.MappingNode) else {}
+            codes = held.get("codes")
+            if not isinstance(codes, yaml.SequenceNode) or not isinstance(entry := read_plain(item), dict):
+                continue
+            before = with_secrets(entry)
+            after = copy.deepcopy(before)
+            _hash_plain_codes([after])
+            for code, was, now in zip(codes.value, before["codes"], after["codes"], strict=True):
+                if was != now:
+                    edits += [in_place_of(value, quote_scalar(now["code"])) for key, value in code.value if key.value == "code"]
+        return edits
+
+    with CONFIG_WRITE_LOCK:
+        edit_scalars(config_file, ("template",), change, hashed)
+
+        # The file from its own section: the running one has the schema's
+        # defaults filled in, and writing it back put them into the file.
+        def left(file_config: dict) -> tuple[str | None, None]:
+            return ("template" if _hash_plain_codes(file_config.get("template") or []) else None), None
+
+        edit_config_section(config_file, left)
+
+
 class AlarmManager:
     """Manages alarm panel template entities.
 
@@ -361,23 +414,12 @@ class AlarmManager:
             if not _hash_plain_codes(config_helper.get_config().get("template", [])):
                 return
 
-            from boneio.core.config.yaml_util import edit_config_section
             config_file = config_helper._config_file_path
             if config_file is None:
                 _LOGGER.warning("Cannot migrate PIN codes: config_file_path not set")
                 return
-
-            # The file from its own section: the running one has the schema's
-            # defaults filled in, and writing it back put them into the file.
-            def hash_in_file(file_config: dict) -> tuple[str | None, None]:
-                changed = _hash_plain_codes(file_config.get("template") or [])
-                return ("template" if changed else None), None
-
-            written, _, _ = edit_config_section(config_file, hash_in_file)
-            if written:
-                _LOGGER.info(
-                    "Migrated plain-text alarm PIN codes to SHA-256 hashes in YAML"
-                )
+            _hash_codes_in_file(config_file)
+            _LOGGER.info("Migrated plain-text alarm PIN codes to SHA-256 hashes in YAML")
         except Exception as err:
             _LOGGER.warning(
                 "Failed to migrate alarm PIN codes to hashes: %s", err

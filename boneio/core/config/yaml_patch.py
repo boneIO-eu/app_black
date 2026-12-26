@@ -118,7 +118,7 @@ def read_back(name: str, text: str | yaml.Node, new: str, same: Callable[[Any, A
 def replace_text(path: str | Path, text: str, same: Callable[[Any, Any], bool]) -> None:
     """Write a YAML file anew, after :func:`read_back`; it keeps its byte order mark."""
     path = Path(path)
-    read_back(path.name, _read_exactly(path), text, same)
+    read_back(path.name, read_exactly(path), text, same)
     write_atomically(path, with_mark_of(path, text))
 
 
@@ -697,10 +697,10 @@ class SectionText:
     def is_current(self) -> bool:
         """Whether the files still hold what was read."""
         both = [(self.path, self.text)] + ([self.named_in] if self.named_in else [])
-        return all(_read_exactly(path) == text for path, text in both)
+        return all(read_exactly(path) == text for path, text in both)
 
 
-def _read_exactly(path: Path) -> str:
+def read_exactly(path: Path) -> str:
     """A file's text with the line breaks it has, without a byte order mark."""
     # Bytes, as reading text would turn \r\n into \n.
     return path.read_bytes().decode("utf-8-sig")
@@ -714,7 +714,7 @@ def read_section_text(config_file: str | Path, section: str) -> SectionText:
         yaml.YAMLError: It does not read as YAML.
     """
     path = Path(config_file)
-    text = _read_exactly(path)
+    text = read_exactly(path)
     found = SectionText(path, section, text, yaml.compose(text, Loader=FastSafeLoader))
     held = found.nodes[1]
     if held is None or held.tag != "!include":
@@ -723,7 +723,7 @@ def read_section_text(config_file: str | Path, section: str) -> SectionText:
 
     named_in, path = (path, text), path.parent / held.value
     _refuse_protected(str(path), held)
-    text = _read_exactly(path)
+    text = read_exactly(path)
     return SectionText(path, None, text, yaml.compose(text, Loader=FastSafeLoader), named_in)
 
 
@@ -1212,7 +1212,7 @@ def secrets_text(file_path: Path, values: dict[str, str | int | float]) -> str:
     if not file_path.is_file():
         raise SecretsPatchError(f"{file_path} does not exist.")
 
-    text = _read_exactly(file_path)
+    text = read_exactly(file_path)
     lines = text.splitlines(keepends=True)
     for name, value in values.items():
         line = f"{name}: {quote_scalar(value) if isinstance(value, str) else _dumped(value).splitlines()[0]}\n"

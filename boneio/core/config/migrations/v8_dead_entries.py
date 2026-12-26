@@ -305,14 +305,17 @@ def _change(lines: list[str], node: yaml.Node, key: yaml.Node | None, value: Any
 def _section_roots(main: Path) -> dict[str, tuple[Path, yaml.Node]]:
     """Each top-level section's file and node: config.yaml or, whole, the file it !includes.
 
-    A section behind any other tag is left out.
+    A section behind any other tag is left out. The marks count the line
+    breaks as they are, a carriage return too.
     """
+    from boneio.core.config.yaml_patch import read_exactly
+
     roots: dict[str, tuple[Path, yaml.Node]] = {}
-    main_root = yaml.compose(main.read_text(encoding="utf-8-sig"), Loader=FastSafeLoader)
+    main_root = yaml.compose(read_exactly(main), Loader=FastSafeLoader)
     for key, value in main_root.value if isinstance(main_root, yaml.MappingNode) else []:
         if value.tag == "!include" and (main.parent / value.value).is_file():
             path = main.parent / value.value
-            roots[key.value] = (path, yaml.compose(path.read_text(encoding="utf-8-sig"), Loader=FastSafeLoader))
+            roots[key.value] = (path, yaml.compose(read_exactly(path), Loader=FastSafeLoader))
         elif not value.tag.startswith("!"):
             roots[key.value] = (main, value)
     return roots
