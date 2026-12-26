@@ -143,14 +143,16 @@ async def test_a_gate_without_its_stop_output_runs_and_is_told_of(house):
 
 async def test_an_alarm_without_an_id_shows_its_codes_nowhere(house, caplog):
     caplog.set_level(logging.DEBUG)
-    nameless = {k: v for k, v in ALARM.items() if k != "id"}
+    # Longer than any address or id the log may hold: "9753" can be part of one by chance.
+    code = "97531864209753186420"
+    nameless = {**{k: v for k, v in ALARM.items() if k != "id"}, "codes": [{"name": "me", "code": code}]}
     templates = TemplateManager(house, [nameless, THERMOSTAT])  # at the start, only logged
     assert len(templates.thermostat_manager.items) == 1 and "no id" in caplog.text
     house.config = {"template": [nameless]}
 
-    assert "9753" not in await failed_async(templates.reload_templates())
+    assert code not in await failed_async(templates.reload_templates())
 
-    assert "9753" not in caplog.text
+    assert code not in caplog.text
 
 
 # ── irrigation ───────────────────────────────────────────────────────────
