@@ -59,11 +59,20 @@
         var reasons = {
           script: pl ? 'Skrypt panelu się nie wczytał.' : 'A script of the panel did not load.',
           old: pl ? 'Ta przeglądarka jest za stara dla panelu.' : 'This browser is too old for the panel.',
-          slow: pl ? 'Panel wczytuje się dłużej niż 30 s.' : 'The panel has been loading for more than 30 s.'
+          slow: pl ? 'Trwa to już ponad 30 s, na przykład przez słabe Wi-Fi. Otworzy się sam, gdy się wczyta.'
+            : 'It has taken more than 30 s, for example over weak Wi-Fi. It opens by itself once it is loaded.'
         };
-        function show(reason) {
-          if (root.firstChild) return;
-          var box = document.createElement('div');
+        var titles = {
+          failed: pl ? 'Panel się nie otworzył' : 'The panel did not open',
+          loading: pl ? 'Panel jeszcze się wczytuje' : 'The panel is still loading'
+        };
+        var box = null, failed = false;
+        function show(title, reason) {
+          // Not over the panel, nor over a failure told already.
+          if (failed || root.firstChild !== box) return;
+          if (box) root.removeChild(box);
+          failed = title === titles.failed;
+          box = document.createElement('div');
           box.setAttribute('role', 'alert');
           box.style.cssText = 'min-height:100vh;display:flex;flex-direction:column;align-items:center;' +
             'justify-content:center;gap:16px;padding:24px;box-sizing:border-box;text-align:center;' +
@@ -75,9 +84,9 @@
             box.appendChild(element);
             return element;
           }
-          add('h1', pl ? 'Panel się nie otworzył' : 'The panel did not open').style.fontSize = '24px';
+          add('h1', title).style.fontSize = '24px';
           add('p', reason);
-          add('p', pl ? 'Sterownik może działać normalnie: to dotyczy tylko tej strony.'
+          if (failed) add('p', pl ? 'Sterownik może działać normalnie: to dotyczy tylko tej strony.'
             : 'The controller may well be working: this is about this page only.');
           add('p', (pl ? 'Wersja panelu: ' : 'Panel version: ') + '__APP_VERSION__');
           var button = add('button', pl ? 'Odśwież' : 'Reload');
@@ -88,12 +97,13 @@
         }
         addEventListener('error', function (e) {
           var script = e.target && e.target.tagName === 'SCRIPT';
-          if (!script && !e.message) return;
+          // Only the panel's own scripts: extensions of the browser fail here too.
+          if (String((script ? e.target.src : e.filename) || '').indexOf(location.origin + '/') !== 0) return;
           // Not at once: the handler above may be reloading the page already.
-          setTimeout(function () { show(script ? reasons.script : e.message); }, 3000);
+          setTimeout(function () { show(titles.failed, script ? reasons.script : e.message); }, 3000);
         }, true);
-        if (!('noModule' in document.createElement('script'))) show(reasons.old);
-        setTimeout(function () { show(reasons.slow); }, 30000);
+        if (!('noModule' in document.createElement('script'))) show(titles.failed, reasons.old);
+        setTimeout(function () { show(titles.loading, reasons.slow); }, 30000);
       })();
     </script>
     <script type="module" src="/src/main.tsx"></script>
