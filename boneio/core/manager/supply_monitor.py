@@ -89,6 +89,9 @@ class SupplyMonitor(ControllerAlarm):
             return f"{self.value:.2f} V — LOW (below {LOW_VOLTS:.0f} V)"
         return f"{self.value:.2f} V"
 
+    def display_lines(self) -> list[str]:
+        return ["Low supply", f"{self.value:.1f} V, needs 24 V"]
+
     def _error(self) -> dict[str, Any]:
         return {
             "voltage": self.value,

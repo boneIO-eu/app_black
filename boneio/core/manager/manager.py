@@ -684,6 +684,7 @@ class Manager:
 
     def alarms_changed(self) -> None:
         """Called when an alarm about the controller rises, ends or has a new value."""
+        self.display.show_alarms()
         if self._websocket_manager:
             task = asyncio.create_task(self._websocket_manager.broadcast(self.alarms_message()))
             self._alarm_tasks.add(task)

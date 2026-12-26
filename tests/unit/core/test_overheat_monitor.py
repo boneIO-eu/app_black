@@ -218,12 +218,13 @@ async def test_the_panel_is_sent_every_alarm_that_stands():
 
     manager = object.__new__(Manager)
     manager._websocket_manager = SimpleNamespace(broadcast=AsyncMock())
-    manager._alarm_tasks = set()
+    manager._alarm_tasks, manager.display = set(), MagicMock()
     low = SimpleNamespace(raised=True, panel_entry=lambda: {"id": "supply_alert"})
     manager.supply_monitor, manager.overheat_monitor = low, SimpleNamespace(raised=False)
     manager.alarms_changed()
     await asyncio.sleep(0)
     await asyncio.sleep(0)
+    manager.display.show_alarms.assert_called_once_with()
     manager._websocket_manager.broadcast.assert_awaited_once_with(
         {"event_type": "controller_alarms", "alarms": [{"id": "supply_alert"}]}
     )

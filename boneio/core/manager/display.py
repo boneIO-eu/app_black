@@ -181,6 +181,7 @@ class DisplayManager:
                 i2c_bus=self._manager._i2cbusio,
                 device=self._early_oled_device,
             )
+            self._oled.on_notice_cleared = self.show_alarms
             
             # Configure OLED button as event input
             if OLED_PIN not in self._manager.inputs.get_all_inputs():
@@ -308,6 +309,25 @@ class DisplayManager:
                 self._oled.clear_notice()
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Could not clear migration progress on the OLED: %s", err)
+
+    def show_alarms(self) -> None:
+        """Keep the alarms about the controller itself on the display while they stand.
+
+        Another notice, of the setup or of system migrations, goes first: the
+        alarms get its place when it is cleared. A notice of theirs that is up
+        takes in new values, a second alarm and the end of one by itself.
+        """
+        if self._oled is None:
+            return
+        try:
+            if self._oled.notice is None and self._manager.raised_alarms:
+                self._oled.show_notice(
+                    "Warning",
+                    lambda: [line for alarm in self._manager.raised_alarms for line in alarm.display_lines()],
+                    still_needed=lambda: bool(self._manager.raised_alarms),
+                )
+        except Exception as err:  # noqa: BLE001 - the display must not stop the readings
+            _LOGGER.debug("Could not show the alarms on the OLED: %s", err)
 
     def reload_oled(self) -> None:
         """Hot-reload OLED configuration from file.

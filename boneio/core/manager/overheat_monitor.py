@@ -120,6 +120,10 @@ class OverheatMonitor(ControllerAlarm):
             return f"{self.value:.1f} °C — OVERHEATING (limit {HOT_CELSIUS:.0f} °C for an hour)"
         return f"{self.value:.1f} °C"
 
+    def display_lines(self) -> list[str]:
+        limit = f"above {HOT_CELSIUS:.0f} °C" if self.value > HOT_CELSIUS else f"ends at {RECOVER_CELSIUS:.0f} °C"
+        return ["Overheating", f"{self.value:.1f} °C, {limit}"]
+
     def panel_entry(self) -> dict[str, Any]:
         """Also names the sensor, whose value the panel shows red."""
         return super().panel_entry() | {"sensor_id": self.sensor_id}

@@ -1,0 +1,184 @@
+"""The controller's own alarms on the display: after every other notice, for as long as they stand."""
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from boneio.const import LONG, SINGLE
+from boneio.core.manager.display import DisplayManager
+from boneio.core.manager.overheat_monitor import OverheatMonitor
+from boneio.core.manager.supply_monitor import SupplyMonitor
+from tests.unit.hardware.test_oled import FakeCanvas, _make_oled, _optional_display_dependencies  # noqa: F401
+
+
+@pytest.fixture
+async def home():
+    """A running display with both monitors behind it, as the manager wires them."""
+    drawn = []
+
+    class Canvas(FakeCanvas):
+        def __enter__(self):
+            draw = super().__enter__()
+            self.texts = []
+            draw.text.side_effect = lambda at, text, **_: self.texts.append((at, text))
+            return draw
+
+        def __exit__(self, *_):
+            drawn.append(self.texts)
+
+    with patch("boneio.hardware.display.oled.canvas", Canvas):
+        oled, _ = _make_oled(asyncio.get_running_loop(), sleep_seconds=30)
+        manager = MagicMock(_hardware_errors=[], _topic_prefix="p")
+        manager.supply_monitor, manager.overheat_monitor = SupplyMonitor(manager), OverheatMonitor(manager)
+        type(manager).raised_alarms = property(
+            lambda self: [a for a in (self.supply_monitor, self.overheat_monitor) if a.raised]
+        )
+        display = DisplayManager.__new__(DisplayManager)
+        display._manager, display._oled = manager, oled
+        oled.on_notice_cleared = display.show_alarms
+        manager.alarms_changed = display.show_alarms
+
+        def supply(volts):
+            for _ in range(2):
+                manager.supply_monitor.observe(volts)
+
+        def heat(celsius):
+            manager.overheat_monitor.observe(80)
+            manager.overheat_monitor._hot_for = 3600
+            manager.overheat_monitor.observe(celsius)
+
+        yield SimpleNamespace(oled=oled, display=display, supply=supply, heat=heat, manager=manager, drawn=drawn,
+                              shown=lambda: [text for _, text in drawn[-1]])
+        oled.shutdown()
+
+
+async def _press(oled, click=SINGLE, duration=0.0):
+    await oled._handle_button_press(SimpleNamespace(click_type=click, duration=duration))
+
+
+async def test_each_alarm_has_two_short_lines_and_both_fit(home):
+    home.supply(18.3)
+    assert home.shown() == ["Warning", "Low supply", "18.3 V, needs 24 V"]
+    home.heat(76)
+    home.oled._check_notice()
+    assert home.shown() == ["Warning", "Low supply", "18.3 V, needs 24 V", "Overheating", "76.0 °C, above 74 °C"]
+    home.supply(24)
+    home.oled._check_notice()
+    assert home.shown() == ["Warning", "Overheating", "76.0 °C, above 74 °C"]
+
+
+async def test_a_new_value_is_drawn_and_what_is_no_longer_above_the_limit_is_not_said_to_be(home):
+    home.heat(76)
+    home.manager.overheat_monitor.observe(73.5)
+    home.oled._check_notice()
+    assert home.shown()[-1] == "73.5 °C, ends at 72 °C"
+
+
+async def test_it_goes_with_the_alarm_and_the_display_sleeps_again(home):
+    home.supply(18.3)
+    assert home.oled._cancel_sleep_handle is None
+    home.supply(24)
+    home.oled._check_notice()
+    assert home.oled.notice is None and home.oled._current_screen == "uptime"
+    assert home.oled._cancel_sleep_handle is not None
+
+
+async def test_an_alarm_wakes_a_sleeping_display(home):
+    await home.oled._sleep_callback(None)
+    home.supply(18.3)
+    assert not home.oled._sleep and home.shown()[0] == "Warning"
+
+
+async def test_the_button_shows_the_other_screens_and_the_alarm_comes_back(home):
+    home.supply(18.3)
+    await _press(home.oled)
+    assert home.oled._current_screen == "uptime"
+    home.supply(18.0)       # a new value takes nobody's screen away
+    home.oled._check_notice()
+    assert home.oled._current_screen == "uptime"
+    await home.oled._sleep_callback(None)
+    assert home.shown()[-1] == "18.0 V, needs 24 V"
+
+
+@pytest.mark.parametrize("alarm_first", [True, False])
+async def test_the_migration_goes_first_and_gives_the_place_back(home, alarm_first):
+    if alarm_first:
+        home.supply(18.3)
+    home.display.show_migration_progress(40, "Applying migration 1.7.0: x")
+    if not alarm_first:
+        home.supply(18.3)
+    home.oled._check_notice()
+    assert home.shown()[0] == "Updating"
+    home.display.clear_migration_progress()
+    assert home.shown()[:2] == ["Warning", "Low supply"]
+
+
+async def test_the_setup_notice_goes_first_and_gives_the_place_back(home):
+    needed = [True]
+    home.supply(18.3)
+    home.oled.show_notice("Setup required", lambda: ["Open:"], lambda: needed[0])
+    home.heat(76)
+    home.oled._check_notice()
+    assert home.shown()[0] == "Setup required"
+    needed[0] = False
+    home.oled._check_notice()
+    assert home.shown()[0] == "Warning" and "Overheating" in home.shown()
+
+
+async def test_nothing_is_drawn_over_the_shutdown_question(home):
+    home.supply(18.3)
+    await _press(home.oled, LONG, 2.0)
+    assert home.shown()[1] == "Shutdown system?"
+    home.supply(17.0)
+    home.oled._check_notice()
+    home.oled.clear_notice()    # and the alarm at once back in its place
+    assert home.shown()[1] == "Shutdown system?"
+    home.oled._shutdown_state = "confirm"
+    await _press(home.oled, LONG, 1.0)
+    home.supply(16.0)
+    home.oled._check_notice()
+    assert home.shown()[0] == "Shutting down..."
+    home.oled._cancel_shutdown()
+    assert home.shown()[-1] == "16.0 V, needs 24 V"
+
+
+async def test_an_alarm_that_rises_during_the_question_is_shown_after_it(home):
+    await _press(home.oled, LONG, 2.0)
+    home.supply(18.3)
+    assert home.shown()[1] == "Shutdown system?"
+    home.oled._cancel_shutdown()
+    assert home.shown()[0] == "Warning"
+
+
+async def test_a_text_that_stands_for_weeks_moves_and_stays_on_the_panel(home, monkeypatch):
+    now = SimpleNamespace(at=0.0)
+    monkeypatch.setattr("boneio.hardware.display.oled.time", SimpleNamespace(monotonic=lambda: now.at))
+    home.supply(18.3)
+    home.heat(76)
+    home.oled._check_notice()
+    places = []
+    for minute in range(4):
+        now.at = 60.0 * minute
+        home.oled._check_notice()
+        places.append([at for at, _ in home.drawn[-1]])
+    assert len({tuple(place) for place in places}) == 4
+    for place in places:
+        assert all(1 <= x <= 3 and 1 <= y <= 64 - 9 for x, y in place)
+    count = len(home.drawn)
+    home.oled._check_notice()
+    assert len(home.drawn) == count     # nothing new, nothing sent
+
+
+def test_without_a_display_nothing_breaks():
+    display = DisplayManager.__new__(DisplayManager)
+    display._oled, display._manager = None, MagicMock(raised_alarms=[object()])
+    display.show_alarms()
+
+
+def test_a_display_error_does_not_reach_the_monitor():
+    display = DisplayManager.__new__(DisplayManager)
+    display._oled, display._manager = MagicMock(notice=None), MagicMock(raised_alarms=[object()])
+    display._oled.show_notice.side_effect = OSError("i2c gone")
+    display.show_alarms()

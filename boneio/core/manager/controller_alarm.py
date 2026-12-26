@@ -1,7 +1,7 @@
 """What the alarms about the controller itself share: where they are told.
 
 An alarm that stands is an entry in the panel's hardware errors, a banner in
-the panel and a ``problem`` binary_sensor in Home Assistant (and, through its
+the panel, a notice on the display and a ``problem`` binary_sensor in Home Assistant (and, through its
 discovery, in the native API). When it rises and when it ends is up to each
 alarm; it is kept in memory only, so a restart of the application ends it.
 """
@@ -54,6 +54,10 @@ class ControllerAlarm:
 
     def _discovery(self) -> HomeAssistantDiscoveryMessage:
         """The binary_sensor's discovery message."""
+        raise NotImplementedError
+
+    def display_lines(self) -> list[str]:
+        """What is wrong and how much, in two lines the display is wide enough for."""
         raise NotImplementedError
 
     def panel_entry(self) -> dict[str, Any]:

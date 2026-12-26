@@ -5,6 +5,7 @@ import contextlib
 import logging
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from datetime import timedelta
 from itertools import cycle
@@ -155,6 +156,9 @@ NOTICE_RECHECK_S = 5.0
 #: Idle time after which a display showing a normal screen goes back to the
 #: notice, in place of going to sleep.
 NOTICE_RETURN_S = 60.0
+#: How long the text of a notice stays in one place. It may stand for weeks on
+#: a display that does not sleep then, and a pixel lit all that time burns in.
+NOTICE_MOVE_S = 60.0
 UPTIME_ROWS = list(range(22, 60, 10))
 OUTPUT_ROWS = list(range(14, 60, 6))
 INPUT_ROWS = list(range(12, 60, 6))
@@ -246,6 +250,9 @@ class Oled:
         self._notice_needed: Callable[[], bool] | None = None
         self._notice_lines_fn: Callable[[], list[str]] | None = None
         self._notice_check_handle: asyncio.TimerHandle | None = None
+        self._notice_place = (0, 0)
+        #: Called when a notice was cleared, for what waits for its place.
+        self.on_notice_cleared: Callable[[], None] | None = None
 
         # Shutdown confirmation state machine
         # States: None -> "wait_release" -> "confirm" -> "progress" -> shutdown
@@ -686,6 +693,8 @@ class Oled:
         self._notice_lines_fn = None
         if self._current_screen == NOTICE:
             self._show(self.first_screen())
+        if self.on_notice_cleared is not None:
+            self.on_notice_cleared()
 
     @property
     def notice(self) -> tuple[str, list[str]] | None:
@@ -726,14 +735,20 @@ class Oled:
         if needed:
             if self._notice_lines_fn is not None:
                 lines = self._notice_lines(self._notice_lines_fn)
-                if lines != self._notice[1]:
+                if lines != self._notice[1] or self._notice_place != self._place_now():
                     self._notice = (self._notice[0], lines)
                     if self._current_screen == NOTICE and not self._sleep:
-                        self._draw_notice()
+                        self.render_display()
             self._schedule_notice_check()
         else:
             _LOGGER.info("OLED notice no longer needed, back to the configured screens")
             self.clear_notice()
+
+    @staticmethod
+    def _place_now() -> tuple[int, int]:
+        """How far a notice is moved, left and down: four places in turn, wider apart than a stroke."""
+        step = int(time.monotonic() // NOTICE_MOVE_S) % 4
+        return (step % 2) * 2, step // 2 * 2
 
     @staticmethod
     def _notice_lines(lines: Callable[[], list[str]]) -> list[str]:
@@ -752,18 +767,22 @@ class Oled:
         if self._notice is None:
             return
         title, lines = self._notice
+        left, down = self._notice_place = self._place_now()
         with canvas(self._device) as draw:
-            draw.text((1, 1), title, font=fonts["big"], fill=WHITE)
-            y = START_ROW
+            draw.text((3 - left, 1 + down), title, font=fonts["big"], fill=WHITE)
+            y = START_ROW + down
             wrapped: list[str] = []
             for line in lines:
                 wrapped.extend(_split_to_width(draw, line, fonts["extraSmall"], 124))
             for line in wrapped[:4]:
-                draw.text((3, y), line, font=fonts["extraSmall"], fill=WHITE)
+                draw.text((3 - left, y), line, font=fonts["extraSmall"], fill=WHITE)
                 y += 11
 
     def render_display(self) -> None:
         """Render display - main method that decides what to display."""
+
+        if self._shutdown_state is not None:
+            return  # the shutdown question stays; what is due is drawn once it is over
 
         if self._current_screen == NOTICE:
             if self._notice is not None:

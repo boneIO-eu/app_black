@@ -51,6 +51,8 @@ All notable changes to boneIO Black are documented in this file.
 - **A red banner on every page of the panel** while the controller overheats or its
   supply is too low, with the value and what to do. It folds, and goes by itself. The
   controller's temperature is red on the Sensors page.
+- **Both alarms are on the display (OLED)**, with the value, for as long as they last.
+  The button still shows the other screens. The setup and update notices go first.
 
 ## v1.7.0.dev8 (2026-12-26) — 1.7 development line
 
