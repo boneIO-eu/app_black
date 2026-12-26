@@ -664,6 +664,10 @@ class WLEDRemoteDevice(RemoteDevice):
         """
         self._output_callbacks.pop(output_id, None)
     
+    @property
+    def reachable(self) -> bool | None:
+        return None if self._ws_task is None else self._ws_connected
+
     def start_ws_listener(self) -> None:
         """Start the background WebSocket listener task.
         

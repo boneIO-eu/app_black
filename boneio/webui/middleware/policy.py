@@ -71,6 +71,8 @@ _ADMIN_ONLY_READ_PREFIXES = (
     "/api/proxy",
     # The bundle is the whole configuration and the device log in one file.
     "/api/diagnostics",
+    # The same questions answered for an API key's agent, by its scope.
+    "/api/agent",
     # The rest of the Diagnostics page. Its bus scans are not passive reads:
     # the Modbus helper pauses the polling loop to take the bus, so a viewer
     # who opens the page to look around can leave Modbus stopped behind them.
@@ -322,6 +324,8 @@ _KEY_READ: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("GET", r"^/api/learn/(outputs|inputs)$"),
         # Every entity and its state, as the native API tells its clients.
         ("GET", r"^/api/entities$"),
+        # What does not work, in words that quote no secret and no log line.
+        ("GET", r"^/api/agent/diagnostics$"),
         # The MCP endpoint checks each tool against these tables itself.
         # GET and DELETE only answer 405, which a client must see as such.
         ("POST", r"^/api/mcp$"),
@@ -342,6 +346,9 @@ _KEY_PROPOSE = _KEY_READ + (
     # Waiting for a press: who presses what, as it happens - like the usage
     # summary, it says somebody is at home.
     ("GET", re.compile(r"^/api/learn/press$")),
+    # Warnings and errors, without the values in them. When an input or a login
+    # was refused says that somebody is at home, as the two above.
+    ("GET", re.compile(r"^/api/agent/problems$")),
 )
 _KEY_WRITE = _KEY_PROPOSE + (
     ("PUT", re.compile(r"^/api/config/(?P<section>[a-z][a-z0-9_]*)$")),

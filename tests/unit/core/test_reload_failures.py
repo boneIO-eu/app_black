@@ -576,6 +576,24 @@ def test_the_display_is_reloaded_as_a_start_would_set_it_up(house):
     assert display._oled.shutdown.call_count == 0 and display._oled._sleep_timeout.total_in_seconds == 90
 
 
+async def test_an_input_whose_pin_is_not_read_is_named(house, monkeypatch):
+    from boneio.hardware.gpio.input import get_gpio_manager
+
+    gpio = get_gpio_manager(loop=asyncio.get_running_loop())
+    monkeypatch.setattr(gpio, "_detectors", {})
+    monkeypatch.setattr(gpio, "_inputs", [])
+    monkeypatch.setattr(gpio, "_requests", {})
+    house.parse_actions = lambda _pin, actions: actions
+    inputs = InputManager(house, event_pins=[{"id": "bell", "pin": "P8_7"}, {"id": "no_pin"}],
+                          binary_pins=[{"boneio_input": "IN_02", "pin": "P8_12"}])
+    assert inputs.silent() == ["bell", "no_pin", "in_02"]  # the lines are not requested yet
+    monkeypatch.setattr(gpio, "_running", True)
+    (bell, door) = [definition.chip for definition in gpio._inputs]
+    assert bell != door
+    monkeypatch.setattr(gpio, "_requests", {bell: MagicMock()})
+    assert inputs.silent() == ["no_pin", "in_02"]  # the other chip was refused
+
+
 # ── the manager ──────────────────────────────────────────────────────────
 
 

@@ -49,6 +49,7 @@ class SupplyMonitor:
         self.attached = False
         self.voltage: float | None = None
         self.low = False
+        #: When the alarm rose, by ``time.monotonic()``.
         self.low_since: float | None = None
         self._below = 0
 
@@ -74,7 +75,7 @@ class SupplyMonitor:
         self._below = self._below + 1 if voltage < LOW_VOLTS else 0
         if self._below >= LOW_READINGS:
             self.low = True
-            self.low_since = time.time()
+            self.low_since = time.monotonic()
             _LOGGER.warning(
                 "Supply voltage %.2f V is below %.0f V: 24 V relays may click "
                 "without closing their contacts. Check the power supply.",

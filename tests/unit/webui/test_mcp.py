@@ -268,13 +268,14 @@ def test_nothing_reaches_the_tools_without_a_key(device):
     [
         (KeyScope.READ, {"boneio_list_sections", "boneio_get_config", "boneio_describe_schema",
                          "boneio_discover_devices", "boneio_list_outputs", "boneio_list_inputs",
-                         "boneio_list_entities", "boneio_get_state", "boneio_list_home_assistant_areas"}),
+                         "boneio_list_entities", "boneio_get_state", "boneio_list_home_assistant_areas",
+                         "boneio_diagnose"}),
         (KeyScope.PROPOSE, {"boneio_list_sections", "boneio_get_config", "boneio_describe_schema",
                             "boneio_discover_devices", "boneio_validate", "boneio_propose",
                             "boneio_proposal_status", "boneio_add_discovered_device", "boneio_import_ropam",
                             "boneio_usage_summary", "boneio_list_outputs", "boneio_list_inputs",
                             "boneio_wait_for_press", "boneio_list_entities", "boneio_get_state",
-                            "boneio_list_home_assistant_areas"}),
+                            "boneio_list_home_assistant_areas", "boneio_diagnose", "boneio_recent_problems"}),
         (KeyScope.WRITE, {t.name for t in mcp_routes.TOOLS}),
     ],
 )

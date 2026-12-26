@@ -9,6 +9,7 @@ from logging.handlers import RotatingFileHandler
 from colorlog import ColoredFormatter
 
 from boneio.const import PAHO, PYMODBUS
+from boneio.core.utils.problem_log import PROBLEMS
 from boneio.version import __version__
 
 _LOGGER = logging.getLogger(__name__)
@@ -330,6 +331,7 @@ def setup_logging(debug_level: int = 0) -> None:
     
     # Add console handler to root logger
     root_handler.setFormatter(console_formatter)
+    logging.getLogger().addHandler(PROBLEMS)
     install_excepthooks()
     
     # If debug level > 1, also log to file with rotation

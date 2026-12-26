@@ -224,6 +224,14 @@ class Zigbee2MQTTDevice(RemoteDevice):
     def state_of(self, ieee: str) -> dict[str, Any]:
         return self._states.get(ieee, {})
 
+    @property
+    def reachable(self) -> bool:
+        return self.bridge_online
+
+    def lost(self) -> list[str]:
+        """The names of the Zigbee devices an online bridge says it cannot reach."""
+        return [self._by_ieee[i].friendly_name for i, up in self._online.items() if not up and i in self._by_ieee]
+
     def available(self, ieee: str) -> bool:
         return self.bridge_online and ieee in self._by_ieee and self._online.get(ieee, True)
 

@@ -499,6 +499,10 @@ class GpioManager:
         key = (pin_info["chip"], pin_info["line"])
         return key in self._detectors
 
+    def reads(self, pin: str) -> bool:
+        """Whether changes of ``pin`` reach a registered input: the lines of its chip may have been refused."""
+        return self._running and self.is_pin_registered(pin) and PINS[pin]["chip"] in self._requests
+
     @property
     def is_running(self) -> bool:
         """Check if GPIO manager is running.

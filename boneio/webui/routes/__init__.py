@@ -4,6 +4,7 @@ from importlib import import_module
 
 __all__ = [
     "accounts_router",
+    "agent_diagnostics_router",
     "api_keys_router",
     "learn_router",
     "mcp_router",

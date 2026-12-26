@@ -335,6 +335,21 @@ class CANopenManager:
         return self._client is not None and self._client.is_connected
 
     @property
+    def trouble(self) -> str | None:
+        """What is wrong with the bus as this controller sees it, or None."""
+        if not self.is_enabled:
+            return "it is turned on in the configuration, but the canopen library is not installed"
+        if not self._running:
+            return "it did not start"
+        if self._bus_off_restarts:
+            return "the bus keeps failing (bus-off): usually nobody else answers on it"
+        if self._receive_lost:
+            return "the interface went down"
+        if self.other_master:
+            return "another CAN master is on the bus; only one may be, the other controller has to be a slave"
+        return None
+
+    @property
     def handles_modules(self) -> bool:
         """Whether this controller looks after Edge Input 4 modules.
 

@@ -68,6 +68,22 @@ async def test_unknown_bus_device_skipped_at_start(sim, caplog):
     assert "nope" in record.getMessage()
 
 
+async def test_why_a_device_was_not_started_is_kept(sim, monkeypatch):
+    modbus, _ = _manager(BUSES, [{**LG, "bus": "nope"}, SDM])
+    (why,) = modbus.start_errors
+    assert "'lg': its bus 'nope' is not running; the modbus section has no such bus" in why and not why.restart
+    assert _manager(BUSES, [SDM])[0].start_errors == []
+    assert "no bus is configured" in _manager([], [SDM])[0].start_errors[0]
+
+    # A bus that failed at the start is not brought up by another start alone.
+    monkeypatch.setattr(ModbusManager, "_start_bus", lambda self, bus: None)
+    modbus, config = _manager(BUSES, [SDM])
+    assert "could not be set up" in modbus.start_errors[0] and not modbus.start_errors[0].restart
+    with pytest.raises(RuntimeError) as err:
+        await modbus.reload_modbus_devices()
+    assert "could not be set up" in err.value.reason and not err.value.reason.restart
+
+
 async def test_duplicate_device_id_skipped_at_start(sim, caplog):
     caplog.set_level(logging.ERROR)
     modbus, _ = _manager(BUSES, [LG, {**SDM, "id": "lg", "bus": "b"}])

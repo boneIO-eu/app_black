@@ -221,6 +221,10 @@ class ESPHomeRemoteDevice(RemoteDevice):
         return self._connected
 
     @property
+    def reachable(self) -> bool | None:
+        return None if self._reconnect_logic is None else self._connected
+
+    @property
     def switches(self) -> list[dict[str, Any]]:
         """Get list of known switches."""
         return self._switches

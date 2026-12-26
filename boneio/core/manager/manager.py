@@ -325,6 +325,9 @@ class Manager:
             modbus_devices=modbus_devices,
         )
 
+        if self.modbus.start_errors:
+            self._reload_reasons["modbus_devices", "modbus_devices"] = joined(self.modbus.start_errors)
+
         # 4. CoverManager (depends on outputs)
         self.covers = CoverManager(
             manager=self,

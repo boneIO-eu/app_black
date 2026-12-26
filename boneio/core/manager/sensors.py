@@ -242,7 +242,7 @@ class SensorManager:
                     "id": str(address),
                     "name": "supply",
                     "address": address,
-                    "error": "the chip is an INA226 — configure ina226, not ina219",
+                    "error": Reason("the chip is an INA226 — configure ina226, not ina219"),
                     "message": f"INA219 configured at 0x{address:02X}, but the chip is an INA226",
                 }
             )

@@ -613,6 +613,18 @@ class InputManager:
         """
         return list(self._inputs.values())
 
+    def silent(self) -> list[str]:
+        """Ids of the event and binary_sensor entries that report nothing: not set up, or their pin is not read."""
+        from boneio.hardware.gpio.input import get_gpio_manager
+
+        found = []
+        for gpio in [*self._event_pins, *self._binary_pins]:
+            input_id = str(gpio.get(ID) or str(gpio.get("boneio_input") or "").lower() or gpio.get(PIN) or "")
+            device = self._inputs.get(input_id)
+            if device is None or not get_gpio_manager().reads(device.pin):
+                found.append(input_id)
+        return found
+
     def send_current_state_for_input(self, input_id: str) -> bool:
         """Schedule sending current GPIO state for a specific input.
 

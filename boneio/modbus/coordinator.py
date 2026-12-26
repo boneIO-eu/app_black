@@ -184,6 +184,8 @@ class ModbusCoordinator(BasicMqtt, AsyncUpdater, Filter):
         self._optional_last_try: dict[int, float] = {}
         # Last ``failing`` sent to the panel, so it hears only the changes.
         self._published_failing = False
+        #: When it began to fail, by ``time.monotonic()``; None while it does not.
+        self.failing_since: float | None = None
         self._polling_enabled: bool = True  # Runtime toggle for temporarily disabling polling
         # One heat pump command at a time: each reads the state the next
         # would build on (the Phnix keeps hot water and mode in one register).
@@ -1446,6 +1448,7 @@ class ModbusCoordinator(BasicMqtt, AsyncUpdater, Filter):
         self._publish_heat_pump_state()
         if self.failing != self._published_failing:
             self._published_failing = self.failing
+            self.failing_since = time.monotonic() if self.failing else None
             self._event_bus.trigger_event(ModbusStatusEvent(entity_id=self._id, failing=self.failing))
         return interval
 

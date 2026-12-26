@@ -112,6 +112,11 @@ class RemoteDevice(ABC):
         return self._device_type
     
     @property
+    def reachable(self) -> bool | None:
+        """Whether the device can be reached now; None when that is not known, or nobody has tried yet."""
+        return None
+
+    @property
     def outputs(self) -> list[dict[str, str]]:
         """Get list of known outputs (for UI dropdown)."""
         return self._outputs

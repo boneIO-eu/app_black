@@ -53,15 +53,19 @@ class ModbusManager:
         # Device id -> what its coordinator was built from, to tell on a
         # reload whether it must be built again.
         self._coordinator_built_from: dict[str, dict[str, Any]] = {}
+        #: Why devices were not started with the controller.
+        self.start_errors: list[str] = []
 
         if modbus_devices and not self._bus_configs:
             _LOGGER.warning(
                 "%d Modbus devices configured but no Modbus bus; they are not started.",
                 len(modbus_devices),
             )
+            self.start_errors.append(Reason("no bus is configured in the modbus section, so no device works"))
         elif modbus_devices:
             self._modbus_coordinators = self._configure_modbus_coordinators(
-                devices=list(self._unique_devices(modbus_devices).values())
+                devices=list(self._unique_devices(modbus_devices, self.start_errors).values()),
+                errors=self.start_errors,
             )
 
         _LOGGER.info(
@@ -157,9 +161,13 @@ class ModbusManager:
                         _LOGGER.error(
                             "Modbus device %r skipped: its bus %r is not running.", device_id, inputs["bus"]
                         )
+                        why, restart = "a bus is started with the controller", True
+                        if any(bus[ID] == inputs["bus"] for bus in self._bus_configs):
+                            why, restart = "it could not be set up at the start", False
+                        elif errors is self.start_errors:
+                            why, restart = "the modbus section has no such bus", False
                         errors.append(Reason(
-                            f"modbus device '{device_id}': its bus '{inputs['bus']}' is not running; "
-                            "a bus is started with the controller", restart=True,
+                            f"modbus device '{device_id}': its bus '{inputs['bus']}' is not running; {why}", restart=restart,
                         ))
                         continue
                     _LOGGER.debug("Configuring Modbus coordinator: %s (address: %s, model: %s, bus: %s)",
@@ -384,7 +392,7 @@ class ModbusManager:
         
         # Add new devices and recreated devices
         devices_to_create = devices_to_add | devices_to_recreate
-        if devices_to_create and not self._clients():
+        if devices_to_create and not self._bus_configs:
             errors += [
                 Reason(f"modbus device '{device_id}': no Modbus bus is running; a bus is started with the controller",
                        restart=True)

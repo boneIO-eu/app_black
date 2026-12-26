@@ -129,9 +129,12 @@ async def test_the_panel_hears_when_a_device_starts_and_stops_failing():
     good = MagicMock(registers=[1, 2])
     coordinator = _coordinator([None, None, good])
 
+    since = []
     for ts in range(3):
         await coordinator.async_update(timestamp=float(ts))
+        since.append(coordinator.failing_since)
 
+    assert since[0] == since[1] is not None and since[2] is None
     sent = [c.args[0] for c in coordinator._event_bus.trigger_event.call_args_list]
     assert [(e.event_type, e.entity_id, e.failing) for e in sent] == [
         ("modbus_status", "meter", True),

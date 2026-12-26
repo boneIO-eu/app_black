@@ -98,7 +98,9 @@ INSTRUCTIONS = (
     "To act when a sensor crosses a value, add a threshold section entry on its sensor_id. "
     "To answer what is on, open or measured right now, boneio_list_entities finds the entities "
     "(narrowed by area or platform) and boneio_get_state reads them: the same entities and "
-    "states Home Assistant gets over the native API."
+    "states Home Assistant gets over the native API. "
+    "When the person says that something does not work, call boneio_diagnose first: it names what is wrong now "
+    "and what to do about it."
 )
 
 
@@ -207,6 +209,7 @@ RETURNS_PEOPLE_TEXT = frozenset({
     "boneio_usage_summary",
     "boneio_list_outputs", "boneio_list_inputs", "boneio_wait_for_press", "boneio_identify_output",
     "boneio_list_entities", "boneio_get_state", "boneio_list_home_assistant_areas",
+    "boneio_diagnose", "boneio_recent_problems",
 })
 
 
@@ -654,6 +657,22 @@ async def _save(request: Request, args: dict) -> Any:
     return _told(result | await config_core.apply_saved(section, result, request), section)
 
 
+async def _diagnose(request: Request, args: dict) -> Any:
+    from boneio.webui.routes import agent_diagnostics
+
+    return await agent_diagnostics.diagnostics()
+
+
+async def _recent_problems(request: Request, args: dict) -> Any:
+    from boneio.webui.routes import agent_diagnostics as agent
+
+    hours, limit = args.get("hours", agent.HOURS), args.get("limit", agent.LINES)
+    for name, value, most in (("hours", hours, agent.MAX_HOURS), ("limit", limit, agent.MAX_LINES)):
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= most:
+            raise _ToolError(f"'{name}' is a whole number from 1 to {most}.")
+    return await agent.problems(hours, limit)
+
+
 TOOLS = (
     Tool("boneio_list_sections",
          "Every config section: whether it is configured, how many entries, whether it is changed "
@@ -822,6 +841,22 @@ TOOLS = (
          {"section": _SECTION, "data": _DATA, "changes": _CHANGES}, ("section",),
          "PUT", "/api/config/{section}", _save,
          title="Save a section", destructive=True, idempotent=True),
+    Tool("boneio_diagnose",
+         "What is wrong with the controller right now: call it first when the person says that something does "
+         "not work. 'problems' lists each with what it is, since when if known ('now' is the controller's clock) and "
+         "what to do; 'parts' says how each part is: ok, problem, not used, starting or unknown. With nothing found, "
+         "look at the entry itself (boneio_get_config) and its state (boneio_get_state).",
+         {}, (), "GET", "/api/agent/diagnostics", _diagnose,
+         title="Diagnose the controller", read_only=True),
+    Tool("boneio_recent_problems",
+         "Warnings and errors the controller logged since it started, newest first, equal ones once with their count. "
+         "Each is told in the program's own words with '…' for every name and value left out, and by the module it "
+         "comes from; it shows what kind of thing fails and when, not which entry. Use it after boneio_diagnose, "
+         "which names entries and devices.",
+         {"hours": {"type": "integer", "minimum": 1, "maximum": 168, "description": "How far back, default 24."},
+          "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "At most so many, default 30."}},
+         (), "GET", "/api/agent/problems", _recent_problems,
+         title="List recent warnings and errors", read_only=True),
 )
 _BY_NAME = {tool.name: tool for tool in TOOLS}
 

@@ -294,6 +294,10 @@ class CANInputDevice(RemoteDevice):
         self._inputs[input_id] = (on_state, on_event)
         self._modes[input_id] = mode
 
+    @property
+    def reachable(self) -> bool:
+        return self.is_online
+
     def bind(self, node_id: int) -> None:
         self.node_id = node_id
 

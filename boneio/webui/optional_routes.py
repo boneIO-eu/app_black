@@ -14,6 +14,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 # Only these literal module names may be imported. Preserve the order of
 # specific paths before parameterised paths within the same namespace.
 GROUPS = {
+    "agent_diagnostics": ("agent",),
     "can": ("can",),
     "irrigation": ("irrigation",),
     "migrations": ("migrations",),

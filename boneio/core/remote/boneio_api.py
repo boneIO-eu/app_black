@@ -406,6 +406,10 @@ class BoneioApiDevice(RemoteDevice):
         return self._serial
 
     @property
+    def reachable(self) -> bool:
+        return self.link is LinkState.CONNECTED
+
+    @property
     def since(self) -> datetime:
         """When the link came into its state, by the clock as it is now: that at the start may have been wrong."""
         return datetime.now(UTC) - timedelta(seconds=time.monotonic() - self._link_at)
