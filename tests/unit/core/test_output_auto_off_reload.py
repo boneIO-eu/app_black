@@ -480,6 +480,7 @@ async def test_a_group_that_cannot_be_built_costs_no_other(controller):
     ({"id": "", "kind": "mcp", "mcp_id": "mcp1", "pin": 3, "output_type": "light"}, "output '': no id or name"),
     (entry("far", mcp_id="mcp9"), "output 'far': its expander is not available: mcp 'mcp9'; there are: 'mcp1', 'mcp2'"),
     ({k: v for k, v in entry("far").items() if k != "pin"}, "output 'far': it has no pin"),
+    ({"id": "far", "output_type": "light"}, "output 'far': it has no kind"),
     (pcf_entry("far", pin=16), "output 'far': its pin is out of range: on an expander it is a number from 0 to 15"),
     (entry("far", pin=16), "output 'far': its pin is out of range: on an expander it is a number from 0 to 15"),
     (entry("odd", kind="smoke"), "output 'odd': output[0].kind: "),
@@ -492,6 +493,15 @@ async def test_an_output_left_out_is_told_of(controller, bad, why):
     if "smoke" not in str(bad):
         assert err.value.reason.for_readers.startswith(why)  # an agent corrects it by this
     assert set(controller.outputs.get_all_outputs()) == {"stairs"}
+
+
+async def test_a_buzzer_needs_no_pin(controller, monkeypatch):
+    """What is said is what went wrong."""
+    monkeypatch.setattr(outputs_module, "BuzzerOutput", MagicMock(side_effect=OSError("no such led")))
+    controller.start(entry())
+    with pytest.raises(RuntimeError) as err:
+        await controller.reload(entry(), {"id": "far", "kind": "buzzer", "output_type": "switch"})
+    assert str(err.value) == "output 'far': no such led"
 
 
 async def test_an_output_on_a_terminal_in_use_says_whose_it_is(controller, monkeypatch):

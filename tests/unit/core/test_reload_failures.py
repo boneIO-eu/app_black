@@ -652,6 +652,14 @@ def manager(house):
     return m
 
 
+@pytest.mark.parametrize("asked", ["output", "output_group", "event", "binary_sensor", "input"])
+def test_the_models_of_all_that_is_reloaded_are_built_off_the_loop(manager, monkeypatch, asked):
+    built: set[str] = set()
+    monkeypatch.setattr("boneio.core.manager.manager.build_models", built.update)
+    manager._read_for_reload([asked])
+    assert built >= ({"output", "output_group"} if "output" in asked else {"event", "binary_sensor"})
+
+
 async def test_what_failed_is_kept_until_the_section_is_reloaded(manager):
     manager.outputs.reload_outputs.side_effect = RuntimeError("output 'a': no")
     result = await manager.reload_config(["output_group", "cover"])

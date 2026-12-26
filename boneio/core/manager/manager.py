@@ -1726,7 +1726,7 @@ class Manager:
     def _read_for_reload(self, sections: Iterable[str]) -> dict:
         """Read the files again, and build the models these sections are read with; both take too long for the event loop."""
         config = self._config_helper.reload_config()
-        for own in sections:
+        for own in {RELOADED_AS.get(section, section) for section in sections}:
             also = [name for name, other in RELOADED_AS.items() if other == own]
             build_models({own, *also, *_ALSO_RELOADED.get(own, ())})
         return config

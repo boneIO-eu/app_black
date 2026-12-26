@@ -499,7 +499,9 @@ class OutputManager:
         """Why the driver refused an output, in words of ours that say what to correct; None when it is something else."""
         kind, pin = config.get(KIND), config.get(PIN)
         expander_id = config.get(f"{kind}_id") if kind in (MCP, PCF, PCA) else kind
-        if pin is None:
+        if kind is None:
+            return "it has no kind"
+        if pin is None and kind != "buzzer":
             return "it has no pin"
         if kind in (MCP, PCF, PCA) and str(pin) not in map(str, range(16)):
             return "its pin is out of range: on an expander it is a number from 0 to 15"
