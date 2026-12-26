@@ -894,24 +894,31 @@ def _check_running(section: str, edit: Edit, config: dict) -> list[str]:
     return out
 
 
-async def prepare(section: str, ops: Any, key: Any = None, filed: bool = False) -> Edit:
-    """The changes made and checked as a save checks them, the text of the file included, for ``key`` if one asks.
+async def prepare(section: str, ops: Any, filed: bool = False, by_key: bool = False) -> Edit:
+    """The changes made and checked as a save checks them, the text of the file included.
 
     What passes here is saved; changes that the file holds already are not
     checked, as nothing would be written.
 
     Args:
         filed: See :func:`apply_ops`.
+        by_key: The changes are an API key's, whoever saves them: the outputs
+            of an alarm are closed to them.
 
     Raises:
-        HTTPException: As :func:`apply_ops`; 403 when the key's permissions
-            do not reach that far; 422 with every reason it would not save.
+        HTTPException: As :func:`apply_ops`; 422 with every reason it would
+            not save.
     """
-    return (await _prepared(section, ops, key, filed))[0]
+    return (await _prepared(section, ops, None, filed, by_key))[0]
 
 
-async def _prepared(section: str, ops: Any, key: Any, filed: bool = False) -> tuple[Edit, SectionText, str | None]:
-    """:func:`prepare`, with where the section is written and the file's new text (None: nothing to write)."""
+async def _prepared(
+    section: str, ops: Any, key: Any, filed: bool, by_key: bool
+) -> tuple[Edit, SectionText, str | None]:
+    """:func:`prepare`, with where the section is written and the file's new text (None: nothing to write).
+
+    ``key`` is the key that saves: 403 when its permissions do not reach that far.
+    """
     # The other sections too have to load: the checks look at them.
     served = await config_core.current_config()
     stored = await asyncio.to_thread(read_stored, section)
@@ -931,6 +938,8 @@ async def _prepared(section: str, ops: Any, key: Any, filed: bool = False) -> tu
     errors = await config_core.check_section(section, edit.data)
     if section in ("template", "irrigation"):
         errors += _check_running(section, edit, served)
+    if by_key and not errors:
+        errors = await config_core.alarm_output_errors(section, edit.data)
     if errors:
         raise HTTPException(status_code=422, detail={
             "message": f"Invalid {section} configuration", "errors": _explained(section, errors, edit)})
@@ -955,10 +964,10 @@ def _not_by_entry(section: str, err: YamlPatchError) -> HTTPException:
                               "person change it in the panel."])
 
 
-async def validate_entries(section: str, ops: Any) -> dict:
+async def validate_entries(section: str, ops: Any, by_key: bool = False) -> dict:
     """Whether the changes would be saved, and every reason they would not; nothing is written."""
     try:
-        edit = await prepare(section, ops)
+        edit = await prepare(section, ops, by_key=by_key)
     except HTTPException as err:
         if err.status_code != 422:
             raise
@@ -972,6 +981,7 @@ async def save_entries(
     request: Request | None = None,
     filed: bool = False,
     back_up: Callable[[], Awaitable[Any]] | None = None,
+    by_key: bool = False,
 ) -> dict:
     """Make the changes in the file; what a save answers, and :meth:`Edit.answer`. Nothing is reloaded.
 
@@ -985,6 +995,7 @@ async def save_entries(
         filed: See :func:`apply_ops`.
         back_up: Makes the way back, just before the write; the one of an API
             key's save when a key asks.
+        by_key: See :func:`prepare`; a key that saves is one.
 
     Raises:
         HTTPException: As :func:`prepare`; 409 when the section keeps
@@ -995,7 +1006,7 @@ async def save_entries(
         back_up = functools.partial(config_core.back_up_for, key, section)
     config_file = config_core._get_app_state().yaml_config_file
     for _ in range(2):
-        edit, held, new = await _prepared(section, ops, key, filed)
+        edit, held, new = await _prepared(section, ops, key, filed, by_key or key is not None)
         if new is None:
             return {"status": "success", "message": f"Nothing to change: '{section}' holds this already",
                     **await config_core.standing(section), **edit.answer()}

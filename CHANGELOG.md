@@ -32,6 +32,14 @@ All notable changes to boneIO Black are documented in this file.
   outputs and of virtual switches. 1.6 did not start with it either, except in
   `remote_inputs`, where such an action did nothing: it works now.
 
+### 🤖 AI agents (MCP)
+
+- **What an alarm turns on, such as its siren, is yours alone.** An API key can no
+  longer change, remove or switch an output that an alarm uses, or give it to a
+  button, schedule, group, cover, thermostat or anything else; not as a proposal
+  either. What uses it already stays as you set it. You change it in the panel as
+  before, and Home Assistant switches it as before.
+
 ## v1.7.0.dev8 (2026-12-26) — 1.7 development line
 
 Eighth build of the 1.7 line, cut from `dev-1.7`: another boneIO Black can be

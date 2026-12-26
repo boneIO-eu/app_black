@@ -52,7 +52,7 @@ from boneio.core.config.yaml_util import (
 from boneio.core.manager import Manager
 from boneio.core.utils.timeperiod import plain_time_periods
 from boneio.exceptions import HIDDEN, NEEDS_RESTART, ConfigurationException, Reason, as_reason, reason_of
-from boneio.webui import security_events
+from boneio.webui import alarm_outputs, security_events
 from boneio.webui.action_validation import (
     buzzer_check,
     hold_limit_errors,
@@ -1007,12 +1007,19 @@ async def _section_errors(section: str, data: dict | list) -> list[str]:
     return errors
 
 
+async def alarm_output_errors(section: str, data: dict | list) -> list[str]:
+    """Why a section that passed its checks is not a key's to save or propose: see :mod:`boneio.webui.alarm_outputs`."""
+    config, _ = await known_config()
+    return await asyncio.to_thread(alarm_outputs.errors, section, data, config, _get_app_state().manager)
+
+
 @router.post("/config/{section}/validate")
-async def validate_section_content(section: str, data: dict | list = Body(...)):
+async def validate_section_content(section: str, data: dict | list = Body(...), request: Request = None):  # type: ignore[assignment]
     """Whether a section would be saved, and every reason it would not.
 
     Runs the save's own checks and the schema the file is loaded with, on a
-    copy. Nothing is written and nothing is reloaded.
+    copy; for an API key also what is closed to one. Nothing is written and
+    nothing is reloaded.
     """
     if not _SECTION_NAME.match(section):
         raise HTTPException(status_code=404, detail=f"Not a configuration section: '{section}'")
@@ -1020,6 +1027,8 @@ async def validate_section_content(section: str, data: dict | list = Body(...)):
     data = _strip_empty_strings_deep(plain_time_periods(data))
 
     errors = await check_section(section, data)
+    if not errors and getattr(getattr(request, "state", None), "api_key", None) is not None:
+        errors = await alarm_output_errors(section, data)
     return {"valid": not errors, "errors": errors}
 
 
@@ -1182,6 +1191,8 @@ async def update_section_content(section: str, data: dict | list = Body(...), re
         errors = await check_section(section, data)
     else:
         errors = await _section_errors(section, data)
+    if key is not None and not errors:
+        errors = await alarm_output_errors(section, data)
     if errors:
         raise HTTPException(
             status_code=422,

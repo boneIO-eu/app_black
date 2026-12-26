@@ -308,7 +308,7 @@ async def test_an_alarms_siren_is_given_to_nothing_else(house, name):
         assert failed and "an alarm uses it" in said, said
     failed, said = _ask(house, "boneio_validate", section=section, changes=[SIREN_TO[name]])
     assert json.loads(said)["valid"] is False and "an alarm uses it" in said
-    filed = proposal_routes._store().add(section, None, "", "key:x", "", changes=[SIREN_TO[name]])
+    filed = proposal_routes._store().add(section, None, "", "key:x", "", "x", [SIREN_TO[name]])
     with pytest.raises(HTTPException) as err:
         await proposal_routes.approve_proposal(filed.id, _person(), proposal_routes.Approval(force=True))
     assert err.value.status_code == 422 and _file(house) == text

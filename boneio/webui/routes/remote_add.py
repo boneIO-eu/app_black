@@ -386,6 +386,8 @@ async def _save_or_propose(
         errors = await asyncio.to_thread(validate_section, section, data, boneio)
         if saves:
             errors += await config_core._section_errors(section, data)
+        if key is not None and not errors:
+            errors = await config_core.alarm_output_errors(section, data)
         if errors:
             raise HTTPException(status_code=422, detail={"message": refused, "errors": errors})
 

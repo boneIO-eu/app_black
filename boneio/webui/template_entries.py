@@ -194,45 +194,6 @@ def _is_awaited(name: str, config: dict, manager: Any) -> bool:
                for entry in entries("modbus_devices") if (known := runtime_id("modbus_devices", entry)))
 
 
-def _alarm_outputs(config: dict) -> tuple[set[str], set[tuple]]:
-    """What the configured alarms turn on: the ids of the outputs, and where each is connected.
-
-    The one place that knows. It is asked for thermostats, gates and
-    irrigation only: an action, a schedule, a group and the output itself are
-    not kept from a key that may save.
-    """
-    platforms = AGENT_ENTRY_PLATFORMS["template"]
-    ids = {_same_name(output["id"]) for entry in _listed(config.get("template"))
-           if isinstance(entry, dict) and is_alarm(entry, platforms)
-           for output in _listed(entry.get("outputs")) if isinstance(output, dict) and output.get("id")}
-    return ids, {place for name in ids for place in _places(name, config)}
-
-
-def _places(name: str, config: dict) -> set[tuple]:
-    """Where the outputs called ``name`` are connected: the terminal, or the output of another device."""
-    from boneio.webui.routes.config_entries import runtime_id
-
-    found = set()
-    for section, keys in (("output", ("kind", "mcp_id", "pcf_id", "pca_id", "pin")),
-                          ("remote_outputs", ("device_id", "output_id"))):
-        for entry in _listed(config.get(section)):
-            if isinstance(entry, dict) and name in (_same_name(runtime_id(section, entry) or ""), _same_name(entry.get("id"))):
-                place = tuple(str(entry.get(key)) for key in keys)
-                if set(place) != {"None"}:
-                    found.add((section, *place))
-    return found
-
-
-def _is_an_alarms(name: str, config: dict, alarms: tuple[set[str], set[tuple]]) -> bool:
-    """Whether an output, or an output in the group of that name, is one an alarm turns on, under whatever id."""
-    names = {_same_name(name)}
-    for group in _listed(config.get("output_group")):
-        if isinstance(group, dict) and _same_name(group.get("id")) in names:
-            names |= {_same_name(member) for member in _listed(group.get("outputs"))}
-    ids, places = alarms
-    return not ids.isdisjoint(names) or any(not places.isdisjoint(_places(one, config)) for one in names)
-
-
 def _listed(value: Any) -> list:
     return value if isinstance(value, list) else []
 
@@ -368,10 +329,11 @@ def entry_errors(
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """Why a changed or new entry would not run or not as meant, each as (path, what is wrong).
 
-    What its manager would refuse at the reload, the rules nothing else
-    checks, and an output that belongs to an alarm. An output, sensor or input
-    is let through where the stored entry named it already, as in the targets
-    of actions, and so is a rule broken in a field the change does not name.
+    What its manager would refuse at the reload, and the rules nothing else
+    checks. An output, sensor or input is let through where the stored entry
+    named it already, as in the targets of actions, and so is a rule broken in
+    a field the change does not name. Outputs of an alarm are kept from a key
+    by :mod:`alarm_outputs`.
 
     Args:
         entry: The entry as it will be; its fields read.
@@ -394,7 +356,7 @@ def entry_errors(
     ):
         errors.append(("sensor_id", "the entry has 'sensor_ids', which is what counts: set 'sensor_ids' instead"))
     was = {(kind, str(name)) for _, kind, name in _named(old or {}, platform)}
-    outputs, alarms = manager.outputs, _alarm_outputs(config)
+    outputs = manager.outputs
     sensors: dict[str, dict] | None = None
     for path, kind, name in _named(entry, platform):
         if not name or (kind, str(name)) in was:
@@ -417,9 +379,6 @@ def entry_errors(
         elif kind == "input":
             if name not in manager.inputs.get_all_inputs():
                 errors.append((path, f"no input '{name}'; boneio_list_inputs lists them"))
-        elif _is_an_alarms(name, config, alarms):
-            errors.append((path, f"'{name}': an alarm uses it, or an output in this group, and no thermostat, gate or "
-                                 "irrigation may turn it off: choose another output"))
         elif outputs.get_output(name) is None:
             group = outputs.get_output_group(name) is not None
             if kind == "output" and group:
@@ -501,7 +460,8 @@ def described(manager: Any) -> dict:
     return {
         "section": "template",
         "note": "A list; each entry has the fields of its platform only. Change it by 'changes', never as a whole. An "
-                "entry of the platform alarm_control_panel is set by a person in the panel only.",
+                "entry of the platform alarm_control_panel is set by a person in the panel only, and the outputs it "
+                "names are given to nothing else.",
         "platforms": _platforms(),
         "temperature_sensors": temperature_sensors(manager),
     }

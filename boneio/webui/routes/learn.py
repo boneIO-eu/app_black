@@ -17,7 +17,8 @@ Two halves:
 - Showing an output: switched to the other state for a few seconds and back.
   Only where that is harmless: a light, or a switch the person said may be
   switched; never a cover, valve, interlocked output or a pulse-driven switch
-  (a gate, a bell), whose "on" is an action rather than a state.
+  (a gate, a bell), whose "on" is an action rather than a state, and for an API
+  key never what an alarm turns on.
 """
 
 from __future__ import annotations
@@ -33,7 +34,9 @@ from pydantic import BaseModel, Field
 from boneio.const import INPUT_SENSOR, LIGHT, OFF, ON, SWITCH
 from boneio.core.auth import client_permissions
 from boneio.core.cause import caused
+from boneio.webui import alarm_outputs
 from boneio.webui.routes import config_core
+from boneio.webui.template_entries import _same_name
 
 router = APIRouter(prefix="/api/learn", tags=["learn"])
 
@@ -52,6 +55,14 @@ _identify_lock = asyncio.Lock()
 
 def _manager():
     return config_core._get_app_state().manager
+
+
+async def _alarms(request: Request | None) -> frozenset[str]:
+    """The ids of the outputs closed to whoever asks: those an alarm turns on, to an API key."""
+    if getattr(getattr(request, "state", None), "api_key", None) is None:
+        return frozenset()
+    config, _ = await config_core.known_config()
+    return await asyncio.to_thread(alarm_outputs.names, config, _manager())
 
 
 def _require_control(request: Request | None) -> None:
@@ -178,7 +189,7 @@ def identify_refusal(output: Any, allow_switch: bool) -> str | None:
     return None
 
 
-def _output_entry(output: Any) -> dict:
+def _output_entry(output: Any, alarms: frozenset[str]) -> dict:
     momentary = _momentary_seconds(output)
     return {
         "id": output.id,
@@ -188,16 +199,18 @@ def _output_entry(output: Any) -> dict:
         "state": output.state,
         "remote": getattr(output, "is_remote", False),
         "impulse_relay": momentary is not None and momentary <= IMPULSE_MAX_SECONDS,
-        "identify": identify_refusal(output, allow_switch=True) or "allowed",
+        "identify": (f"{alarm_outputs.REFUSAL}." if _same_name(output.id) in alarms
+                     else identify_refusal(output, allow_switch=True) or "allowed"),
         "interlock_groups": list(getattr(output, "_interlock_groups", None) or []),
     }
 
 
 @router.get("/outputs")
-async def list_outputs():
+async def list_outputs(request: Request = None):  # type: ignore[assignment]
     """Every output as it is now: state, area, and whether it may be shown by switching it."""
     install()
-    return {"outputs": [_output_entry(o) for o in _manager().outputs.get_all_outputs().values()]}
+    alarms = await _alarms(request)
+    return {"outputs": [_output_entry(o, alarms) for o in _manager().outputs.get_all_outputs().values()]}
 
 
 @router.get("/inputs")
@@ -267,6 +280,8 @@ async def identify(output_id: str, body: Identify | None = None, request: Reques
     output = _manager().outputs.get_output(output_id)
     if output is None:
         raise HTTPException(status_code=404, detail=f"No output '{output_id}'.")
+    if _same_name(output.id) in await _alarms(request):
+        raise HTTPException(status_code=409, detail=f"Not switching '{output.name}': {alarm_outputs.REFUSAL}.")
     refusal = identify_refusal(output, body.allow_switch)
     if refusal:
         raise HTTPException(status_code=409, detail=f"Not switching '{output.name}': {refusal}")

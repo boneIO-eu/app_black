@@ -167,13 +167,16 @@ async def propose_section(section: str, body: NewProposal, request: Request):
             detail=f"'{section}' holds secrets and is changed in the panel only." if section not in AGENT_ENTRY_PLATFORMS
             else f"'{section}' as a whole is saved in the panel only: propose single entries in 'changes'.",
         )
+    by_key = getattr(request.state, "api_key", None) is not None
     if body.changes is not None:
-        edit = await config_entries.prepare(section, body.changes)
+        edit = await config_entries.prepare(section, body.changes, by_key=by_key)
         base = _digest(config_entries.touched(section, edit.shown, body.changes))
         made = await _file(section, body.rationale, request, base, changes=body.changes)
         return {"proposal": made | edit.answer()}
     data = _strip_empty_strings_deep(plain_time_periods(body.data))
     errors = await config_core.check_section(section, data)
+    if by_key and not errors:
+        errors = await config_core.alarm_output_errors(section, data)
     if errors:
         raise HTTPException(
             status_code=422,
@@ -251,7 +254,10 @@ async def approve_proposal(proposal_id: str, request: Request, body: Approval | 
     """Save the proposed section, through the save route, and reload it.
 
     Not applied, it is saved all the same: the answer says so in ``applied``
-    and ``not_applied``, also of a section that waits for a restart.
+    and ``not_applied``, also of a section that waits for a restart. A key's
+    is refused when it touches what an alarm turns on, whatever was so when it
+    was filed: its diff does not tell that, and the person can do it in the
+    panel.
     """
     store = _store()
     try:
@@ -272,11 +278,17 @@ async def approve_proposal(proposal_id: str, request: Request, body: Approval | 
                    "reject this one, and have it proposed again or make the change in the panel.",
         )
     forced = bool(body and body.force)
+    by_key = bool(proposal.key_id)
+    if by_key and proposal.data is not None and (
+        errors := await config_core.alarm_output_errors(proposal.section, proposal.data)
+    ):
+        raise HTTPException(
+            status_code=422, detail={"message": f"Invalid {proposal.section} configuration", "errors": errors})
     if proposal.changes is not None:
         if not forced and _entries_stale(
             proposal, await asyncio.to_thread(config_entries.read_stored, proposal.section)
         ) and not (
-            await config_entries.prepare(proposal.section, proposal.changes, filed=True)
+            await config_entries.prepare(proposal.section, proposal.changes, filed=True, by_key=by_key)
         ).changes_nothing():
             raise HTTPException(status_code=409, detail={
                 "message": f"An entry of '{proposal.section}' this changes is not as it was when this was proposed; "
@@ -301,7 +313,8 @@ async def approve_proposal(proposal_id: str, request: Request, body: Approval | 
             _LOGGER.warning("No restore point before approving proposal %s", proposal.id)
 
     if proposal.changes is not None:
-        result = await config_entries.save_entries(proposal.section, proposal.changes, filed=True, back_up=back_up)
+        result = await config_entries.save_entries(proposal.section, proposal.changes, filed=True, back_up=back_up,
+                                                   by_key=by_key)
     else:
         await back_up()
         result = await config_core.update_section_content(proposal.section, copy.deepcopy(proposal.data))

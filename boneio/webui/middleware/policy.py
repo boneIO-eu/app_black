@@ -356,7 +356,8 @@ _KEY_WRITE = _KEY_PROPOSE + (
     ("POST", re.compile(r"^/api/config/reload$")),
     # The one thing a key switches: a light, or a switch the person allowed,
     # on for a few seconds and back, so the person sees which one it is. The
-    # route refuses covers, valves, interlocked and pulse-driven outputs.
+    # route refuses covers, valves, interlocked and pulse-driven outputs, and
+    # what an alarm turns on.
     ("POST", re.compile(r"^/api/learn/outputs/[^/]+/identify$")),
     # A button's actions skipped for at most a minute while it is learned:
     # it changes what the house does, so not for a key that only proposes.
