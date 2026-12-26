@@ -125,6 +125,7 @@ async def test_mixed_registration_subscribes_once():
     manager.inputs.register_startup_inputs = AsyncMock()
     manager.inputs._remote_registrar.start = AsyncMock()
     manager.canopen.sync_module_modes = AsyncMock()
+    manager.remote_devices.follow_covers = AsyncMock()
     early = {"device_id": "peer", "remote_source": "mqtt"}
     late = {"device_id": "esp", "remote_source": "esphome_api"}
     manager._config_helper.get_config.return_value = {"remote_inputs": [early, late]}

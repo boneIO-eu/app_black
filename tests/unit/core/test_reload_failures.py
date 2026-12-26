@@ -474,7 +474,7 @@ def remote(house):
     manager._config_helper = house._config_helper
     manager.templates = MagicMock(alarms_without=lambda: [])
     manager._event_bus, manager._message_bus, manager._topic_prefix = MagicMock(), MagicMock(), "boneio/test"
-    manager.remote_devices = MagicMock()
+    manager.remote_devices = MagicMock(follow_covers=AsyncMock())
     manager.remote_devices.get_device.return_value = None
     manager.outputs = OutputManager.__new__(OutputManager)
     manager.outputs._manager = manager

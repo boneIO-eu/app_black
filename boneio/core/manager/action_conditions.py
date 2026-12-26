@@ -315,12 +315,12 @@ def _check_is_not_active(entity: Any) -> bool:
     return not entity.is_active
 
 def _check_is_open(entity: Any) -> bool:
-    """cover: entity.is_open == True"""
-    return entity.is_open
+    """cover: entity.is_open == True; not while it is None, unknown"""
+    return bool(entity.is_open)
 
 def _check_is_closed(entity: Any) -> bool:
-    """cover: entity.is_open == False"""
-    return not entity.is_open
+    """cover: entity.is_open == False; not while it is None, unknown"""
+    return entity.is_open is not None and not entity.is_open
 
 
 # Mapping: (entity_type, expected_state) → evaluator function

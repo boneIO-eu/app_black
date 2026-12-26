@@ -15,7 +15,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any
 
-from boneio.const import CLOSED, CLOSING, COVER, IDLE, OPEN, OPENING
+from boneio.const import CLOSED, CLOSING, COVER, IDLE, OPEN, OPENING, UNKNOWN
 from boneio.core.events import EventBus
 from boneio.models.control import CoverEvent, CoverState
 
@@ -81,7 +81,7 @@ class RemoteCoverOutput:
         self.area: str | None = area
 
         # State tracking
-        self._position: int = 0  # 0=closed, 100=open
+        self._position: int | None = None  # 0=closed, 100=open, None=not known
         self._tilt: int = 0
         self._current_operation: str = IDLE
         self._last_timestamp: float = 0.0
@@ -132,18 +132,20 @@ class RemoteCoverOutput:
 
     @property
     def state(self) -> str:
-        """Current state as string (open/closed/opening/closing)."""
+        """Current state as string (open/closed/opening/closing), "unknown" while nothing told the position."""
         if self._current_operation == OPENING:
             return OPENING
         elif self._current_operation == CLOSING:
             return CLOSING
+        elif self._position is None:
+            return UNKNOWN
         else:
             return CLOSED if self._position == 0 else OPEN
 
     @property
-    def is_open(self) -> bool:
-        """True when cover position > 0 (not fully closed)."""
-        return self._position > 0
+    def is_open(self) -> bool | None:
+        """True when cover position > 0 (not fully closed), None while it is not known."""
+        return None if self._position is None else self._position > 0
 
     @property
     def is_closed(self) -> bool:
@@ -152,8 +154,8 @@ class RemoteCoverOutput:
 
     @property
     def position(self) -> int:
-        """Current cover position (0-100)."""
-        return self._position
+        """Current cover position (0-100); 0 also while it is not known, which ``is_open`` tells."""
+        return self._position or 0
 
     @property
     def supports_tilt(self) -> bool:
@@ -192,13 +194,14 @@ class RemoteCoverOutput:
 
         Args:
             state_dict: Cover state from ESPHome containing:
-                - position: float (0.0-1.0)
+                - position: float (0.0-1.0), None when it is not known
                 - tilt: float | None
                 - current_operation: int (0=IDLE, 1=OPENING, 2=CLOSING)
+                - available: bool, for a device that tells it with the state
         """
-        position_raw = state_dict.get("position")
-        if position_raw is not None:
-            self._position = round(float(position_raw) * 100)
+        if "position" in state_dict:
+            position_raw = state_dict["position"]
+            self._position = None if position_raw is None else round(float(position_raw) * 100)
 
         tilt_raw = state_dict.get("tilt")
         if tilt_raw is not None:
@@ -213,10 +216,10 @@ class RemoteCoverOutput:
             self._current_operation = IDLE
 
         self._last_timestamp = time.time()
-        self._available = True
+        self._available = state_dict.get("available", True)
 
         _LOGGER.debug(
-            "Remote cover '%s' state: position=%d%%, tilt=%d%%, operation=%s",
+            "Remote cover '%s' state: position=%s%%, tilt=%d%%, operation=%s",
             self._id,
             self._position,
             self._tilt,
@@ -235,7 +238,7 @@ class RemoteCoverOutput:
             kind=self._kind,
             timestamp=self._last_timestamp,
             current_operation=self._current_operation,
-            position=self._position,
+            position=self.position,
             tilt=self._tilt,
             area=self.area,
             remote_target=self.remote_target,
@@ -291,7 +294,10 @@ class RemoteCoverOutput:
         # Sync initial state from device's current known states
         self._sync_initial_state()
 
-        register_availability = getattr(self._device_manager, "register_availability_callback", None)
+        # A device may tell of its covers only: its outputs do not look for this one.
+        register_availability = getattr(
+            self._device_manager, "register_cover_availability_callback", None
+        ) or getattr(self._device_manager, "register_availability_callback", None)
         if register_availability is not None:
             register_availability(self._cover_id, self.on_device_availability_change)
 
@@ -323,13 +329,13 @@ class RemoteCoverOutput:
         """Whether the remote device can be reached now.
 
         Groups holding this cover recompute from the event, so a group whose
-        last moving member went offline does not keep its old state.
+        last moving member went offline does not keep its old state. Sent
+        before any state too, as an unknown one: the device may never tell it.
         """
         if available == self._available:
             return
         self._available = available
-        if self._last_timestamp:  # before any state there is nothing true to send
-            self._emit_cover_event()
+        self._emit_cover_event()
 
     def _sync_initial_state(self) -> None:
         """Sync initial state from ESPHome device's cached cover states."""
@@ -342,7 +348,7 @@ class RemoteCoverOutput:
         if self._cover_id in cover_states:
             self.on_remote_state_change(cover_states[self._cover_id])
             _LOGGER.debug(
-                "Synced initial cover state for '%s': position=%d%%",
+                "Synced initial cover state for '%s': position=%s%%",
                 self._id,
                 self._position,
             )

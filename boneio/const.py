@@ -172,6 +172,7 @@ OPENING = "opening"
 CLOSING = "closing"
 CLOSED = "closed"
 OPEN = "open"
+UNKNOWN = "unknown"
 CLOSE = "close"
 STOP = "stop"
 

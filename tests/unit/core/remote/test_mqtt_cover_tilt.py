@@ -13,6 +13,7 @@ sys.modules.setdefault("gpiod", mock_gpiod)
 sys.modules.setdefault("gpiod.line", mock_gpiod.line)
 
 from boneio.core.manager.manager import Manager  # noqa: E402
+from boneio.core.remote.base import RemoteDeviceType  # noqa: E402
 from boneio.core.remote.mqtt import MQTTRemoteDevice  # noqa: E402
 
 
@@ -27,6 +28,19 @@ async def test_sender(action, kwargs, topic, payload):
     device = MQTTRemoteDevice(id="blk1", name="Dev")
     assert await device.control_cover("blind", action, message_bus=bus, **kwargs)
     bus.send_message.assert_called_once_with(topic=f"boneio/blk1/cmd/cover/blind/{topic}", payload=payload, retain=False)
+
+
+@pytest.mark.parametrize(("action", "kwargs", "topic", "payload"), [
+    ("OPEN", {}, "command", "OPEN"),
+    ("SET_POSITION", {"position": 70}, "position/command", "70"),
+    ("TILT", {"tilt_position": 40}, "tilt/command", "40"),
+])
+async def test_sender_to_esphome(action, kwargs, topic, payload):
+    """ESPHome's own default topics; it takes a position or a tilt on no other."""
+    bus = MagicMock()
+    device = MQTTRemoteDevice(id="esp", name="Dev", device_type=RemoteDeviceType.ESPHOME)
+    assert await device.control_cover("blind", action, message_bus=bus, **kwargs)
+    bus.send_message.assert_called_once_with(topic=f"esp/cover/blind/{topic}", payload=payload, retain=False)
 
 
 @pytest.mark.parametrize(("message", "method", "args"), [

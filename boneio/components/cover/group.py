@@ -9,7 +9,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from boneio.const import CLOSED, CLOSING, COVER, IDLE, OPEN, OPENING
+from boneio.const import CLOSED, CLOSING, COVER, IDLE, OPEN, OPENING, UNKNOWN
 from boneio.core.events import EventBus
 from boneio.core.messaging import BasicMqtt
 from boneio.models.control import CoverEvent, CoverState
@@ -22,9 +22,11 @@ class CoverGroup(BasicMqtt):
 
     Position and tilt are the rounded mean over available members, the group is
     open when any member is, and it moves in the direction most members move
-    (a tie counts as opening). Members that cannot be resolved yet are skipped
-    and counted from the next ``recompute`` on. Tilt commands are refused unless
-    every resolved member is venetian or reports tilt support.
+    (a tie counts as opening). A member whose position is not known (``is_open``
+    None) gets the commands and does not count for its position. Members that
+    cannot be resolved yet are skipped and counted from the next ``recompute``
+    on. Tilt commands are refused unless every resolved member is venetian or
+    reports tilt support.
     """
 
     is_group = True
@@ -73,8 +75,12 @@ class CoverGroup(BasicMqtt):
         return [m for m in self._resolved() if getattr(m, "available", True)]
 
     def _shown(self) -> list[Any]:
-        """Members to take position from: the reachable ones, or with none, where all were last seen."""
-        return self._available() or self._resolved()
+        """Members to take position from: the reachable ones, or with none, where all were last seen.
+
+        Those whose position is known, unless none is.
+        """
+        members = self._available() or self._resolved()
+        return [m for m in members if m.is_open is not None] or members
 
     @property
     def has_tilt(self) -> bool:
@@ -107,8 +113,10 @@ class CoverGroup(BasicMqtt):
         return bool(self._available())
 
     @property
-    def is_open(self) -> bool:
-        return any(m.is_open for m in self._shown())
+    def is_open(self) -> bool | None:
+        """Whether any member is open; None while no member's position is known."""
+        members = [m.is_open for m in self._shown()]
+        return None if members and None in members else any(members)
 
     @property
     def current_operation(self) -> str:
@@ -123,6 +131,8 @@ class CoverGroup(BasicMqtt):
         operation = self.current_operation
         if operation != IDLE:
             return operation
+        if self.is_open is None:
+            return UNKNOWN
         return OPEN if self.is_open else CLOSED
 
     @property
@@ -146,7 +156,9 @@ class CoverGroup(BasicMqtt):
         operation = self.current_operation
         if operation != IDLE:
             self._last_operation = operation
-        signature = (self.state, self.json_position["position"], self.tilt_position, operation, self.available, has_tilt)
+        signature = (
+            self.state, self.is_open, self.json_position["position"], self.tilt_position, operation, self.available, has_tilt
+        )
         if signature == self._last_sent:
             return
         self._last_sent = signature
@@ -168,7 +180,7 @@ class CoverGroup(BasicMqtt):
         )
 
     def send_state(self, state: str, json_position: dict[str, int]) -> None:
-        """Publish whether the group is available and, while it is, its state.
+        """Publish whether the group is available and, while it is, its state as far as it is known.
 
         With no member to read, position and state are placeholders, and a
         retained one would show a closed group that nobody has seen closed.
@@ -183,7 +195,10 @@ class CoverGroup(BasicMqtt):
         )
         if not available:
             return
-        self._message_bus.send_message(topic=f"{self._send_topic}/state", payload=state, retain=True)
+        if state != UNKNOWN:
+            self._message_bus.send_message(topic=f"{self._send_topic}/state", payload=state, retain=True)
+        if self.is_open is None:
+            return
         self._message_bus.send_message(topic=f"{self._send_topic}/pos", payload=json.dumps(json_position), retain=True)
 
     # -- commands -----------------------------------------------------------

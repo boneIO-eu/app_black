@@ -140,7 +140,7 @@ async def test_registering_remote_inputs_syncs_modes():
     mgr._config_helper.get_config.return_value = {"remote_inputs": []}
     mgr.inputs = MagicMock()
     mgr.inputs._remote_registrar.start = AsyncMock()
-    mgr.remote_devices = MagicMock()
+    mgr.remote_devices = MagicMock(follow_covers=AsyncMock())
     mgr.outputs = MagicMock(_outputs={})
     mgr.covers = MagicMock(_covers={})
     mgr.canopen = MagicMock()

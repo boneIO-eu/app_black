@@ -655,7 +655,11 @@ async def test_registering_after_the_broker_connected_still_subscribes():
     registrar = RemoteInputRegistrar(manager=bus_manager)
     await registrar.start()  # the connect, before anything is registered
 
+    async def no_covers():
+        """Nothing to follow."""
+
     manager = MagicMock()
+    manager.remote_devices.follow_covers = no_covers
     manager._config_helper.get_config.return_value = {"remote_inputs": [
         {"id": "peer_in01", "remote_source": "mqtt", "device_id": "blk_peer", "input_id": "in_01"}
     ]}

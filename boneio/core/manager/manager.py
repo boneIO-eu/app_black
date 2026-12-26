@@ -79,6 +79,7 @@ from boneio.core.manager.update import UpdateManager
 from boneio.core.manager.virtual_switches import VirtualSwitchManager
 from boneio.core.messaging import MessageBus
 from boneio.core.remote.controller_store import ControllerStore
+from boneio.core.remote.mqtt import MQTTRemoteDevice
 from boneio.core.state import StateManager
 from boneio.core.recovery import not_a_hang
 from boneio.core.state.manager import ALARM_PHASE_SECTION
@@ -798,7 +799,7 @@ class Manager:
         # 2. Covers — publish position + state on MQTT only
         for cover in (
             *self.covers.get_all_covers().values(),
-            *(g for g in self.covers.get_all_cover_groups().values() if g.available),
+            *(g for g in self.covers.get_all_cover_groups().values() if g.available and g.is_open is not None),
         ):
             try:
                 self._message_bus.send_message(
@@ -1904,6 +1905,7 @@ class Manager:
                 for section, found in (("remote_devices", of_devices), ("remote_inputs", errors))
                 if section not in self._reloaded
             })
+        await self.remote_devices.follow_covers()
         if remaining:
             return  # only ESPHome/WLED left, CAN and MQTT are already listening
         if self.canopen is not None:
@@ -2222,7 +2224,11 @@ class Manager:
         for cid in remote_cover_ids:
             cover = self.covers._covers.pop(cid)
             device = getattr(cover, "_device_manager", None)
-            if isinstance(device, Zigbee2MQTTDevice):
+            if isinstance(device, MQTTRemoteDevice):
+                device.unregister_cover_callbacks(
+                    cover.cover_id, cover.on_remote_state_change, cover.on_device_availability_change
+                )
+            elif isinstance(device, Zigbee2MQTTDevice):
                 device.unregister_cover_callback(cover.cover_id, cover.on_remote_state_change)
                 device.unregister_availability_callback(cover.cover_id, cover.on_device_availability_change)
             elif hasattr(device, "unregister_cover_callback"):
@@ -2243,6 +2249,7 @@ class Manager:
         self.register_remote_outputs(self.unregister_remote_outputs(), errors)
         errors += self.outputs.rebind_dependents()
         without = self.covers.refresh_cover_groups()
+        await self.remote_devices.follow_covers()  # it may wait for the broker: once all is in place
         raise_failed({("remote_outputs", "remote_outputs"): errors, ("cover_group", "group_members"): without})
 
     async def _reload_templates_and_irrigation(self) -> None:

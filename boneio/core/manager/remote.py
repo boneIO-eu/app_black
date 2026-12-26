@@ -585,6 +585,14 @@ class RemoteDeviceManager:
                 errors.append(reason_of(e, f"remote device '{device_id}'"))
         return errors
 
+    async def follow_covers(self) -> None:
+        """Have every MQTT device listen for the remote covers registered on it now; after each registration of them."""
+        if self._message_bus is None:
+            return
+        for device in self.get_all_devices().values():
+            if isinstance(device, MQTTRemoteDevice):
+                await device.follow_covers(self._message_bus)
+
     async def _listen_for_zigbee2mqtt_bridges(self) -> None:
         """Subscribe the bridge state topic, once for the manager's lifetime."""
         if self._message_bus is None or self._listening_for_bridges:
@@ -662,6 +670,8 @@ class RemoteDeviceManager:
                     _LOGGER.info("Closed session for WLED device '%s'", device_id)
                 elif device.protocol == RemoteDeviceProtocol.ZIGBEE2MQTT:
                     await cast(Any, device).stop()
+                elif isinstance(device, MQTTRemoteDevice) and self._message_bus is not None:
+                    await device.stop(self._message_bus)
             except Exception as e:
                 _LOGGER.error("Failed to stop connection for device '%s': %s", device_id, e)
 

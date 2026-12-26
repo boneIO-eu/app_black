@@ -126,11 +126,13 @@ def test_remote_going_offline_recomputes_its_group():
     assert len(events) == 1
 
 
-def test_coming_online_before_any_state_sends_no_placeholder():
+def test_coming_online_before_any_state_tells_it_with_an_unknown_state():
     bus = EventBus(loop=MagicMock())
     r = remote(bus)
     events = []
     bus.trigger_event = events.append
     r.on_device_availability_change(True)
-    assert events == []
     assert r.available is True
+    # Told, as no state may follow; never as a closed cover.
+    [event] = events
+    assert (event.state.available, event.state.state, event.state.timestamp) == (True, "unknown", 0)

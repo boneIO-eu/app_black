@@ -37,8 +37,17 @@ All notable changes to boneIO Black are documented in this file.
 
 ### 📡 Remote devices
 
+- **Covers of another boneIO Black over MQTT are no longer unavailable for good.** Their
+  position and movement are shown as that controller tells them, also when they are
+  moved there, and they are unavailable only while it is offline. Nothing changes on
+  the other controller; 1.4 to 1.6 work too. The same goes for covers of ESPHome over
+  MQTT, which now take a position too; of any other MQTT device the position stays
+  unknown.
 - **The buttons and the slider of a remote cover work in the panel**, whatever connects
   its device: each press ended in an error.
+- **A remote cover that has not told its position yet is "unknown", not closed.**
+  Neither "is open" nor "is closed" holds for it in a condition, and a cover group
+  leaves it out of its position but still sends it the commands.
 
 ### 🔔 Buzzer
 

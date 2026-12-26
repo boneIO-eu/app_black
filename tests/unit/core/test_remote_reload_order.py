@@ -54,7 +54,7 @@ def _manager() -> tuple[Manager, dict]:
     manager.outputs._interlock_manager = MagicMock()
     covers: dict = {}
     manager.covers = SimpleNamespace(_covers=covers, get_cover=covers.get, get_controllable=covers.get, refresh_cover_groups=lambda: [])
-    manager.remote_devices = MagicMock()
+    manager.remote_devices = MagicMock(follow_covers=AsyncMock())
     manager.remote_devices.get_device.return_value = None
     manager.remote_devices.reload = AsyncMock()
     manager.remote_devices._warm_backends = AsyncMock()
