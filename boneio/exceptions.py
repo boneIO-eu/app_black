@@ -29,12 +29,15 @@ class ConfigurationException(BoneIOException):
     """Configuration yaml exception.
 
     ``reason`` is the whole of it, for an administrator and the log. Where it
-    quotes the configuration, the text of the exception only names the place.
+    quotes the configuration, the text of the exception only names the place;
+    a traceback, which goes to the log, has both.
     """
 
     def __init__(self, *args: object, reason: str | None = None) -> None:
         super().__init__(*args)
         self.reason = reason or str(self)
+        if self.reason != str(self):
+            self.add_note(self.reason)
 
 
 #: What a reader is told in place of a text nobody checked for what it quotes.

@@ -413,7 +413,7 @@ def run_modbus_command(
         _LOGGER.info(err)
         return 0
     except (ConfigurationException, MarkedYAMLError) as err:
-        _LOGGER.error("Failed to load config. %s Exiting.", err)
+        _LOGGER.error("Failed to load config. %s Exiting.", getattr(err, "reason", err))
         return 1
 
 

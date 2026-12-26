@@ -12,7 +12,7 @@ from fastapi.responses import StreamingResponse
 
 from boneio.core.config.yaml_util import load_config_from_file
 from boneio.core.manager import Manager
-from boneio.webui.routes.config_core import _get_app_state, router
+from boneio.webui.routes.config_core import ReasonError, _get_app_state, router
 
 if TYPE_CHECKING:
     from boneio.core.messaging.mqtt import MQTTClient
@@ -169,7 +169,7 @@ async def get_lox_template():
         )
     except Exception as e:
         _LOGGER.error("Failed to generate Lox template: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Failed to generate Lox template: {e}") from e
+        raise ReasonError("Failed to generate Lox template", e) from e
 
 
 @router.get("/config/lox-commands")
@@ -183,4 +183,4 @@ async def get_lox_commands():
         return generate_lox_summary(manager)
     except Exception as e:
         _LOGGER.error("Failed to generate Lox commands: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Failed to generate Lox commands: {e}") from e
+        raise ReasonError("Failed to generate Lox commands", e) from e

@@ -647,7 +647,7 @@ async def _edit_input(entity_id: str, change: Callable[[dict, str], Any]) -> tup
                 edit_config_section, app_state.yaml_config_file, mutate
             )
         except ConfigurationException as err:
-            raise HTTPException(status_code=500, detail=f"Saving the input failed: {err}") from err
+            raise HTTPException(status_code=500, detail=f"Saving the input failed: {err.reason}") from err
         invalidate_config_cache(section=section, section_data=written)
         _hot_update_input(app_state, section, written[index], entity_id)
     await tell_stored([section])
@@ -1066,7 +1066,7 @@ async def apply_input_bindings(request: dict = Body(...)):
             try:
                 saved, section_data, count = edit_config_section(config_file, set_restore_state)
             except ConfigurationException as err:
-                raise HTTPException(status_code=500, detail=str(err)) from err
+                raise HTTPException(status_code=500, detail=err.reason) from err
             if saved is None:
                 continue
             invalidate_config_cache(section=section, section_data=section_data)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import traceback
 from types import SimpleNamespace
 
 import pytest
@@ -98,8 +100,31 @@ def test_a_single_modbus_section_is_read_everywhere(written):
 
 def test_a_start_still_refuses_what_only_a_person_can_put_right(written):
     path = written(CONFIG % (GOOD, "{action: output, boneio_output: lamp, delay: soon}"))
-    with pytest.raises(ConfigurationException, match="delay"):
+    with pytest.raises(ConfigurationException) as err:
         load_config_from_file(path, left_out=[])
+    assert "delay" in err.value.reason
+    assert "delay" in "".join(traceback.format_exception(err.value))  # what the log gets
+
+
+async def test_a_person_reads_in_full_why_a_configuration_is_refused(written, monkeypatch):
+    from boneio.core.recovery import describe_config_error
+    from boneio.webui.routes import config_core, config_discovery
+
+    path = written(CONFIG % (GOOD, "{action: output, boneio_output: lamp, delay: soon}"))
+    with pytest.raises(ConfigurationException) as err:
+        load_config_from_file(path)
+    assert "delay" in describe_config_error(err.value, path).message
+    assert "delay" in (await _check(path, monkeypatch))["message"]
+
+    state = SimpleNamespace(manager=SimpleNamespace(config_helper=SimpleNamespace(serial_number="x")))
+    monkeypatch.setattr(config_core, "_app_state", state)
+    monkeypatch.setattr("boneio.integration.lox_template.generate_lox_summary", lambda _manager: load_config_from_file(path))
+    with pytest.raises(config_core.ReasonError) as err:
+        await config_discovery.get_lox_commands()
+    for role, told in ((Role.ADMIN, True), (Role.VIEWER, False)):
+        request = SimpleNamespace(state=SimpleNamespace(role=role, api_key=None))
+        body = json.loads((await config_core.tell_reason(request, err.value)).body)
+        assert ("delay" in body["detail"]) is told
 
 
 def test_the_application_itself_starts_so(written, monkeypatch):
