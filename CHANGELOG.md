@@ -43,11 +43,17 @@ All notable changes to boneIO Black are documented in this file.
   the other controller; 1.4 to 1.6 work too. The same goes for covers of ESPHome over
   MQTT, which now take a position too; of any other MQTT device the position stays
   unknown.
-- **The buttons and the slider of a remote cover work in the panel**, whatever connects
-  its device: each press ended in an error.
+- **The buttons and sliders of a remote cover work in the panel**, whatever connects its
+  device: each press ended in an error. One with slats has the slat controls too. Stop
+  can always be pressed, as not every device tells that its cover moves. When the
+  device does not take a command, the panel says so.
+- **Covers of a boneIO Black on CAN that is not added in Settings can be used as remote
+  covers**. They, and its outputs, also stay usable after a save of the remote devices.
+  A cover's position is known once the controller is added.
 - **A remote cover that has not told its position yet is "unknown", not closed.**
-  Neither "is open" nor "is closed" holds for it in a condition, and a cover group
-  leaves it out of its position but still sends it the commands.
+  The panel says so too, without a percent. Neither "is open" nor "is closed" holds for
+  it in a condition, and a cover group leaves it out of its position but still sends it
+  the commands.
 
 ### 🔔 Buzzer
 

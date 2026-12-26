@@ -555,6 +555,8 @@
   "covers": {
     "title": "Covers",
     "idle": "idle",
+    "unknown": "unknown",
+    "command_failed": "{{name}}: the device did not take the command.",
     "closing": "closing",
     "opening": "opening",
     "tilt": "tilt",

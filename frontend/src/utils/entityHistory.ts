@@ -146,6 +146,8 @@ export function recordFromStateUpdate(message: StateUpdate): void {
       // position several times a second, and a list of those is noise.
       const s = message.state;
       const moving = s.current_operation === 'opening' || s.current_operation === 'closing';
+      // Nothing told its position yet: no event, as with an input that never fired.
+      if (s.state === 'unknown' && !moving) break;
       recordEntityEvent(
         historyKey('cover', s.id || message.entity_id),
         {

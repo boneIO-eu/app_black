@@ -44,6 +44,7 @@ from tests.unit.core.remote.test_boneio_api_device import (  # noqa: F401
     serving,
     until,
 )
+from tests.unit.webui.test_remote_cover_card import CARD, post
 
 
 def _device(port: int, **more) -> dict:
@@ -151,6 +152,21 @@ async def test_an_output_and_a_cover_from_configuration_to_the_neighbour_and_bac
         await until(lambda: lamp.available and blind.available)
         assert (lamp.state, blind.position, blind.tilt) == ("OFF", 55, 10)
         assert len(peer.commands) == 2
+
+
+async def test_every_control_of_the_panel_s_card_reaches_the_neighbour(peer, started):  # noqa: F811
+    config = {"remote_outputs": [_entry("blind", "c2", "cover"), _entry("roller", "c1", "cover")]}
+    async with serving(peer.app) as port:
+        manager = await started(config | {"remote_devices": [_device(port)]})
+        blind, roller = manager.covers.get_cover("blind"), manager.covers.get_cover("roller")
+        await until(lambda: blind.available and roller.available)
+        assert (blind.kind, blind.supports_position, roller.kind) == ("venetian", True, "cover")
+        for path, body in CARD:
+            assert await post(manager, f"/api/covers/blind/{path}", body) == 200
+        assert peer.commands == [
+            ("cover/c2/set", "OPEN"), ("cover/c2/set", "STOP"), ("cover/c2/set", "CLOSE"), ("cover/c2/pos", "35"),
+            ("cover/c2/tilt", "0"), ("cover/c2/tilt", "100"), ("cover/c2/tilt", "60")]
+        assert await post(manager, "/api/covers/roller/set_tilt", {"tilt": 0}) == 400
 
 
 @pytest.mark.parametrize(("action", "data", "sent"), [

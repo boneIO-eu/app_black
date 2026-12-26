@@ -1430,7 +1430,7 @@ class Manager:
         action_cover: str,
         extra_data: dict | None = None,
         restore_tilt: bool | None = None,
-    ) -> None:
+    ) -> bool:
         """Run a ``cover_actions`` command on a local cover, a remote cover or a group.
 
         Only the data the command takes is passed on: the remote protocols read
@@ -1441,15 +1441,18 @@ class Manager:
         action; a local cover then keeps its own tilt-restore setting. From an
         action it is a bool, and with True a known non-zero tilt is put back once
         the cover stops.
+
+        Returns:
+            False when the command is unknown or the cover's device did not take it.
         """
         extra_data = extra_data or {}
         if getattr(cover, "is_group", False) is True:
             await cover.run(action_cover, extra_data, restore_tilt)
-            return
+            return True
         action_to_execute = cover_actions.get(action_cover.upper() if isinstance(action_cover, str) else action_cover)
         if not action_to_execute:
             _LOGGER.warning("Unknown cover action %r for cover %s", action_cover, getattr(cover, "id", cover))
-            return
+            return False
         filtered_data = filter_cover_extra_data(action_to_execute, extra_data)
 
         if isinstance(cover, RemoteCoverOutput):
@@ -1465,7 +1468,7 @@ class Manager:
                         device_id, cover_id, saved_tilt_pct,
                     )
 
-            await self.remote_devices.control_cover(
+            taken = await self.remote_devices.control_cover(
                 device_id=device_id,
                 cover_id=cover_id,
                 action=action_cover,
@@ -1482,11 +1485,11 @@ class Manager:
                 self._pending_tilt_restores[task_key] = asyncio.create_task(
                     self._restore_remote_tilt(device_id, cover_id, saved_tilt_pct)
                 )
-            return
+            return taken
 
         if restore_tilt is None:
             await getattr(cover, action_to_execute)(**filtered_data)
-            return
+            return True
         # Tell the cover the call comes from an input action.
         cover._from_action = True
         cover._action_tilt_restore = restore_tilt
@@ -1495,6 +1498,7 @@ class Manager:
         finally:
             cover._from_action = False
             cover._action_tilt_restore = False
+        return True
 
     async def _run_remote_output(self, device_id: str, output_id: str, action_definition: dict, idx: int) -> None:
         """Send an output command with its light fields to an output on a remote device.

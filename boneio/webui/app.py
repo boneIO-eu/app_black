@@ -620,6 +620,7 @@ async def send_initial_states(
                     area=getattr(cover, "area", None),
                     remote_target=getattr(cover, "remote_target", None),
                     available=getattr(cover, "available", None),
+                    supports_position=getattr(cover, "supports_position", None),
                 )
                 if getattr(cover, "kind", None) == "venetian":
                     cover_state.tilt = getattr(cover, "tilt", 0)

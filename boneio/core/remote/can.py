@@ -392,8 +392,12 @@ class BlackDevice(CANInputDevice):
         changed = online != self.is_online
         super().set_online(online)
         if changed:
-            for cb in list(self._availability_callbacks.values()):
-                cb(online)
+            self.covers_described()
+
+    def covers_described(self) -> None:
+        """Have the remote covers look again at whether the slave is there and what their cover can do."""
+        for cb in list(self._availability_callbacks.values()):
+            cb(self.is_online)
 
     def feed_cover(self, cover_id: str, operation: int, position: int, tilt: int) -> None:
         """A cover state from the slave's TPDO: operation 0/1/2, position and tilt 0-100."""

@@ -393,7 +393,8 @@ def large_black():
     description = SlaveDescription(outputs=tuple(
         DescribedOutput(i, f"out{i}", f"Output {i}", "switch") for i in range(25)
     ))
-    return SimpleNamespace(id="salon", name="Salon", serial=int(SLAVE_SERIAL, 16), description=description)
+    return SimpleNamespace(id="salon", name="Salon", serial=int(SLAVE_SERIAL, 16), description=description,
+                           covers_described=lambda: None)
 
 
 async def test_large_black_announces_between_turns_and_reads_latest_states(monkeypatch, channel):

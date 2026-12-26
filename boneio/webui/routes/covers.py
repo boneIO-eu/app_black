@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -24,6 +24,12 @@ router = APIRouter(prefix="/api/covers", tags=["covers"])
 def get_manager():
     """Get manager instance - will be overridden by app initialization."""
     raise NotImplementedError("Manager not initialized")
+
+
+async def _drive_remote(manager: Manager, cover: Any, action: str, data: dict | None = None) -> None:
+    """Have a cover's device run the command. A 500 when it did not take it, as for any remote device."""
+    if await manager.run_cover_command(cover, action, data) is False:
+        raise HTTPException(status_code=500, detail="Failed to send command to remote device")
 
 
 @router.post("/{cover_id}/action")
@@ -52,7 +58,7 @@ async def cover_action(cover_id: str, action_data: CoverAction, manager: Manager
     
     with caused("panel"):
         if getattr(cover, "is_remote", False) is True:
-            await manager.run_cover_command(cover, action.upper())
+            await _drive_remote(manager, cover, action.upper())
         elif action == "open":
             await cover.open()
         elif action == "close":
@@ -89,7 +95,7 @@ async def set_cover_position(cover_id: str, position_data: CoverPosition, manage
     
     with caused("panel"):
         if getattr(cover, "is_remote", False) is True:
-            await manager.run_cover_command(cover, "SET_POSITION", {"position": position})
+            await _drive_remote(manager, cover, "SET_POSITION", {"position": position})
         else:
             await cover.set_cover_position(position)
     
@@ -128,7 +134,7 @@ async def set_cover_tilt(cover_id: str, tilt_data: CoverTilt, manager: Manager =
             await cover.set_tilt(tilt)
     elif getattr(cover, "is_remote", False) is True:
         with caused("panel"):
-            await manager.run_cover_command(cover, "TILT", {"tilt_position": tilt})
+            await _drive_remote(manager, cover, "TILT", {"tilt_position": tilt})
     else:
         raise HTTPException(status_code=400, detail="Cover does not support tilt control")
     

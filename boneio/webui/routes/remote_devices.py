@@ -71,7 +71,7 @@ class ZigbeeSet(BaseModel):
 class RemoteCoverAction(BaseModel):
     """Model for remote cover action request."""
     
-    action: str  # OPEN, CLOSE, STOP, TOGGLE
+    action: str  # OPEN, CLOSE, STOP, TOGGLE, SET_POSITION, TILT
     position: int | None = None
     tilt_position: int | None = None
 
@@ -732,7 +732,7 @@ async def control_remote_cover(
     Args:
         device_id: ID of the remote device.
         cover_id: ID of the cover to control.
-        action_data: Action to perform (OPEN, CLOSE, STOP, TOGGLE) and optional position.
+        action_data: Action to perform (OPEN, CLOSE, STOP, TOGGLE, SET_POSITION, TILT) and its value.
         
     Returns:
         Status response.
@@ -744,13 +744,17 @@ async def control_remote_cover(
         raise HTTPException(status_code=404, detail="Remote devices not configured")
     
     action = action_data.action.upper()
-    valid_actions = ["OPEN", "CLOSE", "STOP", "TOGGLE", "TOGGLE_OPEN", "TOGGLE_CLOSE"]
+    valid_actions = ["OPEN", "CLOSE", "STOP", "TOGGLE", "TOGGLE_OPEN", "TOGGLE_CLOSE", "SET_POSITION", "TILT"]
     if action not in valid_actions:
         raise HTTPException(
             status_code=400,
             detail=f"Invalid action. Must be one of: {', '.join(valid_actions)}"
         )
     
+    needed = {"SET_POSITION": action_data.position, "TILT": action_data.tilt_position}
+    if action in needed and needed[action] is None:
+        raise HTTPException(status_code=400, detail=f"{action} needs a value")
+
     kwargs: dict[str, Any] = {}
     if action_data.position is not None:
         kwargs["position"] = action_data.position

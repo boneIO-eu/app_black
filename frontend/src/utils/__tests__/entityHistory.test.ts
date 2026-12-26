@@ -73,6 +73,11 @@ describe('entityHistory', () => {
     expect(getEntityHistory(historyKey('input', 'in_07'))).toEqual([]);
   });
 
+  it('starts with the first state of a cover that is known', () => {
+    recordFromStateUpdate(cover('unknown', 'idle', 0, 0));
+    expect(getEntityHistory(historyKey('cover', 'blind'))).toEqual([]);
+  });
+
   it('keeps cover moves and where they ended, not every position report', () => {
     recordFromStateUpdate(cover('closed', 'idle', 0, 100));
     recordFromStateUpdate(cover('open', 'opening', 10, 101));

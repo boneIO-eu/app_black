@@ -165,11 +165,11 @@ class RemoteDevice(ABC):
                 "name": c.get("name", c["id"]),
             }
             # Preserve tilt support info from discovery
-            if "kind" in c:
+            if c.get("kind") is not None:
                 cover_entry["kind"] = c["kind"]
-            if "supports_tilt" in c:
+            if c.get("supports_tilt") is not None:
                 cover_entry["supports_tilt"] = c["supports_tilt"]
-            elif "kind" in c:
+            elif c.get("kind") is not None:
                 cover_entry["supports_tilt"] = c["kind"] == "venetian"
             self._covers.append(cover_entry)
     

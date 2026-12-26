@@ -86,6 +86,8 @@ class RemoteCoverOutput:
         self._current_operation: str = IDLE
         self._last_timestamp: float = 0.0
         self._available: bool = False
+        # The kind it was last told with: a device may be described only later.
+        self._told_kind: str | None = None
 
         # Reference to remote device manager — set by registration.
         self._device_manager: Any = None
@@ -127,8 +129,8 @@ class RemoteCoverOutput:
 
     @property
     def kind(self) -> str:
-        """Cover device class (blind, shutter, gate, etc.)."""
-        return self._kind
+        """"venetian" for a cover with slats, as for a local one; else what its device calls it."""
+        return "venetian" if self.supports_tilt else self._kind
 
     @property
     def state(self) -> str:
@@ -169,6 +171,15 @@ class RemoteCoverOutput:
         if reported is None:
             return self._supports_tilt
         return reported or self._kind == "venetian"
+
+    @property
+    def supports_position(self) -> bool | None:
+        """Whether the cover takes a position, None when its device does not say."""
+        features = self._features()
+        if features is not None:
+            return "position" in features
+        told = self._entry().get("supports_position")
+        return told if isinstance(told, bool) else None
 
     @property
     def tilt(self) -> int:
@@ -231,11 +242,12 @@ class RemoteCoverOutput:
 
     def _emit_cover_event(self) -> None:
         """Emit a CoverEvent on the event bus."""
+        self._told_kind = self.kind
         event = CoverState(
             id=self._id,
             name=self._name,
             state=self.state,
-            kind=self._kind,
+            kind=self._told_kind,
             timestamp=self._last_timestamp,
             current_operation=self._current_operation,
             position=self.position,
@@ -243,6 +255,7 @@ class RemoteCoverOutput:
             area=self.area,
             remote_target=self.remote_target,
             available=self._available,
+            supports_position=self.supports_position,
         )
         self._event_bus.trigger_event(CoverEvent(entity_id=self._id, state=event))
 
@@ -300,6 +313,9 @@ class RemoteCoverOutput:
         ) or getattr(self._device_manager, "register_availability_callback", None)
         if register_availability is not None:
             register_availability(self._cover_id, self.on_device_availability_change)
+        elif register_fn is None:
+            # It tells nothing of its covers: there to be driven, their state unknown.
+            self.on_device_availability_change(True)
 
     def _reported_tilt_support(self) -> bool | None:
         """Tilt support from the device's entry for this cover; None when it says nothing.
@@ -307,23 +323,36 @@ class RemoteCoverOutput:
         ESPHome and MQTT entries carry ``supports_tilt`` or ``kind``, CAN ones ``tilt``;
         a Zigbee2MQTT cover lists ``tilt`` among its entity's features.
         """
+        features = self._features()
+        if features is not None:
+            return "tilt" in features
+        # What an MQTT device sends of the cover counts before what is written of it.
+        heard = getattr(self._device_manager, "cover_tilts", None)
+        if callable(heard) and isinstance(tilts := heard(self._cover_id), bool):
+            return tilts
+        entry = self._entry()
+        if entry.get("supports_tilt") is not None:
+            return bool(entry["supports_tilt"])
+        if isinstance(entry.get("tilt"), bool):  # a capability, never a tilt value
+            return entry["tilt"]
+        if entry.get("kind") is not None:
+            return entry["kind"] == "venetian"
+        return None
+
+    def _features(self) -> tuple | list | None:
+        """What a Zigbee2MQTT cover takes besides open, close and stop; None for another device or not listed yet."""
+        entity_of = getattr(self._device_manager, "entity", None)
+        features = getattr(entity_of(self._cover_id), "features", None) if callable(entity_of) else None
+        return features if isinstance(features, tuple | list) else None
+
+    def _entry(self) -> dict[str, Any]:
+        """The device's entry for this cover, empty while there is none."""
         device = self._device_manager
-        entity_of = getattr(device, "entity", None)
-        if callable(entity_of):
-            features = getattr(entity_of(self._cover_id), "features", None)
-            if isinstance(features, tuple | list):
-                return "tilt" in features
         for entries in (getattr(device, "covers", None), getattr(device, "_covers_list", None)):
             for entry in entries if isinstance(entries, list) else ():
-                if entry.get("id") != self._cover_id:
-                    continue
-                if "supports_tilt" in entry:
-                    return bool(entry["supports_tilt"])
-                if isinstance(entry.get("tilt"), bool):  # a capability, never a tilt value
-                    return entry["tilt"]
-                if "kind" in entry:
-                    return entry["kind"] == "venetian"
-        return None
+                if entry.get("id") == self._cover_id:
+                    return entry
+        return {}
 
     def on_device_availability_change(self, available: bool) -> None:
         """Whether the remote device can be reached now.
@@ -331,8 +360,9 @@ class RemoteCoverOutput:
         Groups holding this cover recompute from the event, so a group whose
         last moving member went offline does not keep its old state. Sent
         before any state too, as an unknown one: the device may never tell it.
+        A device tells it again once it is described: that may bring slats.
         """
-        if available == self._available:
+        if available == self._available and self._told_kind in (None, self.kind):
             return
         self._available = available
         self._emit_cover_event()

@@ -1326,6 +1326,7 @@ class RemoteDeviceManager:
                             updated = True
                 if updated:
                     _LOGGER.debug("Enriched configured covers on %s with tilt info from discovery", device_id)
+            device.covers_described()
 
     def _remove_autodiscovered_device(self, device_id: str) -> None:
         """Remove autodiscovered device from memory only.

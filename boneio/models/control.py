@@ -98,6 +98,8 @@ class CoverState:
     members: list[str] | None = None
     # False while a remote cover's device, or every member of a group, is out of reach
     available: bool | None = None
+    # False for a remote cover that only opens, closes and stops; None when not told
+    supports_position: bool | None = None
 
     def __post_init__(self) -> None:
         _check_text(self, ("id", "name", "state", "current_operation", "kind"), ("area", "remote_target"))

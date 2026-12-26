@@ -1,7 +1,6 @@
 import React, { memo, useRef, useCallback, useState } from "react";
 import { MdBlinds, MdBlindsClosed } from "react-icons/md";
 import { FaChevronDown, FaChevronUp } from "react-icons/fa";
-import axios from "@/api/axios";
 import { formatTimestamp } from '../utils/formatters';
 import { FaStop } from 'react-icons/fa';
 import { LuArrowDownNarrowWide, LuArrowUpNarrowWide, LuArrowDownLeft, LuArrowUpRight } from "react-icons/lu";
@@ -11,10 +10,15 @@ import { cn } from "@/lib/utils";
 import RangeSlider from './RangeSlider';
 import { openOnContextMenu, suppressNextPointerRelease } from '@/utils/longPress';
 
+/** What the card asks for; the last two with a value from 0 to 100. */
+export type CoverCommand = 'open' | 'stop' | 'close' | 'set_position' | 'set_tilt';
+
+/** Whether the cover is on another device: that one may not tell that it moves. */
+export const isRemoteCover = (cover: CoverState) => !!cover.remote_target || cover.id.startsWith('remote_');
 
 interface CoverItemProps {
   cover: CoverState;
-  action: (id: string, name: string, action: string) => void;
+  action: (id: string, name: string, action: CoverCommand, value?: number) => void;
   isGrid: boolean;
   error: string | null;
   onLongPress?: (cover: CoverState) => void;
@@ -59,22 +63,14 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
   const unavailable = cover.available === false;
   const blocked = error !== null || unavailable;
 
-  const handlePositionChange = useCallback((value: number) => {
-    axios.post(`/api/covers/${cover.id}/set_position`, { position: value })
-      .catch(err => console.error('Error setting cover position:', err));
-  }, [cover.id]);
+  // Nothing told its position yet: it may be anywhere, and moving.
+  const unknown = cover.state === 'unknown';
+  const mayMove = unknown || [cover, ...memberStates.filter((m) => cover.members?.includes(m.id))].some(isRemoteCover);
 
-  const handleTiltChange = useCallback((value: number) => {
-    axios.post(`/api/covers/${cover.id}/set_tilt`, { tilt: value })
-      .catch(err => console.error('Error setting tilt:', err));
-  }, [cover.id]);
-
-  // Tilt stepper for venetian (quick-set to 0 or 100)
-  const handleTiltStep = useCallback((target: number) => {
-    axios.post(`/api/covers/${cover.id}/set_tilt`, { tilt: target })
-      .catch(err => console.error('Error setting tilt:', err));
-  }, [cover.id]);
-
+  const handlePositionChange = useCallback(
+    (value: number) => action(cover.id, cover.name, 'set_position', value), [action, cover.id, cover.name]);
+  const handleTiltChange = useCallback(
+    (value: number) => action(cover.id, cover.name, 'set_tilt', value), [action, cover.id, cover.name]);
 
   return (
     <div
@@ -114,7 +110,7 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
             onClick={() => action(cover.id, cover.name, 'stop')}
             title={t('covers.stop')}
             aria-label={t('covers.stop')}
-            disabled={blocked || cover.current_operation === 'idle'}
+            disabled={blocked || (cover.current_operation === 'idle' && !mayMove)}
           >
             <FaStop />
           </button>
@@ -132,7 +128,7 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
             (<>
               <button
                 className="flex-1 min-w-0 max-w-14 flex justify-center px-2 py-1 bg-purple-500 hover:bg-purple-600 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
-                onClick={() => handleTiltStep(0)}
+                onClick={() => handleTiltChange(0)}
                 disabled={blocked || cover.current_operation !== 'idle'}
                 title={t('covers.tilt_down')}
               >
@@ -140,7 +136,7 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
               </button>
               <button
                 className="flex-1 min-w-0 max-w-14 flex justify-center px-2 py-1 bg-purple-500 hover:bg-purple-600 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
-                onClick={() => handleTiltStep(100)}
+                onClick={() => handleTiltChange(100)}
                 disabled={blocked || cover.current_operation !== 'idle'}
                 title={t('covers.tilt_up')}
               >
@@ -156,7 +152,7 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
           min={0}
           max={100}
           onChange={handlePositionChange}
-          disabled={blocked || cover.current_operation !== 'idle'}
+          disabled={blocked || cover.supports_position === false || cover.current_operation !== 'idle'}
           variant="primary"
           size="sm"
           showEdgeLabels
@@ -176,7 +172,7 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
             disabled={blocked || cover.current_operation !== 'idle'}
             variant="accent"
             size="xs"
-            formatValue={(v) => `${t('covers.tilt')}: ${v}%`}
+            formatValue={(v) => (unknown && v === 0 ? t('covers.tilt') : `${t('covers.tilt')}: ${v}%`)}
             withContainer={false}
             className="mt-1 -mb-1"
             inputStyle={{
@@ -200,9 +196,11 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
             <span className="text-xs whitespace-nowrap bg-gray-200 text-gray-700 px-2 py-0.5 rounded-full">
               {unavailable
                 ? t('covers.unavailable')
+                : unknown
+                ? t('covers.unknown')
                 : `${cover.current_operation ? t(`covers.${cover.current_operation}`) : t('covers.idle')} (${cover.position ?? 0}%)`}
             </span>
-            {isVenetian && <span className="text-xs whitespace-nowrap bg-gray-200 text-gray-700 px-2 py-0.5 rounded-full">
+            {isVenetian && !unknown && <span className="text-xs whitespace-nowrap bg-gray-200 text-gray-700 px-2 py-0.5 rounded-full">
               {t('covers.tilt')} ({cover.tilt}%)
             </span>}
           </div>
@@ -239,6 +237,8 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
                   <span className="text-xs whitespace-nowrap bg-gray-200 text-gray-700 px-2 py-0.5 rounded-full">
                     {off
                       ? t('covers.unavailable')
+                      : member.state === 'unknown'
+                      ? t('covers.unknown')
                       // At rest the position alone, to leave the name room in a narrow tile.
                       : !member.current_operation || member.current_operation === 'idle'
                         ? `${member.position ?? 0}%`

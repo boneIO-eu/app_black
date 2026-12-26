@@ -67,6 +67,8 @@ class CoverState(BaseModel):
     members: list[str] | None = None
     # False while a remote cover's device, or every member of a group, is out of reach
     available: bool | None = None
+    # False for a remote cover that only opens, closes and stops; None when not told
+    supports_position: bool | None = None
 
 
 class SensorState(BaseModel):

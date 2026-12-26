@@ -737,6 +737,10 @@ class BoneioApiDevice(RemoteDevice):
                     listener.forget()
                     self._tell_state(key, listener)
             self._tell_availability()
+            if isinstance(message, EntityUpdated) and (key := _key_of(message.entity)) is not None and key[0] == COVER:
+                listener = self._listeners.get(key)
+                if listener is not None and listener.available and listener.on_availability is not None:
+                    self._tell(listener.on_availability, True)  # it may have slats now
             self._catalogue_changed.set()
 
     def _lateness(self, entity: Entity) -> float:

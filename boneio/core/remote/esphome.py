@@ -476,13 +476,16 @@ class ESPHomeRemoteDevice(RemoteDevice):
                         self._covers_list.append({
                             "id": entity.object_id, "name": entity.name, "key": entity.key, "device_id": dev_id,
                             "supports_tilt": getattr(entity, "supports_tilt", False),
+                            "supports_position": getattr(entity, "supports_position", True),
                         })
                     else:
                         for c in self._covers_list:
                             if c.get("id") == entity.object_id:
                                 c["key"] = entity.key
                                 c["device_id"] = dev_id
-                                c.setdefault("supports_tilt", getattr(entity, "supports_tilt", False))
+                                # The device knows better than what was written of it once.
+                                c["supports_tilt"] = getattr(entity, "supports_tilt", False)
+                                c["supports_position"] = getattr(entity, "supports_position", True)
                                 break
 
             self._binary_sensors = bs_list

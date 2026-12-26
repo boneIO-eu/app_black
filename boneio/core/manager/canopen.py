@@ -1187,6 +1187,9 @@ class CANopenManager:
 
         self._manager.remote_devices.add_device(CANRemoteDevice(node=node, canopen_manager=self))
         self._registered_blacks.add(node.node_id)
+        for cover in self._manager.covers._covers.values():
+            if getattr(cover, "device_id", None) == device_id:
+                cover._resolve_device_manager()
 
     def _on_pdo(self, cob_id: int, data: bytes) -> None:
         """Handle received PDO message.
@@ -1588,6 +1591,7 @@ class CANopenManager:
             for cover in device.description.covers:
                 if cover.index in node.covers:
                     device.feed_cover(cover.id, *node.covers[cover.index])
+        device.covers_described()
         if self._manager is not None:
             self._manager.covers.refresh_cover_groups()
         if self.slave_entities is None:
@@ -1620,6 +1624,8 @@ class CANopenManager:
         attached: set[str] = set()
         for node in self._nodes.values():
             node.configured_device = None  # set again by _attach while it is still configured
+            if node.kind is NodeKind.BLACK:
+                self._register_black(node)  # a reload of remote_devices dropped it
             if node.kind in (NodeKind.EDGE_INPUT4, NodeKind.BLACK) and node.reported_online and self._attach(node):
                 attached.add(node.serial)
                 self._publish_availability(node.serial, True)  # configured after it was recognised

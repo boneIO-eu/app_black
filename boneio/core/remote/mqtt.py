@@ -93,6 +93,8 @@ class MQTTRemoteDevice(RemoteDevice):
         self._cover_states: dict[str, dict[str, Any]] = {}
         # Covers that told a position in numbers, not only by being open or closed.
         self._with_position: set[str] = set()
+        # Whether what a cover sends has a tilt: only one with slats sends it.
+        self._tilts: dict[str, bool] = {}
         # Topic -> (cover, or None for the device itself; what a plain payload on it is).
         self._listening: dict[str, tuple[str | None, str]] = {}
         self._listen_lock = asyncio.Lock()
@@ -198,6 +200,7 @@ class MQTTRemoteDevice(RemoteDevice):
                 else:
                     self._cover_states.pop(cover_id, None)
                     self._with_position.discard(cover_id)
+                    self._tilts.pop(cover_id, None)
                 try:
                     await message_bus.unsubscribe_and_stop_listen(topic, self._on_message)
                 except Exception as err:  # noqa: BLE001 - the listener is off already
@@ -229,6 +232,16 @@ class MQTTRemoteDevice(RemoteDevice):
         """``callback(available)`` now and on every change. A device not heard to be offline is available."""
         self._cover_availability.setdefault(cover_id, []).append(callback)
         callback(self._online is not False)
+
+    def cover_tilts(self, cover_id: str) -> bool | None:
+        """Whether the cover has slats, by what it sends; None while that does not tell."""
+        return self._tilts.get(cover_id)
+
+    def covers_described(self) -> None:
+        """Have the followers look again at what their cover can do."""
+        for callbacks in list(self._cover_availability.values()):
+            for callback in list(callbacks):
+                callback(self._online is not False)
 
     def unregister_cover_callbacks(self, cover_id: str, state: Callable, availability: Callable) -> None:
         """Drop one follower of the cover."""
@@ -300,9 +313,16 @@ class MQTTRemoteDevice(RemoteDevice):
         state["available"] = self._online is not False
         if not state["available"]:
             state["current_operation"] = 0
+        tilted = self._tilts.get(cover_id)
+        if state["tilt"] is not None and "tilt" in told:
+            self._tilts[cover_id] = True
+        elif "position" in told and self._device_type == RemoteDeviceType.BONEIO_BLACK:
+            self._tilts[cover_id] = False  # it sends both in one message
         if state != before:
             self._cover_states[cover_id] = state
             self._tell_cover(cover_id)
+        elif self._tilts.get(cover_id) != tilted:
+            self.covers_described()
 
     def _tell_cover(self, cover_id: str) -> None:
         for callback in list(self._cover_callbacks.get(cover_id, ())):

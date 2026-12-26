@@ -951,6 +951,8 @@
   "covers": {
     "title": "Rolety",
     "idle": "bezczynny",
+    "unknown": "nieznany",
+    "command_failed": "{{name}}: urządzenie nie przyjęło polecenia.",
     "closing": "zamykanie",
     "opening": "otwieranie",
     "tilt": "nachylenie",

@@ -73,6 +73,8 @@ export interface CoverState {
   members?: string[] | null;
   /** False while a remote cover's device or every member of a group is out of reach. */
   available?: boolean | null;
+  /** False for a remote cover that only opens, closes and stops; absent when its device does not say. */
+  supports_position?: boolean | null;
 }
 
 export interface CoverEvent {

@@ -12,7 +12,7 @@ import GroupByAreaToggle from './GroupByAreaToggle';
 import { useGroupByArea } from '@/hooks/useGroupByArea';
 import { useAreas } from '@/hooks/useAreas';
 import { groupByArea } from '@/utils/groupByArea';
-import CoverItem from './CoverItem';
+import CoverItem, { isRemoteCover, type CoverCommand } from './CoverItem';
 import { useTranslation } from '../hooks/useTranslation';
 import { useAuth } from '../hooks/useAuth';
 import { FaExclamationTriangle, FaSortAmountDown, FaSortAlphaDown, FaClock, FaCog, FaWifi } from 'react-icons/fa';
@@ -38,10 +38,11 @@ interface RemoteDeviceStatus {
   covers?: Array<{
     id: string;
     name: string;
-    state: string;
+    state?: string;
     position?: number;
     kind?: string;
-    tilt?: number;
+    /** From a CAN device: whether it has slats. */
+    tilt?: number | boolean;
     current_operation?: string;
   }>;
 }
@@ -230,11 +231,11 @@ export default function OutputsView({error}: {error: string | null}) {
           allCovers.push({
             id: `remote_${device.id}/${cov.id}`,
             name: `${device.name} - ${cov.name}`,
-            state: cov.state,
+            state: cov.state ?? 'unknown',
             position: cov.position || 0,
-            kind: cov.kind || 'standard',
+            kind: cov.tilt === true ? 'venetian' : cov.kind || 'standard',
             timestamp: null,
-            tilt: cov.tilt || 0,
+            tilt: typeof cov.tilt === 'number' ? cov.tilt : 0,
             current_operation: cov.current_operation || 'idle'
           });
         });
@@ -245,8 +246,7 @@ export default function OutputsView({error}: {error: string | null}) {
 
   // Covers on other devices have a panel of their own, as remote outputs do.
   const [localCovers, remoteCovers] = useMemo(() => {
-    const isRemote = (cover: CoverState) => !!cover.remote_target || cover.id.startsWith('remote_');
-    return [validCovers.filter((c) => !isRemote(c)), validCovers.filter(isRemote)];
+    return [validCovers.filter((c) => !isRemoteCover(c)), validCovers.filter(isRemoteCover)];
   }, [validCovers]);
 
   const handleViewToggle = (gridView: boolean) => {
@@ -400,22 +400,26 @@ export default function OutputsView({error}: {error: string | null}) {
     }
   };
 
-  const actionCover = async (id: string, name: string, action: string) => {
+  const actionCover = async (id: string, name: string, action: CoverCommand, value?: number) => {
     try {
       if (id.startsWith('remote_')) {
         const [deviceId, coverId] = remoteTarget(id);
         await axios.post(`/api/remote-devices/${deviceId}/cover/${coverId}/action`, {
-          action: action
+          ...(action === 'set_position' ? { action: 'SET_POSITION', position: value }
+            : action === 'set_tilt' ? { action: 'TILT', tilt_position: value }
+            : { action }),
         });
         setTimeout(() => setRemoteAsk(n => n + 1), 500);
         setError(null);
         return;
       }
-      await axios.post(`/api/covers/${id}/action`, { action });
+      if (action === 'set_position') await axios.post(`/api/covers/${id}/set_position`, { position: value });
+      else if (action === 'set_tilt') await axios.post(`/api/covers/${id}/set_tilt`, { tilt: value });
+      else await axios.post(`/api/covers/${id}/action`, { action });
       setError(null);
     } catch (error) {
       console.error(`Error controlling cover ${name}:`, error);
-      setError(`Failed to control cover ${name}`);
+      setError(t('covers.command_failed', { name }));
     }
   };
 
@@ -780,7 +784,7 @@ export default function OutputsView({error}: {error: string | null}) {
 
         </div>
       </div>
-      {outputError && <div className='toast'><div className="alert alert-error">{outputError}</div></div>}
+      {outputError && <div className='toast z-[60]'><div className="alert alert-error">{outputError}</div></div>}
       
       {/* Hardware Errors Toast */}
       {isAdmin && hardwareErrorsCount > 0 && (

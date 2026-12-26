@@ -1391,6 +1391,20 @@ async def test_a_cover_is_told_as_the_remote_cover_takes_it(peer):
         assert cover.available and cover.supports_tilt
 
 
+async def test_a_cover_that_gets_slats_on_the_neighbour_is_told_with_them(peer):
+    async with connected(peer) as device:
+        cover = RemoteCoverOutput(id="roller", name="Roller", device_id="cellar", cover_id="c1",
+                                  remote_source="boneio_api", event_bus=MagicMock())
+        _bind(cover, device)
+        assert cover.kind == "cover"
+        cover._event_bus.trigger_event.reset_mock()
+        payload = ha_cover_with_tilt_availabilty_message(
+            id="c1", name="Roller", device_class="blind", config_helper=peer.bus.manager.config_helper)
+        peer.publish(f"homeassistant/cover/{SERIAL}/c1/config", set_meta(payload, source="cover"), retain=True)
+        await until(lambda: cover._event_bus.trigger_event.called)
+        assert cover._event_bus.trigger_event.call_args.args[0].state.kind == "venetian"
+
+
 @pytest.mark.parametrize("order", [("output", "cover"), ("cover", "output")])
 async def test_an_output_and_a_cover_of_one_id_have_their_own_availability(peer, order):
     _announce_switch(peer, "c1")
