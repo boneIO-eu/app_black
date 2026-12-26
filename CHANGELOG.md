@@ -23,7 +23,7 @@ Worth a look on every controller; the rest needs nothing from you.
   or with a misspelt key, such as `acton: output`. They never did anything. Settings →
   Maintenance → Hardware errors lists each until the next restart, and the original is
   in the `backups` folder, for example in `backups/config.yaml.pre-v8`.
-- **Watering times such as `18:00:00` or `6` are read as they are meant.** Schedules
+- **Watering times such as `18:00:00` or `18` are read as they are meant.** Schedules
   written so did not water at that time before. A time that does not read, such as
   `noon`, waters no more at 06:00: that run is left out and listed.
 - **At every start the valves and pumps of irrigation that is not running are turned
@@ -41,12 +41,12 @@ Worth a look on every controller; the rest needs nothing from you.
 
 ### 🛠️ The update
 
-- **Whatever configuration 1.6 started with, the update starts with.** An unfinished
-  action, a delay below 0, two groups with one ID, a misspelt key and the like ended in
-  recovery mode. The controller now starts without the part that does not read, leaves
-  config.yaml as it is and lists the place under Settings → Maintenance → Hardware
-  errors. A save still refuses it. An empty field, such as `min_duration:`, is nothing
-  written.
+- **Whatever configuration 1.6 started with, the update starts with.** A delay below 0,
+  two groups with one ID, an action on a device that is gone and the like ended in
+  recovery mode. The controller now starts without the part that does not read, leaves it
+  in config.yaml and lists the place under Settings → Maintenance → Hardware errors. The
+  same goes for a misspelt key you write into config.yaml after the update. A save still
+  refuses it. An empty field, such as `min_duration:`, is nothing written.
 - **An upgrade never leaves a config.yaml that does not load**, nor half of one after a
   power cut or with a full disk. Going back to an older 1.7 warns you when that version
   would not start on the files.
@@ -58,7 +58,7 @@ Worth a look on every controller; the rest needs nothing from you.
   that is itself changed still starts from its last armed or disarmed state.
 - **An alarm goes on when one of its outputs is deleted or comes back.** The missing
   output is named. One that is there again joins at once, and sounds if the alarm is
-  triggered.
+  triggered; once the alarm has ended it stays off.
 - **After a power cut or a restart nothing is left on without an end.** A triggered
   alarm goes on and then is as before, an entry delay starts anew, and a heater stays on
   until its thermostat knows the temperature, at most 5 minutes. An interrupted watering
@@ -70,8 +70,9 @@ Worth a look on every controller; the rest needs nothing from you.
   the last one is done with it.
 - **Disarming leaves alone what the alarm did not turn on.** A triggered alarm cannot be
   armed before it is disarmed.
-- **A PIN typed into config.yaml is hashed in its own line**, and the comments of the
-  section stay. One without quotes is hidden from read-only accounts and API keys too.
+- **A PIN typed into config.yaml is hashed where it stands**, and the comments of the
+  section stay, unless the PINs are in a file of their own or use YAML anchors. One
+  without quotes is hidden from read-only accounts and API keys too.
 
 ### 💾 Saving
 
@@ -113,8 +114,9 @@ Worth a look on every controller; the rest needs nothing from you.
 - **Outputs on a PCF8575 come back as they were saved.** They used to be the other way
   round. The relays of a cover always start released, and of two interlocked outputs
   saved as on only the first comes on.
-- **An output that fails to be set up works on as before the save**, and one deleted while
-  it waited to turn off stays off when it is added back. A LED on a PCA9685 works without
+- **An output that fails to be set up works on as before the save.** One deleted while an
+  alarm, watering, heating or a timer had it on is turned off when that ends, and stays
+  off when it is added back. A LED on a PCA9685 works without
   `percentage_default_brightness`.
 - **Limits of a long press:** after a double or single click the hold that follows counts,
   and 0 is no limit. For a button on a CAN module or on another boneIO Black over CAN the
