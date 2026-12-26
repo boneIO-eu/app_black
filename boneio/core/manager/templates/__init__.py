@@ -158,16 +158,28 @@ class TemplateManager:
     # -- Lifecycle -----------------------------------------------------------
 
     async def start(self) -> None:
-        """Start all template entities (subscribe to MQTT, register EventBus)."""
+        """Start all template entities (subscribe to MQTT, register EventBus).
+
+        One that fails keeps none of the others from starting: an alarm does
+        not wait for a thermostat. The failure is raised at the end, so that
+        whoever called tries again.
+        """
         self._register_sensor_listeners()
         _LOGGER.info(
             "TemplateManager registered %d sensor listeners",
             len(self._thermostats.sensor_map),
         )
 
+        failed: list[Exception] = []
         for manager in (self._thermostats, self._alarms, self._gates):
             for item in manager.items:
-                await self._start_item(manager, item)
+                try:
+                    await self._start_item(manager, item)
+                except Exception as err:
+                    _LOGGER.error("Template '%s' did not start: %s", item.id, err)
+                    failed.append(err)
+        if failed:
+            raise failed[0]
         _LOGGER.info("TemplateManager started all entities")
 
     async def _start_item(self, manager: Any, item: Any) -> None:

@@ -11,7 +11,7 @@ import asyncio
 import json
 import random
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import yaml
@@ -460,3 +460,19 @@ async def test_no_pump_runs_against_closed_valves_when_the_next_one_is_refused(b
     await garden.next_valve()
     await one.calm()
     assert one.on() == [] and garden.is_idle
+
+
+async def test_a_thermostat_that_does_not_start_keeps_no_alarm_from_starting(black):
+    from boneio.core.manager.manager import Manager
+
+    one = await black(HEATING, LOUD, GATE)
+    templates, started = one.manager.templates, []
+    for name in ("alarm", "gate"):
+        item = templates.alarm_manager.get(name) if name == "alarm" else templates.gate_manager.get(name)
+        item.start = AsyncMock(side_effect=lambda name=name: started.append(name))
+    templates.thermostat_manager.get("heating").start = AsyncMock(side_effect=OSError("bus"))
+    one.manager.irrigation.reconnect = AsyncMock(side_effect=lambda: started.append("irrigation"))
+    one.manager._switch_returns_armed = True
+    with pytest.raises(OSError):  # whoever called tries again
+        await Manager.start_automations(one.manager)
+    assert started == ["alarm", "gate", "irrigation"]

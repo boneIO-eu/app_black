@@ -38,11 +38,12 @@ def _show_on_oled(reason: RecoveryReason, settings: WebSettings) -> None:
         from boneio.hardware.display.early_oled import draw_recovery
 
         what, detail = failure_page.for_display(reason)
+        url = failure_page.address(settings)
         draw_recovery(
             title="Recovery mode",
             # Three lines of 25 above the address, whatever the name is.
-            message=f"{what}: {detail[:24]}. Sign in at:",
-            url=failure_page.address(settings),
+            message=f"{what}: {detail[:24]}. " + ("Sign in at:" if url else "Sign in to the panel."),
+            url=url,
         )
     except Exception:  # noqa: BLE001 - no display is no reason to fail
         _LOGGER.debug("OLED not available for the recovery notice")

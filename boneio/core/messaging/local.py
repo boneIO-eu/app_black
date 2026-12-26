@@ -22,6 +22,12 @@ from boneio.core.messaging.dispatch import (
 _LOGGER = logging.getLogger(__name__)
 
 
+#: Pauses between attempts to start the automations, doubled each time, as the
+#: MQTT client tries again when it does not succeed.
+FIRST_RETRY_S = 2
+LAST_RETRY_S = 60
+
+
 class LocalMessageBus(MessageBus):
     """The broker's rules without a broker, where there is no MQTT.
 
@@ -112,13 +118,17 @@ class LocalMessageBus(MessageBus):
         A local bus never drops, so it never reconnects: every state is sent
         once, and a CAN slave forwards those to its master.
         """
-        if self._manager and hasattr(self._manager, 'reconnect_callback'):
+        pause = FIRST_RETRY_S
+        while self._running and self._manager and hasattr(self._manager, 'reconnect_callback'):
             try:
                 await self._manager.resend_states()
                 await self._manager.reconnect_callback()
+                break
             except Exception:
                 # One of a few tasks the application ends with; the outputs are not to.
-                _LOGGER.exception("Starting automations on the local bus failed")
+                _LOGGER.exception("Starting automations on the local bus failed, trying again in %s s", pause)
+            await asyncio.sleep(pause)
+            pause = min(pause * 2, LAST_RETRY_S)
         while self._running:
             await asyncio.sleep(60)
 

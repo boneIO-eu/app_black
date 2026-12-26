@@ -2743,12 +2743,14 @@ class Manager:
         republishes retained states. Irrigation starts its schedules only
         while none are running, so a repeat never moves a pending run.
         """
-        await self.templates.start()
-        await self.irrigation.reconnect()
-        if not self._switch_returns_armed:
-            # Once per process: a repeat must not push an auto-off further away.
-            self._switch_returns_armed = True
-            await self.virtual_switches.arm_returns(list(self.virtual_switches._switches))
+        try:
+            await self.templates.start()
+        finally:  # none of these waits for a template that failed
+            await self.irrigation.reconnect()
+            if not self._switch_returns_armed:
+                # Once per process: a repeat must not push an auto-off further away.
+                self._switch_returns_armed = True
+                await self.virtual_switches.arm_returns(list(self.virtual_switches._switches))
 
     async def resend_states(self) -> None:
         """Say the controller is online, then send every entity's state again.

@@ -11,6 +11,7 @@ import http.client
 import json
 import os
 import signal
+import random
 import socket
 import subprocess
 import sys
@@ -37,9 +38,11 @@ mqtt:
 
 
 def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """Below the ports the system gives to outgoing connections: other tests make those meanwhile."""
+    while True:
+        with socket.socket() as s, contextlib.suppress(OSError):
+            s.bind(("0.0.0.0", port := random.randint(20000, 32000)))
+            return port
 
 
 class Controller:
