@@ -126,6 +126,7 @@ def main() -> None:
 
         web_server.RETRY_SECONDS = (0.5, 0.5, 0.5)
         web_server.RETRY_LATER_SECONDS = 0.5
+        web_server.LISTENING_CHECK_SECONDS = 0.2
         if FAULT == "web-dies":
             import asyncio
 

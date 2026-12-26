@@ -280,6 +280,25 @@ def test_a_web_server_that_dies_is_started_again(controller):
     assert controller.failures()["count"] == 0
 
 
+async def test_an_open_panel_does_not_keep_a_dead_web_server_alive(controller):
+    import aiohttp
+
+    controller.config(CONFIG.replace("  port: {port}\n", "  port: {port}\n  auth:\n    allow_anonymous: true\n"))
+    controller.start("web-dies")
+    controller.wait_for_panel()
+    async with aiohttp.ClientSession() as session:
+        url = f"http://127.0.0.1:{controller.port}/ws/state"
+        async with session.ws_connect(url) as open_panel:
+            await open_panel.receive_json(timeout=PATIENCE)
+            (controller.dir / "die").touch()
+            assert "x-boneio-failure" in controller.wait_for_page("web")[1]
+            (controller.dir / "serve-again").touch()
+            controller.wait_for_panel()
+            # The live view works again too.
+            async with session.ws_connect(url) as another:
+                await another.receive_json(timeout=PATIENCE)
+
+
 def test_a_start_that_hangs_says_so_and_may_still_finish(controller):
     controller.start("hang", HANG_AFTER="1")
     body = controller.wait_for_page("hang")[2]

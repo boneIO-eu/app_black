@@ -235,6 +235,10 @@ class WebSocketManager:
 
         await asyncio.gather(*(self.disconnect(ws) for ws in self.active_connections[:]))
 
+    def reopen(self) -> None:
+        """Take connections again: the web server alone was started anew."""
+        self._closing = False
+
     async def _send_one(self, connection: WebSocket, payload: dict[str, Any], what: str) -> WebSocket | None:
         """Send one payload to one client.
 

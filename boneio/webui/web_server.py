@@ -7,6 +7,7 @@ import errno
 import gc
 import logging
 import os
+import socket
 import sys
 import time
 from pathlib import Path
@@ -41,6 +42,10 @@ RETRY_SECONDS = (5.0, 15.0, 60.0)
 #: And after those. A failed import is seconds of the only core each time, and
 #: what is left by then does not go by itself soon.
 RETRY_LATER_SECONDS = 600.0
+
+#: How often the panel is asked whether it still listens. A server that has
+#: ended waits for its last client, and an open panel stays connected for days.
+LISTENING_CHECK_SECONDS = 10.0
 
 #: A client of the loading page that says nothing for this long is let go.
 _LOADING_CLIENT_SECONDS = 5
@@ -438,10 +443,14 @@ class WebServer:
         from hypercorn.config import Config
 
         listens = self._listens
+        listeners: list[socket.socket] = []
 
         class _Config(Config):
             def create_sockets(self):
                 sockets = super().create_sockets()
+                # Not of the later listeners, which are served from a copy.
+                if not listeners:
+                    listeners.extend(sockets.insecure_sockets)
                 listens()
                 return sockets
 
@@ -499,6 +508,8 @@ class WebServer:
                 web_server=self,
                 web_security=self._security_config,
             )
+        else:
+            self.app.state.websocket_manager.reopen()
 
         # Assign websocket manager back to Manager so it can broadcast events
         if hasattr(self.app, "state") and hasattr(self.app.state, "websocket_manager"):
@@ -539,6 +550,7 @@ class WebServer:
             if self._expose == Exposure.PROXY
             else None
         )
+        listening_check = asyncio.create_task(self._cancel_once_deaf(server_task, listeners))
         self.manager.set_web_server_status(status=True, bind=self._port)
         try:
             _LOGGER.debug("Waiting for Hypercorn server to complete...")
@@ -551,10 +563,23 @@ class WebServer:
             _LOGGER.info("Hypercorn server task cancelled")
             if asyncio.current_task().cancelling():
                 raise  # the application ends
-            raise RuntimeError("the web server was cancelled") from None
+            raise RuntimeError("the web server no longer listened") from None
         finally:
+            listening_check.cancel()
             if late_bridge:
                 late_bridge.cancel()
+
+    async def _cancel_once_deaf(self, server_task: asyncio.Task, listeners: list[socket.socket]) -> None:
+        """End a server that has closed its port and only waits for clients to go.
+
+        Args:
+            server_task: The server.
+            listeners: What it listens on, filled in once it does.
+        """
+        while not listeners or any(listener.fileno() != -1 for listener in listeners):
+            await asyncio.sleep(LISTENING_CHECK_SECONDS)
+        if not self._shutdown_event.is_set():
+            server_task.cancel()
 
     async def _serve_late_bridge(self, app) -> None:
         """Answer on docker0 and on the USB cable too, once each comes up.
