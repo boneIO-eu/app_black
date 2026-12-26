@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
-from boneio.core.config.models.base import NULL, Model, Str, section
+from boneio.core.config.models.base import NULL, Model, Str, refusal, section
 from boneio.core.config.models.inputs import (  # noqa: F401 - UNION_TAGS for error paths
     UNION_TAGS,
     Action,
@@ -52,7 +52,7 @@ class RemoteInput(Model):
         # 1-4 on an Edge Input 4, the IN number on a Black (checked against
         # the device when the input registers).
         if self.remote_source == "can" and not (self.input_id.isdigit() and 1 <= int(self.input_id) <= 64):
-            raise ValueError("input_id: a CAN input is a number, 1-4 on an Edge Input 4, the IN number on a Black")
+            raise refusal("can_input_id", "input_id: a CAN input is a number, 1-4 on an Edge Input 4, the IN number on a Black")
         if self.remote_source == "zigbee2mqtt":
             prop = self.input_id.partition("/")[2]
             # Each action value is its own button; the bare property never fires.

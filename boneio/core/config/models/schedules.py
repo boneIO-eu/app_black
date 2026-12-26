@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BeforeValidator, Field, model_validator
+from pydantic import AfterValidator, BeforeValidator, Field, ValidationInfo, model_validator
 
 from boneio.core.config.coerce import schedule_shape_errors
 from boneio.core.config.models.base import Model, Str, coerce, section, unique_resolved_ids
@@ -58,9 +58,10 @@ class Schedule(Model):
     actions: list[Action] | None = None
 
     @model_validator(mode="after")
-    def _trigger_fits_its_type(self) -> Schedule:
+    def _trigger_fits_its_type(self, info: ValidationInfo) -> Schedule:
         errors = schedule_shape_errors(
-            {"trigger": self.trigger.model_dump(exclude_none=True), "actions": self.actions}
+            {"trigger": self.trigger.model_dump(exclude_none=True), "actions": self.actions},
+            lenient=bool((info.context or {}).get("lenient")),
         )
         if errors:
             raise ValueError(" ".join(errors))

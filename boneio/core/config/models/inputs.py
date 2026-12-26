@@ -31,6 +31,7 @@ from boneio.core.config.models.base import (
     Str,
     StrPeriod,
     coerce,
+    refusal,
     str_lower,
     with_details,
 )
@@ -187,7 +188,7 @@ class _Action(Model):
             if k in data and not (k in _FILLED_DEFAULTS and str(data[k]).upper() == _FILLED_DEFAULTS[k])
         )
         if bad:
-            raise ValueError(f"not allowed with action '{data.get('action')}': {', '.join(bad)}")
+            raise refusal("not_allowed_here", f"not allowed with action '{data.get('action')}': {', '.join(bad)}", fields=bad)
         return data
 
     boneio_output: str | None = Field(None, description="Output ID")
@@ -234,11 +235,11 @@ class _Action(Model):
     def _delay_fits(self) -> _Action:
         seconds = self.delay.total_in_seconds if self.delay is not None else 0
         if seconds < 0:
-            raise ValueError("delay cannot be negative")
+            raise refusal("negative_delay", "delay cannot be negative")
         if seconds > 0 and self.repeat:
             # A delayed step is scheduled once per hold; one that repeats
             # would be scheduled again on every tick of it.
-            raise ValueError("an action that repeats on hold cannot have a delay")
+            raise refusal("repeat_with_delay", "an action that repeats on hold cannot have a delay")
         return self
 
 

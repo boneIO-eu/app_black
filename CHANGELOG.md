@@ -83,6 +83,14 @@ All notable changes to boneIO Black are documented in this file.
   mode.** The controller starts without that one action and says under Settings
   > Hardware errors which it is. The configuration check and a reload name it
   too, and a reload leaves the input doing what it did before.
+- **Whatever configuration 1.6 started with, the update starts with.** A
+  schedule whose only action drove a device no longer in the remote devices, an
+  action nobody finished filling in, a delay below 0, an action both repeated
+  and delayed, two output groups with one ID, or a remote input with a field its
+  action does not take ended in recovery mode after the update to 1.7. The
+  controller now starts without the part that does not read, leaves
+  config.yaml as it is, and lists each such place under Settings > Hardware
+  errors until you correct it. A save still refuses them.
 - **Saving a section kept in config.yaml keeps the comments at the left margin
   inside it**, above the section. Such a comment used to end the section, and
   the rest of it was left in the file. A form that cannot be saved is refused

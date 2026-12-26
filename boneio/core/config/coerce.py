@@ -37,7 +37,7 @@ def one_of(*values, **kwargs):
     return validator
 
 
-def schedule_shape_errors(value: Any) -> list[str]:
+def schedule_shape_errors(value: Any, lenient: bool = False) -> list[str]:
     """Why a schedule's trigger does not match its own type; empty when it does.
 
     A schema can require a dict and check each field on its own, but not "a
@@ -45,6 +45,11 @@ def schedule_shape_errors(value: Any) -> list[str]:
     runtime the symptom is a schedule that quietly never fires, which is the
     hardest kind of misconfiguration to notice. A field of the wrong type is
     the schema's to report and is not compared here.
+
+    Args:
+        value: The schedule.
+        lenient: Let through what does no harm: no action at all, and a
+            ``cover`` its event does not look at.
     """
     if not isinstance(value, dict):
         return []
@@ -68,7 +73,7 @@ def schedule_shape_errors(value: Any) -> list[str]:
                 f"Unknown sun event {event!r}. "
                 f"Expected one of: {', '.join(sorted((*ANCHOR_NAMES, *FACADE_EVENTS)))}."
             )
-        elif trigger.get("cover"):
+        elif trigger.get("cover") and not lenient:
             errors.append(f"'cover' belongs to a facade event, not to {event}.")
         if trigger.get("at"):
             errors.append("'at' belongs to a time trigger, not a sun trigger.")
@@ -93,7 +98,7 @@ def schedule_shape_errors(value: Any) -> list[str]:
                     f"{key!r} clamps a sun anchor; a time trigger already has a fixed time."
                 )
 
-    if not value.get("actions"):
+    if not value.get("actions") and not lenient:
         errors.append("A schedule with no actions would fire and do nothing.")
     return errors
 

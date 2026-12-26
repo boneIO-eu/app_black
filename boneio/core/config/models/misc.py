@@ -89,7 +89,7 @@ class LoxUdp(Model):
 
 class Logger(Model):
     default: LogLevel | None = Field(None, description="Module which you want logger to set. Default for app logger.")
-    logs: dict[str, LogLevel] | None = None
+    logs: dict[Str, LogLevel] | None = None
 
 
 class Area(Model):

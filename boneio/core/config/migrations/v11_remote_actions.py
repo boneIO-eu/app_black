@@ -43,7 +43,9 @@ settings. A new entry's id is the sanitised ``<device>_<output>``, with
 ``_2``, ``_3`` … when an output, cover or remote output already has it.
 An action on a device that is not in ``remote_devices`` goes over CAN when
 the config has a ``can`` section; otherwise, or when the target cannot be
-told without a guess, it is removed with a warning (it never ran).
+told without a guess, it is removed with a warning (it never ran). A schedule
+that would be left without any action keeps them as they are; a start leaves
+them out in memory and tells (``at_start``).
 
 The files are edited on lines, so comments, ``!include`` and ``!secret``
 survive; each changed file is copied to ``backups/<path>.pre-v11`` first, its path
@@ -115,12 +117,14 @@ def _action_lists(doc: dict):
                 yield (section, i, "actions"), item, actions
 
 
+def is_legacy(action: Any) -> bool:
+    """Whether the action is of a type this migration rewrites."""
+    return isinstance(action, dict) and str(action.get("action", "")).lower() in _LEGACY
+
+
 def has_legacy_actions(doc: dict) -> bool:
     """Whether any action is of a type this migration rewrites."""
-    return any(
-        isinstance(a, dict) and str(a.get("action", "")).lower() in _LEGACY
-        for _, _, actions in _action_lists(doc) for a in actions
-    )
+    return any(is_legacy(a) for _, _, actions in _action_lists(doc) for a in actions)
 
 
 def _entry_id(entry: dict) -> str:
@@ -206,6 +210,11 @@ def _plan(doc: dict) -> _Plan:
             ops["action"] = ("action", "cover" if is_cover else "output")
             ops[anchor] = (target_key, _entry_id(entry))
             plan.actions.append(((*path, j), ops))
+    # A schedule is refused without an action: its actions stay as they are when none of them would.
+    lost = {path for path, _, actions in _action_lists(doc) if path[0] == "schedule"
+            and sum(ops is None and at[:-1] == path for at, ops in plan.actions) == len(actions) > 0}
+    plan.actions = [(at, ops) for at, ops in plan.actions if at[:-1] not in lost]
+    plan.dropped = [item for item in plan.dropped if item[0][:-1] not in lost]
     return plan
 
 

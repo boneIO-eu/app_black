@@ -40,7 +40,9 @@ BUS_ID = "rs485"
 
 def _bus(section: dict) -> dict:
     """The old section as the bus ``rs485``: ``uart`` renamed ``port``, the rest as it is."""
-    return {"id": BUS_ID, **{"port" if key == "uart" else key: value for key, value in section.items()}}
+    # Beside an ``uart`` neither ``id`` nor ``port`` meant anything.
+    kept = {key: value for key, value in section.items() if "uart" not in section or key not in ("id", "port")}
+    return {"id": BUS_ID, **{"port" if key == "uart" else key: value for key, value in kept.items()}}
 
 
 @register_migration(

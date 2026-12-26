@@ -340,6 +340,28 @@ async def test_a_mistyped_action_is_told_by_a_reload_and_the_old_one_goes_on(app
         assert ["btn" in shown["message"] for shown in ctl.manager.shown_errors] == [True]
 
 
+async def test_what_1_6_ran_starts_and_goes_on_through_a_reload(application):
+    """A schedule that lost its action fires and does nothing; a group and a delay as they ran."""
+    old = (WRITTEN
+           .replace("output_group: [", "output_group: [{id: 3, outputs: [fan]}, ")
+           .replace("action_output: 'on', delay: 2000", "action_output: 'on', delay: -5s")
+           .replace("actions: [{action: Output, boneio_output: fan, action_output: 'on'}]}", "actions: [{action: output}]}"))
+    async with application(old) as ctl:
+        manager = ctl.manager
+        shown = {(e["kind"], e["section"], e["id"]) for e in manager._hardware_errors}
+        assert shown == {("twice", "output_group", "3"), ("delay", "event", "btn"), ("action", "schedule", "eve")}
+        single = settings(manager)["input 'btn'"]["_actions"]["single"]
+        assert single and "delay" not in single[0]
+        assert manager.scheduler.status()[0]["actions"] == 0
+
+        assert {"event", "schedule"} <= (await reload(manager, old)).keys()
+        assert {(e["kind"], e["section"], e["id"]) for e in manager._hardware_errors} == shown
+        assert settings(manager)["input 'btn'"]["_actions"]["single"] == single
+
+        assert await reload(manager, WRITTEN) == {}
+        assert manager._hardware_errors == []
+
+
 async def test_a_mistyped_action_left_out_at_a_start_is_shown_until_it_is_put_right(application):
     async with application(MISTYPED) as ctl:
         manager = ctl.manager

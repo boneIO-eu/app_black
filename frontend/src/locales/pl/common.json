@@ -731,8 +731,19 @@
     "hardware_errors_title": "Błędy Inicjalizacji Sprzętu",
     "hardware_errors_hint": "Sprzęt sterownika zgłasza problemy. Sprawdź połączenia, adresy I2C układów i zasilanie. Gdy wpis dotyczy config.yaml, popraw go i zapisz.",
     "config_left_out": {
-      "action": "config.yaml, {{section}} '{{id}}', {{place}}: ta akcja nie ma pola „{{missing}}”, więc sterownik uruchomił się bez niej. Sprawdź, czy w nazwie pola nie ma literówki.",
-      "interval": "config.yaml, {{section}} '{{id}}': „update_interval” jest krótszy niż sekunda, więc użyto 1s. Ustaw co najmniej 1s."
+      "action": "config.yaml, {{where}}: ta akcja nie ma pola „{{missing}}”, więc sterownik uruchomił się bez niej. Sprawdź, czy w nazwie pola nie ma literówki.",
+      "wrong_action": "config.yaml, {{where}}: pola „{{missing}}” tej akcji nie da się odczytać, więc sterownik uruchomił się bez tej akcji.",
+      "target": "config.yaml, {{where}}: ta akcja steruje urządzeniem, którego nie ma w remote_devices, więc jest pomijana. Wskaż inne wyjście albo ją usuń.",
+      "schedule": "config.yaml, {{where}}: ten harmonogram nie ma żadnej akcji, więc nic nie robi. Dodaj akcję albo go usuń.",
+      "interval": "config.yaml, {{where}}: odstęp jest krótszy niż sekunda, więc użyto 1s. Ustaw co najmniej 1s.",
+      "number": "config.yaml, {{where}}: true i false to tutaj nie liczby; użyto 1 lub 0. Wpisz liczbę.",
+      "value": "config.yaml, {{where}}: tej wartości nie da się odczytać, więc sterownik uruchomił się bez niej. Popraw ją albo usuń.",
+      "delay": "config.yaml, {{where}}: opóźnienie jest mniejsze od 0, więc akcja działa od razu. Usuń opóźnienie.",
+      "repeat": "config.yaml, {{where}}: akcja z opóźnieniem nie może się powtarzać przy przytrzymaniu, więc wykona się raz. Zostaw jedno z dwóch.",
+      "loop": "config.yaml, {{where}}: te przełączniki wirtualne ustawiałyby się nawzajem bez końca, więc ta akcja jest pomijana.",
+      "can": "config.yaml, {{where}}: wejście po CAN to liczba: 1-4 w module wejść, numer IN w boneIO Black. Ten wpis jest pomijany.",
+      "twice": "config.yaml, {{where}}: dalsza grupa ma to samo ID, więc ta jest pomijana. Nadaj jej własne ID.",
+      "port": "config.yaml, {{where}}: ten sterownik nie ma takiego portu, więc ta magistrala Modbus nie działa. Użyj uart4 albo ścieżki przejściówki USB."
     },
     "supply_voltage_low": "Zasilanie {{voltage}} V, poniżej {{threshold}} V. Przekaźniki 24 V mogą klikać, nie załączając styków. Sprawdź zasilacz — sterownik wymaga 24 V DC."
   },

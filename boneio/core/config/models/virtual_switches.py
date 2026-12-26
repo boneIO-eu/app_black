@@ -10,7 +10,7 @@ from typing import Annotated
 
 from pydantic import AfterValidator, Field, model_validator
 
-from boneio.core.config.models.base import Model, Str, section, unique_resolved_ids
+from boneio.core.config.models.base import Model, Str, refusal, section, unique_resolved_ids
 from boneio.core.config.models.inputs import UNION_TAGS, Action  # noqa: F401 - UNION_TAGS for error paths
 from boneio.core.utils.naming import resolve_id
 
@@ -66,16 +66,16 @@ def _no_delayed_loop(switches: list[VirtualSwitch]) -> list[VirtualSwitch]:
     finished, where the guard against a switch setting itself mid-change no
     longer sees it. A loop with no delay is stopped by that guard.
     """
-    edges: dict[tuple[str, str], list[tuple[tuple[str, str], bool]]] = {}
-    for switch in switches:
+    edges: dict[tuple[str, str], list[tuple[tuple[str, str], list | None]]] = {}  # with a delay, where the action is
+    for i, switch in enumerate(switches):
         switch_id = resolve_id({"id": switch.id, "name": switch.name})
         if not switch_id or switch.actions is None:
             continue
         for key, state in (("on_turn_on", "ON"), ("on_turn_off", "OFF")):
-            for action in getattr(switch.actions, key) or []:
+            for j, action in enumerate(getattr(switch.actions, key) or []):
                 if action.action != "virtual_switch" or not action.boneio_virtual_switch:
                     continue
-                delayed = bool(action.delay and action.delay.total_in_seconds > 0)
+                delayed = [i, "actions", key, j] if action.delay and action.delay.total_in_seconds > 0 else None
                 targets = ("ON", "OFF") if action.action_output == "TOGGLE" else (action.action_output,)
                 for target in targets:
                     edges.setdefault((switch_id, state), []).append(((action.boneio_virtual_switch, target), delayed))
@@ -94,10 +94,12 @@ def _no_delayed_loop(switches: list[VirtualSwitch]) -> list[VirtualSwitch]:
     for source, targets in edges.items():
         for target, delayed in targets:
             if delayed and reaches(target, source):
-                raise ValueError(
+                raise refusal(
+                    "flags_set_each_other",
                     f"virtual switch '{source[0]}' turned {source[1]} sets '{target[0]}' {target[1]} "
                     f"after a delay, which leads back to '{source[0]}' {source[1]}: the switches "
-                    "would set each other for ever"
+                    "would set each other for ever",
+                    path=delayed,
                 )
     return switches
 

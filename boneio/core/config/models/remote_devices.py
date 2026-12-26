@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import Field, StringConstraints, ValidationInfo, field_validator, model_validator
 
-from boneio.core.config.models.base import Model, Str, section
+from boneio.core.config.models.base import Model, Str, refusal, section
 from boneio.core.utils.naming import SERIAL_PATTERN, is_serial, serial_key
 
 _LOGGER = logging.getLogger(__name__)
@@ -305,7 +305,9 @@ class RemoteDevice(Model):
             if getattr(self, k) is not None and self.protocol != k
         ]
         if wrong:
-            raise ValueError(f"{', '.join(wrong)}: only allowed with protocol {' / '.join(wrong)}")
+            raise refusal(
+                "not_allowed_here", f"{', '.join(wrong)}: only allowed with protocol {' / '.join(wrong)}", fields=wrong
+            )
         if self.protocol == "can":
             if self.can is None:
                 raise ValueError("can: required with protocol can (the module's serial)")

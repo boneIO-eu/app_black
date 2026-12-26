@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Annotated, Any, ClassVar
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter, model_serializer, model_validator
-from pydantic_core import PydanticUndefined
+from pydantic_core import PydanticCustomError, PydanticUndefined
 
 from boneio.core.config import coerce as _coercions
 from boneio.core.utils import TimePeriod
@@ -81,6 +81,11 @@ def section(model: Any, description: str, **extra: Any) -> TypeAdapter:
     return TypeAdapter(Annotated[model, Field(description=description, json_schema_extra=extra or None)])
 
 
+def refusal(kind: str, text: str, **context: Any) -> PydanticCustomError:
+    """A ValueError that ``at_start`` tells from others by its kind, with what it needs to mend it."""
+    return PydanticCustomError(kind, "{text}", {"text": text, **context})  # type: ignore[arg-type]
+
+
 class Model(BaseModel):
     """Strict: no "yes" for a boolean, no 5 for a string."""
 
@@ -113,7 +118,7 @@ class Model(BaseModel):
             else:
                 refused.append(key)
         if refused:
-            raise ValueError(f"null value not allowed: {', '.join(sorted(refused))}")
+            raise refusal("null_not_allowed", f"null value not allowed: {', '.join(sorted(refused))}", fields=sorted(refused))
         return cls._refuse_forbidden(data)
 
     @classmethod
@@ -133,7 +138,7 @@ def unique_explicit_ids(entries: list) -> list:
     """Refuse two entries with the same explicit ``id``; entries without one pass."""
     ids = [e.id for e in entries if e.id]
     if len(ids) != len(set(ids)):
-        raise ValueError("Output IDs are not unique.")
+        raise refusal("ids_not_unique", "Output IDs are not unique.")
     return entries
 
 

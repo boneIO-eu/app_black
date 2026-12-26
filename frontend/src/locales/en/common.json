@@ -791,8 +791,19 @@
     "hardware_errors_title": "Hardware Initialization Errors",
     "hardware_errors_hint": "The controller's hardware reports problems. Check the connections, the I2C addresses of its chips and the power supply. For what is said of config.yaml, correct the entry and save it.",
     "config_left_out": {
-      "action": "config.yaml, {{section}} '{{id}}', {{place}}: this action has no “{{missing}}”, so the controller started without it. Check for a misspelt key.",
-      "interval": "config.yaml, {{section}} '{{id}}': “update_interval” is under a second, so 1s is used. Set at least 1s."
+      "action": "config.yaml, {{where}}: this action has no “{{missing}}”, so the controller started without it. Check for a misspelt key.",
+      "wrong_action": "config.yaml, {{where}}: the “{{missing}}” of this action does not read, so the controller started without the action.",
+      "target": "config.yaml, {{where}}: this action drives a device that is not in remote_devices, so it is left out. Point it at another output or remove it.",
+      "schedule": "config.yaml, {{where}}: this schedule has no action, so it does nothing. Give it one or remove it.",
+      "interval": "config.yaml, {{where}}: the interval is under a second, so 1s is used. Set at least 1s.",
+      "number": "config.yaml, {{where}}: true and false are no numbers here; 1 or 0 is used. Write the number.",
+      "value": "config.yaml, {{where}}: what is written here does not read, so the controller started without it. Correct it or remove it.",
+      "delay": "config.yaml, {{where}}: the delay is below 0, so the action runs at once. Remove the delay.",
+      "repeat": "config.yaml, {{where}}: an action with a delay cannot repeat while the button is held, so it runs once. Keep one of the two.",
+      "loop": "config.yaml, {{where}}: these virtual switches would set each other for ever, so this action is left out.",
+      "can": "config.yaml, {{where}}: a CAN input is a number: 1-4 on an input module, the IN number on a boneIO Black. This entry is left out.",
+      "twice": "config.yaml, {{where}}: another group further on has the same ID, so this one is left out. Give it an ID of its own.",
+      "port": "config.yaml, {{where}}: this controller has no such port, so this Modbus bus is off. Use uart4, or the path of a USB adapter."
     },
     "supply_voltage_low": "Supply {{voltage}} V, below {{threshold}} V. The 24 V relays may click without closing their contacts. Check the power supply — the controller needs 24 V DC."
   },

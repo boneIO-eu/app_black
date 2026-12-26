@@ -613,7 +613,7 @@ def _run_config_migrations(
         doc: Raw configuration dict (mutated in place).
         config_file: Optional path to config file for persistence.
         left_out: Given by a start: an action that lacks a field, and what else
-            :func:`left_out_at_start` knows, is taken out and told of here.
+            :func:`without_dead_entries` knows, is taken out and told of here.
             Without it such an entry stays as written, for the models to
             refuse where a person asked.
 
@@ -628,7 +628,6 @@ def _run_config_migrations(
         migrations_left,
         run_migrations,
     )
-    from boneio.core.config.migrations.v8_dead_entries import left_out_at_start
     from boneio.core.config.migrations.v9_modbus_buses import migrate_v9_modbus_buses
     from boneio.core.config.migrations.v11_remote_actions import (
         has_legacy_actions,
@@ -644,11 +643,13 @@ def _run_config_migrations(
     if left or current_version < CURRENT_SCHEMA_VERSION:
         doc, new_version = run_migrations(doc, current_version, config_file)
         changed = new_version > current_version or migrations_left(doc) != left
-    if left_out is not None:
-        left_out += left_out_at_start(doc)
     doc = migrate_v9_modbus_buses(doc)
     if has_legacy_actions(doc):
         doc = migrate_v11_remote_actions(doc)
+    if left_out is not None:
+        from boneio.core.config.at_start import without_dead_entries
+
+        left_out += without_dead_entries(doc)
     return doc, changed
 
 
@@ -692,13 +693,16 @@ def _section_document(section: str, data: Any, boneio_section: dict | None) -> d
     return _strip_empty_strings_deep(doc)
 
 
-def _without_unreadable(section: str, data: Any) -> Any:
-    """:func:`models.without_unreadable`, telling the log what was left out."""
+def _without_unreadable(section: str, data: Any, told: list | None = None) -> Any:
+    """:func:`models.without_unreadable`, telling the log, and a start's ``told``, what was left out."""
     from boneio.core.config import models
+    from boneio.core.config.at_start import told_of
 
     data, left_out = models.without_unreadable(section, data)
-    for line in left_out:
-        _LOGGER.warning("%s", line)
+    for name, place in left_out:
+        item = told_of("value", section, name, place)
+        if told is not None:
+            told.append(item)
     return data
 
 
@@ -1312,7 +1316,7 @@ def _keep_secrets(raw: Any, loaded: Any) -> Any:
     return loaded
 
 
-def _read_sections(doc: dict, downgraded: bool = False) -> dict:
+def _read_sections(doc: dict, downgraded: bool = False, left_out: list | None = None) -> dict:
     """Every section of config.yaml through its model, as the components read it.
 
     Args:
@@ -1320,13 +1324,15 @@ def _read_sections(doc: dict, downgraded: bool = False) -> dict:
         downgraded: The config is newer than this boneIO. What reads is
             kept and the rest left out with a warning — an entry of a list,
             a whole dictionary section — instead of refusing to start.
+        left_out: Given by a start: what 1.6 started with goes on without
+            what does not read, told of here (see ``config.at_start``).
 
     Raises:
         ConfigurationException: One ``path: message`` line per error.
     """
     from boneio.core.config import models
 
-    unknown = sorted(set(doc) - models.SECTIONS)
+    unknown = sorted(map(str, set(doc) - models.SECTIONS))
     if unknown:
         _LOGGER.warning("Unknown config section(s) ignored: %s", ", ".join(unknown))
     # The one section start-up fills in when it is missing or empty.
@@ -1339,8 +1345,19 @@ def _read_sections(doc: dict, downgraded: bool = False) -> dict:
     for section, raw in doc.items():
         if section not in models.SECTIONS:
             continue
-        raw = _without_unreadable(section, raw)
-        value, section_errors = models.read(section, raw, at_start=True)
+        raw = _without_unreadable(section, raw, left_out)
+        value, section_errors = models.read(section, raw, at_start=True, lenient=left_out is not None)
+        if section_errors and left_out is not None:
+            from boneio.core.config.at_start import without_refused
+
+            mended, told = without_refused(section, raw)
+            if mended is None:
+                left_out += told
+                continue
+            if told:
+                raw = mended
+                left_out += told
+                value, section_errors = models.read(section, raw, at_start=True, lenient=True)
         if not section_errors:
             out[section] = _keep_secrets(raw, value)
         elif not downgraded:
@@ -1422,7 +1439,7 @@ def _full_config_validation(
     # Each section through its model, in the shape the components read.
     _progress("Normalizing config...")
     _t4 = _time.monotonic()
-    doc = _read_sections(config_yaml, downgraded=_is_downgraded)
+    doc = _read_sections(config_yaml, downgraded=_is_downgraded, left_out=left_out)
     _LOGGER.debug("[STARTUP TIMING] models: %.2fs", _time.monotonic() - _t4)
 
     # Then merge board config
@@ -1468,7 +1485,7 @@ def load_config_from_file(
         progress_callback: Optional callable(msg: str) invoked during
             validation steps so the caller can update OLED / UI.
         left_out: Given by a start, which goes on without an action that lacks
-            a field; gets each (see ``left_out_at_start``). Without it, as for
+            a field; gets each (see ``config.at_start``). Without it, as for
             a check of the file, such an action is an error.
     """
     import time as _time

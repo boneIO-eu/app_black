@@ -25,6 +25,8 @@ After:
         actions:
           single: []
 
+A schedule keeps its actions when none of them can stay: without any it is
+refused, and as written both this version and an earlier one start with it.
 Anything else the models refuse is left for the recovery panel: a fix that
 needs a guess at what was meant is not a migration's to make. The files are
 edited on lines, so comments and ``!secret`` survive; each changed file is
@@ -72,7 +74,8 @@ def _missing_field(action: Any) -> str | None:
     if not isinstance(action, dict):
         return None
     try:
-        _action_adapter().validate_python(action)
+        # A start reads an empty text as nothing written.
+        _action_adapter().validate_python({key: value for key, value in action.items() if value != ""})
     except ValidationError as err:
         # (type tag, field) is a field of the action itself.
         errors = err.errors()
@@ -90,10 +93,12 @@ def _under_a_second(value: Any) -> bool:
         return False
 
 
-def _fixes(doc: dict) -> list[tuple[tuple, Any]]:
+def _fixes(doc: dict, schedules: bool = False) -> list[tuple[tuple, Any]]:
     """What to change, as (path from the document root, new value or _DROP).
 
-    A list whose every item goes becomes ``[]`` rather than losing its key.
+    A list whose every item goes becomes ``[]`` rather than losing its key. A
+    schedule is refused without an action, so its actions stay when none of
+    them would, unless ``schedules``: a start tells of them (``at_start``).
     """
     fixes: list[tuple[tuple, Any]] = []
 
@@ -113,7 +118,8 @@ def _fixes(doc: dict) -> list[tuple[tuple, Any]]:
                 dead = [j for j, action in enumerate(entries) if _missing_field(action)]
                 at = (section, i, "actions", *key)
                 if dead and len(dead) == len(entries):
-                    fixes.append((at, []))
+                    if section != "schedule" or schedules:
+                        fixes.append((at, []))
                 else:
                     fixes += [((*at, j), _DROP) for j in dead]
     for section in _INPUT_SECTIONS:
@@ -127,46 +133,8 @@ def _fixes(doc: dict) -> list[tuple[tuple, Any]]:
 
 
 def refused(doc: dict) -> list[tuple[tuple, Any]]:
-    """Those of the fixes without which a start refuses the config; a ``pin`` too many it reads."""
-    return [fix for fix in _fixes(doc) if fix[0][-1] != "pin"]
-
-
-def left_out_at_start(doc: dict) -> list[dict[str, str]]:
-    """Do to a config that says it is past this migration what the models need to read it, in memory only.
-
-    Something mistyped since then has the same shape as what never ran, so a
-    start goes on without it, and each is told of.
-
-    Returns:
-        What the panel shows of each: the ``kind`` (``action`` or
-        ``interval``), ``section``, entry ``id``, ``place`` in the entry,
-        ``missing`` field of an action, and an English ``message``. No value
-        is quoted but the id.
-    """
-    fixes = refused(doc)
-    told = []
-    for path, value in fixes:
-        section, i, *place = path
-        entry = doc[section][i]
-        name = str(entry.get("id") or entry.get("name") or entry.get("boneio_input") or i)
-        if place[0] == "actions":
-            # A list whose every action goes is one fix, any other one per action.
-            at = place if value == [] else place[:-1]
-            actions = functools.reduce(lambda held, part: held[part], at, entry)
-            where = ".".join(map(str, at))
-            for j in range(len(actions)) if value == [] else place[-1:]:
-                missing = _missing_field(actions[j])
-                told.append({
-                    "kind": "action", "section": section, "id": name, "place": f"{where}[{j}]", "missing": missing,
-                    "message": f"{section} '{name}', {where}[{j}]: the action is left out, it has no '{missing}'; "
-                               "is a key misspelt?"})
-        else:
-            told.append({"kind": "interval", "section": section, "id": name, "place": place[0],
-                         "message": f"{section} '{name}', {place[0]}: under a second, {value} is used"})
-    _apply(doc, fixes)
-    for item in told:
-        _LOGGER.warning("config.yaml: %s", item["message"])
-    return [{"type": "config", **item} for item in told]
+    """What the models refuse of all this; a ``pin`` too many they read."""
+    return [fix for fix in _fixes(doc, schedules=True) if fix[0][-1] != "pin"]
 
 
 def _apply(doc: dict, fixes: list[tuple[tuple, Any]]) -> None:

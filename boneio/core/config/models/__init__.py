@@ -60,7 +60,7 @@ _MODULES = {
 SECTIONS = frozenset(_MODULES)
 
 
-def read(section: str, data: Any, *, at_start: bool = False) -> tuple[Any, list[str]]:
+def read(section: str, data: Any, *, at_start: bool = False, lenient: bool = False) -> tuple[Any, list[str]]:
     """Check one section as written, before the board mapping expands it.
 
     Args:
@@ -68,6 +68,8 @@ def read(section: str, data: Any, *, at_start: bool = False) -> tuple[Any, list[
         data: The section. Not modified.
         at_start: Read config.yaml as start-up does, which lets a few things
             through that a save refuses (a 1-Wire address it cannot parse).
+        lenient: Let through what 1.6 started with and does no harm; the
+            start then tells of it (see ``config.at_start``).
 
     Returns:
         The section as the running objects read it (coerced, with its
@@ -79,11 +81,23 @@ def read(section: str, data: Any, *, at_start: bool = False) -> tuple[Any, list[
     module = importlib.import_module(f"{__name__}.{_MODULES[section]}")
     adapter = module.SECTION_ADAPTERS[section]
     try:
-        value = adapter.validate_python(data, context={"at_start": at_start})
+        value = adapter.validate_python(data, context={"at_start": at_start, "lenient": lenient})
     except ValidationError as err:
         tags = getattr(module, "UNION_TAGS", frozenset())
         return None, [f"{_path(section, e['loc'], tags)}: {_message(e)}" for e in err.errors()]
     return adapter.dump_python(value), []
+
+
+def errors_of(section: str, data: Any) -> list[Any]:
+    """The errors of a section read as a lenient start does, as pydantic gives them."""
+    from pydantic import ValidationError
+
+    adapter = importlib.import_module(f"{__name__}.{_MODULES[section]}").SECTION_ADAPTERS[section]
+    try:
+        adapter.validate_python(data, context={"at_start": True, "lenient": True})
+    except ValidationError as err:
+        return err.errors()
+    return []
 
 
 #: Sections whose entries have actions.
@@ -97,8 +111,8 @@ _ONCE_UNREAD: dict[str, dict[str, tuple[type, ...]]] = {
 }
 
 
-def without_unreadable(section: str, data: Any) -> tuple[Any, list[str]]:
-    """The section without what does not read in fields that once were not read, and one line for each.
+def without_unreadable(section: str, data: Any) -> tuple[Any, list[tuple[str, str]]]:
+    """The section without what does not read in fields that once were not read, and the entry's name and place of each.
 
     Hold times, sequences and :data:`_ONCE_UNREAD`. For a start and a reload:
     a file may hold anything there from that time, and an action without its
@@ -109,13 +123,13 @@ def without_unreadable(section: str, data: Any) -> tuple[Any, list[str]]:
         section: One of :data:`SECTIONS`.
         data: The section. Not modified.
     """
-    left_out: list[str] = []
+    left_out: list[tuple[str, str]] = []
     if (fields := _ONCE_UNREAD.get(section)) and isinstance(data, list):
 
         def kept(entry: dict) -> dict:
             unread = [key for key, kinds in fields.items() if key in entry and not isinstance(entry[key], kinds)]
             name = entry.get("id") or entry.get("name") or ""
-            left_out.extend(f"{section} '{name}': {key} does not read, left out" for key in unread)
+            left_out.extend((str(name), key) for key in unread)
             return {key: value for key, value in entry.items() if key not in unread}
 
         return [kept(entry) if isinstance(entry, dict) else entry for entry in data], left_out
@@ -139,7 +153,7 @@ def without_unreadable(section: str, data: Any) -> tuple[Any, list[str]]:
         for key, inner in value.items():
             path = f"{where}.{key}" if where else str(key)
             if key in fields and not reads(key, inner):
-                left_out.append(f"{section} '{name}': {path} does not read, left out")
+                left_out.append((str(name), path))
             elif key == "actions" or where:
                 out[key] = cleaned(inner, path, HOLD_TIMES)
             else:
@@ -171,7 +185,11 @@ def _message(error: Any) -> str:
     # "Value error, " pydantic puts in front of it; a value not among the
     # allowed ones is named, since the line it is on is not.
     message = error["msg"].removeprefix("Value error, ")
-    if error["type"] == "literal_error":
+    if error["type"] == "union_tag_not_found":
+        message = "it has no 'action'"
+    elif error["type"] == "union_tag_invalid":
+        message = f"no action is called {error['ctx']['tag']}, or the device it names is not in remote_devices"
+    elif error["type"] == "literal_error":
         message += f" (got {error['input']!r})"
     return message
 

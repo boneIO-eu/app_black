@@ -15,7 +15,7 @@ interface HardwareError {
   voltage?: number;
   threshold?: number;
   /** Of type `config`: what the start went on without, and where in config.yaml it is. */
-  kind?: 'action' | 'interval';
+  kind?: string;
   section?: string;
   place?: string;
   missing?: string;
@@ -66,7 +66,8 @@ const HardwareErrors: React.FC<HardwareErrorsProps> = ({ errors }) => {
                 })
               ) : err.type === 'config' && err.kind ? (
                 t(`system_update.config_left_out.${err.kind}`, {
-                  section: err.section ?? '', id: err.id, place: err.place ?? '', missing: err.missing ?? '',
+                  where: [err.id ? `${err.section} '${err.id}'` : err.section, err.place].filter(Boolean).join(', '),
+                  missing: err.missing ?? '',
                 })
               ) : err.type === 'display' ? (
                 <>
