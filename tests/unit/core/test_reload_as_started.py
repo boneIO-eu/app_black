@@ -115,7 +115,9 @@ remote_inputs: [{{id: garage_btn, remote_source: mqtt, device_id: blk00000a, inp
 SECTIONS = ["output", "output_group", "cover", "cover_group", "event", "binary_sensor", "virtual_switch", "schedule",
             "threshold", "remote_devices", "remote_inputs", "remote_outputs", "areas", "template", "irrigation"]
 #: Attributes that change while the application runs.
-LIVE = ("state", "time", "timestamp", "momentary_due", "running", "next_fire", "history", "sent", "heard")
+LIVE = ("state", "time", "timestamp", "momentary_due", "running", "next_fire", "history", "sent", "heard",
+        # A schedule before sunset runs by itself when the tests happen to run at that time of day.
+        "last_fire", "last_outcome", "last_duration_ms", "last_error")
 
 
 #: What templates and irrigation controllers are made of.
