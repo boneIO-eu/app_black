@@ -33,9 +33,10 @@ from boneio.core.config.input_bindings import (
     plan_input_bindings,
     taken_inputs,
 )
+from boneio.core.config.models.remote_devices import entry_id
 from boneio.core.manager import Manager
 from boneio.core.utils.timeperiod import plain_time_periods
-from boneio.exceptions import ConfigurationException
+from boneio.exceptions import ConfigurationException, NotApplied, reason_of
 from boneio.factory_config import OLDEST_REVISION, template_dir, type_folder
 from boneio.webui.action_validation import (
     ACTION_ALLOWED_FIELDS,
@@ -48,6 +49,7 @@ from boneio.webui.action_validation import validate_section_actions as _validate
 from boneio.webui.routes.config_core import (
     _get_app_state,
     invalidate_config_cache,
+    outcome,
     router,
     tell_stored,
 )
@@ -568,35 +570,41 @@ def _assert_no_duplicate(
             )
 
 
-def _hot_update_input(app_state, section: str, entry: dict, entity_id: str) -> None:
-    """Apply changed actions to the running input device, if present.
+def _hot_update_input(app_state, section: str, entry: dict) -> list[dict]:
+    """Apply changed actions to the running input device.
 
     Args:
         app_state: Web UI application state holding the manager.
         section: Config section the entry belongs to.
         entry: Updated input entry.
-        entity_id: Input entity id.
+
+    Returns:
+        What :func:`config_core.outcome` says is not applied; nothing when the input runs them.
     """
+    input_id = ""
     try:
         manager: Manager = app_state.manager
-        input_device = manager.inputs._inputs.get(entity_id.lower())
-        if not input_device:
-            _LOGGER.debug(
-                "Input %s not in memory — actions will apply after restart", entity_id
-            )
-            return
-        parsed = manager.parse_actions(
-            getattr(input_device, "pin", entity_id), entry.get("actions") or {}
+        # The id the input runs under: its own, or that of its terminal in lower case.
+        input_id = (
+            entry_id(section, entry) if section == "remote_inputs"
+            else str(entry.get("id") or str(entry.get("boneio_input") or "").lower() or entry.get("pin") or "")
         )
+        input_device = manager.inputs._inputs.get(input_id)
+        if not input_device:
+            raise NotApplied("it is not running, so its actions do not either")
+        parsed = manager.parse_actions(getattr(input_device, "pin", input_id), entry.get("actions") or {})
         input_device.set_actions(actions=parsed)
         # What its old actions scheduled is not what the input does now.
-        manager.cancel_delayed_actions(entity_id.lower())
-        _LOGGER.info("Hot-updated actions for input %s", entity_id)
+        manager.cancel_delayed_actions(input_id)
+        _LOGGER.info("Hot-updated actions for input %s", input_id)
+        return []
     except Exception as hot_err:
-        _LOGGER.warning("Quick action saved but hot-update failed: %s", hot_err)
+        why = reason_of(hot_err, f"input '{input_id}'")
+        _LOGGER.warning("Quick action saved but hot-update failed: %s", why)
+        return [{"section": section, "error": why}]
 
 
-async def _edit_input(entity_id: str, change: Callable[[dict, str], Any]) -> tuple[str, Any]:
+async def _edit_input(entity_id: str, change: Callable[[dict, str], Any]) -> tuple[str, Any, dict]:
     """Change one input as the user's file holds it, then apply it in memory.
 
     Args:
@@ -606,7 +614,8 @@ async def _edit_input(entity_id: str, change: Callable[[dict, str], Any]) -> tup
             route reports; raises HTTPException to refuse the edit.
 
     Returns:
-        The section and what ``change`` returned.
+        The section, what ``change`` returned, and whether the input runs it
+        (see :func:`config_core.outcome`).
 
     Raises:
         HTTPException: 404 for an unknown input, 422 when the changed entry
@@ -649,9 +658,9 @@ async def _edit_input(entity_id: str, change: Callable[[dict, str], Any]) -> tup
         except ConfigurationException as err:
             raise HTTPException(status_code=500, detail=f"Saving the input failed: {err.reason}") from err
         invalidate_config_cache(section=section, section_data=written)
-        _hot_update_input(app_state, section, written[index], entity_id)
+        applied = outcome(_hot_update_input(app_state, section, written[index]))
     await tell_stored([section])
-    return section, result
+    return section, result, applied
 
 
 @router.get("/config/input-actions")
@@ -733,7 +742,7 @@ async def add_quick_action(payload: dict = Body(...)):
         return resolved, len(target_list) - 1
 
     try:
-        section, (click_type, new_index) = await _edit_input(entity_id, change)
+        section, (click_type, new_index), applied = await _edit_input(entity_id, change)
 
         _LOGGER.info(
             "Quick action added: %s -> %s -> %s %s [section=%s]",
@@ -747,6 +756,7 @@ async def add_quick_action(payload: dict = Body(...)):
             "section": section,
             "click_type": click_type,
             "index": new_index,
+            **applied,
         }
 
     except HTTPException:
@@ -821,7 +831,7 @@ async def update_quick_action(payload: dict = Body(...)):
         return source_type, target_type, len(target_list) - 1
 
     try:
-        section, (click_type, new_click_type, new_index) = await _edit_input(entity_id, change)
+        section, (click_type, new_click_type, new_index), applied = await _edit_input(entity_id, change)
 
         _LOGGER.info(
             "Quick action updated: %s (%s[%d]) -> %s %s [section=%s]",
@@ -835,6 +845,7 @@ async def update_quick_action(payload: dict = Body(...)):
             "section": section,
             "click_type": new_click_type,
             "index": new_index,
+            **applied,
         }
 
     except HTTPException:
@@ -918,7 +929,7 @@ async def delete_quick_action(payload: dict = Body(...)):
         return resolved, removed
 
     try:
-        section, (click_type, removed) = await _edit_input(entity_id, change)
+        section, (click_type, removed), applied = await _edit_input(entity_id, change)
 
         _LOGGER.info(
             "Quick action removed: %s (%s[%d]) -> %s [section=%s]",
@@ -931,6 +942,7 @@ async def delete_quick_action(payload: dict = Body(...)):
             "section": section,
             "click_type": click_type,
             "removed": _describe_action(removed),
+            **applied,
         }
 
     except HTTPException:

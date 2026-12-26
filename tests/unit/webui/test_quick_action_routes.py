@@ -84,6 +84,40 @@ def _entry(store, section: str, entry_id: str) -> dict:
     return next(e for e in store["config"][section] if e["id"] == entry_id)
 
 
+class TestTheRunningInput:
+    """A change that is stored and that the input does not run is said to be just that."""
+
+    ACTION = {"action": "output", "boneio_output": "out_03", "action_output": "ON"}
+
+    def _changes(self):
+        add = {"entity_id": "in_01", "click_type": "double", "action_def": self.ACTION}
+        yield config_actions.add_quick_action, add
+        yield config_actions.update_quick_action, {**add, "index": 0, "action_def": {**self.ACTION, "boneio_output": "out_04"}}
+        yield config_actions.delete_quick_action, {"entity_id": "in_01", "click_type": "double", "index": 0}
+
+    def test_the_input_runs_the_change(self, store):
+        # Under its own id, capitals too, though the panel may name it by its terminal.
+        device = store["app_state"].manager.inputs._inputs["IN_01"] = MagicMock(pin="P8_1")
+        for change, payload in self._changes():
+            answer = run(change(payload))
+            assert answer["applied"] is True and "not_applied" not in answer
+            device.set_actions.assert_called_once()
+            device.set_actions.reset_mock()
+        store["app_state"].manager.cancel_delayed_actions.assert_called_with("IN_01")
+
+    @pytest.mark.parametrize("why", ["it is not running", "bus gone"])
+    def test_the_reason_is_in_the_answer(self, store, why):
+        manager = store["app_state"].manager
+        if why == "bus gone":
+            manager.inputs._inputs["IN_01"] = MagicMock()
+            manager.parse_actions.side_effect = OSError(why)
+        for change, payload in self._changes():
+            answer = run(change(payload))
+            assert answer["status"] == "ok" and answer["applied"] is False
+            (failed,) = answer["not_applied"]
+            assert failed["section"] == "event" and failed["error"].startswith("input 'IN_01': ") and why in failed["error"]
+
+
 class TestActionDef:
     def test_a_whole_action_is_stored_with_everything_the_editor_set(self, store):
         action = {

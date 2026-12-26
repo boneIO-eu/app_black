@@ -157,6 +157,10 @@ All notable changes to boneIO Black are documented in this file.
   `boneio_recent_problems` a key that may propose or save reads the warnings and
   errors since the start of the application. Names, addresses and other values are
   left out of them; the whole log stays in the panel under Diagnostics.
+- **An action added, changed or deleted right from an input says when it does not
+  run.** It was saved, but when the controller could not apply it only the log said
+  so. The panel now shows the reason as after any other save. An input whose ID
+  has a capital letter takes the change at once too; before, it waited for a restart.
 - **What did not come up at a start is told, not only logged.** A cover, group,
   thermostat, alarm, gate, irrigation controller, schedule, threshold, sensor,
   input or remote entry that a start had to go on without is listed under

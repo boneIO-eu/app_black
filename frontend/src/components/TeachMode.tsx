@@ -26,6 +26,7 @@ import { FormInputToggle } from '@/components/UISettings/widgets/FormInputToggle
 import { describeSaveError, flushPendingRemoteOutputs } from '@/components/UISettings/helpers/pendingRemoteOutputs';
 import { EntryClashError } from '@/api/zigbee';
 import NotAppliedNotice from '@/components/NotAppliedNotice';
+import { inputRecorder } from '@/api/notApplied';
 
 /** Click types for event-type inputs. */
 const EVENT_CLICK_TYPES = ['single', 'double', 'triple', 'long'] as const;
@@ -428,7 +429,8 @@ const TeachMode: React.FC<TeachModeProps> = ({ open, onClose }) => {
     if (!detectedInput) return;
     setBindingsLoading(true);
     try {
-      await axios.delete('/api/config/quick-action', {
+      const record = inputRecorder();
+      const { data } = await axios.delete('/api/config/quick-action', {
         data: {
           entity_id: detectedInput.entity_id,
           click_type: b.clickType,
@@ -436,6 +438,7 @@ const TeachMode: React.FC<TeachModeProps> = ({ open, onClose }) => {
         },
         timeout: 15_000,
       });
+      record(data);
       setDeleteCandidate(null);
       if (editing && editing.clickType === b.clickType && editing.index === b.index) {
         setEditing(null);
@@ -477,21 +480,21 @@ const TeachMode: React.FC<TeachModeProps> = ({ open, onClose }) => {
     try {
       // A remote output picked in the editor is written before the action naming it.
       await flushPendingRemoteOutputs(draft);
-      if (editing) {
-        await axios.put('/api/config/quick-action', {
+      const record = inputRecorder();
+      const { data } = editing
+        ? await axios.put('/api/config/quick-action', {
           entity_id: detectedInput.entity_id,
           click_type: editing.clickType,
           index: editing.index,
           new_click_type: clickType,
           action_def: draft,
-        }, { timeout: 15_000 });
-      } else {
-        await axios.post('/api/config/quick-action', {
+        }, { timeout: 15_000 })
+        : await axios.post('/api/config/quick-action', {
           entity_id: detectedInput.entity_id,
           click_type: clickType,
           action_def: draft,
         }, { timeout: 15_000 });
-      }
+      record(data);
       // Settings reads the cached config; without this it would show the
       // input as it was before.
       invalidateConfigCache();

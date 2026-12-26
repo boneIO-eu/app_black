@@ -17,6 +17,7 @@ import axios from '@/api/axios';
 import { describeSaveError, flushPendingRemoteOutputs } from '@/components/UISettings/helpers/pendingRemoteOutputs';
 import { EntryClashError } from '@/api/zigbee';
 import NotAppliedNotice from '@/components/NotAppliedNotice';
+import { inputRecorder } from '@/api/notApplied';
 import { FaPlug, FaCheck, FaExclamationTriangle } from 'react-icons/fa';
 
 type SaveStatus = 'idle' | 'saving' | 'success' | 'error';
@@ -90,7 +91,8 @@ const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
     try {
       // A remote output picked in the editor is written before the action naming it.
       const flushed = await flushPendingRemoteOutputs(action);
-      await axios.post('/api/config/quick-action', {
+      const record = inputRecorder();
+      const { data } = await axios.post('/api/config/quick-action', {
         entity_id: inputEvent.entity_id,
         click_type: clickType,
         action_def: action,
@@ -101,7 +103,7 @@ const QuickActionSheet: React.FC<QuickActionSheetProps> = ({
       setSaveStatus('success');
 
       // Auto-close after success, unless there is something to read first.
-      if (flushed?.reloaded !== false) {
+      if (record(data).length === 0 && flushed?.reloaded !== false) {
         setTimeout(() => {
           onOpenChange(false);
         }, 1200);

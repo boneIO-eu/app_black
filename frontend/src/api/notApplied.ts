@@ -103,6 +103,15 @@ export function recorder(asked: string[]): (answer: unknown) => NotApplied[] {
   };
 }
 
+/**
+ * As `recorder`, for a change of one input's actions: when it runs, nothing is
+ * known of what an earlier save of the inputs found.
+ */
+export function inputRecorder(): (answer: unknown) => NotApplied[] {
+  const record = recorder(['input']);
+  return (answer) => ((answer as { applied?: boolean } | null)?.applied === false ? record(answer) : []);
+}
+
 export const notAppliedList = (): NotApplied[] => items;
 
 export function useNotApplied(): NotApplied[] {
