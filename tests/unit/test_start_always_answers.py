@@ -89,9 +89,9 @@ class Controller:
             return (self.dir / "drawn").read_text()
         return ""
 
-    def ask(self, path: str = "/", method: str = "GET", language: str = "en") -> tuple[int, dict, str] | None:
+    def ask(self, path: str = "/", method: str = "GET", language: str = "en", address: str = "127.0.0.1") -> tuple[int, dict, str] | None:
         """The answer, or None while nothing answers."""
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        connection = http.client.HTTPConnection(address, self.port, timeout=5)
         try:
             connection.request(method, path, headers={"Accept-Language": language})
             response = connection.getresponse()
@@ -223,16 +223,32 @@ def test_three_crashes_without_an_account_give_the_page_and_another_try(controll
     assert controller.failures()["count"] == 2
 
 
-def test_a_missing_module_is_not_tried_three_times(controller):
-    controller.crash(1, "import:boneio.core.manager.scheduler")
-    assert controller.failures()["count"] == 3
-    controller.start("import:boneio.core.manager.scheduler")
+def test_a_missing_module_gets_one_more_try_and_then_the_page(controller):
+    fault = "import:boneio.core.manager.scheduler"
+    controller.crash(1, fault)
+    assert controller.failures()["count"] == 2
+    controller.crash(1, fault)
+    controller.start(fault)
     body = controller.wait_for_page("package")[2]
     assert "ModuleNotFoundError" in body and "pip install" in body
 
 
+def test_after_a_repair_any_restart_gives_the_panel(controller):
+    """As the page says: install this version again, then restart."""
+    controller.with_account()
+    fault = "import:boneio.core.manager.scheduler"
+    controller.crash(2, fault)
+    controller.start(fault)
+    controller.wait_for(lambda status, _h, body: status == 200 and "login-form" in body)
+    controller.process.send_signal(signal.SIGTERM)
+    controller.process.wait(PATIENCE)
+    controller.start()
+    controller.wait_for_panel()
+
+
 @pytest.mark.parametrize("fault", ["import:yaml", "syntax:boneio.core.config", "import:boneio.const"])
 def test_a_module_the_start_itself_needs(controller, fault):
+    controller.crash(1, fault)
     controller.start(fault)
     body = controller.wait_for_page("package")[2]
     assert ("SyntaxError" if "syntax" in fault else "ModuleNotFoundError") in body
@@ -255,6 +271,13 @@ def test_outputs_work_on_when_the_panel_does_not_import(controller, fault):
     assert controller.failures()["count"] == 0
     controller.process.send_signal(signal.SIGTERM)
     assert controller.process.wait(PATIENCE) == 0
+
+
+def test_a_panel_installed_again_comes_without_a_restart(controller):
+    controller.start("import:fastapi", SOON="1")
+    controller.wait_for_page("web")
+    (controller.dir / "repaired").touch()
+    controller.wait_for_panel()
 
 
 def test_outputs_work_on_while_the_port_is_taken_and_the_panel_comes(controller):
@@ -280,20 +303,29 @@ def test_a_web_server_that_dies_is_started_again(controller):
     assert controller.failures()["count"] == 0
 
 
-async def test_an_open_panel_does_not_keep_a_dead_web_server_alive(controller):
+@pytest.mark.parametrize(("expose", "bridge"), [("all", ""), ("proxy", "up"), ("proxy", "late")])
+async def test_an_open_panel_does_not_keep_a_dead_web_server_alive(controller, expose, bridge):
     import aiohttp
 
-    controller.config(CONFIG.replace("  port: {port}\n", "  port: {port}\n  auth:\n    allow_anonymous: true\n"))
-    controller.start("web-dies")
+    web = f"  port: {{port}}\n  expose: {expose}\n  auth:\n    allow_anonymous: true\n"
+    controller.config(CONFIG.replace("  port: {port}\n", web))
+    controller.start("web-dies", BRIDGE=bridge)
     controller.wait_for_panel()
+    addresses = ["127.0.0.1"]
+    if bridge:
+        (controller.dir / "bridge").touch()
+        addresses.append("127.0.0.2")
+        controller.wait_for(lambda status, _h, _b: status == 200, "/api/init", address=addresses[-1])
     async with aiohttp.ClientSession() as session:
         url = f"http://127.0.0.1:{controller.port}/ws/state"
         async with session.ws_connect(url) as open_panel:
             await open_panel.receive_json(timeout=PATIENCE)
             (controller.dir / "die").touch()
-            assert "x-boneio-failure" in controller.wait_for_page("web")[1]
+            for address in addresses:
+                controller.wait_for(lambda _s, headers, _b: "x-boneio-failure" in headers, address=address)
             (controller.dir / "serve-again").touch()
-            controller.wait_for_panel()
+            for address in addresses:
+                controller.wait_for(lambda status, _h, _b: status == 200, "/api/init", address=address)
             # The live view works again too.
             async with session.ws_connect(url) as another:
                 await another.receive_json(timeout=PATIENCE)
@@ -317,18 +349,41 @@ def test_an_import_that_never_ends_is_told_by_the_loading_page(controller):
     controller.wait_for_panel()
 
 
-def test_a_main_task_that_dies_is_a_crash(controller):
-    controller.crash(3, "task-dies")
+def test_a_main_task_that_dies_is_told_and_never_takes_the_outputs_away(controller):
+    controller.crash(4, "task-dies")
     failures = controller.failures()
-    assert failures["count"] == 3 and failures["last"]["error"] == "ConnectionError"
-    controller.start("task-dies")
-    assert "ConnectionError" in controller.wait_for_page("crash")[2]
+    assert failures["count"] == 0 and failures["last"]["error"] == "ConnectionError"
+    assert controller.logged().count("Manager initialization complete") == 4
+    assert "RECOVERY MODE" not in controller.logged()
+    assert "Last error: ConnectionError" in controller.drawn()
+    controller.start()
+    body = controller.wait_for_page("crash")[2]
+    assert "ConnectionError" in body and "starting again" in body and " of 3" not in body
+    controller.wait_for_panel()
+
+
+def test_automations_that_do_not_start_leave_the_rest_running(controller):
+    controller.start("automations-fail")
+    controller.wait_for_panel()
+    controller.wait_for_text(controller.logged, "ConnectionError")
+    assert controller.process.poll() is None
 
 
 def test_a_main_task_that_was_cancelled_is_none(controller):
     controller.start("task-cancelled")
     assert controller.process.wait(PATIENCE) == 0
     assert controller.failures()["count"] == 0
+
+
+def test_a_hang_without_a_panel_is_told_on_the_display(controller):
+    controller.config("boneio:\n  name: x\nmqtt:\n  enabled: false\n  host: 127.0.0.1\n")
+    controller.start("hang", HANG_AFTER="1")
+    controller.wait_for_text(controller.drawn, "Start hangs")
+    assert controller.ask() is None
+    (controller.dir / "let-go").touch()
+    controller.wait_for_text(controller.drawn, "'Ready'")
+    drawn = controller.drawn()
+    assert "http" not in drawn[drawn.index("Start hangs"):]
 
 
 def test_no_web_section_stays_silent(controller):

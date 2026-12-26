@@ -11,6 +11,7 @@ vi.mock('./Navigation', () => ({
   BottomNav: () => null,
 }));
 vi.mock('./StartupBanner', () => ({ default: () => null }));
+vi.mock('./ControllerAlarmBanner', () => ({ default: () => null }));
 vi.mock('./MigrationBanner', () => ({ default: () => null }));
 vi.mock('./AnonymousAccessBanner', () => ({ default: () => null }));
 vi.mock('./NotAppliedNotice', () => ({ default: () => null }));

@@ -145,7 +145,8 @@
       $("reason-title").textContent = "A part of the program is missing or damaged";
       $("reason-summary").textContent =
         "Every start fails the same way until this version is installed again. Over SSH: " +
-        "~/boneio/venv/bin/pip install --force-reinstall boneio==" + data.version;
+        "~/boneio/venv/bin/pip install --force-reinstall boneio==" + data.version +
+        " and then restart boneIO.";
     } else {
       $("reason-title").textContent = "boneIO kept crashing while starting";
       $("reason-summary").textContent =

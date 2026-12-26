@@ -30,7 +30,7 @@ class _Broken(MetaPathFinder):
         self.kind, self.names = kind, names
 
     def find_spec(self, name, path=None, target=None):
-        if name not in self.names:
+        if name not in self.names or Path("repaired").exists():
             return None
         if self.kind == "syntax":
             raise SyntaxError(f"invalid syntax near {SECRET}")
@@ -108,6 +108,31 @@ def main() -> None:
             raise asyncio.CancelledError if FAULT == "task-cancelled" else ConnectionError(f"no {SECRET}")
 
         CompositeMessageBus.start_client = ends
+
+    if FAULT == "automations-fail":
+        from boneio.core.manager import Manager
+
+        async def fails(_self):
+            raise ConnectionError(f"no {SECRET}")
+
+        Manager.reconnect_callback = fails
+
+    if os.environ.get("BRIDGE"):
+        # As behind the proxy: the loopback, and a bridge once Docker is up.
+        from boneio.webui import bind
+
+        def up() -> bool:
+            return os.environ["BRIDGE"] == "up" or Path("bridge").exists()
+
+        bind.docker_bridge_addresses = lambda: ["127.0.0.2"] if up() else []
+        bind.usb_gadget_addresses = lambda: []
+        bind._default_bridge_up = up
+        bind._BRIDGE_POLL_SECONDS = 0.05
+
+    if os.environ.get("SOON"):
+        from boneio.webui import web_server
+
+        web_server.RETRY_LATER_SECONDS = 0.5
 
     if FAULT == "web-hangs":
         from boneio.webui import web_server

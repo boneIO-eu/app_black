@@ -16,6 +16,7 @@ from boneio.migrations.runner import MigrationRunner
 def _display(oled=None) -> DisplayManager:
     display = DisplayManager.__new__(DisplayManager)
     display._oled = oled
+    display._notices = {}
     display._early_oled_device = object()
     return display
 
@@ -23,10 +24,10 @@ def _display(oled=None) -> DisplayManager:
 def test_progress_goes_to_the_running_display():
     oled = MagicMock()
     _display(oled).show_migration_progress(40, "Applying migration 1.6.22: Security updates")
-    title, lines = oled.show_notice.call_args.args
+    title, lines, still_needed = oled.show_notice.call_args.args
     assert title == "Updating"
     assert lines() == ["Do not power off.", "40% 1.6.22: Security updates"]
-    assert oled.show_notice.call_args.kwargs["still_needed"]() is True
+    assert still_needed() is True
 
 
 def test_without_an_oled_section_the_boot_screen_shows_it():
@@ -46,16 +47,18 @@ def test_a_display_error_does_not_reach_the_migration():
 
 def test_the_notice_goes_once_the_migrations_are_over():
     oled = MagicMock()
-    oled.notice = ("Updating", ["Do not power off."])
-    _display(oled).clear_migration_progress()
+    display = _display(oled)
+    display.show_migration_progress(10, "Applying migration 1.6.22: x")
+    display.clear_migration_progress()
     oled.clear_notice.assert_called_once()
 
 
 def test_another_notice_is_left_alone():
     """The setup notice is not the migrations' to take down."""
     oled = MagicMock()
-    oled.notice = ("Setup required", [])
-    _display(oled).clear_migration_progress()
+    display = _display(oled)
+    display.show_notice("setup", "Setup required", lambda: [], lambda: True)
+    display.clear_migration_progress()
     oled.clear_notice.assert_not_called()
 
 

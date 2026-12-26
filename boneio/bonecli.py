@@ -286,7 +286,7 @@ def run(
             return retry_later(config, reason, recovery.read_web_settings(config))
 
     failures = StartupFailures(config)
-    crashes = failures.count
+    after_an_error = failures.recorded
     if failures.in_crash_loop():
         _LOGGER.error(
             "boneIO crashed during startup %d times in a row. Starting the "
@@ -312,13 +312,14 @@ def run(
         # Neither is ever a reason for the start to fail.
         with contextlib.suppress(Exception):
             recovery.watch_start(web)
-        if crashes:
+        if after_an_error:
             with contextlib.suppress(Exception):
                 from boneio.core import failure_page
 
                 last = failures.last_reason()
                 failure_page.show(web, last, trying=True)
-                note_last_failure(f"Last error ({crashes} of {recovery.CRASH_LOOP_THRESHOLD}): {last.error or 'crash'}")
+                times = f" ({last.failures} of {recovery.CRASH_LOOP_THRESHOLD})" if last.failures else ""
+                note_last_failure(f"Last error{times}: {last.error or 'crash'}")
         draw_status("Importing modules...")
         # Granular timing of runner sub-imports to find the bottleneck
         _t_a = _time.monotonic()

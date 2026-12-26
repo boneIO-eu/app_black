@@ -113,8 +113,12 @@ class LocalMessageBus(MessageBus):
         once, and a CAN slave forwards those to its master.
         """
         if self._manager and hasattr(self._manager, 'reconnect_callback'):
-            await self._manager.resend_states()
-            await self._manager.reconnect_callback()
+            try:
+                await self._manager.resend_states()
+                await self._manager.reconnect_callback()
+            except Exception:
+                # One of a few tasks the application ends with; the outputs are not to.
+                _LOGGER.exception("Starting automations on the local bus failed")
         while self._running:
             await asyncio.sleep(60)
 

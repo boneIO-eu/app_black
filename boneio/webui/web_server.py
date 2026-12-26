@@ -5,6 +5,7 @@ import contextlib
 import copy
 import errno
 import gc
+import importlib
 import logging
 import os
 import socket
@@ -155,10 +156,11 @@ def _loading_page(
     en = "Local input monitoring is active. " if local_inputs_ready else ""
     pl = "Monitorowanie wejść lokalnych jest aktywne. " if local_inputs_ready else ""
     if last_failure is not None:
-        tries = (min(last_failure.failures + 1, recovery.CRASH_LOOP_THRESHOLD), recovery.CRASH_LOOP_THRESHOLD)
         error = last_failure.error or "?"
-        en = f"It stopped with an error ({error}), this is try {tries[0]} of {tries[1]}. {en}"
-        pl = f"Ostatnio zatrzymał je błąd ({error}), to próba {tries[0]} z {tries[1]}. {pl}"
+        most = recovery.CRASH_LOOP_THRESHOLD
+        attempt = min(last_failure.failures + 1, most) if last_failure.failures else None
+        en = f"It stopped with an error ({error}){f', this is try {attempt} of {most}' if attempt else ''}. {en}"
+        pl = f"Ostatnio zatrzymał je błąd ({error}){f', to próba {attempt} z {most}' if attempt else ''}. {pl}"
     if hangs:
         en += "It takes much longer than it should, the log says where it stands. "
         pl += "Trwa to dużo dłużej, niż powinno; w logu jest miejsce, w którym stoi. "
@@ -303,13 +305,17 @@ class WebServer:
         self._port_taken = isinstance(err, OSError) and err.errno == errno.EADDRINUSE
         reason = recovery.describe_crash(err)
         reason.kind = "web"
-        # A missing part comes with a new installation, and that with a restart.
-        pause = None
-        if not reason.damaged:
-            pause = RETRY_SECONDS[failures - 1] if failures <= len(RETRY_SECONDS) else RETRY_LATER_SECONDS
-        again = f"trying it again in {pause:.0f} s" if pause is not None else "install this version again"
+        # What is missing or damaged stays so until it is installed again.
+        soon = not reason.damaged and failures <= len(RETRY_SECONDS)
+        pause = RETRY_SECONDS[failures - 1] if soon else RETRY_LATER_SECONDS
+        # A directory that was not there is remembered as such.
+        importlib.invalidate_caches()
         _LOGGER.error(
-            "The panel does not work (%s); everything else does, %s.", reason.message, again, exc_info=err
+            "The panel does not work (%s); everything else does, trying it again in %.0f s%s.",
+            reason.message,
+            pause,
+            ". Install this version again" if reason.damaged else "",
+            exc_info=err,
         )
         already_told, self._failure = self._failure is not None, reason
         if not already_told:
@@ -337,7 +343,7 @@ class WebServer:
 
                 draw_status("Ready")
 
-    def _show_page(self, reason: recovery.RecoveryReason, pause: float | None) -> None:
+    def _show_page(self, reason: recovery.RecoveryReason, pause: float) -> None:
         with contextlib.suppress(Exception):
             from boneio.core import failure_page
 
@@ -348,9 +354,9 @@ class WebServer:
         """Keep it on the display until the panel is back."""
         with contextlib.suppress(Exception):
             title = "Panel not working"
-            if (oled := self.manager.display.get_oled()) is not None:
-                oled.show_notice(title, self._notice_lines, still_needed=lambda: self._failure is not None)
-            else:  # no screens configured, the display still shows the start
+            if not self.manager.display.show_notice(
+                "panel", title, self._notice_lines, lambda: self._failure is not None
+            ):  # no screens configured, the display still shows the start
                 from boneio.hardware.display.early_oled import draw_recovery
 
                 draw_recovery(title=title, message=" ".join(self._notice_lines()))
@@ -568,17 +574,27 @@ class WebServer:
             listening_check.cancel()
             if late_bridge:
                 late_bridge.cancel()
+                if not self._shutdown_event.is_set() and not asyncio.current_task().cancelling():
+                    # Its ports are wanted again; its clients are not waited for.
+                    await asyncio.wait({late_bridge}, timeout=1)
 
     async def _cancel_once_deaf(self, server_task: asyncio.Task, listeners: list[socket.socket]) -> None:
-        """End a server that has closed its port and only waits for clients to go.
+        """End a server that has closed a port and only waits for clients to go.
+
+        It closes its ports one after another and waits at each, so one closed
+        is the end of all.
 
         Args:
             server_task: The server.
             listeners: What it listens on, filled in once it does.
         """
-        while not listeners or any(listener.fileno() != -1 for listener in listeners):
+        while not listeners or all(listener.fileno() != -1 for listener in listeners):
             await asyncio.sleep(LISTENING_CHECK_SECONDS)
         if not self._shutdown_event.is_set():
+            for listener in listeners:
+                if listener.fileno() != -1:
+                    asyncio.get_running_loop().remove_reader(listener)
+                    listener.close()
             server_task.cancel()
 
     async def _serve_late_bridge(self, app) -> None:

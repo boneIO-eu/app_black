@@ -1,6 +1,7 @@
-"""The controller's own alarms on the display: after every other notice, for as long as they stand."""
+"""The controller's own alarms on the display for as long as they stand, and their place among the other notices."""
 
 import asyncio
+from itertools import combinations, permutations
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -37,8 +38,8 @@ async def home():
             lambda self: [a for a in (self.supply_monitor, self.overheat_monitor) if a.raised]
         )
         display = DisplayManager.__new__(DisplayManager)
-        display._manager, display._oled = manager, oled
-        oled.on_notice_cleared = display.show_alarms
+        display._manager, display._oled, display._notices = manager, oled, {}
+        oled.on_notice_cleared = display._settle_notices
         manager.alarms_changed = display.show_alarms
 
         def supply(volts):
@@ -116,16 +117,60 @@ async def test_the_migration_goes_first_and_gives_the_place_back(home, alarm_fir
     assert home.shown()[:2] == ["Warning", "Low supply"]
 
 
-async def test_the_setup_notice_goes_first_and_gives_the_place_back(home):
+#: Every notice, the one that goes first first.
+TITLES = {"migration": "Updating", "alarms": "Warning", "setup": "Setup required", "panel": "Panel not working",
+          "hang": "Start hangs"}
+TOGETHER = [
+    (begin, end)
+    for size in (2, 3)
+    for kinds in combinations(TITLES, size)
+    for begin in permutations(kinds)
+    for end in permutations(kinds)
+]
+
+
+async def test_the_one_that_matters_most_is_shown_whatever_came_and_went_first(home):
+    for begin, end in TOGETHER:
+        standing = set()
+
+        def turn(kind, on):
+            (standing.add if on else standing.discard)(kind)
+            if kind == "migration":
+                if on:
+                    home.display.show_migration_progress(40, "Applying migration 1.7.0: x")
+                else:
+                    home.display.clear_migration_progress()
+            elif kind == "alarms":
+                home.supply(18.3 if on else 24)
+            elif on:
+                home.display.show_notice(kind, TITLES[kind], lambda: ["text"], lambda: kind in standing)
+
+        for kind, on in [*((kind, True) for kind in begin), *((kind, False) for kind in end)]:
+            turn(kind, on)
+            home.oled._check_notice()
+            first = next((title for kind, title in TITLES.items() if kind in standing), None)
+            shown = home.oled.notice and home.oled.notice[0]
+            assert shown == first, (begin, end, kind, on)
+            assert first is None or home.shown()[0] == first
+        assert home.oled._current_screen == "uptime"
+
+
+async def test_a_notice_that_ends_unseen_does_not_come_back(home):
     needed = [True]
     home.supply(18.3)
-    home.oled.show_notice("Setup required", lambda: ["Open:"], lambda: needed[0])
-    home.heat(76)
-    home.oled._check_notice()
-    assert home.shown()[0] == "Setup required"
+    home.display.show_notice("panel", "Panel not working", lambda: ["x"], lambda: needed[0])
+    assert home.shown()[0] == "Warning"
     needed[0] = False
+    home.supply(24)
     home.oled._check_notice()
-    assert home.shown()[0] == "Warning" and "Overheating" in home.shown()
+    assert home.oled.notice is None
+
+
+async def test_a_lower_notice_takes_nobody_s_screen_away(home):
+    home.supply(18.3)
+    await _press(home.oled)
+    home.display.show_notice("panel", "Panel not working", lambda: ["x"], lambda: True)
+    assert home.oled._current_screen == "uptime"
 
 
 async def test_nothing_is_drawn_over_the_shutdown_question(home):
@@ -201,12 +246,13 @@ async def test_a_text_that_stands_for_weeks_moves_and_stays_on_the_panel(home, m
 
 def test_without_a_display_nothing_breaks():
     display = DisplayManager.__new__(DisplayManager)
-    display._oled, display._manager = None, MagicMock(raised_alarms=[object()])
+    display._oled, display._manager, display._notices = None, MagicMock(raised_alarms=[object()]), {}
     display.show_alarms()
 
 
 def test_a_display_error_does_not_reach_the_monitor():
     display = DisplayManager.__new__(DisplayManager)
     display._oled, display._manager = MagicMock(notice=None), MagicMock(raised_alarms=[object()])
+    display._notices = {}
     display._oled.show_notice.side_effect = OSError("i2c gone")
     display.show_alarms()

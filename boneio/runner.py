@@ -295,15 +295,12 @@ def _show_setup_notice(manager: Any, config_file: str, port: int) -> None:
         port: Web panel port, for when the address is not known yet.
     """
     try:
-        oled = manager.display.get_oled()
-        if oled is None:
-            return
-
         def lines() -> list[str]:
             url = manager.config_helper.configuration_url
             return ["Onboarding needed.", "Open in a browser:", url or f"http://<device-ip>:{port}"]
 
-        oled.show_notice(
+        manager.display.show_notice(
+            "setup",
             "Setup required",
             lines,
             still_needed=lambda: not _is_provisioned(config_file),
@@ -342,9 +339,7 @@ def _show_station_notice(manager: Any) -> bool:
     if not os.path.exists(STATION_MARKER):
         return False
     try:
-        oled = manager.display.get_oled()
-        if oled is not None:
-            oled.show_notice("Station mode", _station_lines, still_needed=lambda: True)
+        manager.display.show_notice("setup", "Station mode", _station_lines, still_needed=lambda: True)
     except Exception as err:  # noqa: BLE001 - never block boot on a notice
         _LOGGER.debug("Could not show the station notice on the OLED: %s", err)
     return True
@@ -362,8 +357,7 @@ def _notice_from_thread(
     shown = threading.Event()
 
     def show() -> None:
-        if (oled := manager.display.get_oled()) is not None:
-            oled.show_notice(title, lambda: [message], still_needed=still_needed)
+        if manager.display.show_notice("hang", title, lambda: [message], still_needed):
             shown.set()
 
     loop.call_soon_threadsafe(show)
@@ -659,7 +653,7 @@ async def async_run(
             logger=config.get("logger", {}),
             debug_level=debug,
             local_inputs_ready=local_inputs_ready,
-            last_failure=startup_failures.last_reason() if startup_failures.count else None,
+            last_failure=startup_failures.last_reason() if startup_failures.recorded else None,
             # 'all' keeps the panel on every interface, which is what it has
             # always done. 'proxy' takes it off the LAN and leaves it reachable
             # over TLS through Caddy, or through an SSH tunnel — the answer to
@@ -678,6 +672,7 @@ async def async_run(
             manager._websocket_manager = getattr(web_server.app.state, "websocket_manager", None)
     else:
         _LOGGER.info("Web server not configured.")
+        recovery.start_finished()
 
     async def _wait_for_web_stack() -> bool:
         """Wait until the web stack is imported and the first page is out.
@@ -873,7 +868,7 @@ async def async_run(
     # mode. Not in the main gather - it has nothing to wait for afterwards.
     async def _forgive_earlier_crashes() -> None:
         await asyncio.sleep(STABLE_AFTER_SECONDS)
-        if startup_failures.count:
+        if startup_failures.recorded:
             _LOGGER.info("Running for %ds; clearing the startup crash count", STABLE_AFTER_SECONDS)
             startup_failures.clear()
 

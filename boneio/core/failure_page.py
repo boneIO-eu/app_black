@@ -50,6 +50,10 @@ HEADER = "X-BoneIO-Failure"
 #: A client that says nothing for this long is let go.
 _CLIENT_SECONDS = 5
 
+#: How many are answered at the same time; the rest is let go at once. Each has
+#: a thread, and the outputs may be working in this process.
+MAX_CLIENTS = 20
+
 _TEXTS: dict[str, dict[str, str]] = {
     "en": {
         "config": "boneIO did not start: error in the configuration",
@@ -154,8 +158,9 @@ class Failure:
         where: File and line of a configuration.
         error: Class of the exception.
         damaged: A part of the installed program is missing or damaged.
-        attempt: Which start in a row is going on, out of
-            :data:`~boneio.core.recovery.CRASH_LOOP_THRESHOLD`.
+        trying: The next start is going on.
+        attempt: Which one in a row that is, out of
+            :data:`~boneio.core.recovery.CRASH_LOOP_THRESHOLD`, when they count.
         retry_at: When the next try is, on the monotonic clock.
         recovery: Recovery is being brought up in this page's place.
     """
@@ -164,6 +169,7 @@ class Failure:
     where: str | None = None
     error: str | None = None
     damaged: bool = False
+    trying: bool = False
     attempt: int | None = None
     retry_at: float | None = None
     recovery: bool = False
@@ -186,7 +192,8 @@ class Failure:
             where=f"{where}:{reason.line}" if where and reason.line else where,
             error=reason.error,
             damaged=reason.damaged,
-            attempt=min(reason.failures + 1, CRASH_LOOP_THRESHOLD) if trying else None,
+            trying=trying,
+            attempt=min(reason.failures + 1, CRASH_LOOP_THRESHOLD) if trying and reason.failures else None,
             retry_at=None if retry_in is None else time.monotonic() + retry_in,
             recovery=recovery,
         )
@@ -199,7 +206,7 @@ class Failure:
     @property
     def state(self) -> str:
         """Another one for each failure somebody would want to see anew; the value of :data:`HEADER`."""
-        told = (self.where, self.error, self.attempt, self.retry_at, self.recovery)
+        told = (self.where, self.error, self.trying, self.attempt, self.retry_at, self.recovery)
         return f"{self.kind}-{hashlib.sha256(repr(told).encode()).hexdigest()[:8]}"
 
     def to_dict(self) -> dict[str, Any]:
@@ -226,7 +233,7 @@ def language(accept: str | None) -> str:
 
 def title(failure: Failure, lang: str) -> str:
     """One line saying what happened."""
-    return _TEXTS[lang]["trying" if failure.attempt else failure.kind]
+    return _TEXTS[lang]["trying" if failure.trying else failure.kind]
 
 
 def facts(failure: Failure, lang: str) -> str:
@@ -246,7 +253,7 @@ def facts(failure: Failure, lang: str) -> str:
 def render(failure: Failure, lang: str) -> str:
     """The whole page."""
     what_to_do = f"do_{failure.kind}"
-    if failure.attempt:
+    if failure.trying:
         what_to_do = "do_trying"
     elif failure.recovery:
         what_to_do = "do_recovery"
@@ -271,11 +278,11 @@ def for_display(reason: RecoveryReason) -> tuple[str, str]:
     if failure.kind == "config":
         return "Config error", failure.where or "config.yaml"
     if failure.kind == "package":
-        return "Program damaged", f"{failure.error}. Install boneIO again."
+        return "Program damaged", str(failure.error)
     if failure.kind == "hang":
         return "Start hangs", "Not finished in time. See the log."
     if failure.kind == "web":
-        return "Panel not working", f"{failure.error}. Outputs work."
+        return "Panel not working", str(failure.error)
     return "Start failed", failure.error or "Crash"
 
 
@@ -336,6 +343,25 @@ class _Server(socketserver.ThreadingTCPServer):
     # Not http.server's: that one looks its own name up in the DNS as it binds.
     allow_reuse_address = True
     daemon_threads = True
+    _places = threading.BoundedSemaphore(MAX_CLIENTS)  # of all addresses together
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        """Answer in a thread, while there is a place."""
+        if not self._places.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._places.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        """The place is free again however the answer ends."""
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._places.release()
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         """A client that left in the middle is no news."""

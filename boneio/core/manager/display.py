@@ -6,6 +6,7 @@ This module manages OLED display functionality.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from boneio.const import SHOW_HA
@@ -16,6 +17,10 @@ if TYPE_CHECKING:
     from boneio.core.manager import Manager
 
 _LOGGER = logging.getLogger(__name__)
+
+#: What may stand on the display in place of the screens, the one that goes
+#: first first. ``setup`` is the factory station's too, which needs none.
+NOTICES = ("migration", "alarms", "setup", "panel", "hang")
 
 
 class DisplayManager:
@@ -31,6 +36,9 @@ class DisplayManager:
         manager: Parent Manager instance
         oled_config: OLED configuration dictionary
     """
+
+    #: Which of the notices the display has.
+    _shown_notice: str | None = None
 
     def __init__(
         self,
@@ -52,6 +60,8 @@ class DisplayManager:
         self._configured_screen_order = []
         self._input_groups = []
         self._early_oled_device = early_oled_device
+        #: The notices that stand, shown or not: title, lines, still needed.
+        self._notices: dict[str, tuple[str, Callable[[], list[str]], Callable[[], bool]]] = {}
         
         # Configure OLED if enabled
         if oled_config:
@@ -181,7 +191,7 @@ class DisplayManager:
                 i2c_bus=self._manager._i2cbusio,
                 device=self._early_oled_device,
             )
-            self._oled.on_notice_cleared = self.show_alarms
+            self._oled.on_notice_cleared = self._settle_notices
             
             # Configure OLED button as event input
             if OLED_PIN not in self._manager.inputs.get_all_inputs():
@@ -271,6 +281,53 @@ class DisplayManager:
         if self._host_data is not None:
             self._host_data.refresh_mqtt_status()
 
+    def show_notice(
+        self, kind: str, title: str, lines: Callable[[], list[str]], still_needed: Callable[[], bool]
+    ) -> bool:
+        """Keep a notice on the display for as long as it is needed.
+
+        There is one at a time, the first of :data:`NOTICES` that stands. The
+        others wait, and whichever ends gives its place to the next one.
+
+        Args:
+            kind: One of :data:`NOTICES`; it takes the place of an earlier one
+                of its kind.
+            title: See :meth:`boneio.hardware.display.Oled.show_notice`, as the
+                two below.
+            lines: Returns the lines under the title.
+            still_needed: Returns False once it can go.
+
+        Returns:
+            False when the screens do not run, so there is nothing to show it on.
+        """
+        if self._oled is None:
+            return False
+        self._notices[kind] = (title, lines, still_needed)
+        self._settle_notices(kind)
+        return True
+
+    def _settle_notices(self, new: str | None = None) -> None:
+        """Give the display to the first notice that stands. ``new`` is drawn again if it has it."""
+        if self._oled is None:
+            return
+        shown = self._shown_notice if self._oled.notice is not None else None
+        for kind in NOTICES:
+            if kind not in self._notices:
+                continue
+            title, lines, still_needed = self._notices[kind]
+            try:
+                needed = still_needed()
+            except Exception as err:  # noqa: BLE001 - as the display itself: rather too long than not at all
+                _LOGGER.debug("Could not check the %s notice: %s", kind, err)
+                needed = True
+            if not needed:
+                del self._notices[kind]
+                continue
+            if kind != shown or kind == new:
+                self._shown_notice = kind
+                self._oled.show_notice(title, lines, still_needed)
+            return
+
     def show_migration_progress(self, pct: int, message: str) -> None:
         """Say on the display that system migrations are running.
 
@@ -287,10 +344,8 @@ class DisplayManager:
         step = message.removeprefix("Applying migration ")
         try:
             if self._oled is not None:
-                self._oled.show_notice(
-                    "Updating",
-                    lambda: ["Do not power off.", f"{pct}% {step}"],
-                    still_needed=lambda: True,
+                self.show_notice(
+                    "migration", "Updating", lambda: ["Do not power off.", f"{pct}% {step}"], lambda: True
                 )
             else:
                 # No oled: section, so early_oled still owns the screen.
@@ -305,7 +360,7 @@ class DisplayManager:
         if self._oled is None:
             return
         try:
-            if self._oled.notice is not None and self._oled.notice[0] == "Updating":
+            if self._notices.pop("migration", None) and self._shown_notice == "migration":
                 self._oled.clear_notice()
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Could not clear migration progress on the OLED: %s", err)
@@ -313,18 +368,16 @@ class DisplayManager:
     def show_alarms(self) -> None:
         """Keep the alarms about the controller itself on the display while they stand.
 
-        Another notice, of the setup or of system migrations, goes first: the
-        alarms get its place when it is cleared. A notice of theirs that is up
-        takes in new values, a second alarm and the end of one by itself.
+        Their notice takes in new values, a second alarm and the end of one by
+        itself, so one that stands is left alone.
         """
-        if self._oled is None:
-            return
         try:
-            if self._oled.notice is None and self._manager.raised_alarms:
-                self._oled.show_notice(
+            if self._manager.raised_alarms and "alarms" not in self._notices:
+                self.show_notice(
+                    "alarms",
                     "Warning",
                     lambda: [line for alarm in self._manager.raised_alarms for line in alarm.display_lines()],
-                    still_needed=lambda: bool(self._manager.raised_alarms),
+                    lambda: bool(self._manager.raised_alarms),
                 )
         except Exception as err:  # noqa: BLE001 - the display must not stop the readings
             _LOGGER.debug("Could not show the alarms on the OLED: %s", err)

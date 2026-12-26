@@ -120,6 +120,29 @@ def test_a_silent_client_neither_blocks_others_nor_keeps_the_port(web):
             panel.listen()
 
 
+def test_clients_that_drip_do_not_fill_the_controller_with_threads(web):
+    assert failure_page.show(web, REASONS[2])
+    clients = []
+    try:
+        for _ in range(60):
+            clients.append(socket.create_connection(("127.0.0.1", web.port), timeout=10))
+            clients[-1].sendall(b"GET / HTTP/1.1\r\n")
+        # The last ones are let go at once, not after a while.
+        assert clients[-1].recv(10) == b""
+        assert sum("process_request_thread" in t.name for t in threading.enumerate()) <= failure_page.MAX_CLIENTS
+    finally:
+        for client in clients:
+            client.close()
+    _until(lambda: _answers(web))
+
+
+def _answers(web) -> bool:
+    try:
+        return get(web).status == 503
+    except OSError:
+        return False
+
+
 def test_a_taken_port_is_no_error(web):
     with socket.socket() as other:
         other.bind(("0.0.0.0", web.port))
@@ -161,25 +184,59 @@ for name in ("boneio.core.failure_page", "http.server", "socketserver"):
 # --- what counts as damage ---
 
 
-def test_damage():
-    missing_part = FileNotFoundError(2, "No such file", str(failure_page.Path(recovery.__file__).parents[1] / "x.json"))
-    assert is_damage(ModuleNotFoundError("No module named 'fastapi'"))
-    assert is_damage(SyntaxError("invalid syntax"))
-    assert is_damage(missing_part)
-    assert not is_damage(FileNotFoundError(2, "No such file", "/dev/i2c-2"))
-    assert not is_damage(FileNotFoundError("nothing named"))
-    assert not is_damage(ImportError("libx.so: failed to map segment: Cannot allocate memory"))
-    assert not is_damage(RuntimeError("x"))
+PACKAGE = failure_page.Path(recovery.__file__).parents[1]
 
 
-def test_damage_in_a_start_is_a_loop_at_once_and_later_it_is_a_crash(tmp_path):
+@pytest.mark.parametrize("err", [
+    ModuleNotFoundError("No module named 'fastapi'"),
+    ImportError("cannot import name 'x' from 'boneio.const' (/a/const.py)"),
+    ImportError("libffi.so.8: cannot open shared object file: No such file or directory"),
+    ImportError("/a/_core.so: file too short"),
+    ImportError("/a/_core.so: undefined symbol: PyX"),
+    ImportError("bad magic number in 'yaml': b'x'"),
+    SyntaxError("source code string cannot contain null bytes"),
+    FileNotFoundError(2, "No such file", str(PACKAGE / "x.json")),
+])
+def test_damage(err):
+    assert is_damage(err)
+
+
+@pytest.mark.parametrize("err", [
+    FileNotFoundError(2, "No such file", "/dev/i2c-2"),
+    FileNotFoundError("nothing named"),
+    ImportError("libx.so: failed to map segment from shared object: Cannot allocate memory"),
+    ImportError("libx.so: failed to map segment from shared object"),
+    ImportError("libx.so: cannot open shared object file: Too many open files"),
+    ImportError("cannot import name 'y' from partially initialized module 'mb' (most likely due to a circular import)"),
+    ImportError("some library says no"),
+    OSError(24, "Too many open files"),
+    RuntimeError("x"),
+])
+def test_what_another_start_may_not_have_is_no_damage(err):
+    assert not is_damage(err)
+
+
+def test_damage_gets_one_more_try(tmp_path):
     failures = StartupFailures(str(tmp_path / "config.yaml"))
-    failures.record(ImportError("x"), starting=False)
-    assert failures.count == 1
-    failures.record(ImportError("x"))
+    assert failures.record(ModuleNotFoundError("x")) == recovery.CRASH_LOOP_THRESHOLD - 1
+    assert not failures.in_crash_loop()
+    failures.record(ModuleNotFoundError("x"))
     assert failures.in_crash_loop()
     failures.allow_one_retry()
     assert not failures.in_crash_loop()
+
+
+def test_what_ends_a_running_application_never_leads_to_recovery(tmp_path):
+    failures = StartupFailures(str(tmp_path / "config.yaml"))
+    assert not failures.recorded
+    for err in (RuntimeError("a"), ModuleNotFoundError("b"), RuntimeError("c"), ConnectionError("d")):
+        failures.record(err, starting=False)
+    assert failures.recorded and failures.count == 0
+    # Nor does it bring a start that crashes later any closer.
+    failures.record(RuntimeError("e"))
+    assert failures.count == 1
+    failures.record(RuntimeError("f"), starting=False)
+    assert failures.count == 1 and failures.last_reason().message == "RuntimeError: f"
 
 
 def test_a_crash_recorded_by_an_older_version_still_reads(tmp_path):
@@ -249,9 +306,27 @@ def test_a_finished_start_is_let_be_and_its_thread_ends(watch):
     assert not one.hangs
 
 
-def test_no_thread_without_a_panel(monkeypatch):
+def test_without_a_watch_there_is_nothing_to_end(monkeypatch):
     monkeypatch.setattr(recovery, "start_watch", None)
-    recovery.watch_start(WebSettings(enabled=False))
-    assert recovery.start_watch is None
     with recovery.not_a_hang():
         recovery.start_finished()
+
+
+# --- the display ---
+
+
+@pytest.mark.parametrize("reason", REASONS[:4] + [
+    RecoveryReason(kind="crash", message="x", error="AVeryLongNameOfAnExceptionClassIndeedError"),
+    RecoveryReason(kind="config", message="x", file="/a/a-very-long-name-of-an-included-file.yaml", line=1234),
+])
+def test_the_recovery_notice_always_says_what_and_to_sign_in(monkeypatch, reason):
+    from boneio.hardware.display import early_oled
+    from boneio.webui.recovery import server
+
+    drawn = []
+    monkeypatch.setattr(early_oled, "draw_recovery", lambda **kw: drawn.append(kw))
+    monkeypatch.setattr(failure_page, "address", lambda _web: "http://192.0.2.1:8090")
+    server._show_on_oled(reason, WebSettings())
+    lines = early_oled._wrap(drawn[0]["message"], 3)
+    assert " ".join(lines).endswith(". Sign in at:") and len(lines) <= 3
+    assert lines[0].startswith(("Config error", "Start failed", "Program damaged"))

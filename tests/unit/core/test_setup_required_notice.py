@@ -86,11 +86,10 @@ def test_the_notice_goes_to_the_running_display(config_file):
     manager.config_helper.configuration_url = None
     _show_setup_notice(manager, config_file, 8090)
 
-    oled = manager.display.get_oled.return_value
-    title, lines = oled.show_notice.call_args.args
-    assert title == "Setup required"
+    kind, title, lines = manager.display.show_notice.call_args.args
+    assert (kind, title) == ("setup", "Setup required")
     assert "http://<device-ip>:8090" in lines()
-    still_needed = oled.show_notice.call_args.kwargs["still_needed"]
+    still_needed = manager.display.show_notice.call_args.kwargs["still_needed"]
     assert still_needed() is True
 
     store = UserStore.for_config_file(config_file)
@@ -105,7 +104,7 @@ def test_no_display_is_fine(config_file):
     from boneio.runner import _show_setup_notice
 
     manager = MagicMock()
-    manager.display.get_oled.return_value = None
+    manager.display.show_notice.side_effect = OSError("i2c gone")
     _show_setup_notice(manager, config_file, 8090)
 
 
@@ -124,8 +123,8 @@ def test_station_boot_shows_the_tester_verdict(tmp_path):
         assert runner._show_station_notice(manager) is False
         marker.touch()
         assert runner._show_station_notice(manager) is True
-        title, lines = manager.display.get_oled().show_notice.call_args.args[:2]
-        assert title == "Station mode"
+        kind, title, lines = manager.display.show_notice.call_args.args[:3]
+        assert (kind, title) == ("setup", "Station mode")
         assert "mode active" in lines()
         result.write_text("passed\n")
         assert lines() == ["Test completed", "successfully"]

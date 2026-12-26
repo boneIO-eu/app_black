@@ -21,7 +21,10 @@ Two things send a controller there:
   enough: a broker or a bus that is not ready yet is worth another try, which
   is what systemd gives it. Only a start that stays up for
   :data:`STABLE_AFTER_SECONDS` clears the count. A program with a part missing
-  or damaged fails the same way every time and counts as a loop at once.
+  or damaged fails the same way every time and gets one more try, not two.
+
+What ends an application that already runs is told by the next start, and no
+more: the outputs work between such ends, and in recovery they would not.
 
 Where recovery cannot run, :mod:`boneio.core.failure_page` answers instead.
 A start that neither ends nor finishes is told by :class:`StartWatch`.
@@ -157,17 +160,25 @@ def describe_config_error(err: BaseException, config_file: str) -> RecoveryReaso
     return reason
 
 
+#: What a missing or broken file says when it is imported. Anything else an
+#: import fails of may be the moment's: no room in memory, too many open files,
+#: two threads importing each other's modules.
+_BROKEN_IMPORT = re.compile(
+    r"cannot import name (?!.*partially initialized)|No such file|file too short|invalid ELF header"
+    r"|wrong ELF class|undefined symbol|bad magic number"
+)
+
+
 def is_damage(err: BaseException) -> bool:
     """Whether a part of the installed program is missing or damaged.
 
     Such a start fails the same way each time, until the program is installed
-    again. A library that did not fit in memory is not that: the next start may
-    have the room.
+    again.
     """
-    if isinstance(err, SyntaxError):
+    if isinstance(err, SyntaxError | ModuleNotFoundError):
         return True
     if isinstance(err, ImportError):
-        return "allocate memory" not in str(err)
+        return _BROKEN_IMPORT.search(str(err)) is not None
     if isinstance(err, FileNotFoundError) and isinstance(err.filename, str):
         return Path(err.filename).is_relative_to(Path(__file__).parents[1])
     return False
@@ -236,6 +247,11 @@ class StartupFailures:
         count = self._read().get("count", 0)
         return count if isinstance(count, int) and count > 0 else 0
 
+    @property
+    def recorded(self) -> bool:
+        """Whether the application ended with an error since the last stable start."""
+        return bool(self._read())
+
     def in_crash_loop(self) -> bool:
         """True when the next start should go to recovery instead."""
         return self.count >= CRASH_LOOP_THRESHOLD
@@ -245,17 +261,16 @@ class StartupFailures:
 
         Args:
             err: What the application died of.
-            starting: It died before it ran. A damaged program is then a loop
-                at once; one that was already running may only have been
-                replaced under it by an update.
+            starting: It died before it ran. Otherwise it is only kept, to
+                be told by the next start.
 
         Returns:
             The new count.
         """
         reason = describe_crash(err)
-        reason.failures = self.count + 1
+        reason.failures = self.count + starting
         if starting and reason.damaged:
-            reason.failures = max(reason.failures, CRASH_LOOP_THRESHOLD)
+            reason.failures = max(reason.failures, CRASH_LOOP_THRESHOLD - 1)
         self._write({"count": reason.failures, "last": reason.to_dict()})
         return reason.failures
 
@@ -451,7 +466,7 @@ class StartWatch:
         threading.Thread(target=self._run, name="start-watch", daemon=True).start()
 
     def finished(self) -> None:
-        """The panel listens, or what became of the start is known otherwise."""
+        """The panel listens, there is none, or what became of the start is known otherwise."""
         self._over.set()
         self.hangs = False
 
@@ -483,7 +498,7 @@ class StartWatch:
     def _page(self, reason: RecoveryReason) -> None:
         from boneio.core import failure_page
 
-        failure_page.show(self._web, reason)
+        failure_page.show(self._web, reason)  # nothing without a panel
         if self._over.is_set():
             failure_page.hide()
 
@@ -502,18 +517,18 @@ class StartWatch:
 
         title, message = failure_page.for_display(reason)
         if self.show_notice is None or not self.show_notice(title, message, lambda: self.hangs):
-            draw_recovery(title=title, message=message, url=failure_page.address(self._web))
+            url = failure_page.address(self._web) if self._web.enabled else None
+            draw_recovery(title=title, message=message, url=url)
 
 
-#: The watch over the start going on, when the panel is configured.
+#: The watch over the start going on.
 start_watch: StartWatch | None = None
 
 
 def watch_start(web: WebSettings) -> None:
-    """Begin to watch the start, if there is a panel to wait for."""
+    """Begin to watch the start."""
     global start_watch
-    if web.enabled:
-        start_watch = StartWatch(web)
+    start_watch = StartWatch(web)
 
 
 def start_finished() -> None:

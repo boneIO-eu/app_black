@@ -40,7 +40,8 @@ def _show_on_oled(reason: RecoveryReason, settings: WebSettings) -> None:
         what, detail = failure_page.for_display(reason)
         draw_recovery(
             title="Recovery mode",
-            message=f"{what}: {detail}. Sign in to the web panel.",
+            # Three lines of 25 above the address, whatever the name is.
+            message=f"{what}: {detail[:24]}. Sign in at:",
             url=failure_page.address(settings),
         )
     except Exception:  # noqa: BLE001 - no display is no reason to fail
@@ -179,6 +180,9 @@ def run_recovery(config_file: str, reason: RecoveryReason) -> int:
         )
         return failure_page.retry_later(config_file, reason, settings)
 
+    if reason.damaged:
+        # What to do is told, and whoever has done it restarts boneIO.
+        StartupFailures(config_file).allow_one_retry()
     jwt_secret = load_or_create_jwt_secret(store.path.parent)
     # The web stack takes a while to import, and a Docker bridge to appear.
     failure_page.show(settings, reason, recovery=True)
