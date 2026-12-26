@@ -2,7 +2,7 @@
 
 **This is a beta. Please do not use this version.**
 
-`1.7.0.dev7` is the seventh build of the 1.7 line. It exists so that we can
+`1.7.0.dev8` is the eighth build of the 1.7 line. It exists so that we can
 test the native Home Assistant API, per-key permissions, the Pydantic-checked
 configuration and the new Modbus, CAN and Zigbee2MQTT work on development
 controllers. It has not been run for long on any controller, and several
@@ -26,6 +26,63 @@ been tried on real hardware at all.
 
 Stay on the latest stable release. A version of this work that is meant for you
 will be announced as such, and it will not look like this notice.
+
+---
+
+# v1.7.0.dev8 — internal test build
+
+## Since dev7
+
+**After the update.** Worth a look on every controller:
+
+- `probability` on an action works now; until now the action always ran.
+  Remove it from an action that should run every time.
+- "Allow control from the panel" of an alarm now holds after a restart. An
+  alarm where it was ever switched on can be armed and disarmed in the panel
+  again, by every account, and without a code if it has none. A triggered
+  alarm also sounds again after a restart or a power cut, for its full time,
+  until you disarm it.
+- Watering times written as `18:00:00` or `18` run at the time written.
+- If you ran an earlier development build of 1.7: actions that named their
+  output or cover by `pin` were removed by it. They are in the
+  `backups/*.pre-v8` copies.
+
+The CHANGELOG lists the rest of what to check.
+
+**Another boneIO Black over the native API.** Two controllers can be paired
+with a code, without a broker: the outputs and covers of one are used in the
+actions of the other, and its buttons run them. A command or a press that
+arrives late does not start anything, and a controller that changed its
+address is found again.
+
+**Faster start.** Inputs and CAN come up before the web server and the panel.
+System migrations prepare the hardware earlier; they take effect the next time
+the controller boots.
+
+**Updating and saving.** The update starts with whatever configuration 1.6
+started with, leaves out what does not read and lists it under Settings →
+Maintenance → Hardware errors. The one exception is an `!include` of a file
+that holds keys or passwords, such as `secrets.yaml`: remove that line before
+updating. One wrong entry no longer costs the others, a
+save applies what a restart would, and an open panel no longer undoes a change
+made elsewhere. A whole configuration can be loaded from one YAML text.
+
+**Alarm, heating, gates and watering.** Saving one of them leaves the others
+running, shared heaters and sirens stay on until the last one is done, and no
+valve, pump, heater or gate relay is left on without an end after a change or
+a power cut.
+
+**AI agents and MQTT.** An agent can change single entries, set thermostats,
+gates and irrigation (never an alarm), and ask what is wrong. With
+`mqtt.publish_own: false` the controller uses the broker without publishing
+itself; pair Home Assistant over the native API first, as the entities it has
+over MQTT disappear.
+
+Not tried on hardware yet: outputs on a PCF8575 or PCA9685, and pairing two
+real controllers.
+
+This build has new system migrations (1.7.0–1.7.4, 1.7.9 and 1.7.10) with
+their signed plans; the manifest, which names the release, is re-signed.
 
 ---
 

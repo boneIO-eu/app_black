@@ -6,6 +6,13 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+## v1.7.0.dev8 (2026-12-26) — 1.7 development line
+
+Eighth build of the 1.7 line, cut from `dev-1.7`: another boneIO Black can be
+paired and used over the native API, the controller starts faster, and there
+are many fixes to updating, saving, alarms and watering. Still a beta. See
+RELEASE_NOTES.md before installing anything.
+
 ### ⚠️ After the update
 
 Worth a look on every controller; the rest needs nothing from you.
@@ -47,7 +54,8 @@ Worth a look on every controller; the rest needs nothing from you.
   not read, leaves it in config.yaml and lists the place under Settings → Maintenance →
   Hardware errors. The same goes for a misspelt key you write into config.yaml after the
   update. A save still refuses it. An empty field, such as `min_duration:`, is nothing
-  written.
+  written. The one exception: a file with keys or passwords may not be included, see
+  Security.
 - **An upgrade never leaves a config.yaml that does not load**, nor half of one after a
   power cut or with a full disk. Going back to an older 1.7 warns you when that version
   would not start on the files.
@@ -131,6 +139,83 @@ Worth a look on every controller; the rest needs nothing from you.
 - **An output that drives a cover has a button that opens the cover.**
 - **The map on the Location page shows the map again.** OpenStreetMap blocked its tiles.
   They now send the address the panel is opened at, and nothing else.
+
+### 🔗 Another boneIO Black over the native API
+
+- **Controllers can be paired, without a broker.** "Add a boneIO Black controller" on
+  the Remote devices screen finds controllers on the network or takes an address, and
+  asks for the pairing code that the other one shows under Settings → API access. The
+  native API has to be on there.
+- **Its outputs, covers and inputs are used like any other remote ones.** Outputs and
+  covers are picked by name in actions and show their state. A button of the other
+  controller runs actions here.
+- **Nothing late runs.** After a link that stalled, an old press does not open a gate
+  and an old command does not start anything. Stopping and turning off are carried out
+  however late, and a momentary output whose answer comes late still turns off. An armed
+  alarm and a gate still hear of a door that opened meanwhile.
+- **A controller that changes its address is found again** by its serial.
+- **The key it gets is limited** to that controller's own outputs, groups, covers,
+  inputs and virtual switches, those hidden from Home Assistant included, and can be
+  revoked there.
+
+### ⚡ Faster start
+
+- **Inputs and CAN start before the web server**, and the panel opens before all of its
+  routes are built. Parts that are not used are loaded only when needed.
+- **System migrations 1.7.0–1.7.4, 1.7.9 and 1.7.10** prepare GPIO, I2C and the CAN
+  driver earlier, give the start page and boneIO the processor first, delay Docker where
+  Caddy runs natively, and no longer make boneIO wait for the local broker. They take
+  effect the next time the controller boots. On a test 1.1 controller the inputs
+  answered about 55 s after the kernel started.
+- **The ADC is read when its driver loads after boneIO**, without a restart.
+- **A slow panel no longer delays events for the others**, and a damaged usage history
+  is set aside instead of stopping the start.
+
+### 📡 MQTT, CAN and remote devices
+
+- **`mqtt.publish_own: false` uses the broker without publishing this controller**:
+  no states, events or discovery. What it left retained is cleared once. Settings →
+  MQTT has the switch. Pair Home Assistant over the native API first: the entities it
+  has over MQTT disappear. It takes effect after a restart.
+- **Virtual energy totals survive a restart without a broker**, also a restart from the
+  panel and an update. An older version reads them only from the broker.
+- **One long press of another controller's button runs its long action once**, over CAN
+  and over MQTT, unless the action repeats, and a lost or briefly delayed report does
+  not make it two presses or none.
+- **An OFF that did not arrive at a remote output** is sent later only to a lamp that
+  may be on.
+- **A boneIO Black added from discovery keeps its output types, covers and tilt**, and
+  inputs of an MQTT device can be added from the panel.
+- **A slat step with a size works on a cover of a slave controller** over CAN.
+- **A remote cover shown in Home Assistant no longer stops the announcements** of what
+  comes after it.
+- **With `send_boneio_autodiscovery` off, a reload no longer announces the controller**
+  to the others.
+- **The scan finds CANopen modules when more than one waits for a number.**
+
+### 🖥️ Panel, saving and backups
+
+- **A change made elsewhere is no longer undone by an open panel.** It takes the stored
+  version, or keeps your unsaved edits and says that the section was changed. Saving one
+  section keeps what is unsaved in the others.
+- **A configuration that does not load can be repaired from the panel**: the file
+  editor, backups and factory reset still open.
+- **Deleting an output no longer removes triple clicks and click sequences from
+  inputs**, or the actions of a cover with the same id.
+- **Deleting an entry no longer changes the values of the ones after it** on the next
+  save.
+- **Automatic turn-off works after the outputs were saved.** It used to fail until a
+  restart, with the output left on.
+- **A new controller configuration starts with clean states**, and restoring the backup
+  of a factory reset made by this version brings the old ones back.
+
+### 🔒 Security
+
+- **`!include` refuses the files that hold keys and passwords**, such as `users.json`,
+  `api_keys.json` and `secrets.yaml`. A configuration that includes one does not load
+  until that line is removed. `!secret` works as before.
+- **The diagnostic bundle no longer carries passwords** from a configuration file that
+  does not parse.
 
 ## v1.7.0.dev7 (2026-12-21) — 1.7 development line
 
