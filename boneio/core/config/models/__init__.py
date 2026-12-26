@@ -113,7 +113,7 @@ def errors_of(section: str, data: Any) -> list[Any]:
 
 
 #: Sections whose entries have actions.
-_WITH_ACTIONS = frozenset({"event", "binary_sensor", "remote_inputs", "virtual_switch", "schedule", "threshold"})
+WITH_ACTIONS = frozenset({"event", "binary_sensor", "remote_inputs", "virtual_switch", "schedule", "threshold"})
 
 
 #: Fields of an entry that nothing read for a while, or that no entity needs to work, and what they may hold.
@@ -145,7 +145,7 @@ def without_unreadable(section: str, data: Any) -> tuple[Any, list[tuple[str, st
             return {key: value for key, value in entry.items() if key not in unread}
 
         return [kept(entry) if isinstance(entry, dict) else entry for entry in data], left_out
-    if section not in _WITH_ACTIONS or not isinstance(data, list):
+    if section not in WITH_ACTIONS or not isinstance(data, list):
         return data, left_out
     from boneio.core.config.models.inputs import HOLD_TIMES, MqttSequences, hold_time
 

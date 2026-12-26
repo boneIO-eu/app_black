@@ -49,6 +49,7 @@ from boneio.const import (
 from boneio.core.cause import caused
 from boneio.core.config import ConfigHelper
 from boneio.core.config.at_start import reasons_of, still_left_out
+from boneio.core.config.coerce import output_command
 from boneio.core.config.migrations import taken_out_of
 from boneio.core.config.models import SECTIONS
 from boneio.core.config.models import build as build_models
@@ -973,6 +974,9 @@ class Manager:
                 parsed_actions[click_type] = []
             for action_definition in actions.get(click_type, []):
                 action = action_definition.get("action")
+                # As the file has it: a hot update parses what no model has read.
+                command = action_definition.get("action_output")
+                command = None if command in (None, "") else output_command(command)
 
                 if action == OUTPUT:
                     # Support both new 'boneio_output' and legacy 'pin' for backward compatibility
@@ -980,7 +984,7 @@ class Manager:
                     stripped_entity_id = registered_id(
                         entity_id, lambda i: self.outputs.get_output(i) or self.outputs.get_output_group(i)
                     )
-                    action_output = str(action_definition.get("action_output") or TOGGLE).upper()
+                    action_output = command or TOGGLE
                     output = self.outputs.get_output(stripped_entity_id) or self.outputs.get_output_group(
                         stripped_entity_id
                     )
@@ -988,7 +992,7 @@ class Manager:
                     if output and melody is not None:
                         # Never without its melody: that would leave the buzzer on.
                         if (not isinstance(output, BuzzerOutput) or melody not in MELODIES
-                                or str(action_definition.get("action_output") or ON).upper() != ON):
+                                or (command or ON) != ON):
                             _LOGGER.warning(
                                 "Melody %s in %s is left out: a buzzer plays one of %s, with action_output ON. "
                                 "%s is not turned on.", melody, pin, ", ".join(MELODIES), entity_id,
@@ -1039,8 +1043,7 @@ class Manager:
 
                 elif action == VIRTUAL_SWITCH:
                     entity_id = action_definition.get("boneio_virtual_switch")
-                    action_output = action_definition.get("action_output", TOGGLE)
-                    action_to_execute = output_actions.get(action_output)
+                    action_to_execute = output_actions.get(command or TOGGLE)
                     # Resolved here so a typo shows up as a warning at config
                     # load rather than as an action that quietly does nothing.
                     if entity_id and action_to_execute and self.virtual_switches.get(entity_id):

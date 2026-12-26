@@ -25,6 +25,13 @@ All notable changes to boneIO Black are documented in this file.
   melody plays once, the output stays off, and it never disturbs the buzzer when that
   is on, for example as an alarm siren.
 
+### 🐛 Fixes
+
+- **`action_output: on` or `off` without quotes in config.yaml no longer stops the
+  start.** YAML reads it as true or false; it now means ON or OFF, in the actions of
+  outputs and of virtual switches. 1.6 did not start with it either, except in
+  `remote_inputs`, where such an action did nothing: it works now.
+
 ## v1.7.0.dev8 (2026-12-26) — 1.7 development line
 
 Eighth build of the 1.7 line, cut from `dev-1.7`: another boneIO Black can be

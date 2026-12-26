@@ -25,6 +25,7 @@ from boneio.core.auth import client_permissions
 from boneio.core.auth.models import Role
 from boneio.core.config import models as config_models
 from boneio.core.config.area_references import AREA_SECTIONS, dangling_area_errors
+from boneio.core.config.coerce import output_command
 from boneio.core.config.config_helper import same_section
 from boneio.core.config.modbus_buses import bus_change_errors, bus_reference_errors
 from boneio.core.config.models.remote_devices import (
@@ -295,8 +296,9 @@ def _without_served_ids(stored: object, data: object) -> object:
 def api_shape(source_config: dict) -> dict:
     """The config as GET /api/config serves it, from the config as loaded.
 
-    Fills in the ids the panel addresses entries by and folds legacy
-    ``actions_<type>`` keys into ``actions``. Every way into the route cache
+    Fills in the ids the panel addresses entries by, folds legacy
+    ``actions_<type>`` keys into ``actions`` and gives an unquoted ``on`` or
+    ``off`` as the command. Every way into the route cache
     goes through here, so the panel and agents get one shape whether the
     cache was filled at start-up or rebuilt after a save.
     """
@@ -364,7 +366,17 @@ def api_shape(source_config: dict) -> dict:
                         # Merge (don't overwrite) in case actions.single already exists
                         existing = entry["actions"].get(act_type, [])
                         entry["actions"][act_type] = existing + entry.pop(flat_key)
+    for section_key in config_models.WITH_ACTIONS.intersection(config_data):
+        config_data[section_key] = _with_commands(config_data[section_key])
     return config_data
+
+
+def _with_commands(value: Any) -> Any:
+    """The entries with an ``action_output`` YAML read as true or false as the command it is."""
+    if isinstance(value, dict):
+        return {k: output_command(v) if k == "action_output" and isinstance(v, bool) else _with_commands(v)
+                for k, v in value.items()}
+    return [_with_commands(v) for v in value] if isinstance(value, list) else value
 
 
 def reads_only(request: Request | None) -> bool:

@@ -23,7 +23,7 @@ from pydantic import (
 )
 
 from boneio.const import MELODIES
-from boneio.core.config.coerce import condition_shape_errors
+from boneio.core.config.coerce import condition_shape_errors, output_command
 from boneio.core.config.models.base import (
     NULL,
     ANY_CASE,
@@ -48,7 +48,7 @@ Elevation = Annotated[Union[float, int], Field(ge=-90, le=90)]
 OutputCommand = Annotated[
     Literal["TOGGLE", "ON", "OFF", "BRIGHTNESS_UP", "BRIGHTNESS_DOWN", "BRIGHTNESS_UP_CYCLE",
             "BRIGHTNESS_DOWN_CYCLE", "SET_BRIGHTNESS", "CYCLE_COLOR", "CYCLE_PRESET"],
-    BeforeValidator(_upper),
+    BeforeValidator(output_command),
     Field(json_schema_extra=ANY_CASE),
 ]
 CoverCommand = Annotated[

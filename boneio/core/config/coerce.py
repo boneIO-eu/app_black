@@ -37,6 +37,13 @@ def one_of(*values, **kwargs):
     return validator
 
 
+def output_command(value: Any) -> str:
+    """An ``action_output`` in capitals. YAML reads an unquoted ``on`` or ``off`` as true or false."""
+    if isinstance(value, bool):
+        return "ON" if value else "OFF"
+    return str(value).upper()
+
+
 def schedule_shape_errors(value: Any, lenient: bool = False) -> list[str]:
     """Why a schedule's trigger does not match its own type; empty when it does.
 
