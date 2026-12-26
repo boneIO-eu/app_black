@@ -395,7 +395,7 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
       {/* Repeat on hold - only for long press actions, hidden when duration thresholds or a delay are set */}
       {isLongPress && !hasDurationThresholds && !action.delay && (
         <div className="form-control mb-3">
-          <label className="label cursor-pointer justify-start gap-3">
+          <label className="label cursor-pointer justify-start gap-3 whitespace-normal">
             <input
               type="checkbox"
               className="checkbox checkbox-primary"
@@ -432,7 +432,7 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
       {/* Delay before execution — inputs (binary sensor and clicks) and virtual switches */}
       {showDelay && (
         <div className="form-control mb-3">
-          <label className="label cursor-pointer justify-start gap-3">
+          <label className="label cursor-pointer justify-start gap-3 whitespace-normal">
             <input
               type="checkbox"
               className="checkbox checkbox-primary"

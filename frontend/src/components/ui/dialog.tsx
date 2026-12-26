@@ -87,7 +87,7 @@ function DialogContent({
           // Base styles
           "settings-scope bg-base-100 text-base-content fixed z-50 w-full border border-base-300 shadow-xl outline-none",
           // Layout
-          "grid gap-4",
+          "grid grid-cols-[minmax(0,1fr)] gap-4",
           // Mobile: bottom sheet
           "bottom-0 inset-x-0 rounded-t-2xl border-b-0 px-6 pb-6 pt-3 max-h-[92vh]",
           // Desktop: centered modal

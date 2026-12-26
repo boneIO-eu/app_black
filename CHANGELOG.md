@@ -15,6 +15,7 @@ All notable changes to boneIO Black are documented in this file.
 
 - **The map on the Location page zooms again**: with its + and − buttons, which did
   nothing, and now with the mouse wheel too.
+- **The "Quick Action" window fits its texts again** and no longer scrolls sideways.
 
 ### 🔔 Buzzer
 
