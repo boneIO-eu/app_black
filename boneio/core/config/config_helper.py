@@ -88,7 +88,7 @@ class ConfigHelper:
         self,
         name: str = BONEIO,
         device_type: str = "boneIO Black",
-        version: str = "0.8",
+        version: str | None = None,
         ha_discovery: bool = True,
         ha_discovery_prefix: str = HOMEASSISTANT,
         network_info: dict | None = None,
@@ -109,7 +109,9 @@ class ConfigHelper:
         native_api_enabled: bool = False,
     ):
         self._name = name
-        self._version = version
+        #: Whether the configuration says the version; what it is without that is only assumed.
+        self.version_given = bool(version)
+        self._version = version or "0.8"
         
         # Generate real serial number from MAC - always required for physical identification
         self._real_serial = get_serial_from_mac(network_info or {})

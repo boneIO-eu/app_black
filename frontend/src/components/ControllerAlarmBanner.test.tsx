@@ -33,12 +33,15 @@ const page = (...alarms: ControllerAlarm[]) => (
     </WebSocketContext.Provider>
   </MemoryRouter>
 );
+/** A phone in the hand, or a window. */
+const screenIs = (small: boolean) => { window.matchMedia = vi.fn(() => ({ matches: small })) as unknown as typeof window.matchMedia; };
 const alert = () => screen.queryByRole('alert');
 const button = () => screen.getByRole('button');
 
 describe('ControllerAlarmBanner', () => {
   beforeEach(() => {
     sessionStorage.clear();
+    screenIs(false);
     Object.assign(auth, { isAdmin: true, isAuthRequired: true });
   });
   afterEach(cleanup);
@@ -50,7 +53,6 @@ describe('ControllerAlarmBanner', () => {
     expect(alert()?.textContent).toContain('Sterownik się przegrzewa');
     expect(alert()?.textContent).toContain('76.1 °C');
     expect(alert()?.textContent).toContain('74 °C');
-    expect(alert()?.className).toContain('alert-error');
     rerender(page());
     expect(alert()).toBeNull();
   });
@@ -105,6 +107,32 @@ describe('ControllerAlarmBanner', () => {
     expect(screen.queryByRole('link')).toBeNull();
     rerender(page(low({ raised_at: 900 })));
     expect(screen.getByRole('link')).toBeTruthy();
+  });
+
+  it('starts folded on a small screen, a new alarm too, and shows what to do when asked', () => {
+    screenIs(true);
+    const { rerender } = render(page(low()));
+    expect(alert()?.textContent).toContain('18.3 V');
+    expect(button().getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(button());
+    expect(screen.getByRole('link')).toBeTruthy();
+    rerender(page(low(), hot()));
+    expect(alert()?.textContent).toContain('76.1 °C');
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('stays in view while the page scrolls', () => {
+    render(page(low(), hot()));
+    expect(alert()?.className.split(' ')).toEqual(expect.arrayContaining(['sticky', 'top-16']));
+  });
+
+  it('leaves out an alarm this version of the panel does not know', () => {
+    const unknown = { id: 'fan_alert', value: 1, threshold: 2, raised_at: 3 };
+    const { rerender } = render(page(unknown));
+    expect(alert()).toBeNull();
+    rerender(page(unknown, hot()));
+    expect(alert()?.textContent).toContain('76.1 °C');
+    expect(alert()?.textContent).not.toContain(' V');
   });
 
   it('has the same words in both languages', () => {

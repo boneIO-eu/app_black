@@ -124,6 +124,8 @@ class SensorManager:
         Args:
             sensors: Dictionary of sensor configurations
         """
+        monitor = self._manager.overheat_monitor
+        own = self._own_temp_sensor(sensors)
         for sensor_type, sensor_list in sensors.items():
             if sensor_type in (LM75, MCP_TEMP_9808):
                 for sensor_config in sensor_list:
@@ -133,6 +135,10 @@ class SensorManager:
                     )
                     if temp_sensor:
                         self._temp_sensors.append(temp_sensor)
+                        if (sensor_type, sensor_config[ADDRESS]) == own and not monitor.attached:
+                            interval = sensor_config.get(UPDATE_INTERVAL, TimePeriod(seconds=60))
+                            temp_sensor._on_temperature = monitor.observe
+                            monitor.attach(interval.total_seconds, temp_sensor.id)
 
     def _create_temp_sensor(self, sensor_type: str, config: dict) -> PCT2075 | MCP9808 | None:
         """Create a temperature sensor instance.
@@ -170,8 +176,6 @@ class SensorManager:
                 filters=config.get(FILTERS, []),
                 unit_of_measurement=config.get("unit_of_measurement", "°C"),
             )
-            interval = config.get(UPDATE_INTERVAL, TimePeriod(seconds=60))
-            self._attach_overheat(temp_sensor, sensor_type, config[ADDRESS], interval.total_seconds)
             payload = ha_sensor_temp_availabilty_message(
                 id=id,
                 name=name,
@@ -196,26 +200,21 @@ class SensorManager:
             )
             return None
 
-    def _attach_overheat(self, sensor, sensor_type: str, address: int, interval: float) -> None:
-        """Feed the overheating monitor from the board's own temperature sensor, and from no other.
+    def _own_temp_sensor(self, sensors: dict) -> tuple[str, int]:
+        """Section and I2C address of the temperature sensor the controller itself has, going by its version.
 
-        Args:
-            sensor: The temperature sensor just configured.
-            sensor_type: Its section, ``lm75`` or ``mcp9808``.
-            address: Its I2C address.
-            interval: Seconds between its readings.
+        Any other one a person added, and it measures something else. A
+        configuration without a version is told apart by what it holds: only
+        versions 0.2 and 0.3 come without an LM75 at 0x48.
         """
-        from boneio.core.manager.overheat_monitor import BOARD_SENSORS
         from boneio.factory_config import HARDWARE_SENSORS
 
-        monitor = self._manager.overheat_monitor
-        if monitor.attached or (sensor_type, address) not in BOARD_SENSORS:
-            return
-        built_with = HARDWARE_SENSORS.get(self._manager._config_helper.version, {}).get("temp_sensor")
-        if built_with == MCP_TEMP_9808 and sensor_type != built_with:
-            return  # an LM75 a person added to a controller that has the MCP9808
-        sensor._on_temperature = monitor.observe
-        monitor.attach(interval, sensor.id)
+        helper = self._manager._config_helper
+        version = helper.version
+        if not helper.version_given and not any(entry.get(ADDRESS) == 0x48 for entry in sensors.get(LM75, [])):
+            version = "0.3"
+        built_with = HARDWARE_SENSORS.get(version, HARDWARE_SENSORS["1.1"])
+        return built_with["temp_sensor"], built_with["temp_address"]
 
     # -------------------------------------------------------------------------
     # INA219 Power Sensors

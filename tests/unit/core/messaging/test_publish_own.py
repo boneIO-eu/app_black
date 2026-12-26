@@ -338,6 +338,14 @@ async def test_nothing_of_the_controller_is_left_on_the_broker(broker, tmp_path,
     assert broker.sent_to(f"{PEER}/discovery/managed_by/{SERIAL}")  # what is another device's still goes out
 
 
+async def test_the_alarm_of_a_sensor_taken_out_leaves_the_broker_and_home_assistant(broker, tmp_path, monkeypatch):
+    left = [f"homeassistant/binary_sensor/{SERIAL}/{alarm}_alert/config" for alarm in ("supply", "overheat")]
+    left += [f"{P}/{alarm}/{what}" for alarm in ("supply", "overheat") for what in ("state", "attributes")]
+    broker.hold(dict.fromkeys(left, '{"state": "ON"}'))
+    async with running(broker, tmp_path, monkeypatch):
+        await until(lambda: not set(left) & set(broker.retained))
+
+
 async def test_home_assistant_drops_an_entity_before_its_state_empties(broker, tmp_path, monkeypatch):
     async with running(broker, tmp_path, monkeypatch) as ctl:
         await settled(ctl)

@@ -450,8 +450,9 @@ class Oled:
         if self._shutdown_state == "confirm":
             if click_type == LONG:
                 # Second long press — enter progress mode
+                # The detector tells no release after a long press, only the time does.
                 self._shutdown_state = "progress"
-                self._cancel_shutdown_timeout()
+                self._start_shutdown_timeout()
                 self._shutdown_last_long_duration = duration
                 self._draw_shutdown_progress(duration)
                 if duration >= self._shutdown_hold_duration:
@@ -548,7 +549,7 @@ class Oled:
             draw.text((22, 54), "Release to cancel", font=fonts["extraSmall"], fill=WHITE)
 
     def _start_shutdown_timeout(self) -> None:
-        """Start a 10-second timeout that cancels the shutdown confirmation.
+        """Start the timeout that cancels the shutdown question, or a second hold that was let go.
 
         If the user doesn't interact within the timeout period,
         the shutdown flow is cancelled and the normal screen is restored.

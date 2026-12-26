@@ -205,7 +205,8 @@ export interface ClientAreasEvent {
 
 /** An alarm about the controller itself that stands: its supply is too low, or it overheats. */
 export interface ControllerAlarm {
-  id: 'supply_alert' | 'overheat_alert';
+  /** `supply_alert` or `overheat_alert`. */
+  id: string;
   /** Volts, or °C whatever unit the sensor is shown in. */
   value: number;
   threshold: number;

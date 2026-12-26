@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from boneio.components.input.detectors import MultiClickDetector
 from boneio.const import LONG, SINGLE
 from boneio.core.manager.display import DisplayManager
 from boneio.core.manager.overheat_monitor import OverheatMonitor
@@ -135,13 +136,40 @@ async def test_nothing_is_drawn_over_the_shutdown_question(home):
     home.oled._check_notice()
     home.oled.clear_notice()    # and the alarm at once back in its place
     assert home.shown()[1] == "Shutdown system?"
-    home.oled._shutdown_state = "confirm"
-    await _press(home.oled, LONG, 1.0)
+
+
+async def test_the_alarm_is_shown_after_a_shutdown_that_was_let_go(home):
+    """With the button's own detector: a hold for the question, a second one let go before it is long enough."""
+    loop = asyncio.get_running_loop()
+    button = MultiClickDetector(loop, lambda click, duration: loop.create_task(_press(home.oled, click, duration)))
+
+    async def hold(seconds):
+        button.handle_raw_state(True)
+        await asyncio.sleep(seconds)
+        button.handle_raw_state(False)
+        await asyncio.sleep(0.5)
+
+    await hold(2.5)
+    assert home.oled._shutdown_state == "confirm"
+    home.oled._shutdown_confirm_timeout = 2.5
+    await hold(1.5)
+    assert home.shown()[0] == "Shutting down..."
     home.supply(16.0)
     home.oled._check_notice()
     assert home.shown()[0] == "Shutting down..."
-    home.oled._cancel_shutdown()
+    await asyncio.sleep(1.5)
     assert home.shown()[-1] == "16.0 V, needs 24 V"
+    assert home.oled._shutdown_state is None
+
+
+async def test_the_second_hold_still_shuts_down(home, monkeypatch):
+    run = MagicMock()
+    monkeypatch.setattr("boneio.hardware.display.oled.subprocess.run", run)
+    home.oled._shutdown_state = "confirm"
+    for duration in (0.5, 1.5, 3.0):
+        await _press(home.oled, LONG, duration)
+    assert run.call_args.args[0] == ["sudo", "shutdown", "-h", "now"]
+    assert home.oled._shutdown_cancel_handle is None
 
 
 async def test_an_alarm_that_rises_during_the_question_is_shown_after_it(home):

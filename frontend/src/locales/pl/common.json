@@ -2189,7 +2189,7 @@
     "supply_title": "Za niskie napięcie zasilania",
     "supply_text": "Sterownik boneIO Black wymaga 24 V DC. Przekaźniki mogą klikać, nie załączając styków. Sprawdź zasilacz.",
     "overheat_title": "Sterownik się przegrzewa",
-    "overheat_text": "Jest zbyt gorący od ponad godziny (limit {{threshold}} °C). Zapewnij przewiew w szafie i sprawdź, co ją nagrzewa. Alarm zniknie, gdy sterownik ostygnie.",
+    "overheat_text": "Sterownik jest zbyt gorący od ponad godziny (limit {{threshold}} °C). Zapewnij przewiew w szafie i sprawdź, co ją nagrzewa. Alarm zniknie, gdy sterownik ostygnie.",
     "details": "Szczegóły",
     "fold": "Zwiń",
     "unfold": "Rozwiń"

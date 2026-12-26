@@ -68,8 +68,8 @@ function configFaults(errors: HardwareError[], t: Translate): string[] {
 }
 
 function alarmLine(err: HardwareError, t: Translate): string {
-  const { title, value, text } = alarmWords(err.id, err.voltage ?? err.temperature, err.threshold, t);
-  return `${title}: ${value}. ${text}`;
+  const words = alarmWords(err.id, err.voltage ?? err.temperature, err.threshold, t);
+  return words ? `${words.title}: ${words.value}. ${words.text}` : err.message;
 }
 
 const HardwareErrors: React.FC<HardwareErrorsProps> = ({ errors }) => {

@@ -2190,7 +2190,7 @@
     "supply_title": "Supply voltage too low",
     "supply_text": "The boneIO Black controller needs 24 V DC. Its relays may click without closing their contacts. Check the power supply.",
     "overheat_title": "The controller is overheating",
-    "overheat_text": "It has been too hot for over an hour (limit {{threshold}} °C). Give the cabinet some air and check what heats it. The alarm goes once the controller has cooled down.",
+    "overheat_text": "The controller has been too hot for over an hour (limit {{threshold}} °C). Give the cabinet some air and check what heats it. The alarm goes once the controller has cooled down.",
     "details": "Details",
     "fold": "Collapse",
     "unfold": "Expand"

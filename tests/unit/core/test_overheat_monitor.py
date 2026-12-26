@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from boneio.core.config.config_helper import ConfigHelper
 from boneio.core.manager import controller_alarm, overheat_monitor
 from boneio.core.manager.overheat_monitor import OverheatMonitor
 
@@ -71,15 +72,15 @@ def test_exactly_74_is_not_above(home):
     assert not home.monitor.raised
 
 
-def test_72_starts_the_hour_again_and_what_lies_between_goes_on_only_once_started(home):
-    home.read(75.0, minutes=50)
-    home.read(72.0)
-    home.read(73.0, minutes=60)     # not started: it was not above 74 since
+def test_only_time_above_74_counts_and_74_starts_the_hour_again(home):
+    home.read(74.125)
+    home.read(73.0, minutes=120)
     assert not home.monitor.raised
-    home.read(75.0, minutes=20)
-    home.read(73.0, minutes=39)
+    home.read(75.0, minutes=59)
+    home.read(74.0)
+    home.read(75.0, minutes=59)
     assert not home.monitor.raised
-    home.read(73.0, minutes=1)
+    home.read(75.0, minutes=1)
     assert home.monitor.raised
 
 
@@ -125,11 +126,19 @@ def test_a_sensor_read_every_half_an_hour_raises_it_as_well(home):
     assert home.monitor.raised
 
 
-def test_what_is_said_holds_between_the_two_temperatures_as_well(home, caplog):
-    home.read(75.0)
-    home.read(73.0, minutes=60)
-    said = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"] + [_errors(home)[0]["message"]]
-    assert len(said) == 2 and all("73.0 °C, the limit is 74 °C" in text for text in said)
+def test_what_is_said_holds_while_it_cools_down_as_well(home):
+    home.read(75.0, minutes=60)
+    home.read(73.0)
+    assert home.monitor.raised
+    assert "73.0 °C, the limit is 74 °C" in _errors(home)[0]["message"] and "limit 74 °C" in home.monitor.describe()
+    assert home.monitor.display_lines()[1] == "73.0 °C, ends at 72 °C"
+
+
+@pytest.mark.parametrize("minutes", [5, 7, 45])
+def test_a_sensor_whose_every_second_reading_fails_raises_it(home, minutes):
+    home.monitor.attach(minutes * 60)
+    home.read(80.0, minutes=60 + 2 * minutes, every=2 * minutes)
+    assert home.monitor.raised
 
 
 def test_a_new_value_is_told_while_it_stands_and_the_state_is_not_repeated(home):
@@ -160,34 +169,52 @@ async def test_without_the_sensor_an_alarm_left_on_the_broker_is_cleared(home):
     assert home.monitor.describe() == "not measured (no board temperature sensor)"
 
 
-def _attach(home, *sensors, version="1.1"):
+LM75, MCP = ("lm75", 0x48), ("mcp9808", 0x18)
+
+
+def _fed_by(home, monkeypatch, *configured, version="1.1", broken=()):
+    """Which of the configured sensors feeds the monitor, by section and address; None when none does."""
     from boneio.core.manager.sensors import SensorManager
+    from boneio.core.utils import TimePeriod
+    from boneio.hardware.sensor.temperature.mcp9808 import MCP9808
+    from boneio.hardware.sensor.temperature.pct2075 import PCT2075
 
-    manager = object.__new__(SensorManager)
-    home.manager.overheat_monitor = home.monitor
-    home.manager._config_helper.version = version
-    home.monitor.attached = False
-    manager._manager = home.manager
-    made = []
-    for section, address in sensors:
-        made.append(SimpleNamespace(id=f"{section}{address}", _on_temperature=None))
-        manager._attach_overheat(made[-1], section, address, 60)
-    return [sensor._on_temperature is not None for sensor in made]
+    for section, sensor in (("lm75", PCT2075), ("mcp9808", MCP9808)):
+        fault = OSError(121, "Remote I/O error") if section in broken else None
+        monkeypatch.setattr(sensor, "SensorClass", MagicMock(__name__=section, side_effect=fault))
+    manager = MagicMock(_config_helper=ConfigHelper(name="x", version=version), _hardware_errors=[])
+    manager.append_task = lambda coro, name, **_: None
+    manager.overheat_monitor = monitor = OverheatMonitor(manager)
+    sensors = object.__new__(SensorManager)
+    sensors._manager, sensors._temp_sensors = manager, []
+    sections = {"lm75": [], "mcp9808": []}
+    for section, address in configured:
+        sections[section].append(
+            {"id": f"{section} {address}", "address": address, "update_interval": TimePeriod(minutes=20)}
+        )
+    sensors._configure_temp_sensors(sections)
+    fed = [sensor for sensor in sensors._temp_sensors if sensor._on_temperature is not None]
+    assert monitor.attached == bool(fed) and len(fed) <= 1
+    if not fed:
+        return None
+    assert fed[0]._on_temperature == monitor.observe and monitor.sensor_id == fed[0].id
+    assert monitor._max_gap == 3000
+    return next((section, address) for section, address in configured if f"{section}{address}" == fed[0].id)
 
 
-def test_only_the_boards_own_sensor_feeds_it(home):
-    assert _attach(home, ("lm75", 0x49), ("mcp9808", 0x48), ("lm75", 0x18), ("lm75", 0x48)) == [False, False, False, True]
-    assert home.monitor.sensor_id == "lm7572"
-    assert _attach(home, ("mcp9808", 0x18)) == [True]
+@pytest.mark.parametrize(("version", "own"), [("0.2", MCP), ("0.3", MCP), ("0.4", LM75), ("0.8", LM75), ("1.1", LM75)])
+async def test_only_the_sensor_a_controller_of_that_version_has_feeds_it(home, monkeypatch, version, own):
+    added = MCP if own == LM75 else LM75
+    assert _fed_by(home, monkeypatch, added, own, version=version) == own
+    assert _fed_by(home, monkeypatch, added, version=version) is None
+    assert _fed_by(home, monkeypatch, own, added, version=version, broken=[own[0]]) is None
+    assert _fed_by(home, monkeypatch, ("lm75", 0x49), ("mcp9808", 0x19), version=version) is None
 
 
-def test_one_sensor_feeds_it_never_two(home):
-    assert _attach(home, ("lm75", 0x48), ("mcp9808", 0x18)) == [True, False]
-
-
-@pytest.mark.parametrize("version", ["0.2", "0.3"])
-def test_an_lm75_added_to_a_controller_that_came_without_one_is_not_its_own(home, version):
-    assert _attach(home, ("lm75", 0x48), ("mcp9808", 0x18), version=version) == [False, True]
+async def test_without_a_version_the_mcp9808_is_its_own_only_when_no_lm75_is_configured_at_its_place(home, monkeypatch):
+    assert _fed_by(home, monkeypatch, LM75, MCP, version=None) == LM75
+    assert _fed_by(home, monkeypatch, LM75, MCP, version=None, broken=["lm75"]) is None
+    assert _fed_by(home, monkeypatch, ("lm75", 0x49), MCP, version=None) == MCP
 
 
 async def test_it_takes_what_was_measured_not_what_the_filters_make_of_it():
@@ -241,23 +268,3 @@ def test_the_panel_can_name_the_sensor_and_tell_a_new_alarm_from_the_old_one(hom
     home.read(70.0)
     home.read(75.0, minutes=60)
     assert home.monitor.panel_entry()["raised_at"] != first["raised_at"]
-
-
-async def test_the_configured_sensor_is_attached_with_its_interval_and_id(home, monkeypatch):
-    from boneio.core.manager.sensors import SensorManager
-    from boneio.core.utils import TimePeriod
-    from boneio.hardware.sensor.temperature.pct2075 import PCT2075
-
-    monkeypatch.setattr(PCT2075, "SensorClass", MagicMock(__name__="PCT2075"))
-    home.manager.overheat_monitor = home.monitor
-    home.monitor.attached = False
-    home.manager._i2cbusio = home.manager._message_bus = home.manager.event_bus = MagicMock()
-    home.manager.append_task = lambda coro, name, **_: None
-    home.manager._config_helper.device_type = "32x10a"
-    manager = object.__new__(SensorManager)
-    manager._manager = home.manager
-    sensor = manager._create_temp_sensor(
-        "lm75", {"id": "Board temperature", "address": 0x48, "update_interval": TimePeriod(minutes=20)}
-    )
-    assert sensor is not None and sensor._on_temperature == home.monitor.observe
-    assert home.monitor.attached and home.monitor.sensor_id == sensor.id and home.monitor._max_gap == 1800

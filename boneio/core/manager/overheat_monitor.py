@@ -4,17 +4,17 @@ The board's own temperature sensor, and no other a person added, feeds
 :meth:`OverheatMonitor.observe` with what it measured, in °C, before any
 filter of its entry. The rule:
 
-- A reading above :data:`HOT_CELSIUS` starts the hour. From then on it runs
-  at every reading above :data:`RECOVER_CELSIUS`, also between the two. A
-  reading between them starts nothing.
+- Only time above :data:`HOT_CELSIUS` counts. One reading at or below it, and
+  the hour starts from nothing.
 - The alarm rises at the first reading at or after :data:`HOT_SECONDS`.
-- One reading at or below :data:`RECOVER_CELSIUS` ends the alarm, and the
-  hour starts from nothing.
+- Once it stands, one reading at or below :data:`RECOVER_CELSIUS` ends it; in
+  between it stands.
 - A failed reading is no reading: it does not reach the monitor. The time
   between two readings counts only when they are at most
-  :data:`MAX_GAP_SECONDS` apart, or one and a half times the interval the
-  sensor is read at, whichever is longer. A longer gap is left out of the
-  hour, for nobody measured it; what was counted before it stays.
+  :data:`MAX_GAP_SECONDS` apart, or two and a half times the interval the
+  sensor is read at, whichever is longer: one failed reading in between is
+  no gap. A longer one is left out of the hour, for nobody measured it; what
+  was counted before it stays.
 
 Time is monotonic, so a clock set right after the start changes nothing. A
 restart of the application starts the hour again.
@@ -35,8 +35,6 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-#: The board's own temperature sensor, by section and I2C address; which of the two depends on its version.
-BOARD_SENSORS = frozenset({("lm75", 0x48), ("mcp9808", 0x18)})
 #: The controller is too hot above this.
 HOT_CELSIUS = 74.0
 #: The alarm ends at this or below.
@@ -74,7 +72,7 @@ class OverheatMonitor(ControllerAlarm):
         """
         self.attached = True
         self.sensor_id = sensor_id
-        self._max_gap = max(MAX_GAP_SECONDS, 1.5 * interval)
+        self._max_gap = max(MAX_GAP_SECONDS, 2.5 * interval)
 
     def observe(self, celsius: float) -> None:
         """Take one reading.
@@ -85,22 +83,21 @@ class OverheatMonitor(ControllerAlarm):
         now = time.monotonic()
         gap, self._read_at = now - self._read_at, now
         self.value = celsius
-        if celsius <= RECOVER_CELSIUS:
-            self._hot_for = None
-            if self.raised:
-                _LOGGER.info("Controller temperature back to %.1f °C", celsius)
-                self._since = None
-                self._set(False)
-            return
-        if self._hot_for is None:
-            if celsius > HOT_CELSIUS:
-                self._hot_for = 0.0
-            return
-        if gap <= self._max_gap:
-            self._hot_for += gap
         if self.raised:
-            self._refresh()
-        elif self._hot_for >= HOT_SECONDS:
+            if celsius <= RECOVER_CELSIUS:
+                _LOGGER.info("Controller temperature back to %.1f °C", celsius)
+                self._hot_for = self._since = None
+                self._set(False)
+            else:
+                self._refresh()
+            return
+        if celsius <= HOT_CELSIUS:
+            self._hot_for = None
+        elif self._hot_for is None:
+            self._hot_for = 0.0
+        elif gap <= self._max_gap:
+            self._hot_for += gap
+        if self._hot_for is not None and self._hot_for >= HOT_SECONDS:
             _LOGGER.warning(
                 "The controller has been too hot for an hour: %.1f °C, the limit is %.0f °C. "
                 "Give the cabinet air and check what heats it.",
