@@ -16,6 +16,9 @@ All notable changes to boneIO Black are documented in this file.
 - **The map on the Location page zooms again**: with its + and − buttons, which did
   nothing, and now with the mouse wheel too.
 - **The "Quick Action" window fits its texts again** and no longer scrolls sideways.
+- **Covers on other devices have a panel of their own**, "Remote covers", as remote
+  outputs do. Grouped by area, one that has an area stays in it.
+- **The buttons of a cover with slats stay inside its card.**
 
 ### 🔔 Buzzer
 

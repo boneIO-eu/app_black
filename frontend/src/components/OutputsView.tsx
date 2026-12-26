@@ -243,6 +243,12 @@ export default function OutputsView({error}: {error: string | null}) {
     return allCovers;
   }, [covers, remoteDevices]);
 
+  // Covers on other devices have a panel of their own, as remote outputs do.
+  const [localCovers, remoteCovers] = useMemo(() => {
+    const isRemote = (cover: CoverState) => !!cover.remote_target || cover.id.startsWith('remote_');
+    return [validCovers.filter((c) => !isRemote(c)), validCovers.filter(isRemote)];
+  }, [validCovers]);
+
   const handleViewToggle = (gridView: boolean) => {
     setIsGrid(gridView);
     localStorage.setItem('outputViewMode', gridView ? 'grid' : 'list');
@@ -292,7 +298,9 @@ export default function OutputsView({error}: {error: string | null}) {
       ? 'virtual_switch'
       : card.type === 'cover' && validCovers.find(c => c.id === card.id)?.members
         ? 'cover_group'
-        : card.type;
+        : card.type === 'cover' && validCovers.find(c => c.id === card.id)?.remote_target
+          ? 'remote_outputs'
+          : card.type;
     navigate(`/settings/${section}?edit=${encodeURIComponent(card.id)}`);
     closeCard();
   }, [card.id, card.type, categorizedOutputs, validCovers, navigate, closeCard]);
@@ -498,8 +506,8 @@ export default function OutputsView({error}: {error: string | null}) {
     />
   );
 
-  // Everything local, room by room. Remote (CAN) outputs carry no area and
-  // keep their own panel either way.
+  // Everything local, room by room, with the remote covers that were given a
+  // room. Remote (CAN) outputs carry no area and keep their own panel either way.
   const areaGroups = useMemo(() => {
     if (!groupedByArea) return [];
     const tiles: AreaTile[] = [
@@ -508,14 +516,16 @@ export default function OutputsView({error}: {error: string | null}) {
       ),
       ...validGroups.map((group): AreaTile => ({ kind: 'group', group })),
       ...stateOnlyOutputs.map((output): AreaTile => ({ kind: 'output', output, stateOnly: true })),
-      ...validCovers.map((cover): AreaTile => ({ kind: 'cover', cover })),
+      ...[...localCovers, ...remoteCovers.filter((c) => c.area)].map((cover): AreaTile => ({ kind: 'cover', cover })),
     ];
     return groupByArea(
       tiles,
       (tile) => (tile.kind === 'output' ? tile.output.area : tile.kind === 'group' ? tile.group.area : tile.cover.area),
       areas,
     );
-  }, [groupedByArea, categorizedOutputs, validGroups, stateOnlyOutputs, validCovers, areas]);
+  }, [groupedByArea, categorizedOutputs, validGroups, stateOnlyOutputs, localCovers, remoteCovers, areas]);
+
+  const shownRemoteCovers = groupedByArea ? remoteCovers.filter((c) => !c.area) : remoteCovers;
 
   /**
    * Render a section with outputs
@@ -698,14 +708,14 @@ export default function OutputsView({error}: {error: string | null}) {
           {renderOutputSection('valve', categorizedOutputs.valve, toggleOutput)}
 
           {/* Covers */}
-          {validCovers.length > 0 && (
+          {localCovers.length > 0 && (
             <>
               <EntityGrid
                 isGrid={isGrid}
                 title={getCategoryLabel('cover')}
                 gridClassName={cn(ENTITY_GRID_CLASS, "grid-cols-1")}
               >
-                {validCovers.map(renderCoverCard)}
+                {localCovers.map(renderCoverCard)}
               </EntityGrid>
             </>
           )}
@@ -750,6 +760,22 @@ export default function OutputsView({error}: {error: string | null}) {
                 ))}
               </EntityGrid>
             </>
+          )}
+
+          {/* Remote covers; grouped by area, those with a room are in it */}
+          {shownRemoteCovers.length > 0 && (
+            <EntityGrid
+              isGrid={isGrid}
+              title={
+                <>
+                  <FaWifi className="text-primary" />
+                  {t('outputs.remote_covers')}
+                </>
+              }
+              gridClassName={cn(ENTITY_GRID_CLASS, "grid-cols-1")}
+            >
+              {shownRemoteCovers.map(renderCoverCard)}
+            </EntityGrid>
           )}
 
         </div>

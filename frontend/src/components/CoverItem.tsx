@@ -98,24 +98,31 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
         </div>
       )}
       <div className={`${isGrid ? (embedded ? '' : 'mt-3') : 'flex flex-col items-end gap-2 min-w-64'}`}>
-        <div className="flex gap-2">
+        {/* Five of them on a venetian: they share the width of a narrow card. */}
+        <div className="flex gap-2 w-full">
           <button
-            className="px-3 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex-1 min-w-0 max-w-14 flex justify-center px-2 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
             onClick={() => action(cover.id, cover.name, 'open')}
+            title={t('covers.open')}
+            aria-label={t('covers.open')}
             disabled={blocked || cover.current_operation === 'opening' || (cover.state === 'open' && cover.position === 100)}
           >
             <LuArrowUpNarrowWide />
           </button>
           <button
-            className="px-3 py-1 bg-gray-500 hover:bg-gray-600 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex-1 min-w-0 max-w-14 flex justify-center px-2 py-1 bg-gray-500 hover:bg-gray-600 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
             onClick={() => action(cover.id, cover.name, 'stop')}
+            title={t('covers.stop')}
+            aria-label={t('covers.stop')}
             disabled={blocked || cover.current_operation === 'idle'}
           >
             <FaStop />
           </button>
           <button
-            className="px-3 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex-1 min-w-0 max-w-14 flex justify-center px-2 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
             onClick={() => action(cover.id, cover.name, 'close')}
+            title={t('covers.close')}
+            aria-label={t('covers.close')}
             // A venetian down at 0% with open slats can still close them.
             disabled={blocked || cover.current_operation === 'closing' || (cover.state === 'closed' && cover.position === 0 && !cover.tilt)}
           >
@@ -124,7 +131,7 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
           {isVenetian &&
             (<>
               <button
-                className="px-3 py-1 bg-purple-500 hover:bg-purple-600 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
+                className="flex-1 min-w-0 max-w-14 flex justify-center px-2 py-1 bg-purple-500 hover:bg-purple-600 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => handleTiltStep(0)}
                 disabled={blocked || cover.current_operation !== 'idle'}
                 title={t('covers.tilt_down')}
@@ -132,7 +139,7 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
                 <LuArrowDownLeft />
               </button>
               <button
-                className="px-3 py-1 bg-purple-500 hover:bg-purple-600 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
+                className="flex-1 min-w-0 max-w-14 flex justify-center px-2 py-1 bg-purple-500 hover:bg-purple-600 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
                 onClick={() => handleTiltStep(100)}
                 disabled={blocked || cover.current_operation !== 'idle'}
                 title={t('covers.tilt_up')}

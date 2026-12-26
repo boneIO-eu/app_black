@@ -51,7 +51,7 @@ describe('CoverItem for a cover group', () => {
     render(<CoverItem cover={group({ available: false, current_operation: 'idle', position: 50 })}
       action={vi.fn()} isGrid error={null} memberStates={states} />);
     expect(screen.getByText('covers.unavailable')).toBeTruthy();
-    const controls = screen.getAllByRole('button').filter((b) => !b.getAttribute('aria-label'));
+    const controls = screen.getAllByRole('button').filter((b) => b.getAttribute('aria-label') !== 'covers.show_members');
     expect(controls.length).toBeGreaterThan(0);
     controls.forEach((b) => expect((b as HTMLButtonElement).disabled).toBe(true));
     // The members can still be looked at.
