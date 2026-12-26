@@ -496,9 +496,10 @@ class BoneIOAlarmPanel:
         self._state_manager.write_now()
 
     def _keep_triggered(self) -> None:
-        """Store that the alarm is triggered, with its outputs and those it had on before a restart that are missing since."""
+        """Store that the alarm is triggered, with its outputs, those gone while it has them on and those missing since a restart."""
         stored = self._state_manager.get(attr_type=ALARM_PHASE_SECTION, attr=self._id) if self._state_manager else None
-        self._keep_phase(TRIGGERED, [*(o.output.id for o in self.outputs), *self._still_missing(stored)])
+        own = [o.output.id for o in self._outputs if not o.gone or o.output.id in self._turned_on]
+        self._keep_phase(TRIGGERED, own + self._still_missing(stored))
 
     def _forget_phase(self) -> None:
         """Store that nothing goes on any more; with it goes whatever state was saved just before.

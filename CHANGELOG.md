@@ -117,8 +117,9 @@ Worth a look on every controller; the rest needs nothing from you.
   saved as on only the first comes on.
 - **An output that fails to be set up works on as before the save.** One deleted while an
   alarm, watering, heating or a timer had it on is turned off when that ends, and stays
-  off when it is added back. A LED on a PCA9685 works without
-  `percentage_default_brightness`.
+  off when it is added back. If its terminal has another output by then, the watering,
+  thermostat or gate that still names the old one does not switch it. A LED on a PCA9685
+  works without `percentage_default_brightness`.
 - **Limits of a long press:** after a double or single click the hold that follows counts,
   and 0 is no limit. For a button on a CAN module or on another boneIO Black over CAN the
   time of a hold is not known, and the panel says so.

@@ -1040,7 +1040,7 @@ class OutputManager:
         self._take_over_timed_turns(replaced)
         for output_id, old in replaced.items():
             if output_id not in self._outputs and not getattr(old, "is_remote", False):
-                old.gone = functools.partial(self._gone_is_turned_off, output_id, old)
+                old.gone = functools.partial(self._gone_is_switched, output_id, old)
         
         # FOURTH: Reload output groups with new output references
         self._outputs_group = output_groups
@@ -1108,17 +1108,19 @@ class OutputManager:
         """
         self._manager._state_manager.save_to_the_end(attr_type=OUTPUT, attribute=output_id, value=False)
 
-    def _gone_is_turned_off(self, output_id: str, output: BasicOutput) -> bool:
-        """Leave an output that is gone off; whether its terminal is to be switched, which another output may drive by now.
+    def _gone_is_switched(self, output_id: str, output: BasicOutput, on: bool) -> bool:
+        """Save what an output that is gone is turned to; whether to switch its terminal, which another output may drive by now.
 
-        One that is there again under this id is no other: whoever turned the
-        old one on, as a gate with its pulse, still turns that one off.
+        Not turned on then either: it could not be turned off again. One that is
+        there again under this id is no other: whoever turned the old one on, as
+        a gate with its pulse, still turns that one off.
         """
-        if output_id not in self._outputs:  # else it came back, and is followed again
-            self.leave_off(output_id)
-        return not any(
+        free = not any(
             name != output_id and getattr(other, "terminal", None) == output.terminal for name, other in self._outputs.items()
         )
+        if output_id not in self._outputs:  # else it came back, and is followed again
+            self._manager._state_manager.save_to_the_end(attr_type=OUTPUT, attribute=output_id, value=on and free)
+        return free
 
     def _prune_expander_groups(self) -> None:
         """Drop deleted or moved outputs from ``grouped_outputs_by_expander``.

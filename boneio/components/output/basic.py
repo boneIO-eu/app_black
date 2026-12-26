@@ -95,8 +95,9 @@ class BasicOutput(BasicMqtt):
             self._adjustable_duration_enabled = False
         self._state = ON if restored_state else OFF
         #: Set once no output has this id any more; asked as whoever still
-        #: holds this one turns it off, and says whether to switch the terminal.
-        self.gone: Callable[[], bool] | None = None
+        #: holds this one turns it on (True) or off, and says whether to switch
+        #: the terminal, which another output may have by now.
+        self.gone: Callable[[bool], bool] | None = None
         self._momentary_action = None
         #: (ON or OFF it follows, when it runs) of the timed turn still to be done.
         self._momentary_due: tuple[str, datetime] | None = None
@@ -208,8 +209,12 @@ class BasicOutput(BasicMqtt):
         """Turn on the relay asynchronously.
 
         Returns:
-            True if the relay was turned on, False if blocked by interlock.
+            True if the relay was turned on, False if blocked by interlock or
+            if this output is gone and its terminal is another one's.
         """
+        if self.gone is not None and not self.gone(True):
+            _LOGGER.warning("Not turning on %s: it is not configured any more and another output has its terminal.", self.id)
+            return False
         can_turn_on = self.check_interlock()
         if can_turn_on:
             try:
@@ -231,7 +236,7 @@ class BasicOutput(BasicMqtt):
         """Turn off the relay asynchronously; one taken out of the configuration only if its terminal is still its own."""
         if self.gone is not None:
             timestamp = timestamp or time.time()  # a time given: no turn on is armed after it
-            if not self.gone():
+            if not self.gone(False):
                 self._state = OFF
                 return
         try:

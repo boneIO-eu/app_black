@@ -515,8 +515,15 @@ class Manager:
     async def _turn_off_leftovers(self) -> None:
         """Turn off what belongs to something that is not running after a restart. Never raises."""
         for name in ("templates", "irrigation"):
+            owner = getattr(self, name)
             try:
-                await getattr(self, name).turn_off_leftovers()
+                await owner.turn_off_leftovers()
+                # A valve, relay or heater that is not there now would come on by
+                # itself when it is put back. An alarm sees to its own.
+                for (_, kind), errors in owner.failed_at_start.items():
+                    for output_id in {i for error in errors for i in as_reason(error).lacks or ()}:
+                        if kind != "alarm_outputs" and self._state_manager.get(attr_type=OUTPUT, attr=output_id):
+                            self.outputs.leave_off(output_id)
             except Exception:
                 _LOGGER.exception("Could not turn off what a restart left on in %s", name)
 

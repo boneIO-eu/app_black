@@ -84,6 +84,14 @@ class Black:
         await self.calm()
         await self.bus.stop()
 
+    async def power_cut(self) -> None:
+        """Nothing is turned off or told, what was saved is there, and the relays fall off."""
+        await self.calm()
+        await self.states.save_state()
+        await self.bus.stop()
+        self.expander.pins.clear()
+        await self.start()
+
     async def restart(self) -> None:
         await self.stop()
         await self.start()
@@ -229,12 +237,12 @@ async def test_whatever_the_order_disarmed_means_quiet(black, seed):
     one = await black(LOUD, GARAGE)
     done: list[str] = []
     for _ in range(14):
-        what = dice.choice(["take", "put_back", "TRIGGER", OFF, OFF, "restart"])
+        what = dice.choice(["take", "put_back", "TRIGGER", OFF, OFF, "restart", "power_cut"])
         name = dice.choice(["siren", "lamp"])
         alarm = dice.choice(["alarm", "garage"])
         done.append(f"{what} {name if what in ('take', 'put_back') else alarm}")
-        if what == "restart":
-            await one.restart()
+        if what in ("restart", "power_cut"):
+            await getattr(one, what)()
         elif what in ("take", "put_back"):
             await getattr(one, what)(name)
         else:
@@ -323,10 +331,7 @@ async def test_what_an_alarm_that_is_gone_too_had_on_stays_off(black):
     await one.order("TRIGGER")
     await one.take("siren", "lamp")
     one.template = ()
-    await one.states.save_state()
-    await one.bus.stop()
-    one.expander.pins.clear()
-    await one.start()
+    await one.power_cut()
     await one.put_back("siren", "lamp")
     assert one.on() == []
 
@@ -340,3 +345,95 @@ async def test_an_output_nobody_turned_off_keeps_its_state(black):
     assert json.loads((one.path / "state.json").read_text())["output"]["motor"] is True
     await one.put_back("motor")
     assert one.on() == ["motor"]
+
+
+# ── another output on the terminal ───────────────────────────────────────
+
+
+async def rename(one: Black, name: str) -> None:
+    """The way the panel and the API tell people to change an id: remove the entry, add one on its terminal."""
+    del one.entries[name]
+    one.entries["other"] = {**one.entry(name), "id": "other"}
+    await one.save()
+
+
+@pytest.mark.parametrize("running", [False, True], ids=["before", "while watering"])
+async def test_no_valve_stays_open_when_its_terminal_has_another_output(black, running):
+    one = await black(GARDEN)
+    garden = one.manager.irrigation.controllers["garden"]
+    if running:
+        await garden.start_full_cycle()
+        await until(lambda: one.on() == ["valve_1", "pump"])
+    await rename(one, "valve_1")
+    if not running:
+        await garden.start_full_cycle()
+        await one.calm()
+    assert "valve_1" not in one.on()
+    await garden.full_stop()
+    await one.calm()
+    assert one.on() == []
+
+
+@pytest.mark.parametrize("running", [False, True], ids=["before", "while heating"])
+async def test_no_heater_stays_on_when_its_terminal_has_another_output(black, running):
+    one = await black(HEATING)
+    heating = one.manager.templates.thermostat_manager.get("heating")
+    if running:
+        heating.update_sensor_temperature("t1", 5.0)
+        await until(lambda: one.on() == ["heater"])
+    await rename(one, "heater")
+    heating.update_sensor_temperature("t1", 4.0)
+    await one.calm()
+    heating.update_sensor_temperature("t1", 40.0)
+    await one.calm()
+    assert one.on() == []
+
+
+async def test_no_gate_relay_stays_on_when_its_terminal_has_another_output(black):
+    one = await black({**GATE, "pulse_duration": "50ms"})
+    await rename(one, "motor")
+    await one.manager.templates.gate_manager.get("gate").handle_command("", "OPEN")
+    await asyncio.sleep(0.1)
+    await one.calm()
+    assert one.on() == []
+
+
+# ── it goes on without its output ────────────────────────────────────────
+
+
+async def test_a_heater_that_is_put_back_while_it_is_cold_heats(black):
+    one = await black(HEATING)
+    heating = one.manager.templates.thermostat_manager.get("heating")
+    heating.update_sensor_temperature("t1", 5.0)
+    await until(lambda: one.on() == ["heater"])
+    await one.take("heater")
+    heating.update_sensor_temperature("t1", 40.0)
+    await until(lambda: one.on() == [])
+    heating.update_sensor_temperature("t1", 5.0)
+    await until(lambda: one.on() == ["heater"])
+    await one.put_back("heater")
+    assert one.on() == ["heater"]
+
+
+@pytest.mark.parametrize("again", ["TRIGGER", "siren"])
+async def test_a_light_that_is_gone_is_not_forgotten_over_a_power_cut(black, again):
+    one = await black(LOUD)
+    await one.order("TRIGGER")
+    await one.take("siren", "lamp")
+    await (one.order("TRIGGER") if again == "TRIGGER" else one.put_back("siren"))
+    await one.power_cut()
+    await one.order(OFF)
+    await one.put_back("siren", "lamp")
+    assert one.on() == []
+
+
+async def test_what_was_on_at_a_power_cut_stays_off_when_it_is_put_back(black):
+    """Neither the watering nor the pulse goes on after it, so nothing would ever turn them off."""
+    one = await black(GARDEN, {**GATE, "pulse_duration": "10s"})
+    await one.manager.irrigation.controllers["garden"].start_full_cycle()
+    await one.manager.templates.gate_manager.get("gate").handle_command("", "OPEN")
+    await until(lambda: one.on() == ["motor", "valve_1", "pump"])
+    await one.take("motor", "valve_1", "pump")
+    await one.power_cut()
+    await one.put_back("motor", "valve_1", "pump")
+    assert one.on() == []
