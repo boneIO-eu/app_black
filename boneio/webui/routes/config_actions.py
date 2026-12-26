@@ -76,7 +76,7 @@ async def validate_device_type_change(request: dict = Body(...)):
 
     try:
         config_file = _get_app_state().yaml_config_file
-        current_config = load_config_from_file(config_file)
+        current_config = load_config_from_file(config_file, left_out=[])
     except Exception as e:
         reason = getattr(e, "reason", e)  # only an administrator gets here
         _LOGGER.error("Failed to load current config: %s", reason)
@@ -997,7 +997,7 @@ async def get_input_binding_targets():
     Returns:
         Counts and the modes that make sense for this device.
     """
-    config = load_config_from_file(_get_app_state().yaml_config_file) or {}
+    config = load_config_from_file(_get_app_state().yaml_config_file, left_out=[]) or {}
     outputs, covers = bindable_targets(config)
     free_inputs = [i for i in _board_inputs(config) if i.lower() not in taken_inputs(config)]
 
@@ -1047,7 +1047,7 @@ async def apply_input_bindings(request: dict = Body(...)):
         raise HTTPException(status_code=400, detail="restore_state must be a boolean")
 
     config_file = _get_app_state().yaml_config_file
-    config = load_config_from_file(config_file) or {}
+    config = load_config_from_file(config_file, left_out=[]) or {}
     outputs, covers = bindable_targets(config)
 
     written = {}

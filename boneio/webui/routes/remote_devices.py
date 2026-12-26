@@ -320,7 +320,7 @@ async def discover_esphome(request: ESPHomeDiscoverRequest):
         from boneio.webui.routes.config_core import _get_app_state
 
         request = unmask_esphome_credentials(
-            request, load_config_from_file(_get_app_state().yaml_config_file)
+            request, load_config_from_file(_get_app_state().yaml_config_file, left_out=[])
         )
 
     _LOGGER.info("Discovering ESPHome entities at %s:%d", request.host, request.port)
