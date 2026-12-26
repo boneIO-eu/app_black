@@ -613,7 +613,8 @@ async def test_an_output_of_an_alarm_removed_while_it_sounds_and_put_back(home, 
         assert manager.failed_reloads == {} and alarm.state == "triggered"
         await until(lambda: manager.outputs.get_output("siren").state == "ON")
         await alarm.handle_command("", '{"action": "DISARM", "code": "1234"}')
-        assert manager.outputs.get_output("siren").state == "OFF"
+        # Turning it on as it came back may still be under way; it is turned off right after.
+        await until(lambda: manager.outputs.get_output("siren").state == "OFF")
 
 
 async def test_a_dead_expander_is_one_cause_and_what_follows_from_it(home, monkeypatch):

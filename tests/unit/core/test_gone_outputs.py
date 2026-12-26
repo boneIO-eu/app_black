@@ -10,12 +10,15 @@ from __future__ import annotations
 import asyncio
 import json
 import random
+import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import yaml
 
+from boneio.components.output.mcp import MCPOutput
 from boneio.core.config.config_helper import ConfigHelper
 from boneio.core.events import EventBus
 from boneio.core.manager import outputs as outputs_module
@@ -476,3 +479,27 @@ async def test_a_thermostat_that_does_not_start_keeps_no_alarm_from_starting(bla
     with pytest.raises(OSError):  # whoever called tries again
         await Manager.start_automations(one.manager)
     assert started == ["alarm", "gate", "irrigation"]
+
+
+async def test_a_siren_put_back_is_silent_when_the_disarm_overtakes_its_slow_relay(black, monkeypatch):
+    """Its turning on is still under way as the alarm ends: whatever ends last, it ends off."""
+    one = await black(LOUD)
+    await one.order("TRIGGER")
+    await one.take("siren")
+    turn_on, under_way = MCPOutput.turn_on, threading.Event()
+
+    def slowly(self, timestamp=None):
+        under_way.set()
+        time.sleep(0.15)
+        turn_on(self, timestamp)
+
+    monkeypatch.setattr(MCPOutput, "turn_on", slowly)
+    one.entries["siren"] = one.entry("siren")
+    one.write()
+    one.manager._config_helper.reload_config()
+    await one.outputs.reload_outputs()
+    await until(under_way.is_set)
+    await one.order(OFF)  # returns while the relay is still being switched on
+    await asyncio.sleep(0.3)
+    await one.calm()
+    assert one.on() == [] and one.outputs.get_output("siren").state == "OFF"
