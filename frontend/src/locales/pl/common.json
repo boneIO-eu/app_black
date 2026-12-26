@@ -218,6 +218,7 @@
     "mqtt_payload_on": "Wartość włączenia",
     "mqtt_payload_off": "Wartość wyłączenia",
     "mqtt_payload_hint": "Własne słowa stanu, np. triggered albo disarmed. Wpisz tylko jedno, a każda inna wartość będzie stanem przeciwnym. Puste oba = on/off, true/false, 1/0, pressed/released. Wielkość liter bez znaczenia.",
+    "remote_own_actions": "Akcje ustawione tutaj wykonuje ten sterownik, niezależnie od akcji, które to wejście ma na tamtym sterowniku. Zmiana na jednym nie zmienia drugiego.",
     "remote_button_note": "To przycisk, który sam wysyła kliknięcia. Ustaw tryb zdarzenia, inaczej nie zadziała.",
     "remote_button_timings": "Kliknięcia rozpoznaje tamten sterownik, dlatego czasy ustawia się na jego wejściu.",
     "remote_hold_hint": "Żeby akcja działała przez cały czas trzymania, wejście na tamtym sterowniku musi mieć „Tryb MQTT Długiego Naciśnięcia” ustawiony na „Periodyczny”."

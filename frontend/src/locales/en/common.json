@@ -218,6 +218,7 @@
     "mqtt_payload_on": "On value",
     "mqtt_payload_off": "Off value",
     "mqtt_payload_hint": "Your device's own state words, e.g. triggered or disarmed. Fill in only one and every other value is the opposite state. Both empty = on/off, true/false, 1/0, pressed/released. Case does not matter.",
+    "remote_own_actions": "The actions set here are run by this controller, in addition to those the input has on the other one. A change on one of them does not change the other.",
     "remote_button_note": "This is a button that sends clicks itself. Set the event mode, otherwise it will not work.",
     "remote_button_timings": "That controller detects the clicks, so the timings are set on its input.",
     "remote_hold_hint": "For an action to work the whole time the button is held, the input on that controller needs its “Long Press MQTT Mode” set to “Periodic”."

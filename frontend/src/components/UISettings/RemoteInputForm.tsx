@@ -139,6 +139,9 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
   const isController = data.remote_source === 'boneio_api';
   const controllerInputs = (isController && remoteDevice?._inputs) || [];
   const isButton = isRemoteButton(allRemoteDevices, data);
+  // That controller runs the actions it has for this input itself, whatever is set here.
+  const onOtherBlack = isController || canBlack
+    || (data.remote_source === 'mqtt' && !!remoteDevice && (remoteDevice.device_type ?? 'boneio_black') === 'boneio_black');
   const listNote = listNoteKey(remoteDevice, controllerInputs);
   const isMissing = isController && missingThere(remoteDevice, controllerInputs, data.input_id);
   // An action that goes on while the button is held needs that controller to keep telling of the hold.
@@ -485,6 +488,9 @@ const RemoteInputForm: React.FC<RemoteInputFormProps> = ({
           )}
           {isButton && mode !== 'event' && (
             <NoticeCallout variant="warning" className="mt-2" message={t('inputs.remote_button_note')} />
+          )}
+          {onOtherBlack && data.input_id && (
+            <p className="text-xs text-base-content/60 mt-2">{t('inputs.remote_own_actions')}</p>
           )}
           {attemptedSubmit && !data.input_id && (
             <label className="label">

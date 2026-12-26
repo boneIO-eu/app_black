@@ -215,6 +215,14 @@ describe('RemoteInputForm', () => {
     expect(switcher()).toBeTruthy();
   });
 
+  it('says whose actions these are, once an input is chosen', () => {
+    show(cellar(), { name: '' });
+    expect(screen.queryByText('inputs.remote_own_actions')).toBeNull();
+    cleanup();
+    show(cellar(), { input_id: 'stairs', name: 'Stairs', mode: 'event' });
+    expect(screen.getByText('inputs.remote_own_actions')).toBeTruthy();
+  });
+
   it('says when the list is older and when the input is gone there', () => {
     show(cellar({ _link: 'api_off' }), { input_id: 'old', name: 'Old' });
     expect(screen.getByText('remote_devices.list_stored')).toBeTruthy();

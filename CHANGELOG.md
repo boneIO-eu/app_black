@@ -60,6 +60,8 @@ All notable changes to boneIO Black are documented in this file.
 - **A save of the remote devices keeps what is known of their covers**: position and
   slats. A new command to a remote cover also cancels the slats still to be put back.
 - **Remote covers are no longer offered to other controllers**, which could not use them.
+- **The form of a remote input says whose actions it sets**: those of this controller, in
+  addition to what the input does on the other one.
 
 ### 🔔 Buzzer
 
@@ -97,7 +99,7 @@ All notable changes to boneIO Black are documented in this file.
   supply is too low, with the value and what to do. It folds, and goes by itself. The
   controller's temperature is red on the Sensors page.
 - **Both alarms are on the display (OLED)**, with the value, for as long as they last.
-  The button still shows the other screens. The setup and update notices go first.
+  The button still shows the other screens. Only the notice of an update goes first.
 
 ## v1.7.0.dev8 (2026-12-26) — 1.7 development line
 
