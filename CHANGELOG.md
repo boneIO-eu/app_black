@@ -170,7 +170,8 @@ All notable changes to boneIO Black are documented in this file.
   hold was held up on the network for half a second.
 - **An action added, changed or deleted right from an input says when it does not
   run.** It was saved, but when the controller could not apply it only the log said
-  so. The panel now shows the reason as after any other save. An input whose ID
+  so, also when the input only works after a restart. The panel now shows the reason
+  as after any other save. An input whose ID
   has a capital letter takes the change at once too; before, it waited for a restart.
 - **What did not come up at a start is told, not only logged.** A cover, group,
   thermostat, alarm, gate, irrigation controller, schedule, threshold, sensor,

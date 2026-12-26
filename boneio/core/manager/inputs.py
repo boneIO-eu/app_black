@@ -302,15 +302,11 @@ class InputManager:
             if input_device:
                 self._inputs[input_device.id] = input_device
                 if errors is not None and reload_config:
-                    from boneio.hardware.gpio.input import get_gpio_manager
-
                     # The lines are requested once, at the start, and an input stays on the one it was made for.
                     if existing_input is not None and existing_input.pin != pin:
                         raise NotApplied(
                             f"it stays on pin {existing_input.pin}; it moves to {pin} after a restart", restart=True)
-                    if not get_gpio_manager().is_pin_registered(pin):
-                        raise NotApplied(
-                            f"its pin {pin} was not in use at the start; it works after a restart", restart=True)
+                    self.refuse_unused_pin(pin)
 
         configured: set[str] = set()  # by this reload
 
@@ -649,6 +645,14 @@ class InputManager:
             if device is not None and get_gpio_manager().is_unread(device.pin):
                 found.append(input_id)
         return found
+
+    @staticmethod
+    def refuse_unused_pin(pin: str) -> None:
+        """Raise NotApplied for a pin added since the start: the lines are requested once, then."""
+        from boneio.hardware.gpio.input import get_gpio_manager
+
+        if not get_gpio_manager().is_pin_registered(pin):
+            raise NotApplied(f"its pin {pin} was not in use at the start; it works after a restart", restart=True)
 
     def send_current_state_for_input(self, input_id: str) -> bool:
         """Schedule sending current GPIO state for a specific input.

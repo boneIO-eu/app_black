@@ -118,6 +118,20 @@ class TestTheRunningInput:
             assert failed["section"] == "event" and failed["error"].startswith("input 'IN_01': ") and why in failed["error"]
 
 
+    def test_an_input_whose_pin_is_not_read_yet_waits_for_a_restart(self, store):
+        from boneio.exceptions import NotApplied
+
+        manager = store["app_state"].manager
+        device = manager.inputs._inputs["IN_01"] = MagicMock(pin="P8_1")
+        manager.inputs.refuse_unused_pin.side_effect = NotApplied("its pin P8_1 was not in use", restart=True)
+        for change, payload in self._changes():
+            answer = run(change(payload))
+            assert answer["applied"] is False and answer["not_applied"][0]["error"].restart
+            device.set_actions.assert_called_once()  # it has them from the restart on all the same
+            device.set_actions.reset_mock()
+        manager.inputs.refuse_unused_pin.assert_called_with("P8_1")
+
+
 class TestProbability:
     """An action that runs in three firings of ten is still that after something else is saved."""
 
