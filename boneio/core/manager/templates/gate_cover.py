@@ -99,14 +99,18 @@ class GateCoverManager:
             open_id = config.get("open_output", "")
             close_id = config.get("close_output", "")
             stop_id = config.get("stop_output", "")
-            if open_id:
-                open_output = self._manager.outputs.get_output(open_id)
-                if open_output is None:
-                    raise NotApplied(f"open_output '{open_id}' not found", lacks=[open_id])
-            if close_id:
-                close_output = self._manager.outputs.get_output(close_id)
-                if close_output is None:
-                    raise NotApplied(f"close_output '{close_id}' not found", lacks=[close_id])
+            open_output = self._manager.outputs.get_output(open_id) if open_id else None
+            close_output = self._manager.outputs.get_output(close_id) if close_id else None
+            absent = {
+                key: output_id
+                for key, output_id, output in (
+                    ("open_output", open_id, open_output), ("close_output", close_id, close_output),
+                )
+                if output_id and output is None
+            }
+            if absent:
+                raise NotApplied("; ".join(f"{key} '{output_id}' not found" for key, output_id in absent.items()),
+                                 lacks=absent.values())
             if stop_id:
                 stop_output = self._manager.outputs.get_output(stop_id)
                 if stop_output is None:

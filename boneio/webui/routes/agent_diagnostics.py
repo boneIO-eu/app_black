@@ -14,6 +14,7 @@ one word. Two rules hold for both answers:
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import time
 from collections.abc import Callable, Iterable
@@ -45,12 +46,21 @@ LOW_DISK_BYTES = 200 * 1024 * 1024
 Found = list[dict[str, str]] | str
 
 
+#: An id longer than any that is meant to be read.
+_LONG = re.compile(r"[^\s'\";,]{65,}")
+
+
+def _short(name: str) -> str:
+    return name if len(name) <= 64 else name[:63] + "…"
+
+
 def _problem(what: str, do: str, since: str | None = None) -> dict[str, str]:
-    return {"what": " ".join(what.split()), **({"since": since} if since else {}), "do": do}
+    what = _LONG.sub(lambda word: _short(word[0]), " ".join(what.split()))
+    return {"what": what, **({"since": since} if since else {}), "do": do}
 
 
 def _names(names: Iterable[str], most: int = 8) -> str:
-    return _listed([f"'{name}'" for name in names], most)
+    return _listed([f"'{_short(str(name))}'" for name in names], most)
 
 
 def _listed(known: list[str], most: int = 8, between: str = ", ") -> str:
@@ -142,7 +152,7 @@ def _configuration(manager: Any) -> Found:
     for section, whys in manager.faults.items():
         faults = []
         for why in whys:
-            only_follows = dead and why.lacks is not None and all(output.lower() in dead for output in why.lacks)
+            only_follows = why.lacks is not None and all(output.lower() in dead for output in why.lacks)
             (follows if only_follows else faults).append(why.told())
         if faults:
             sections.setdefault("; ".join(faults), []).append(entry_sections(section))
@@ -157,8 +167,9 @@ def _configuration(manager: Any) -> Found:
     ]
     if follows:
         found.insert(0, _problem(
-            f"for want of the outputs that do not work: {_listed(follows, between='; ')}",
-            "Change nothing in these entries: they work again with those outputs, after a restart.",
+            f"only for want of the outputs or covers that do not work: {_listed(follows, between='; ')}",
+            "Change nothing in these entries. Put right what they need, told beside this: after an expander and its "
+            "outputs restart the controller; after a cover's own entry save these again.",
         ))
     return found
 
@@ -210,7 +221,7 @@ def _modbus(manager: Any) -> Found:
                          "It goes on when they are closed, by itself after a few minutes.")]
     found = [
         _problem(
-            f"Modbus device '{device.name}' (id '{device.id}') does not answer, or not all of it",
+            f"Modbus device '{_short(device.name)}' (id '{device.id}') does not answer, or not all of it",
             "Check that it has power, the A and B wires, and address, bus and model in modbus_devices.",
             at(device.failing_since) if device.failing_since is not None else None,
         )
@@ -247,9 +258,9 @@ def _remote_devices(manager: Any) -> Found:
         elif device.reachable is not None:
             trouble = _LINKS.get(getattr(device, "link", None))
             if trouble is None:
-                offline.append(f"'{device.name}'" + (f" (since {at(device.lost_at)})" if device.lost_at else ""))
+                offline.append(f"'{_short(device.name)}'" + (f" (since {at(device.lost_at)})" if device.lost_at else ""))
             else:
-                found.append(_problem(f"the controller '{device.name}' {trouble}",
+                found.append(_problem(f"the controller '{_short(device.name)}' {trouble}",
                                       "In the panel: Settings > Connections > Remote Devices.",
                                       device.since.astimezone().strftime("%Y-%m-%d %H:%M:%S")))
     if offline:

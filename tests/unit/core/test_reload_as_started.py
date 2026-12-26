@@ -352,7 +352,15 @@ async def test_a_mistyped_action_left_out_at_a_start_is_shown_until_it_is_put_ri
         await manager._reload_by_button("input", manager.inputs.reload_inputs)
         assert [e.get("place") for e in manager.shown_errors] == ["actions.single[0]"] and "input" in manager.failed_reloads
 
+        at_start = manager.failed_reloads["input"].for_readers
         assert "event" in await reload(manager, MISTYPED)
+        assert manager.failed_reloads["input"].for_readers == at_start and "it has no 'boneio_output'" in at_start
+        # Another fault beside it, whose words quote what was written, is not for a reader; that there is one is.
+        await reload(manager, MISTYPED.replace("id: btn\n", "id: btn\n    bounce_time: hunter2\n", 1))
+        told = manager.failed_reloads["input"]
+        assert at_start in told.for_readers and "administrator" in told.for_readers
+        assert "hunter2" in told and "hunter2" not in told.for_readers
+        await reload(manager, MISTYPED)
         (shown,) = manager.shown_errors  # told once, now as the reload found it
         assert shown["section"] == "input" and "event 'btn': event[0].actions.single[0].boneio_output" in shown["message"]
 

@@ -18,7 +18,7 @@ from boneio.core.cause import caused
 from boneio.core.config.yaml_util import section_as_started
 from boneio.core.utils import TimePeriod, ensure_time_period, strip_accents
 from boneio.core.utils.util import registered_id
-from boneio.exceptions import CoverConfigurationException, FailedAtStart, Reason, StartErrors, goes_on, raise_failed, reason_of
+from boneio.exceptions import CoverConfigurationException, FailedAtStart, Reason, StartErrors, goes_on, joined, raise_failed, reason_of
 from boneio.integration import ha_cover_availabilty_message
 from boneio.integration.homeassistant import ha_cover_with_tilt_availabilty_message, set_meta
 
@@ -67,6 +67,21 @@ class CoverManager:
 
         _LOGGER.info("CoverManager initialized with %d covers", len(self._covers))
 
+    @staticmethod
+    def _configured_id(cfg: dict) -> str:
+        """The id a cover registers under."""
+        if cfg.get(ID):
+            return strip_accents(str(cfg[ID]))
+        return f"cover_{cfg.get('open_relay', '')}_{cfg.get('close_relay', '')}".lower().replace(" ", "_")
+
+    def is_down(self, cover_id: str) -> bool:
+        """Whether a cover or cover group is configured and did not come up: why is told of itself."""
+        config = self._manager._config_helper.get_config() or {}
+        known = {self._configured_id(cfg) for cfg in config.get(COVER) or () if isinstance(cfg, dict)}
+        known |= self._remote_cover_ids(config)
+        known |= {strip_accents(str(cfg[ID])) for cfg in config.get("cover_group") or () if cfg.get(ID)}
+        return self.get_controllable(cover_id) is None and strip_accents(str(cover_id)) in known
+
     def _configure_covers(self, reload_config: bool = False, errors: list[str] | None = None) -> None:
         """Configure covers.
 
@@ -86,14 +101,7 @@ class CoverManager:
 
             # Remove covers that are no longer in config: as written, since one
             # whose entry does not read goes on as it was.
-            new_ids = set()
-            for _cfg in config.get(COVER) or []:
-                if _cfg.get(ID):
-                    new_ids.add(strip_accents(str(_cfg[ID])))
-                else:
-                    _open = str(_cfg.get("open_relay", ""))
-                    _close = str(_cfg.get("close_relay", ""))
-                    new_ids.add(f"cover_{_open}_{_close}".lower().replace(" ", "_"))
+            new_ids = {self._configured_id(cfg) for cfg in config.get(COVER) or []}
 
             # Remote covers are not in this section; they have their own reload.
             removed_ids = [
@@ -116,26 +124,20 @@ class CoverManager:
             open_relay = self._manager.outputs.get_output(open_relay_id)
             close_relay = self._manager.outputs.get_output(close_relay_id)
 
-            # Generate ID from relays if not provided
-            if _config.get(ID):
-                _id = strip_accents(_config[ID])
-            else:
-                # Auto-generate ID from open_relay and close_relay
-                _id = f"cover_{open_relay_id}_{close_relay_id}".lower().replace(" ", "_")
+            _id = self._configured_id(_config)
 
             # Get display name (falls back to ID)
             _name = _config.get(NAME) or _id
 
-            if not open_relay:
-                _LOGGER.error("Can't configure cover %s. Open relay doesn't exist.", _id)
+            absent = [
+                Reason(f"{which} relay '{relay_id}' not found", lacks=[relay_id])
+                for which, relay_id, relay in (("open", open_relay_id, open_relay), ("close", close_relay_id, close_relay))
+                if not relay
+            ]
+            if absent:
+                _LOGGER.error("Can't configure cover %s: %s", _id, joined(absent))
                 if errors is not None:
-                    errors.append(Reason(f"cover '{_id}': open relay '{open_relay_id}' not found", lacks=[open_relay_id]))
-                continue
-
-            if not close_relay:
-                _LOGGER.error("Can't configure cover %s. Close relay doesn't exist.", _id)
-                if errors is not None:
-                    errors.append(Reason(f"cover '{_id}': close relay '{close_relay_id}' not found", lacks=[close_relay_id]))
+                    errors.append(joined(absent, f"cover '{_id}'"))
                 continue
 
             try:
@@ -589,11 +591,9 @@ class CoverManager:
         config = self._manager._config_helper.get_config() or {}
         configured = {strip_accents(str(entry[ID])) for entry in config.get("cover_group") or () if entry.get(ID)}
         there = self._remote_cover_ids(config) | self._covers.keys()
-        # A cover that is configured and not there is told of itself.
-        known = {strip_accents(str(entry[ID])) for entry in config.get(COVER) or () if entry.get(ID)}
         return [
             Reason(f"cover group '{group_id}': none of its covers exists: {', '.join(group.members)}",
-                   lacks=() if known.issuperset(group.members) else None)
+                   lacks=() if all(map(self.is_down, group.members)) else None)
             for group_id, group in self._groups.items()
             if group_id in configured and there.isdisjoint(group.members)
         ]

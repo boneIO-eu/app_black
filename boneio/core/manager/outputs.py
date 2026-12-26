@@ -282,9 +282,8 @@ class OutputManager:
         """Configure output groups; ``errors`` as in :meth:`_initialize_outputs`."""
         _LOGGER.info("Configuring output groups. Found %d groups in config.", len(self._outputs_group))
         
-        def get_outputs(group_id, output_list):
+        def get_outputs(group_id, output_list, left_out):
             outputs = []
-            left_out = []
             for x in output_list:
                 x = registered_id(x, self._outputs.get)
                 if x in self._outputs:
@@ -308,12 +307,13 @@ class OutputManager:
             group_copy = group.copy()
             
             member_ids = group_copy.pop("outputs")
-            members = get_outputs(group_copy.get(ID), member_ids)
+            left_out: list[Reason] = []
+            members = get_outputs(group_copy.get(ID), member_ids, left_out)
             if not members:
                 _LOGGER.warning(
                     "Output group %s doesn't have any members. Omitting.", group_copy.get(ID)
                 )
-                raise NotApplied("no output is left in it", lacks=())  # each is told of already
+                raise NotApplied("no output is left in it", lacks=joined(left_out).lacks if left_out else None)
             
             _id = sanitize_string(group_copy.pop(ID))
             _name = group_copy.pop("name", _id)

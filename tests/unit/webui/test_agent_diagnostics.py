@@ -121,7 +121,7 @@ async def test_every_trouble_is_told_with_what_to_do(home, monkeypatch):
         for words in (
             "the supply is 11.6 V, below 20 V", "output expander 'mcp1' at address 0x20 did not answer",
             "at the start; without it these outputs do not work: 'lamp', 'fan'", "presses are not read on inputs 'btn', 'door'",
-            "for want of the outputs that do not work: output group 'both'", f"schedule 'night': {HIDDEN}",
+            "for want of the outputs or covers that do not work: output group 'both'", f"schedule 'night': {HIDDEN}",
             "saved changes in mqtt run only after a restart; event 'btn': it moves to P8_10 after a restart "
             "(section event or binary_sensor)", "Zigbee devices 'socket' cannot be reached",
             "Modbus device 'Meter' (id 'meter') does not answer", "CAN: it did not start", "clock is not set", "90 MB free",
@@ -329,6 +329,59 @@ template:
         shown = [error for error in ctl.manager.shown_errors if "'lamp'" in error["message"]]
         assert [error["type"] for error in shown if "group" not in error["message"] and "energy" not in error["message"]] == ["output"]
         assert "its expander is not available" in ctl.manager.failed_reloads["output"]  # the save is told all the same
+
+
+DEAD = """
+output_group: [{id: both, outputs: [lamp, fan]}, {id: mixed, outputs: [lamp, gone]}]
+cover:
+  - {id: blind, open_relay: up, close_relay: down, open_time: 1s, close_time: 1s}
+  - {open_relay: down, close_relay: up, open_time: 1s, close_time: 1s}
+  - {id: half, open_relay: up, close_relay: gone, open_time: 1s, close_time: 1s}
+cover_group: [{id: nameless, covers: [blind, cover_down_up]}]
+template:
+  - {id: gate, platform: gate_cover, control_mode: separate, open_output: up, close_output: gone}
+schedule:
+  - {id: down, name: down, trigger: {type: time, at: '20:00'}, actions: [{action: cover, boneio_cover: blind}, {action: output, boneio_output: both}]}
+  - {id: noname, name: noname, trigger: {type: time, at: '20:00'}, actions: [{action: cover, boneio_cover: cover_down_up}]}
+  - {id: typo, name: typo, trigger: {type: time, at: '20:00'}, actions: [{action: cover, boneio_cover: blnd}]}
+"""
+
+
+async def test_what_only_follows_is_told_apart_from_what_is_mistyped(home, monkeypatch):
+    from boneio.core.manager import outputs
+
+    monkeypatch.setitem(outputs._EXPANDER_CLASS, "mcp", MagicMock(side_effect=OSError(121, "hunter2")))
+    monkeypatch.setattr(agent, "_listed", lambda known, most=8, between=", ": between.join(known))
+    monkeypatch.setattr(application, "CONFIG", application.CONFIG + DEAD)
+    async for ctl in home():
+        _, follows, *faults = [problem["what"] for problem in (await ctl.ask())["problems"]]
+        follows, faults = follows + ";", "; ".join(faults) + ";"
+        for why in ("cover 'blind': open relay 'up' not found; close relay 'down' not found;", "cover group 'nameless': ",
+                    "schedule 'down': ", "schedule 'noname': "):
+            assert why in follows and why not in faults, why
+        for why in ("cover 'half': open relay 'up' not found; close relay 'gone' not found;",
+                    "gate cover 'gate': open_output 'up' not found; close_output 'gone' not found;",
+                    "output group 'mixed': output 'gone' not found;", "schedule 'typo': "):
+            assert why in faults and why not in follows, why
+
+
+async def test_what_needs_a_cover_that_is_down_is_right_without_a_dead_expander_too(home, monkeypatch):
+    monkeypatch.setattr(application, "CONFIG", application.CONFIG + """
+cover: [{id: blind, open_relay: gone, close_relay: down, open_time: 1s, close_time: 1s}]
+schedule:
+  - {id: down, name: down, trigger: {type: time, at: '20:00'}, actions: [{action: cover, boneio_cover: blind}]}
+""")
+    async for ctl in home():
+        follows, fault = (await ctl.ask())["problems"]
+        assert "schedule 'down'" in follows["what"] and "Change nothing" in follows["do"]
+        assert fault["what"] == "cover 'blind': open relay 'gone' not found"
+
+
+def test_one_long_name_is_cut_and_not_the_list():
+    long = "x" * 300
+    assert agent._names([long, "lamp"]) == f"'{'x' * 63}…', 'lamp'"
+    told = agent._problem(f"cover '{long}': open relay '{long}' not found; cover 'b': no", "y")["what"]
+    assert told == f"cover '{'x' * 63}…': open relay '{'x' * 63}…' not found; cover 'b': no"
 
 
 def test_a_long_list_ends_with_how_many_more_there_are():

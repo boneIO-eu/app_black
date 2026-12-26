@@ -25,7 +25,7 @@ from boneio.core.config.write_lock import CONFIG_WRITE_LOCK
 from boneio.core.config.yaml_compat import FastSafeDumper, FastSafeLoader
 from boneio.core.utils import TimePeriod
 from boneio.core.utils.naming import resolve_id
-from boneio.exceptions import ConfigurationException, joined
+from boneio.exceptions import HIDDEN, ConfigurationException, Reason, joined
 from boneio.version import __version__
 
 _LOGGER = logging.getLogger(__name__)
@@ -730,8 +730,21 @@ def normalize_section(section: str, data: Any, left_out: list[str] | None = None
         elif left_out is not None:
             name = (entry.get("id") or entry.get("name") or "") if isinstance(entry, dict) else ""
             # The errors quote what was written, whatever it was.
-            left_out.append(joined(errors, f"{section} '{name}'"))
+            left_out.append(Reason(joined(errors, f"{section} '{name}'"), _mistyped_for_readers(section, entry)))
     return kept
+
+
+def _mistyped_for_readers(section: str, entry: Any) -> str:
+    """What a reader is told of an entry that does not read: of a mistyped action the same as at a start."""
+    from boneio.core.config import models
+    from boneio.core.config.migrations.v8_dead_entries import left_out_at_start
+
+    name = (entry.get("id") or entry.get("name") or "") if isinstance(entry, dict) else ""
+    doc = {section: [copy.deepcopy(entry)]}
+    told = [item["message"] for item in left_out_at_start(doc)] if isinstance(entry, dict) else []
+    if models.read(section, doc[section], at_start=True)[1]:
+        told.append(f"{section} '{name}': {HIDDEN}")
+    return "; ".join(told)
 
 
 def ids_unread(written: list, read: list) -> set[str]:

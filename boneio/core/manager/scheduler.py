@@ -41,7 +41,7 @@ from boneio.core.manager.action_conditions import (
 )
 from boneio.core.utils.naming import resolve_id
 from boneio.core.utils.sun import FACADE_EVENTS
-from boneio.exceptions import EntriesFailed, FailedAtStart, NotApplied, Reason, StartErrors, goes_on, reason_of
+from boneio.exceptions import EntriesFailed, FailedAtStart, NotApplied, Reason, StartErrors, goes_on, joined, reason_of
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
@@ -323,14 +323,27 @@ class Scheduler:
                 "Schedule '%s' has no usable actions; it will not be armed.", entry.id
             )
             if errors is not None and entry.config_enabled and config.get("actions"):
-                needed = [isinstance(action, dict) and action.get("boneio_output") for action in config["actions"]]
-                errors.append(Reason(f"schedule '{entry.id}': none of its actions can run",
-                                     lacks=map(str, needed) if all(needed) else None))
+                errors.append(joined(
+                    [Reason("none of its actions can run", lacks=self._lacked_by(config["actions"]))],
+                    f"schedule '{entry.id}'",
+                ))
             # After the restore, deliberately: a schedule with nothing to
             # do stays unarmed no matter what anyone switched on.
             entry.enabled = False
         entry.condition = precompile_conditions(config, self._manager.sun)
         self._entries.append(entry)
+
+    def _lacked_by(self, actions: list) -> set[str] | None:
+        """What actions that all came to nothing are for want of (see ``Reason.lacks``); None when one is wrong itself."""
+        outputs = set()
+        for action in actions:
+            if not isinstance(action, dict):
+                return None
+            if output := action.get("boneio_output"):
+                outputs.add(str(output))
+            elif not (action.get("boneio_cover") and self._manager.covers.is_down(str(action["boneio_cover"]))):
+                return None
+        return outputs
 
     # ── persistence ──────────────────────────────────────────────────────
 
