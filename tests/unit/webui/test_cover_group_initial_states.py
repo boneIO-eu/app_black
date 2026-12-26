@@ -16,8 +16,9 @@ def make_group(members):
     )
 
 
-async def dump(groups):
+async def dump(groups, alarms=()):
     snapshot = MagicMock()
+    snapshot.alarms_message.return_value = {"event_type": "controller_alarms", "alarms": list(alarms)}
     snapshot._startup_complete = True
     snapshot.inputs.get_inputs_list.return_value = []
     snapshot.outputs.get_all_outputs.return_value = {}
@@ -47,6 +48,12 @@ async def test_dump_sends_group_state_with_members_and_tilt_before_states_sent()
     assert state["members"] == ["a", "b"] and state["kind"] == "venetian"
     assert state["position"] == 50 and state["tilt"] == 30 and state["area"] == "salon"
     assert sent.index(states[0]) < sent.index({"event_type": "states_sent"})
+
+
+async def test_dump_tells_the_controllers_alarms_also_that_there_are_none():
+    """A panel that was away when an alarm ended would show it for good."""
+    for alarms in ([], [{"id": "supply_alert"}]):
+        assert {"event_type": "controller_alarms", "alarms": alarms} in await dump({}, alarms)
 
 
 async def test_dump_sends_unavailable_group_at_its_members_last_position():

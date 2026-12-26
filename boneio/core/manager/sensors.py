@@ -170,6 +170,8 @@ class SensorManager:
                 filters=config.get(FILTERS, []),
                 unit_of_measurement=config.get("unit_of_measurement", "°C"),
             )
+            interval = config.get(UPDATE_INTERVAL, TimePeriod(seconds=60))
+            self._attach_overheat(temp_sensor, sensor_type, config[ADDRESS], interval.total_seconds)
             payload = ha_sensor_temp_availabilty_message(
                 id=id,
                 name=name,
@@ -193,6 +195,27 @@ class SensorManager:
                 }
             )
             return None
+
+    def _attach_overheat(self, sensor, sensor_type: str, address: int, interval: float) -> None:
+        """Feed the overheating monitor from the board's own temperature sensor, and from no other.
+
+        Args:
+            sensor: The temperature sensor just configured.
+            sensor_type: Its section, ``lm75`` or ``mcp9808``.
+            address: Its I2C address.
+            interval: Seconds between its readings.
+        """
+        from boneio.core.manager.overheat_monitor import BOARD_SENSORS
+        from boneio.factory_config import HARDWARE_SENSORS
+
+        monitor = self._manager.overheat_monitor
+        if monitor.attached or (sensor_type, address) not in BOARD_SENSORS:
+            return
+        built_with = HARDWARE_SENSORS.get(self._manager._config_helper.version, {}).get("temp_sensor")
+        if built_with == MCP_TEMP_9808 and sensor_type != built_with:
+            return  # an LM75 a person added to a controller that has the MCP9808
+        sensor._on_temperature = monitor.observe
+        monitor.attach(interval, sensor.id)
 
     # -------------------------------------------------------------------------
     # INA219 Power Sensors

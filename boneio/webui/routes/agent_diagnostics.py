@@ -24,6 +24,7 @@ from typing import Any
 from fastapi import APIRouter, Query
 
 from boneio.core.config.sections import entry_sections
+from boneio.core.manager.overheat_monitor import HOT_CELSIUS
 from boneio.core.manager.supply_monitor import LOW_VOLTS
 from boneio.core.utils.problem_log import PROBLEMS, at
 from boneio.exceptions import Reason
@@ -115,13 +116,28 @@ def _supply(manager: Any) -> Found:
     monitor = manager.supply_monitor
     if not monitor.attached:
         return NOT_USED
-    if monitor.voltage is None:
+    if monitor.value is None:
         return "unknown"
-    if not monitor.low:
+    if not monitor.raised:
         return []
     return [_problem(
-        f"the supply is {monitor.voltage:.1f} V, below {LOW_VOLTS:.0f} V: relays may click without switching",
-        "The person checks the power supply: the controller needs 24 V.", at(monitor.low_since),
+        f"the supply is {monitor.value:.1f} V, below {LOW_VOLTS:.0f} V: relays may click without switching",
+        "The person checks the power supply: the controller needs 24 V.", at(monitor.raised_since),
+    )]
+
+
+def _temperature(manager: Any) -> Found:
+    monitor = manager.overheat_monitor
+    if not monitor.attached:
+        return NOT_USED
+    if monitor.value is None:
+        return "unknown"
+    if not monitor.raised:
+        return []
+    return [_problem(
+        f"the controller is overheating for over an hour: {monitor.value:.1f} °C, the limit is {HOT_CELSIUS:.0f} °C",
+        "The person gives the cabinet air, keeps the controller away from what gets hot and checks what it feeds; the "
+        "alarm ends by itself once it has cooled down.", at(monitor.raised_since),
     )]
 
 
@@ -284,6 +300,7 @@ def _disk(manager: Any) -> Found:
 #: In the order the problems are told: what stops the most comes first.
 PARTS: dict[str, Callable[[Any], Found]] = {
     "supply": _supply,
+    "temperature": _temperature,
     "hardware": _hardware,
     "inputs": _inputs,
     "configuration": _configuration,

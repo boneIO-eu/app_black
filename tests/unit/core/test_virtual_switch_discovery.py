@@ -15,7 +15,7 @@ from boneio.core.manager.manager import Manager
 
 SUBSYSTEMS = (
     "outputs inputs covers sensors modbus display update_manager "
-    "security_alert supply_monitor templates irrigation"
+    "security_alert supply_monitor overheat_monitor templates irrigation"
 ).split()
 
 

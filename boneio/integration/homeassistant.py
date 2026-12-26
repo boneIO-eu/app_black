@@ -1764,43 +1764,67 @@ def ha_security_alert_availability_message(
     return msg
 
 
-def ha_supply_alert_availability_message(
-    config_helper: ConfigHelper,
-    **kwargs,
+def _ha_controller_alarm_message(
+    config_helper: ConfigHelper, id: str, name: str, topic: str, icon: str, **kwargs
 ) -> HomeAssistantDiscoveryMessage:
-    """Create the Supply voltage binary_sensor (diagnostic) for HA.
-
-    ``device_class: problem``, ON while the supply is too low for the 24 V
-    relays; the last reading and the threshold ride on the attributes topic.
+    """A ``problem`` binary_sensor (diagnostic) for an alarm about the controller itself.
 
     Args:
         config_helper: ConfigHelper instance.
+        id: The entity's id.
+        name: Its name.
+        topic: Where below the prefix its state and attributes are.
+        icon: Its icon.
         **kwargs: Additional fields forwarded to ``ha_availabilty_message``.
 
     Returns:
-        HA discovery message dict for the supply binary_sensor.
+        HA discovery message dict.
     """
-    topic = config_helper.topic_prefix
+    topic = f"{config_helper.topic_prefix}/{topic}"
 
     msg = ha_availabilty_message(
-        id="supply_alert",
+        id=id,
         source="system",
-        name="Supply voltage",
+        name=name,
         entity_type="binary_sensor",
         config_helper=config_helper,
         device_type="update",
         **kwargs,
     )
-    msg["state_topic"] = f"{topic}/supply/state"
+    msg["state_topic"] = f"{topic}/state"
     msg["value_template"] = "{{ value_json.state }}"
     msg["payload_on"] = "ON"
     msg["payload_off"] = "OFF"
-    msg["json_attributes_topic"] = f"{topic}/supply/attributes"
-    msg["icon"] = "mdi:power-plug-battery"
+    msg["json_attributes_topic"] = f"{topic}/attributes"
+    msg["icon"] = icon
     msg["entity_category"] = "diagnostic"
     msg["device_class"] = "problem"
 
     return msg
+
+
+def ha_supply_alert_availability_message(config_helper: ConfigHelper, **kwargs) -> HomeAssistantDiscoveryMessage:
+    """Create the Supply voltage binary_sensor (diagnostic) for HA.
+
+    ON while the supply is too low for the 24 V relays; the last reading and
+    the threshold ride on the attributes topic.
+    """
+    return _ha_controller_alarm_message(
+        config_helper, "supply_alert", "Supply voltage", "supply", "mdi:power-plug-battery", **kwargs
+    )
+
+
+def ha_overheat_alert_availability_message(config_helper: ConfigHelper, **kwargs) -> HomeAssistantDiscoveryMessage:
+    """Create the Overheating binary_sensor (diagnostic) for HA.
+
+    ON while the controller is too hot; the temperature, the threshold and
+    since when ride on the attributes topic. ``problem`` rather than ``heat``:
+    that one reads "Hot" / "Normal", a reading, and what lists a home's
+    problems takes the class ``problem``, as the other alerts here have.
+    """
+    return _ha_controller_alarm_message(
+        config_helper, "overheat_alert", "Overheating", "overheat", "mdi:thermometer-alert", **kwargs
+    )
 
 
 def ha_security_event_message(

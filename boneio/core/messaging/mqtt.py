@@ -56,7 +56,7 @@ OWN_RETAINED = (
     "state",
     *(f"{kind}/#" for kind in (
         "adc", "alarm", "can", "can_cover", "can_output", "climate", "cover", "group", "input", "irrigation",
-        "migration", "modbus", "output", "schedule", "security", "sensor", "supply", "virtual_switch",
+        "migration", "modbus", "output", "overheat", "schedule", "security", "sensor", "supply", "virtual_switch",
     )),
     "update/state",
     *(f"discovery/{part}" for part in (

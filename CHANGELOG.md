@@ -42,6 +42,13 @@ All notable changes to boneIO Black are documented in this file.
   You change all of it in the panel as before, and Home Assistant switches the
   output as before.
 
+### 🌡️ Temperature and supply
+
+- **The controller warns when it overheats**: after an hour above 74 °C, until it is
+  back at 72 °C. It is in the log, in Settings → Maintenance → Hardware errors, in
+  what an agent finds with `boneio_diagnose`, and in Home Assistant as the diagnostic
+  sensor "Overheating". Only the controller's own temperature sensor counts.
+
 ## v1.7.0.dev8 (2026-12-26) — 1.7 development line
 
 Eighth build of the 1.7 line, cut from `dev-1.7`: another boneIO Black can be

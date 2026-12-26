@@ -58,7 +58,7 @@ async def test_refreshing_areas_reannounces_only_what_carries_an_area():
 async def test_startup_discovery_leaves_modbus_to_its_coordinators():
     fake = MagicMock()
     for name in ("outputs", "inputs", "covers", "sensors", "modbus", "display", "update_manager",
-                 "security_alert", "supply_monitor", "templates", "irrigation"):
+                 "security_alert", "supply_monitor", "overheat_monitor", "templates", "irrigation"):
         getattr(fake, name).send_ha_autodiscovery = AsyncMock()
 
     await Manager.send_all_ha_autodiscovery(fake)

@@ -67,6 +67,7 @@ from boneio.core.manager.inputs import InputManager
 from boneio.core.manager.irrigation import IrrigationManager
 from boneio.core.manager.modbus import ModbusManager
 from boneio.core.manager.outputs import OutputManager
+from boneio.core.manager.overheat_monitor import OverheatMonitor
 from boneio.core.manager.remote import RemoteDeviceManager
 from boneio.core.manager.scheduler import Scheduler
 from boneio.core.manager.security_alert import SecurityAlertPublisher
@@ -103,7 +104,7 @@ from boneio.exceptions import (
 )
 
 if TYPE_CHECKING:
-    pass
+    from boneio.core.manager.controller_alarm import ControllerAlarm
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -284,6 +285,9 @@ class Manager:
 
         # Alarms when the supply is too low for the 24 V relays; fed by the board's INA.
         self.supply_monitor = SupplyMonitor(self)
+        # And when the controller is too hot; fed by the board's temperature sensor.
+        self.overheat_monitor = OverheatMonitor(self)
+        self._alarm_tasks: set[asyncio.Task] = set()
 
         # Hardware errors storage for WebUI
         self._hardware_errors: list[dict[str, Any]] = []
@@ -669,6 +673,22 @@ class Manager:
                 }
             )
 
+    @property
+    def raised_alarms(self) -> list[ControllerAlarm]:
+        """The alarms about the controller itself that stand now."""
+        return [alarm for alarm in (self.supply_monitor, self.overheat_monitor) if alarm.raised]
+
+    def alarms_message(self) -> dict[str, Any]:
+        """All of :attr:`raised_alarms` as the panel takes them; none is an empty list, not silence."""
+        return {"event_type": "controller_alarms", "alarms": [alarm.panel_entry() for alarm in self.raised_alarms]}
+
+    def alarms_changed(self) -> None:
+        """Called when an alarm about the controller rises, ends or has a new value."""
+        if self._websocket_manager:
+            task = asyncio.create_task(self._websocket_manager.broadcast(self.alarms_message()))
+            self._alarm_tasks.add(task)
+            task.add_done_callback(self._alarm_tasks.discard)
+
     def append_task(self, coro: Callable[..., Coroutine], name: str = "Unknown", **kwargs) -> asyncio.Task:
         """Add task to run with asyncio loop.
 
@@ -709,6 +729,7 @@ class Manager:
         await self.update_manager.send_ha_autodiscovery()
         await self.security_alert.send_ha_autodiscovery()
         await self.supply_monitor.send_ha_autodiscovery()
+        await self.overheat_monitor.send_ha_autodiscovery()
         await self.templates.send_ha_autodiscovery()
         await self.irrigation.send_ha_autodiscovery()
 

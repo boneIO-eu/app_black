@@ -216,9 +216,9 @@ def _mqtt_status() -> str:
         return f"[could not read MQTT state: {err}]"
 
 
-def _supply_line() -> str:
-    """The supply voltage as the running process last measured it."""
-    monitor = getattr(getattr(_app_state, "manager", None), "supply_monitor", None)
+def _monitor_line(name: str) -> str:
+    """The supply voltage or the controller's temperature as the running process last measured it."""
+    monitor = getattr(getattr(_app_state, "manager", None), name, None)
     return monitor.describe() if monitor is not None else ""
 
 
@@ -263,7 +263,8 @@ async def get_bundle():
         serial=serial,
         real_serial=real_serial,
         cpu_tasks=cpu_why.task_counts(),
-        supply=_supply_line(),
+        supply=_monitor_line("supply_monitor"),
+        temperature=_monitor_line("overheat_monitor"),
     )
 
     return Response(

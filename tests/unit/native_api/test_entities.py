@@ -65,7 +65,7 @@ def test_every_builder_is_in_the_catalogue_or_refused(helper):
         sys.setprofile(None)
 
     builders = {n for n in dir(homeassistant) if n.endswith("_message") and not n.startswith("_")}
-    assert called - {"ha_availabilty_message", "_modbus_heat_pump_message"} == server.USED_BUILDERS
+    assert called - {"ha_availabilty_message", "_modbus_heat_pump_message", "_ha_controller_alarm_message"} == server.USED_BUILDERS
     # The base every builder calls, and one nothing in the controller calls.
     assert builders - server.USED_BUILDERS == {"ha_availabilty_message", "ha_sensor_availabilty_message"}
 
@@ -170,7 +170,7 @@ def test_templates_groups_and_irrigation_have_a_device_of_their_own(catalogue, h
 
 def test_the_rest_lies_on_the_controller(catalogue, helper):
     for name in ("adc", "temp", "ina", "cpu", "sun", "sun_up", "energy", "schedule_switch", "schedule_sensor",
-                 "update", "migration", "security", "security_event", "supply", "virtual_switch"):
+                 "update", "migration", "security", "security_event", "supply", "overheat", "virtual_switch"):
         entity = describe(*catalogue[name], helper)
         assert entity.device == controller_device(helper), name
         assert entity.via is None and entity.availability == ()

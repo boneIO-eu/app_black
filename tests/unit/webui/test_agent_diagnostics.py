@@ -48,8 +48,8 @@ def test_a_read_only_account_has_no_more_of_it_than_of_the_diagnostics_page(path
 
 # ── what is wrong ────────────────────────────────────────────────────────
 
-EVERYTHING = ("supply", "hardware", "inputs", "configuration", "restart", "remote_devices", "modbus", "can", "mqtt",
-              "clock", "disk")
+EVERYTHING = ("supply", "temperature", "hardware", "inputs", "configuration", "restart", "remote_devices", "modbus", "can",
+              "mqtt", "clock", "disk")
 
 
 @pytest.fixture
@@ -81,6 +81,8 @@ async def test_a_healthy_controller_is_told_in_few_words(home):
     async for ctl in home():
         ctl.manager.supply_monitor.attach()
         ctl.manager.supply_monitor.observe(23.9)
+        ctl.manager.overheat_monitor.attach(60)
+        ctl.manager.overheat_monitor.observe(48.5)
         answer = await ctl.ask()
         assert answer["problems"] == []
         assert tuple(answer["parts"]) == EVERYTHING
@@ -95,6 +97,10 @@ async def test_every_trouble_is_told_with_what_to_do(home, monkeypatch):
         manager.supply_monitor.attach()
         for _ in range(2):
             manager.supply_monitor.observe(11.6)
+        manager.overheat_monitor.attach(60)
+        manager.overheat_monitor.observe(75)
+        manager.overheat_monitor._hot_for = 3600
+        manager.overheat_monitor.observe(76.5)
         manager._hardware_errors.append({"type": "expander", "expander_type": "mcp", "id": "mcp1", "address": 0x20,
                                          "error": "[Errno 121] hunter2", "message": "hunter2"})
         manager.outputs._mcp.clear()
@@ -119,7 +125,8 @@ async def test_every_trouble_is_told_with_what_to_do(home, monkeypatch):
         said = {problem["what"]: problem for problem in answer["problems"]}
         assert all(problem["do"] for problem in said.values())
         for words in (
-            "the supply is 11.6 V, below 20 V", "output expander 'mcp1' at address 0x20 did not answer",
+            "the supply is 11.6 V, below 20 V", "overheating for over an hour: 76.5 °C, the limit is 74 °C",
+            "output expander 'mcp1' at address 0x20 did not answer",
             "at the start; without it these outputs do not work: 'lamp', 'fan'", "presses are not read on inputs 'btn', 'door'",
             "for want of the outputs or covers that do not work: output group 'both'", f"schedule 'night': {HIDDEN}",
             "saved changes in mqtt run only after a restart; event 'btn': it moves to P8_10 after a restart "
@@ -130,6 +137,7 @@ async def test_every_trouble_is_told_with_what_to_do(home, monkeypatch):
         since = next(p["since"] for what, p in said.items() if "Meter" in what)
         assert since < answer["now"] and since[:10] <= answer["now"][:10]
         assert "since" in next(p for what, p in said.items() if "supply" in what)
+        assert "since" in next(p for what, p in said.items() if "overheating" in what)
         assert "hunter2" not in json.dumps(answer)
         manager.canopen = None
 

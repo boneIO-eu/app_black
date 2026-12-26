@@ -12,6 +12,7 @@ def _monitor():
         _hardware_errors=[{"type": "expander", "id": "mcp1"}],
         _topic_prefix="boneio/test",
         send_message=lambda topic, payload, retain: sent.append((topic, json.loads(payload))),
+        alarms_changed=lambda: None,
     )
     monitor = SupplyMonitor(manager)
     monitor.attach()
@@ -27,7 +28,7 @@ def test_one_low_reading_is_not_an_alarm():
     monitor.observe(11.6)
     monitor.observe(23.9)
     monitor.observe(11.6)
-    assert not monitor.low
+    assert not monitor.raised
     assert sent == []
 
 
@@ -35,16 +36,16 @@ def test_two_low_readings_raise_and_recovery_clears():
     monitor, manager, sent = _monitor()
     monitor.observe(11.62)
     monitor.observe(11.63)
-    assert monitor.low
+    assert monitor.raised
     power = [e for e in manager._hardware_errors if e["type"] == "power"]
     assert len(power) == 1 and power[0]["voltage"] == 11.63
     assert manager._hardware_errors[0]["type"] == "expander"  # others untouched
     assert _states(sent) == ["ON"]
 
     monitor.observe(21.0)  # inside the hysteresis band: still low
-    assert monitor.low
+    assert monitor.raised
     monitor.observe(22.8)
-    assert not monitor.low
+    assert not monitor.raised
     assert [e["type"] for e in manager._hardware_errors] == ["expander"]
     assert _states(sent) == ["ON", "OFF"]
 

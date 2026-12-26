@@ -50,6 +50,8 @@ class TempSensor(BaseSensor):
     
     SensorClass = None
     DefaultName = TEMPERATURE
+    #: The overheating monitor's input; set only on the board's own sensor.
+    _on_temperature = None
 
     def __init__(
         self,
@@ -152,6 +154,12 @@ class TempSensor(BaseSensor):
                 self.id
             )
             
+            if self._on_temperature is not None:
+                try:
+                    self._on_temperature(_temp)
+                except Exception as err:  # noqa: BLE001 - the readings must keep coming
+                    _LOGGER.error("Overheating monitor failed on the reading of %s: %s", self.id, err)
+
             # Apply filters
             _temp = self._apply_filters(value=_temp)
             

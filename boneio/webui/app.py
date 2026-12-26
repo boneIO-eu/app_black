@@ -851,6 +851,7 @@ async def send_initial_states(
         # what was not sent again.
         if websocket.application_state != WebSocketState.CONNECTED:
             return False
+        await websocket.send_json(boneio_manager.alarms_message())
         await websocket.send_json({"event_type": "states_sent"})
         return True
 
