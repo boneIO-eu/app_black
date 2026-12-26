@@ -49,12 +49,13 @@ from boneio.core.config.sections import (
     SINGLE_BLOCK_SECTIONS,
     secret_sections,
 )
-from boneio.core.config.yaml_patch import SectionText, YamlPatchError, check_editable, edited_text
+from boneio.core.config.yaml_patch import SecretsPatchError, SectionText, YamlPatchError, check_editable, edited_text
 from boneio.core.config.yaml_util import (
     _strip_empty_strings_deep,
     edit_section_entries,
     read_section,
     strip_default_values,
+    with_secret_refs,
 )
 from boneio.core.manager.sensors import SensorManager
 from boneio.core.utils import strip_accents
@@ -896,6 +897,7 @@ async def _prepared(section: str, ops: Any, key: Any, filed: bool = False) -> tu
         )
     try:
         new = await asyncio.to_thread(edited_text, held, edit.fields(), edit.removed, edit.new())
+        await asyncio.to_thread(with_secret_refs, edit.stored, held, edit.fields(), store=False)
     except YamlPatchError as err:
         raise _not_by_entry(section, err) from err
     prefix = getattr(config_core._get_app_state().manager.config_helper, "topic_prefix", None)
@@ -908,6 +910,8 @@ async def _prepared(section: str, ops: Any, key: Any, filed: bool = False) -> tu
 def _not_by_entry(section: str, err: YamlPatchError) -> HTTPException:
     """The refusal of a change to a section whose text cannot be changed entry by entry."""
     _LOGGER.warning("Could not change single entries of %s: %s", section, err)
+    if isinstance(err, SecretsPatchError):
+        return _refused(section, [f"a value is kept in secrets.yaml, and {err}: that is a person's to do."])
     return _refused(section, [f"the file cannot be changed entry by entry here: {err}; {_or_data(section)}have the "
                               "person change it in the panel."])
 

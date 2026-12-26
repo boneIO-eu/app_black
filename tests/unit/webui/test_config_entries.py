@@ -402,6 +402,23 @@ async def test_a_secret_that_cannot_be_changed_safely_leaves_both_files(house, s
     assert [_file(house), _file(house, "secrets.yaml")] == files
 
 
+@pytest.mark.parametrize("secrets", [
+    "it: Hot\nother: x\nit: Hot\n", "it: &a Hot\nother: *a\n", "{it: Hot, other: x}\n"], ids=["twice", "anchor", "one line"])
+def test_a_secret_that_cannot_be_changed_is_told_before_the_backup(house, secretive, secrets):
+    secretive("threshold", "name", "Hot")
+    (house.config_file.parent / "secrets.yaml").write_text("lat: 52.1\n" * (secrets[0] != "{") + (
+        secrets if secrets[0] != "{" else "{lat: 52.1, it: Hot, other: x}\n"), encoding="utf-8")
+    files = [_file(house), _file(house, "secrets.yaml")]
+    change = {"id": "hot", "set": {"name": "Cold"}}
+    said = [_refusal(house, "threshold", change), _refusal(house, "threshold", change, tool="boneio_propose", rationale="r")]
+    checked = json.loads(_text(_call(house, _key(house, KeyScope.WRITE), "boneio_validate", section="threshold", changes=[change])))
+    assert checked["valid"] is False
+    for text in [*said, checked["errors"][0]]:
+        assert "secrets.yaml would not read with it changed" in text and "'data'" not in text
+    assert [_file(house), _file(house, "secrets.yaml")] == files and not (house.config_file.parent / "backups").exists()
+    _save(house, "threshold", {"id": "hot", "set": {"above": 1}})  # another field is no matter
+
+
 # ------------------------------------------------------------------------ ids
 
 

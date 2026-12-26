@@ -1723,7 +1723,7 @@ def _with_numeric_secrets(loaded: Any, written: Any) -> Any:
     return loaded
 
 
-def _list_secret_refs(holder: Path, section: str | None, data: list) -> list:
+def _list_secret_refs(holder: Path, section: str | None, data: list, store: bool = True) -> list:
     """A copy of a list section to dump, with each field that was ``!secret name`` a reference again.
 
     ``holder`` is the file the section is in (``section`` None when the file
@@ -1734,6 +1734,7 @@ def _list_secret_refs(holder: Path, section: str | None, data: list) -> list:
     file never holds it in the clear; that only when every list on the way
     paired by ``id`` and ``holder`` names the secret nowhere else. Otherwise
     the changed value is written as it came, and secrets.yaml is not touched.
+    Without ``store`` it only finds out whether it could be.
 
     Raises:
         ConfigurationException: ``holder`` cannot be read with its secrets.
@@ -1743,7 +1744,7 @@ def _list_secret_refs(holder: Path, section: str | None, data: list) -> list:
     if "!secret" not in text:
         return data
     from boneio.core.config.secret_masking import pair_entries
-    from boneio.core.config.yaml_patch import set_secrets
+    from boneio.core.config.yaml_patch import secrets_text, set_secrets
 
     loaded = _with_numeric_secrets(load_yaml_file(str(holder)), load(text, Loader=_AsReferences))
     changed: dict[str, Any] = {}
@@ -1767,7 +1768,7 @@ def _list_secret_refs(holder: Path, section: str | None, data: list) -> list:
     kept = walk(data, loaded if section is None else (loaded or {}).get(section), True)
     if changed:
         # At once, and read back before: it takes all of them or stays as it is.
-        set_secrets(holder.parent / SECRET_YAML, changed)
+        (set_secrets if store else secrets_text)(holder.parent / SECRET_YAML, changed)
     return kept
 
 
@@ -2232,6 +2233,26 @@ def read_section(config_file: str, section: str) -> "tuple[Any, SectionText]":
         raise _unreadable(err, where) from err
 
 
+def with_secret_refs(
+    seen: Any, held: "SectionText", fields: dict[int | None, dict], store: bool = True
+) -> dict[int | None, dict]:
+    """``fields`` of :func:`edit_section_entries` with each value that was ``!secret name`` a reference again.
+
+    See :func:`_list_secret_refs`, also for ``store``.
+    """
+    if not fields or "!secret" not in held.text:
+        return fields
+    changed = {
+        index: {**((seen or {}) if index is None else seen[index]), **values} for index, values in fields.items()
+    }
+    whole = changed[None] if None in changed else [changed.get(i, entry) for i, entry in enumerate(seen)]
+    whole = _list_secret_refs(held.path, held.name, whole, store)
+    return {
+        index: {key: (whole if index is None else whole[index])[key] for key in values}
+        for index, values in fields.items()
+    }
+
+
 def edit_section_entries(
     config_file: str,
     section: str,
@@ -2276,15 +2297,7 @@ def edit_section_entries(
             if new is None:
                 edited_text(held, fields, removed, added)
             new = None
-            changed = {
-                index: {**((seen or {}) if index is None else seen[index]), **values} for index, values in fields.items()
-            }
-            whole = changed[None] if None in changed else [changed.get(i, entry) for i, entry in enumerate(seen)]
-            whole = _list_secret_refs(held.path, held.name, whole)
-            fields = {
-                index: {key: (whole if index is None else whole[index])[key] for key in values}
-                for index, values in fields.items()
-            }
+            fields = with_secret_refs(seen, held, fields)
         named = _in_memory_v11_entries(config_file, [*fields.values(), *added])
         edit_entries(config_file, section, fields, removed, added, held, new)
         _write_missing_entries(config_file, named)

@@ -44,6 +44,7 @@ from boneio.core.config.yaml_util import (
     strip_default_values,
 )
 from boneio.core.system import get_serial_from_mac
+from boneio.core.utils.timeperiod import clock_times
 from boneio.exceptions import ConfigurationException
 
 _LOGGER = logging.getLogger(__name__)
@@ -76,6 +77,8 @@ def same_section(section: str, one: Any, other: Any) -> bool:
     except Exception:  # noqa: BLE001 - a section without a model, or an invalid value: compare as stored
         return one == other
 
+#: Sections whose entries water at times of day.
+_TIMED_SECTIONS = frozenset({"irrigation", "template"})
 # Sections merge_board_config fills in from the board (pins, expanders).
 _BOARD_SECTIONS = (EVENT_ENTITY, BINARY_SENSOR, OUTPUT)
 
@@ -699,6 +702,9 @@ class ConfigHelper:
         # unquoted 0x... as a number only after a reload.
         if SENSOR in merged:
             merged[SENSOR] = kernel_addresses(merged[SENSOR])
+        # Nor anybody an unquoted 18:00 as 1080.
+        for section in _TIMED_SECTIONS & merged.keys():
+            merged[section] = clock_times(merged[section])
         self._stored = (stamp, merged)
 
         elapsed = _time.monotonic() - _t0
@@ -751,6 +757,8 @@ class ConfigHelper:
         cleaned = strip_default_values(copy.deepcopy(data), {}, section)
         if section == SENSOR:
             cleaned = kernel_addresses(cleaned)
+        if section in _TIMED_SECTIONS:
+            cleaned = clock_times(cleaned)
         boneio = (self._config_cache or self.last_known or {}).get(BONEIO)
         if section not in _BOARD_SECTIONS or not isinstance(boneio, dict):
             return cleaned

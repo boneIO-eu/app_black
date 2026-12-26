@@ -37,6 +37,10 @@ class YamlPatchError(Exception):
     """Raised when the file cannot be edited safely."""
 
 
+class SecretsPatchError(YamlPatchError):
+    """Raised when secrets.yaml cannot take a value safely."""
+
+
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
 
@@ -88,8 +92,8 @@ def with_mark_of(path: str | Path, text: str) -> str:
     return "\ufeff" + text if marked and not text.startswith("\ufeff") else text
 
 
-def replace_text(path: str | Path, text: str, same: Callable[[Any, Any], bool]) -> None:
-    """Write a YAML file anew, after reading the new text back.
+def checked_text(path: str | Path, text: str, same: Callable[[Any, Any], bool]) -> str:
+    """The new text of a YAML file as it is to be written, once it was read back.
 
     Args:
         path: The file.
@@ -108,7 +112,12 @@ def replace_text(path: str | Path, text: str, same: Callable[[Any, Any], bool]) 
         raise YamlPatchError(f"{path.name} would not load after the change; it is as it was") from err
     if not right:
         raise YamlPatchError(f"{path.name} would not say the same after the change; it is as it was")
-    write_atomically(path, with_mark_of(path, text))
+    return with_mark_of(path, text)
+
+
+def replace_text(path: str | Path, text: str, same: Callable[[Any, Any], bool]) -> None:
+    """Write a YAML file anew, after reading the new text back; see :func:`checked_text`."""
+    write_atomically(path, checked_text(path, text, same))
 
 
 def set_mapping_values(config_file: str | Path, section: str, values: dict[str, int | list[int]]) -> None:
@@ -1278,10 +1287,16 @@ def set_secrets(secrets_file: str | Path, values: dict[str, str | int | float]) 
             as it was then.
     """
     file_path = Path(secrets_file)
-    if not file_path.is_file():
-        raise YamlPatchError(f"{file_path} does not exist.")
+    write_atomically(file_path, secrets_text(file_path, values))
+    _LOGGER.info("Wrote the secrets %s", ", ".join(values))
 
-    lines = file_path.read_text(encoding="utf-8").splitlines(keepends=True)
+
+def secrets_text(file_path: Path, values: dict[str, str | int | float]) -> str:
+    """The text of secrets.yaml for :func:`set_secrets`, read again and checked; nothing is written."""
+    if not file_path.is_file():
+        raise SecretsPatchError(f"{file_path} does not exist.")
+
+    lines = file_path.read_text(encoding="utf-8-sig").splitlines(keepends=True)
     for name, value in values.items():
         line = f"{name}: {quote_scalar(value) if isinstance(value, str) else _dumped(value).splitlines()[0]}\n"
         for index, existing in enumerate(lines):
@@ -1300,8 +1315,12 @@ def set_secrets(secrets_file: str | Path, values: dict[str, str | int | float]) 
         # By their text: true is 1 to a comparison.
         return repr(sorted(after.items(), key=repr)) == repr(sorted({**(before or {}), **values}.items(), key=repr))
 
-    replace_text(file_path, "".join(lines), same)
-    _LOGGER.info("Wrote the secrets %s", ", ".join(values))
+    try:
+        return checked_text(file_path, "".join(lines), same)
+    except YamlPatchError as err:
+        raise SecretsPatchError(
+            f"{file_path.name} would not read with {', '.join(values)} changed; change it there"
+        ) from err
 
 
 @_locked

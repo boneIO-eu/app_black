@@ -217,6 +217,25 @@ def read_clock_time(value: Any) -> tuple[int, int] | None:
     return (hour, minute) if hour < 24 and minute < 60 else None
 
 
+def clock_text(value: Any) -> Any:
+    """A time of day YAML read as a number, as the text it was; anything else as it is."""
+    if isinstance(value, int) and (time := read_clock_time(value)) is not None:
+        return "{:02}:{:02}".format(*time)
+    return value
+
+
+def clock_times(entries: Any) -> Any:
+    """Irrigation entries with the times of their ``schedule`` passed through :func:`clock_text`."""
+    if not isinstance(entries, list):
+        return entries
+    return [
+        {**entry, "schedule": [{**run, "time": clock_text(run["time"])} if isinstance(run, dict) and "time" in run else run
+                               for run in entry["schedule"]]}
+        if isinstance(entry, dict) and isinstance(entry.get("schedule"), list) else entry
+        for entry in entries
+    ]
+
+
 def parse_time_to_seconds(value: Any, default: float) -> float:
     """Parse a time value to seconds.
 

@@ -21,7 +21,7 @@ from boneio.const import SENSOR, TEXT_SENSOR
 from boneio.core.config.secret_masking import SECRET_KEYS
 from boneio.core.config.sections import AGENT_ENTRY_PLATFORMS, AGENT_SECRET_KEYS
 from boneio.core.utils import strip_accents
-from boneio.core.utils.timeperiod import ensure_time_period
+from boneio.core.utils.timeperiod import ensure_time_period, read_clock_time
 
 #: Said of every change that touches an alarm, whatever it is: it tells
 #: nothing about the alarm.
@@ -284,9 +284,6 @@ def _lacks(entry: dict, platform: str) -> Iterator[tuple[str, str]]:
                         "a water source needs " + ("an id of its own" if name == "id" else "at least one output"))
 
 
-_TIME = re.compile(r"(?:[01]?\d|2[0-3]):[0-5]\d")
-
-
 def _seconds(value: Any) -> float | None:
     """A duration in seconds; None when it does not read, which the model says."""
     try:
@@ -341,7 +338,7 @@ def _breaks(entry: dict, platform: str, names: set[str]) -> Iterator[tuple[str, 
         if "schedule" in names:
             for index, run in enumerate(_listed(entry.get("schedule"))):
                 time = run.get("time") if isinstance(run, dict) else None
-                if time is not None and not _TIME.fullmatch(str(time)):
+                if time is not None and read_clock_time(time) is None:
                     yield f"schedule[{index}].time", f'{time!r} is no time of day: give hours and minutes, such as "18:00"'
         if names & {"valve_open_delay", "valve_overlap"} and _seconds(entry.get("valve_open_delay")) and (
             _seconds(entry.get("valve_overlap"))

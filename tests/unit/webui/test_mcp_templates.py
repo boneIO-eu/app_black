@@ -394,7 +394,7 @@ async def test_a_proposal_shows_the_entry_it_touches_and_no_code(house):
     ({"id": "garden", "set": {"outputs": ["relay"]}}, ["'water_sources': [{\"id\": …, \"outputs\": […]}]"]),
     ({"add": {"id": "n", "platform": "irrigation", "outputs": ["relay"]}}, ["'water_sources'"]),
     *[({"id": "garden", "set": {"schedule": [{"time": time}]}}, ["schedule[0].time", '"18:00"'])
-      for time in ("6", "25:00", "18:60", "18:00:00", "noon")],
+      for time in ("25:00", "18:60", "18.00", "noon")],
     *[({"id": "garden", "set": {"zones": [{"id": "l", "valve_id": "valve", "run_duration": time}]}},
        ["zones[0].run_duration", '"10min"']) for time in (10, "10", "300ms", "0s")],
     ({"id": "garden", "set": {"zones": [{"id": "l", "valve_id": "valve", "run_duration": "5min"}] * 2}},
@@ -420,8 +420,28 @@ def test_what_was_gone_before_does_not_block_another_change(house):
     _save(house, {"id": "heating", "set": {"name": "x", "sensor_ids": ["sold", "t2"]}})
 
 
-def test_an_hour_of_one_digit_is_a_time(house):
-    _save(house, {"id": "garden", "set": {"schedule": [{"time": "6:00"}]}})
+@pytest.mark.parametrize("time", ["6:00", "6", "18:00:00"])
+def test_an_agent_writes_a_time_as_people_do(house, time):
+    _save(house, {"id": "garden", "set": {"schedule": [{"time": time}]}})
+
+
+@pytest.mark.parametrize("section", ["template", "irrigation"])
+async def test_a_time_without_quotes_is_served_as_the_time_and_can_be_sent_back(house, section):
+    entry = "- {id: g, " + ("platform: irrigation, " if section == "template" else "") + (
+        "zones: [{id: l, valve_id: valve, run_duration: 5min}], schedule: [{time: 18:00}, {time: 0, days: mon}, {time: noon}]}\n")
+    text = house.text + (entry if section == "template" else "irrigation:\n" + entry)
+    house.config_file.write_text(text, encoding="utf-8")
+    failed, told = _ask(house, "boneio_get_config", KeyScope.READ, section=section, ids=["g"])
+    (shown,) = json.loads(told)
+    assert [run["time"] for run in shown["schedule"]] == ["18:00", "00:00", "noon"]
+    helper = house.state.manager.config_helper
+    assert helper.reload_config()[section][-1]["schedule"][0]["time"] == "18:00"
+
+    _save(house, {"id": "g", "set": {"schedule": shown["schedule"][:2]}}, section=section)
+    assert "time: '18:00'" in _file(house) or '"18:00"' in _file(house)
+    whole = (await config_core.get_parsed_config())["config"][section]
+    await config_core.update_section_content(section, whole)
+    assert load_yaml_file(str(house.config_file))[section][-1]["schedule"][0]["time"] == "18:00"
 
 
 def test_a_change_of_platform_is_judged_by_what_it_becomes(house):
