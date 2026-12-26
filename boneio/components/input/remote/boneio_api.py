@@ -115,10 +115,6 @@ class BoneioApiInput(RemoteInputBase):
         if self._state:
             asyncio.create_task(self._tell_hold_lost())
 
-    def abort(self) -> bool:
-        """Forget a press being detected here, without telling it; whether there was one."""
-        return self._detector is not None and self._detector.abort()
-
     async def _tell_late(self, click_type: ClickTypes) -> None:
         async with self._event_lock:
             if self._mode != "event":

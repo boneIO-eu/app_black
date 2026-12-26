@@ -170,6 +170,10 @@ class RemoteInputBase:
         if self._detector is not None:
             self._detector.handle_raw_state(is_pressed=is_pressed)
 
+    def abort(self) -> bool:
+        """Forget a press being detected here, without telling it; whether there was one."""
+        return self._detector is not None and self._detector.abort()
+
     # ------------------------------------------------------------------
     # Event mode click callback
     # ------------------------------------------------------------------

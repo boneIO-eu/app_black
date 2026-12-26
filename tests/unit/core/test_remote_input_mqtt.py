@@ -720,6 +720,26 @@ async def test_a_reload_keeps_the_state_and_an_unchanged_frame_runs_nothing():
 
 
 @pytest.mark.asyncio
+async def test_a_button_held_during_a_reload_is_not_held_after_it():
+    """Only the new input hears the release: the old one would report a long press for half a minute."""
+    button = {"id": "zone", "remote_source": "mqtt", "device_id": "peer", "input_id": "in_01",
+              "topic": "peer/input/in_01", "mode": "event", "long_press_duration": 50}
+    registrar, inputs = make_registrar([button])
+    held = inputs["zone"]
+    seen: list = []
+    held.press_callback = lambda **press: seen.append(press["click_type"])
+    await held.on_mqtt_message("peer/input/in_01", "pressed")
+    await asyncio.sleep(0.1)
+    assert seen == ["long"]
+
+    await reload(registrar, inputs, [button])
+    assert inputs["zone"] is not held
+    await inputs["zone"].on_mqtt_message("peer/input/in_01", "released")
+    await asyncio.sleep(0.5)
+    assert seen == ["long"]
+
+
+@pytest.mark.asyncio
 async def test_taking_over_the_state_publishes_and_runs_nothing():
     registrar, inputs = make_registrar([ZONE])
     record(inputs["zone"])

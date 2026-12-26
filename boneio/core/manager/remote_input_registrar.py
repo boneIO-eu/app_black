@@ -487,7 +487,7 @@ class RemoteInputRegistrar:
             if remote_input.is_active:
                 # The release may come while nobody listens; what it would cancel must not run.
                 self._manager.inputs._cancel_delayed_if_matching(remote_input, remote_input.id, RELEASED)
-            # Its timers would press the input registered next under the same id.
+            # Here too: one with an id used twice is not among the inputs below.
             remote_input.abort()
         self._boneio_api_inputs = {}
         to_remove = [
@@ -495,6 +495,8 @@ class RemoteInputRegistrar:
             if isinstance(v, RemoteInputBase) and not isinstance(v, ThresholdInput)
         ]
         for key in to_remove:
-            del inputs_dict[key]
+            # Its timers would press the input registered next under the same id,
+            # which alone hears the release.
+            inputs_dict.pop(key).abort()
         if to_remove:
             _LOGGER.info("Unregistered %d remote input(s)", len(to_remove))

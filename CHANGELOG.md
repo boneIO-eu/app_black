@@ -42,11 +42,12 @@ Worth a look on every controller; the rest needs nothing from you.
 ### 🛠️ The update
 
 - **Whatever configuration 1.6 started with, the update starts with.** A delay below 0,
-  two groups with one ID, an action on a device that is gone and the like ended in
-  recovery mode. The controller now starts without the part that does not read, leaves it
-  in config.yaml and lists the place under Settings → Maintenance → Hardware errors. The
-  same goes for a misspelt key you write into config.yaml after the update. A save still
-  refuses it. An empty field, such as `min_duration:`, is nothing written.
+  two groups with one ID, a schedule whose only action is on a device that is gone and
+  the like ended in recovery mode. The controller now starts without the part that does
+  not read, leaves it in config.yaml and lists the place under Settings → Maintenance →
+  Hardware errors. The same goes for a misspelt key you write into config.yaml after the
+  update. A save still refuses it. An empty field, such as `min_duration:`, is nothing
+  written.
 - **An upgrade never leaves a config.yaml that does not load**, nor half of one after a
   power cut or with a full disk. Going back to an older 1.7 warns you when that version
   would not start on the files.
@@ -121,6 +122,8 @@ Worth a look on every controller; the rest needs nothing from you.
 - **Limits of a long press:** after a double or single click the hold that follows counts,
   and 0 is no limit. For a button on a CAN module or on another boneIO Black over CAN the
   time of a hold is not known, and the panel says so.
+- **A remote button held while something is saved is not held for another half a minute**
+  after it is released.
 - **The input editor's AI assistant keeps the whole action**: conditions, delays,
   `probability` and the target of a virtual switch.
 - **An output that drives a cover has a button that opens the cover.**
