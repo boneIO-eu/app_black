@@ -30,7 +30,10 @@ const ALLOWED_FIELDS_BY_ACTION: Record<string, string[]> = {
 };
 
 /** Fields shared across all action types (always preserved). */
-const SHARED_FIELDS = ['action', 'min_duration', 'max_duration', 'repeat', 'repeat_interval', 'condition', 'conditions', 'delay', 'delay_cancel_on'];
+const SHARED_FIELDS = ['action', 'min_duration', 'max_duration', 'repeat', 'repeat_interval', 'condition', 'conditions', 'delay', 'delay_cancel_on', 'probability'];
+
+/** Every field an action of some type may have. */
+export const ACTION_FIELDS: ReadonlySet<string> = new Set([...SHARED_FIELDS, ...Object.values(ALLOWED_FIELDS_BY_ACTION).flat()]);
 
 /**
  * Returns a clean action object containing only fields valid for the given action type.

@@ -11,7 +11,7 @@ import type { JsonSchema } from '@/types/jsonSchema';
 import type { OutputGroupRecord } from '../ActionFields/types';
 import { normalizeOutputs } from './outputUtils';
 import { normalizeCovers } from './coverUtils';
-import { remoteCoverEntities, validateAction } from '../ActionFields/helpers';
+import { ACTION_FIELDS, remoteCoverEntities, validateAction } from '../ActionFields/helpers';
 
 export type AiEntityType = 'event' | 'binary_sensor';
 
@@ -116,32 +116,8 @@ const BINARY_SENSOR_ALLOWED_FIELDS = new Set([
   'actions',
 ]);
 
-const ACTION_ALLOWED_FIELDS = new Set([
-  'action',
-  'boneio_output',
-  'boneio_cover',
-  'pin',
-  'topic',
-  'action_cover',
-  'action_output',
-  'action_mqtt_msg',
-  'data',
-  'brightness',
-  'brightness_step',
-  'color_temp',
-  'transition',
-  'presets',
-  'colors',
-  'effect',
-  'palette',
-  'effect_speed',
-  'effect_intensity',
-  'rgb',
-  'min_duration',
-  'max_duration',
-  'repeat',
-  'repeat_interval',
-]);
+/** `pin` is the old name of an action's target. */
+const ACTION_ALLOWED_FIELDS = new Set([...ACTION_FIELDS, 'pin']);
 
 /**
  * Returns the list of action slots supported by a specific entity type.

@@ -27,7 +27,7 @@ ACTION_ALLOWED_FIELDS: dict[str, set[str]] = {
 
 SHARED_FIELDS: set[str] = {
     "action", "min_duration", "max_duration", "repeat", "repeat_interval",
-    "condition", "conditions", "delay", "delay_cancel_on",
+    "condition", "conditions", "delay", "delay_cancel_on", "probability",
 }
 
 _EVENT_CLICK_TYPES = (

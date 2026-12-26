@@ -102,6 +102,8 @@ export type ActionDef = {
   conditions?: ActionConditionGroup;
   delay?: string;
   delay_cancel_on?: string[];
+  /** Share of the firings it runs in, 0 to 1. */
+  probability?: number;
 
   /** @deprecated Use boneio_output or boneio_cover instead. */
   pin?: string;

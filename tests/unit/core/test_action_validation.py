@@ -367,6 +367,17 @@ class TestDelayFieldsPreserved:
         }
         assert _validate_action_fields(action) is None
 
+    def test_no_field_of_the_models_is_lost_by_a_save(self):
+        from boneio.core.config.models.inputs import _ACTIONS
+        from boneio.webui.action_validation import ACTION_ALLOWED_FIELDS, SHARED_FIELDS
+
+        assert _ACTIONS.keys() == ACTION_ALLOWED_FIELDS.keys()
+        listed = SHARED_FIELDS.union(*ACTION_ALLOWED_FIELDS.values())
+        for kind, model in _ACTIONS.items():
+            assert model.model_fields.keys() - listed == set(), kind
+            needed = {name for name, field in model.model_fields.items() if field.is_required()}
+            assert needed <= SHARED_FIELDS | ACTION_ALLOWED_FIELDS[kind], kind
+
     def test_section_save_keeps_delay_fields(self):
         data = [
             {

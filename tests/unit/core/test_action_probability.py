@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -66,3 +67,23 @@ async def test_the_test_button_always_runs_it(button):  # noqa: F811
     for _ in range(20):
         await test_action(TestActionRequest(action=_run("some", probability=0.05)), b.manager)
     assert b.ran == ["some"] * 20
+
+
+@pytest.mark.parametrize(("section", "click"), [("event", "single"), ("binary_sensor", "pressed"), ("threshold", "pressed")])
+async def test_a_save_of_the_section_keeps_it(tmp_path, monkeypatch, section, click):
+    import yaml
+
+    from boneio.webui.routes import config_core
+
+    file = tmp_path / "config.yaml"
+    file.write_text("output: [{id: lamp, kind: gpio, pin: P9_11, output_type: switch}]\n", encoding="utf-8")
+    state = MagicMock(yaml_config_file=str(file))
+    config = {"output": [{"id": "lamp"}]}
+    state.manager.config_helper.get_config.return_value = config
+    monkeypatch.setattr(config_core, "_app_state", state)
+    monkeypatch.setitem(config_core._config_cache, "data", config)
+    action = {"action": "output", "boneio_output": "lamp", "action_output": "ON", "probability": 0.3}
+    where = {"sensor_id": "t1", "above": 5} if section == "threshold" else {"pin": "P8_7"}
+    await config_core.update_section_content(section, [{"id": "x", **where, "actions": {click: [action]}}])
+    (saved,) = yaml.safe_load(file.read_text(encoding="utf-8"))[section]
+    assert saved["actions"][click][0]["probability"] == 0.3

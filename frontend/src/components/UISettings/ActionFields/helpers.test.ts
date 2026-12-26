@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import eventSchema from '../../../../../boneio/webui/schema/event.schema.json';
 import {
+  ACTION_FIELDS,
   applyActionUpdate,
   cleanActionFields,
   validateAction,
@@ -66,6 +68,21 @@ describe('cleanActionFields', () => {
     expect(result.action).toBe('cover');
     // Type-specific fields from output should be stripped
     expect(result.boneio_output).toBeUndefined();
+  });
+
+  it('keeps the probability of an action whose type is changed', () => {
+    const prior = { action: 'output', boneio_output: 'OUT_01', probability: 0.3 };
+    expect(cleanActionFields('mqtt', prior)).toEqual({ action: 'mqtt', probability: 0.3 });
+  });
+
+  it('knows every field an action of the configuration may have', () => {
+    // A field in no list is lost when the action is saved or its type changed.
+    const schema = eventSchema as unknown as { $defs: Record<string, { properties?: object }> };
+    const actions = Object.entries(schema.$defs).filter(([name]) => /^(Output|Cover|Mqtt|VirtualSwitch)Action$/.test(name));
+    expect(actions).toHaveLength(4);
+    for (const [, { properties = {} }] of actions) {
+      expect(Object.keys(properties).filter((field) => !ACTION_FIELDS.has(field))).toEqual([]);
+    }
   });
 
   it('preserves delay without delay_cancel_on', () => {

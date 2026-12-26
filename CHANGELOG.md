@@ -161,7 +161,9 @@ All notable changes to boneIO Black are documented in this file.
   simulation wizard, but the action always ran. Now it runs in that share of the
   firings: with 0.7 seven times out of ten, drawn once for each press, hold or
   firing of a schedule. If you have set it on an action that should always run,
-  remove it. The test button of an action runs it every time.
+  remove it. The test button of an action runs it every time. A save of the inputs
+  no longer deletes it, nor does the AI assistant of the input editor, which also
+  lost conditions, delays and the target of a virtual switch.
 - **A press sequence that ends with a hold runs its waiting actions although a report
   is late.** An action with a minimum time on `single_then_long` or
   `double_then_long` of a remote input was lost for good when one report of the

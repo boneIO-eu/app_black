@@ -118,6 +118,25 @@ class TestTheRunningInput:
             assert failed["section"] == "event" and failed["error"].startswith("input 'IN_01': ") and why in failed["error"]
 
 
+class TestProbability:
+    """An action that runs in three firings of ten is still that after something else is saved."""
+
+    SOME = {"action": "output", "boneio_output": "out_03", "action_output": "ON", "probability": 0.3}
+    OTHER = {"action": "output", "boneio_output": "out_04", "action_output": "OFF"}
+
+    def test_a_change_beside_it_and_one_of_it_keep_it(self, store):
+        payload = {"entity_id": "IN_01", "click_type": "double"}
+        run(config_actions.add_quick_action({**payload, "action_def": self.SOME}))
+        run(config_actions.add_quick_action({**payload, "action_def": self.OTHER}))
+        run(config_actions.update_quick_action({**payload, "index": 1, "action_def": {**self.OTHER, "delay": "5s"}}))
+        assert _entry(store, "event", "IN_01")["actions"]["double"][0] == self.SOME
+        # The flat format names a target and a command only.
+        run(config_actions.update_quick_action(
+            {**payload, "index": 0, "action_type": "output", "output_id": "out_05", "action": "OFF"}))
+        changed = _entry(store, "event", "IN_01")["actions"]["double"][0]
+        assert changed["probability"] == 0.3 and changed["boneio_output"] == "out_05"
+
+
 class TestActionDef:
     def test_a_whole_action_is_stored_with_everything_the_editor_set(self, store):
         action = {
