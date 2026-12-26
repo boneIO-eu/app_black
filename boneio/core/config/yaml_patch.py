@@ -1254,37 +1254,54 @@ def set_scalar(config_file: str | Path, path: tuple[str, ...], value: str) -> No
 
 
 @_locked
-def set_secret(secrets_file: str | Path, name: str, value: str) -> None:
-    """Store a value in secrets.yaml, leaving every other secret alone.
+def set_secret(secrets_file: str | Path, name: str, value: str | int | float) -> None:
+    """Store a value in secrets.yaml, leaving every other secret alone; see :func:`set_secrets`."""
+    set_secrets(secrets_file, {name: value})
+
+
+@_locked
+def set_secrets(secrets_file: str | Path, values: dict[str, str | int | float]) -> None:
+    """Store values in secrets.yaml, leaving every other secret alone.
+
+    A number or a boolean is written as one, a text as a text, also one of
+    digits: a reference gives its field what stands here, and the models take
+    no one for the other. The new file is read before it replaces the old one.
 
     Args:
         secrets_file: Path to secrets.yaml.
-        name: The secret's name.
-        value: The value to store.
+        values: The values to store, by the secret's name.
 
     Raises:
-        YamlPatchError: If the file is missing. A reference pointing at a file
-            that is not there is not something to paper over by creating one.
+        YamlPatchError: If the file is missing - a reference pointing at a file
+            that is not there is not something to paper over by creating one -
+            or would not read as what it held with these values; it is left
+            as it was then.
     """
     file_path = Path(secrets_file)
     if not file_path.is_file():
         raise YamlPatchError(f"{file_path} does not exist.")
 
     lines = file_path.read_text(encoding="utf-8").splitlines(keepends=True)
-    line = f"{name}: {quote_scalar(value)}\n"
+    for name, value in values.items():
+        line = f"{name}: {quote_scalar(value) if isinstance(value, str) else _dumped(value).splitlines()[0]}\n"
+        for index, existing in enumerate(lines):
+            parsed = _line_key(existing)
+            if parsed is not None and parsed[0] == name and parsed[1] == 0:
+                lines[index] = line
+                break
+        else:
+            if lines and not lines[-1].endswith("\n"):
+                lines[-1] += "\n"
+            lines.append(line)
 
-    for index, existing in enumerate(lines):
-        parsed = _line_key(existing)
-        if parsed is not None and parsed[0] == name and parsed[1] == 0:
-            lines[index] = line
-            break
-    else:
-        if lines and not lines[-1].endswith("\n"):
-            lines[-1] += "\n"
-        lines.append(line)
+    def same(before: Any, after: Any) -> bool:
+        if not isinstance(before or {}, dict) or not isinstance(after, dict):
+            return False
+        # By their text: true is 1 to a comparison.
+        return repr(sorted(after.items(), key=repr)) == repr(sorted({**(before or {}), **values}.items(), key=repr))
 
-    replace_text(file_path, "".join(lines), lambda before, after: after == {**(before or {}), name: value})
-    _LOGGER.info("Wrote the secret %s", name)
+    replace_text(file_path, "".join(lines), same)
+    _LOGGER.info("Wrote the secrets %s", ", ".join(values))
 
 
 @_locked

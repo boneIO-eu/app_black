@@ -1743,18 +1743,19 @@ def _list_secret_refs(holder: Path, section: str | None, data: list) -> list:
     if "!secret" not in text:
         return data
     from boneio.core.config.secret_masking import pair_entries
-    from boneio.core.config.yaml_patch import set_secret
+    from boneio.core.config.yaml_patch import set_secrets
 
     loaded = _with_numeric_secrets(load_yaml_file(str(holder)), load(text, Loader=_AsReferences))
-    secrets_file = holder.parent / SECRET_YAML
+    changed: dict[str, Any] = {}
 
     def walk(new: Any, old: Any, by_id: bool) -> Any:
         if isinstance(old, SecretStr | _NumericSecret) and new not in (None, "") and not isinstance(new, dict | list):
             name = old.secret_name
-            if new == (old.value if isinstance(old, _NumericSecret) else str(old)):
+            was = old.value if isinstance(old, _NumericSecret) else str(old)
+            if new == was and isinstance(new, bool) == isinstance(was, bool):
                 return _SecretRef(name)
-            if by_id and len(re.findall(rf"!secret\s+{re.escape(name)}(?!\S)", text)) == 1:
-                set_secret(secrets_file, name, str(new))
+            if by_id and len(re.findall(rf"!secret\s+{re.escape(name)}(?![^\s,\]}}])", text)) == 1:
+                changed[name] = new
                 return _SecretRef(name)
             return new
         if isinstance(new, dict) and isinstance(old, dict):
@@ -1763,7 +1764,11 @@ def _list_secret_refs(holder: Path, section: str | None, data: list) -> list:
             return [walk(item, partner, by_id and paired) for item, partner, paired in pair_entries(new, old)]
         return new
 
-    return walk(data, loaded if section is None else (loaded or {}).get(section), True)
+    kept = walk(data, loaded if section is None else (loaded or {}).get(section), True)
+    if changed:
+        # At once, and read back before: it takes all of them or stays as it is.
+        set_secrets(holder.parent / SECRET_YAML, changed)
+    return kept
 
 
 def update_config_section(config_file: str, section: str, data: dict | list, *, shown: bool = True) -> dict:

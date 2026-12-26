@@ -173,6 +173,9 @@ All notable changes to boneIO Black are documented in this file.
   panel shows only the entries they change. An agent can also read only the
   entries it needs. The same is there over HTTP:
   `POST /api/config/{section}/entries`.
+- **A changed number behind `!secret` stays a number.** Coordinates, a threshold
+  or a switch kept in secrets.yaml keep their reference when their entry is
+  saved, and secrets.yaml is written only when it still reads.
 - **A watering time that does not read no longer waters at 06:00.** A time such
   as `6` or `25:00` in a schedule, for example from a pasted AI answer, was
   taken for six in the morning, or stopped that schedule with an error. That run

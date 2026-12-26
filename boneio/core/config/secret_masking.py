@@ -59,8 +59,8 @@ def is_secret_key(key: Any) -> bool:
 
 
 def _is_set(value: Any) -> bool:
-    """Whether a secret has a value; a PIN written without quotes is a number."""
-    return bool(value) if isinstance(value, str) else isinstance(value, int | float) and not isinstance(value, bool)
+    """Whether a secret has a value; written without quotes it may read as a number or a date."""
+    return value not in (None, "") and not isinstance(value, bool | dict | list)
 
 
 def _mask_all(value: Any) -> Any:
@@ -73,7 +73,7 @@ def _mask_all(value: Any) -> Any:
         }
     if isinstance(value, list):
         return [_mask_all(item) for item in value]
-    return MASK if _is_set(value) else value
+    return value if value in (None, "") else MASK
 
 
 def _walk_mask(value: Any, extra: frozenset[str] = frozenset()) -> Any:

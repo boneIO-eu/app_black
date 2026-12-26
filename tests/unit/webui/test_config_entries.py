@@ -321,6 +321,87 @@ def test_an_entry_put_together_from_elsewhere_is_never_called_unchanged(house, o
     assert texts[0] == texts[1] and "already" not in texts[0]
 
 
+# ------------------------------------------------------------- behind !secret
+
+SECRET_FIELDS = {
+    "float": ("threshold", "above", "20.5", 21.5), "integer": ("threshold", "above", "20", 25),
+    "negative": ("threshold", "below", "3", -4.5), "number once a float": ("threshold", "above", "20.5", 7),
+    "digits": ("threshold", "name", '"0123"', "0456"), "digits, once a word": ("threshold", "name", "Hot", "0456"),
+    "a word YAML reads otherwise": ("threshold", "name", "Hot", "yes"), "a quote": ("threshold", "name", "Hot", 'a "b" \\ #c'),
+    "bool": ("output", "restore_state", "true", False), "coordinate": ("location", "latitude", "52.1", -50.5),
+}
+
+
+@pytest.fixture
+def secretive(house):
+    """``secretive(section, field, value)``: the field reads a secret of that value, written as YAML."""
+
+    def leave(section: str, field: str, value: str) -> None:
+        text = CONFIG + "threshold:\n- {id: hot, name: Hot, sensor_id: t, above: -100, below: 100}\n"
+        if section == "threshold":
+            text = text.replace(f"{field}: " + {"name": "Hot", "above": "-100", "below": "100"}[field], f"{field}: !secret it")
+        elif section == "output":
+            text = text.replace("    boneio_output: OUT_01\n", "    boneio_output: OUT_01\n    restore_state: !secret it\n")
+        else:
+            text = text.replace("!secret lat", "!secret it")
+        assert text.count("!secret it") == 1
+        house.config_file.write_text(text, encoding="utf-8")
+        (house.config_file.parent / "secrets.yaml").write_text(f"# mine\nlat: 52.1\nit: {value}\nother: x\n", encoding="utf-8")
+        load_config_from_file(str(house.config_file))
+        config_core._config_cache.update(data=None, stamp=None)
+
+    return leave
+
+
+async def _change(house, how: str, section: str, field: str, value) -> None:
+    if how == "agent":
+        _save(house, section, {**({} if section == "location" else {"id": {"threshold": "hot", "output": "lamp"}[section]}),
+                               "set": {field: value}})
+        return
+    data = json.loads(json.dumps((await config_core.get_parsed_config())["config"][section], default=str))
+    (data if isinstance(data, dict) else data[0])[field] = value
+    await config_core.update_section_content(section, data)
+
+
+@pytest.mark.parametrize("how", ["agent", "panel"])
+@pytest.mark.parametrize("name", SECRET_FIELDS)
+async def test_a_changed_value_behind_a_secret_loads_as_what_it_is(house, secretive, how, name):
+    section, field, before, value = SECRET_FIELDS[name]
+    secretive(section, field, before)
+    await _change(house, how, section, field, value)
+    loaded = load_config_from_file(str(house.config_file))[section]
+    now = (loaded if isinstance(loaded, dict) else loaded[0])[field]
+    now = str(now) if isinstance(now, str) else now  # one that remembers its secret
+    assert now == value and (type(now) is type(value) or isinstance(now, float) and type(value) is int), now
+    secrets = _file(house, "secrets.yaml")
+    assert "# mine\nlat: 52.1\n" in secrets and secrets.endswith("other: x\n")
+    if how == "agent" or section != "location":
+        assert f"{field}: !secret it" in _file(house)
+
+
+@pytest.mark.parametrize("how", ["agent", "panel"])
+@pytest.mark.parametrize("name", SECRET_FIELDS)
+async def test_an_unchanged_value_behind_a_secret_stays_as_it_is_written(house, secretive, how, name):
+    section, field, before, _ = SECRET_FIELDS[name]
+    secretive(section, field, before)
+    secrets, value = _file(house, "secrets.yaml"), load_yaml_file(str(house.config_file))[section]
+    await _change(house, how, section, field, (value if isinstance(value, dict) else value[0])[field])
+    assert _file(house, "secrets.yaml") == secrets
+    load_config_from_file(str(house.config_file))
+    if how == "agent" or section != "location":
+        assert f"{field}: !secret it" in _file(house)
+
+
+@pytest.mark.parametrize("how", ["agent", "panel"])
+async def test_a_secret_that_cannot_be_changed_safely_leaves_both_files(house, secretive, how):
+    secretive("threshold", "name", "|-\n  Hot\n  one")
+    files = [_file(house), _file(house, "secrets.yaml")]
+    with pytest.raises((AssertionError, HTTPException)) as err:
+        await _change(house, how, "threshold", "name", "Cold")
+    assert "secrets.yaml" in str(getattr(err.value, "full", err.value))
+    assert [_file(house), _file(house, "secrets.yaml")] == files
+
+
 # ------------------------------------------------------------------------ ids
 
 
