@@ -125,6 +125,36 @@ async def test_a_sequence_told_by_another_controller_goes_on_by_its_time(button)
     assert b.ran == ["late"]
 
 
+async def test_a_late_report_of_the_hold_loses_nothing_that_waits(button):
+    b = button({"single_then_long": [_run("late", min_duration=1000)]})
+    await b.hold("single_then_long", 0.4, press=3)
+    await b.hold("long", 0.6, press=4)                    # on time: it is the hold of the sequence
+    await asyncio.sleep(1.1)                              # the network stands still
+    await b.hold("long", 0.8, press=4)
+    assert b.ran == []
+    await b.hold("long", 1.0, press=4)
+    assert b.ran == ["late"]
+
+    # The first report late, the next ones not.
+    await b.hold("single_then_long", 0.4, press=5)
+    await asyncio.sleep(0.9)
+    await b.hold("long", 0.6, press=6)
+    assert b.ran == ["late"]
+    await b.hold("long", 1.3, press=6)
+    assert b.ran == ["late", "late"]
+
+
+async def test_another_hold_after_that_of_a_sequence_runs_nothing_of_it(button):
+    b = button({"single_then_long": [_run("late", min_duration=1000)]})
+    await b.hold("single_then_long", 0.4, press=3)
+    await b.hold("long", 0.6, press=4)
+    await asyncio.sleep(0.8)
+    await b.hold("long", 0.5, press=5)
+    await asyncio.sleep(0.6)
+    await b.hold("long", 1.1, press=5)
+    assert b.ran == []
+
+
 async def test_a_sequence_detected_here_waits_for_its_hold(button):
     b = button({"single_then_long": [_run("now"), _run("late", min_duration=350)], "long": [_run("plain", min_duration=350)]})
 

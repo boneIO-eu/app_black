@@ -157,6 +157,10 @@ All notable changes to boneIO Black are documented in this file.
   `boneio_recent_problems` a key that may propose or save reads the warnings and
   errors since the start of the application. Names, addresses and other values are
   left out of them; the whole log stays in the panel under Diagnostics.
+- **A press sequence that ends with a hold runs its waiting actions although a report
+  is late.** An action with a minimum time on `single_then_long` or
+  `double_then_long` of a remote input was lost for good when one report of the
+  hold was held up on the network for half a second.
 - **An action added, changed or deleted right from an input says when it does not
   run.** It was saved, but when the controller could not apply it only the log said
   so. The panel now shows the reason as after any other save. An input whose ID

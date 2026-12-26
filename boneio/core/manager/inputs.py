@@ -120,6 +120,14 @@ class _HeldSequence:
     event: InputEvent
     #: Which of its actions have run.
     executed: set[int]
+    #: The long press being held on is its hold.
+    found: bool = False
+
+    def is_over(self, event: InputEvent) -> bool:
+        """Whether nothing can follow any more: any click but a long press ends it, and one known to be of another press."""
+        return event.click_type != LONG or (
+            event.began is not None and self.event.began is not None and event.began != self.event.began
+        )
 
     def goes_on(self, event: InputEvent) -> bool:
         """Whether a long press is the hold the sequence ended with."""
@@ -1064,10 +1072,15 @@ class InputManager:
         if not continued_hold:
             self._cancel_delayed_if_matching(input_instance, event.entity_id, event.click_type)
 
-        sequence = self._held_sequences.pop(event.entity_id, None)
-        if sequence is not None and event.click_type == LONG and sequence.goes_on(event):
-            self._held_sequences[event.entity_id] = sequence
-            await self._go_on_with_sequence(input_instance, sequence, event.duration)
+        if (sequence := self._held_sequences.get(event.entity_id)) is not None:
+            if sequence.is_over(event):
+                del self._held_sequences[event.entity_id]
+            else:
+                # A report held up on its way does not fit by its time. Of a hold
+                # already found it is all the same; else the next one may fit.
+                sequence.found = (continued_hold and sequence.found) or sequence.goes_on(event)
+                if sequence.found:
+                    await self._go_on_with_sequence(input_instance, sequence, event.duration)
 
         # Execute actions with duration threshold support
         if actions and event.click_type == LONG:
