@@ -26,10 +26,15 @@ def get_manager():
     raise NotImplementedError("Manager not initialized")
 
 
-async def _drive_remote(manager: Manager, cover: Any, action: str, data: dict | None = None) -> None:
-    """Have a cover's device run the command. A 500 when it did not take it, as for any remote device."""
-    if await manager.run_cover_command(cover, action, data) is False:
+def _taken(answer: Any) -> None:
+    """A 500 when the command reached no device, as for any remote device."""
+    if answer is False:
         raise HTTPException(status_code=500, detail="Failed to send command to remote device")
+
+
+async def _drive_remote(manager: Manager, cover: Any, action: str, data: dict | None = None) -> None:
+    """Have a cover's device run the command."""
+    _taken(await manager.run_cover_command(cover, action, data))
 
 
 @router.post("/{cover_id}/action")
@@ -60,11 +65,11 @@ async def cover_action(cover_id: str, action_data: CoverAction, manager: Manager
         if getattr(cover, "is_remote", False) is True:
             await _drive_remote(manager, cover, action.upper())
         elif action == "open":
-            await cover.open()
+            _taken(await cover.open())
         elif action == "close":
-            await cover.close()
+            _taken(await cover.close())
         elif action == "stop":
-            await cover.stop()
+            _taken(await cover.stop())
     
     return {"status": "success"}
 
@@ -97,7 +102,7 @@ async def set_cover_position(cover_id: str, position_data: CoverPosition, manage
         if getattr(cover, "is_remote", False) is True:
             await _drive_remote(manager, cover, "SET_POSITION", {"position": position})
         else:
-            await cover.set_cover_position(position)
+            _taken(await cover.set_cover_position(position))
     
     return {"status": "success"}
 
@@ -131,7 +136,7 @@ async def set_cover_tilt(cover_id: str, tilt_data: CoverTilt, manager: Manager =
     # A group says "venetian" only while every member is one.
     if isinstance(cover, VenetianCover) or getattr(cover, "is_group", False) is True:
         with caused("panel"):
-            await cover.set_tilt(tilt)
+            _taken(await cover.set_tilt(tilt))
     elif getattr(cover, "is_remote", False) is True:
         with caused("panel"):
             await _drive_remote(manager, cover, "TILT", {"tilt_position": tilt})

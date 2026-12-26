@@ -244,7 +244,7 @@ class TestRestoreRemoteTilt:
     async def test_cleans_up_pending_dict(self):
         """Should remove itself from _pending_tilt_restores after completion."""
         manager = self._make_mock_manager(current_operation=0)
-        manager._pending_tilt_restores["esp32:gabinet"] = MagicMock()
+        manager._pending_tilt_restores["esp32:gabinet"] = asyncio.current_task()
 
         await manager._restore_remote_tilt("esp32", "gabinet", 50)
 
@@ -270,7 +270,7 @@ class TestRestoreRemoteTilt:
         manager.remote_devices.wait_for_cover_idle = AsyncMock(
             side_effect=asyncio.CancelledError
         )
-        manager._pending_tilt_restores["esp32:gabinet"] = MagicMock()
+        manager._pending_tilt_restores["esp32:gabinet"] = asyncio.current_task()
 
         await manager._restore_remote_tilt("esp32", "gabinet", 70)
 
@@ -467,6 +467,7 @@ class TestRemoteCoverRestoreTiltDispatch:
             manager, Manager
         )
         manager.run_cover_command = Manager.run_cover_command.__get__(manager, Manager)
+        manager.cancel_tilt_restore = Manager.cancel_tilt_restore.__get__(manager, Manager)
         await manager._execute_single_action(action_def)
 
         # Old task should have been cancelled

@@ -119,6 +119,7 @@ def build(cfg=None, *, device_now=True):
         remote_devices.add_device(device)
 
     manager = Manager.__new__(Manager)
+    manager._pending_tilt_restores = {}
     manager.sun = None
     manager.canopen = None
     manager._event_bus = MagicMock()

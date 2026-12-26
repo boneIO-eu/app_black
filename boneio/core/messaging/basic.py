@@ -39,6 +39,19 @@ class MessageBus(ABC):
         """Get bus state."""
         pass
         
+    @property
+    def broker_connected(self) -> bool | None:
+        """Whether the MQTT broker is reached now; None on a bus that has none."""
+        return None
+
+    def send_command(self, topic: str, payload: str) -> bool:
+        """Send something that starts a motor: now, or not at all.
+
+        Returns:
+            False when it was not taken, as without a connection to a broker.
+        """
+        return False
+
     @abstractmethod
     async def start_client(self) -> None:
         """Start the message bus client."""

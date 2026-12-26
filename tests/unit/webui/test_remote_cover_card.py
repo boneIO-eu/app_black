@@ -77,7 +77,7 @@ def events(cover) -> list:
 def mqtt(device_type=RemoteDeviceType.BONEIO_BLACK, **cover):
     device = MQTTRemoteDevice(id="peer", name="Peer", device_type=device_type, covers=[{"id": "blind", **cover}])
     device.bus = MagicMock()
-    device.sent = lambda: [(c.kwargs["topic"], c.kwargs["payload"]) for c in device.bus.send_message.call_args_list]
+    device.sent = lambda: [c.args for c in device.bus.send_command.call_args_list]
     return device
 
 

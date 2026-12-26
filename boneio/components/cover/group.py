@@ -38,7 +38,7 @@ class CoverGroup(BasicMqtt):
         members: list[str],
         event_bus: EventBus,
         resolve: Callable[[str], Any | None],
-        run_command: Callable[[Any, str, dict, bool | None], Awaitable[None]],
+        run_command: Callable[[Any, str, dict, bool | None], Awaitable[Any]],
         area: str | None = None,
         device_class: str | None = None,
         show_in_ha: bool = True,
@@ -195,8 +195,9 @@ class CoverGroup(BasicMqtt):
         )
         if not available:
             return
-        if state != UNKNOWN:
-            self._message_bus.send_message(topic=f"{self._send_topic}/state", payload=state, retain=True)
+        # Home Assistant takes "None" for unknown; it also ends a movement shown there.
+        payload = "None" if state == UNKNOWN else state
+        self._message_bus.send_message(topic=f"{self._send_topic}/state", payload=payload, retain=True)
         if self.is_open is None:
             return
         self._message_bus.send_message(topic=f"{self._send_topic}/pos", payload=json.dumps(json_position), retain=True)
@@ -221,10 +222,13 @@ class CoverGroup(BasicMqtt):
             return "CLOSE"
         return "OPEN" if self._last_operation == CLOSING else "CLOSE"
 
-    async def run(self, action_cover: str, extra_data: dict | None = None, restore_tilt: bool | None = None) -> None:
-        """Send one ``cover_actions`` command to every available member.
+    async def run(self, action_cover: str, extra_data: dict | None = None, restore_tilt: bool | None = None) -> bool:
+        """Send one ``cover_actions`` command to every available member; STOP to the others too.
 
         Toggle actions are resolved once, on the group's state, so all members get the same command.
+
+        Returns:
+            False when no member took it.
         """
         action = action_cover.upper()
         data = extra_data or {}
@@ -233,8 +237,9 @@ class CoverGroup(BasicMqtt):
             data = {}
         if action.startswith("TILT") and not self.has_tilt:
             _LOGGER.warning("Cover group %s has members without tilt, ignoring %s", self.id, action)
-            return
-        members = self._available()
+            return False
+        # A member taken for unreachable may be moving all the same.
+        members = self._resolved() if action == "STOP" else self._available()
         results = await asyncio.gather(
             *(self._run_command(m, action, data, restore_tilt) for m in members), return_exceptions=True
         )
@@ -243,18 +248,19 @@ class CoverGroup(BasicMqtt):
                 _LOGGER.error(
                     "Cover group %s: %s failed on %s: %r", self.id, action, getattr(member, "id", member), result
                 )
+        return any(result is not False and not isinstance(result, BaseException) for result in results)
 
-    async def open(self) -> None:
-        await self.run("OPEN")
+    async def open(self) -> bool:
+        return await self.run("OPEN")
 
-    async def close(self) -> None:
-        await self.run("CLOSE")
+    async def close(self) -> bool:
+        return await self.run("CLOSE")
 
-    async def stop(self) -> None:
-        await self.run("STOP")
+    async def stop(self) -> bool:
+        return await self.run("STOP")
 
-    async def toggle(self) -> None:
-        await self.run("TOGGLE")
+    async def toggle(self) -> bool:
+        return await self.run("TOGGLE")
 
     async def toggle_open(self) -> None:
         await self.run("TOGGLE_OPEN")
@@ -265,11 +271,11 @@ class CoverGroup(BasicMqtt):
     async def smart_toggle(self, always_open_till: int = 50) -> None:
         await self.run("SMART_TOGGLE", {"always_open_till": always_open_till})
 
-    async def set_cover_position(self, position: int) -> None:
-        await self.run("SET_POSITION", {"position": position})
+    async def set_cover_position(self, position: int) -> bool:
+        return await self.run("SET_POSITION", {"position": position})
 
-    async def set_tilt(self, tilt_position: int) -> None:
-        await self.run("TILT", {"tilt_position": tilt_position})
+    async def set_tilt(self, tilt_position: int) -> bool:
+        return await self.run("TILT", {"tilt_position": tilt_position})
 
     async def tilt_open(self) -> None:
         await self.run("TILT_OPEN")

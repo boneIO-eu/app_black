@@ -11,6 +11,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Hashable, Mapping
 from contextlib import AsyncExitStack
 from pathlib import Path
+from time import monotonic
 from typing import TYPE_CHECKING, Any, override
 
 if TYPE_CHECKING:
@@ -46,6 +47,10 @@ _LOGGER = logging.getLogger(__name__)
 #: How long the broker gets to replay what it holds retained on a filter just
 #: subscribed; nothing tells that it is done.
 REPLAY_SECONDS = 3.0
+
+#: How long a command may wait for its turn. Later it would move something
+#: nobody expects to move any more.
+COMMAND_SECONDS = 5.0
 
 #: What a controller keeps retained below its prefix, for clearing it with
 #: ``mqtt.publish_own`` off. Left out are the commands: a filter over theirs
@@ -425,11 +430,28 @@ class MQTTClient(MessageBus):
         )
         self.publish_queue.put_nowait(message)
 
+    @property
+    @override
+    def broker_connected(self) -> bool:
+        return self._connection_established
+
+    @override
+    def send_command(self, topic: str, payload: str) -> bool:
+        if not self._connection_established or self.publish_queue.full():
+            return False
+        # A STOP starts nothing, however late it goes out.
+        expires = None if payload == "STOP" else monotonic() + COMMAND_SECONDS
+        self.publish_queue.put_nowait(MQTTMessageSend(topic=topic, payload=payload, expires=expires))
+        return True
+
     async def _handle_publish(self) -> None:
         """Publish messages as they are put on the queue."""
         while True:
             message: MQTTMessageSend = await self.publish_queue.get()
             try:
+                if message.expires is not None and monotonic() > message.expires:
+                    _LOGGER.warning("Not sent, as it is too late for it now: %s to %s", message.payload, message.topic)
+                    continue
                 await self.publish(
                     topic=message.topic,
                     payload=message.payload,

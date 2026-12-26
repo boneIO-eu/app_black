@@ -66,6 +66,16 @@ class CompositeMessageBus(MessageBus):
             return False
         return any(bus.state for bus in self._buses)
 
+    @property
+    def broker_connected(self) -> bool | None:
+        """Of the MQTT bus: another bus being up says nothing about it."""
+        known = [connected for bus in self._buses if (connected := bus.broker_connected) is not None]
+        return any(known) if known else None
+
+    def send_command(self, topic: str, payload: str) -> bool:
+        """Through the buses that take it."""
+        return any([bus.send_command(topic, payload) for bus in self._buses])
+
     async def start_client(self) -> None:
         """Start all message bus clients."""
         if not self._buses:

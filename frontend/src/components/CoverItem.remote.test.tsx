@@ -54,11 +54,14 @@ it('never blocks Stop at rest where the device may not tell a movement', () => {
   expect(button('covers.stop').disabled).toBe(false);
 });
 
-it('blocks every control of one out of reach', () => {
+it('blocks every control of one out of reach but Stop: it may be moving all the same', () => {
   show(cover({ available: false, kind: 'venetian' }));
   expect(screen.getByText('covers.unavailable')).toBeTruthy();
-  expect(disabled(...MOVES, 'covers.tilt_down', 'covers.tilt_up')).toEqual([true, true, true, true, true]);
+  expect(disabled(...MOVES, 'covers.tilt_down', 'covers.tilt_up')).toEqual([true, false, true, true, true]);
   expect(sliders().every((s) => s.disabled)).toBe(true);
+  cleanup();
+  show(cover({ id: 'all', available: false, remote_target: null, members: ['far'] }), [cover({ available: false })]);
+  expect(disabled(...MOVES)).toEqual([true, false, true]);
 });
 
 it('has a position slider to use only where the device takes a position', () => {

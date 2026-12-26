@@ -27,7 +27,7 @@ async def test_sender(action, kwargs, topic, payload):
     bus = MagicMock()
     device = MQTTRemoteDevice(id="blk1", name="Dev")
     assert await device.control_cover("blind", action, message_bus=bus, **kwargs)
-    bus.send_message.assert_called_once_with(topic=f"boneio/blk1/cmd/cover/blind/{topic}", payload=payload, retain=False)
+    bus.send_command.assert_called_once_with(f"boneio/blk1/cmd/cover/blind/{topic}", payload)
 
 
 @pytest.mark.parametrize(("action", "kwargs", "topic", "payload"), [
@@ -40,7 +40,7 @@ async def test_sender_to_esphome(action, kwargs, topic, payload):
     bus = MagicMock()
     device = MQTTRemoteDevice(id="esp", name="Dev", device_type=RemoteDeviceType.ESPHOME)
     assert await device.control_cover("blind", action, message_bus=bus, **kwargs)
-    bus.send_message.assert_called_once_with(topic=f"esp/cover/blind/{topic}", payload=payload, retain=False)
+    bus.send_command.assert_called_once_with(f"esp/cover/blind/{topic}", payload)
 
 
 @pytest.mark.parametrize(("message", "method", "args"), [

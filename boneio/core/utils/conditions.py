@@ -175,6 +175,24 @@ def _check_date_condition(condition: dict, now: datetime | None = None) -> bool:
     return result
 
 
+#: Covers whose position a condition asked for while it was not known, each told once.
+_taken_for_closed: set[str] = set()
+
+
+def counts_as_closed(entity: Any) -> bool:
+    """Whether a cover is closed, for a condition: also one whose position is not known (``is_open`` None).
+
+    "Open it if it is closed" then goes on working for a cover that never
+    tells its position.
+    """
+    is_open = getattr(entity, "is_open", True)
+    entity_id = str(getattr(entity, "id", entity))
+    if is_open is None and entity_id not in _taken_for_closed:
+        _taken_for_closed.add(entity_id)
+        _LOGGER.warning("The position of cover '%s' is not known: it is taken for closed in conditions", entity_id)
+    return not is_open
+
+
 def _check_state_condition(
     condition: dict,
     state_resolver: Callable[[str, str], Any] | None = None,
@@ -221,8 +239,7 @@ def _check_state_condition(
     elif expected_state == "is_open":
         result = getattr(entity, "is_open", None) is True
     elif expected_state == "is_closed":
-        is_open = getattr(entity, "is_open", None)
-        result = is_open is False if is_open is not None else False
+        result = counts_as_closed(entity)
     else:
         _LOGGER.error("Unknown state condition: %s", expected_state)
         return True

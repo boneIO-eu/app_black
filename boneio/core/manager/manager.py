@@ -1447,8 +1447,7 @@ class Manager:
         """
         extra_data = extra_data or {}
         if getattr(cover, "is_group", False) is True:
-            await cover.run(action_cover, extra_data, restore_tilt)
-            return True
+            return await cover.run(action_cover, extra_data, restore_tilt)
         action_to_execute = cover_actions.get(action_cover.upper() if isinstance(action_cover, str) else action_cover)
         if not action_to_execute:
             _LOGGER.warning("Unknown cover action %r for cover %s", action_cover, getattr(cover, "id", cover))
@@ -1457,6 +1456,7 @@ class Manager:
 
         if isinstance(cover, RemoteCoverOutput):
             device_id, cover_id = cover.device_id, cover.cover_id
+            self.cancel_tilt_restore(device_id, cover_id)
             # Save tilt before executing action (ESPHome only)
             saved_tilt_pct: int | None = None
             if restore_tilt:
@@ -1476,13 +1476,8 @@ class Manager:
             )
 
             # Schedule background tilt restore after movement completes
-            if saved_tilt_pct is not None and saved_tilt_pct > 0:
-                task_key = f"{device_id}:{cover_id}"
-                # Cancel any previous pending restore for the same cover
-                old_task = self._pending_tilt_restores.get(task_key)
-                if old_task and not old_task.done():
-                    old_task.cancel()
-                self._pending_tilt_restores[task_key] = asyncio.create_task(
+            if taken is not False and saved_tilt_pct is not None and saved_tilt_pct > 0:
+                self._pending_tilt_restores[f"{device_id}:{cover_id}"] = asyncio.create_task(
                     self._restore_remote_tilt(device_id, cover_id, saved_tilt_pct)
                 )
             return taken
@@ -1631,6 +1626,12 @@ class Manager:
             )
         return cancelled
 
+    def cancel_tilt_restore(self, device_id: str, cover_id: str) -> None:
+        """A remote cover gets a new command: the slats still to be put back after the one before stay as they are."""
+        pending = self._pending_tilt_restores.pop(f"{device_id}:{cover_id}", None)
+        if pending is not None:
+            pending.cancel()
+
     async def _restore_remote_tilt(
         self, device_id: str, cover_id: str, tilt_pct: int
     ) -> None:
@@ -1681,7 +1682,8 @@ class Manager:
                 "Failed to restore tilt on remote cover %s/%s", device_id, cover_id
             )
         finally:
-            self._pending_tilt_restores.pop(task_key, None)
+            if self._pending_tilt_restores.get(task_key) is asyncio.current_task():
+                del self._pending_tilt_restores[task_key]
 
     async def _reload_virtual_switches(self) -> None:
         """Adopt a new virtual_switch section, keeping the states that survive."""
@@ -1929,7 +1931,7 @@ class Manager:
     register_esphome_binary_sensors = register_remote_inputs
 
     def register_remote_outputs(
-        self, replaced: dict[str, Any] | None = None, errors: list[str] | None = None
+        self, replaced: dict[Any, Any] | None = None, errors: list[str] | None = None
     ) -> None:
         """Register remote outputs from the ``remote_outputs`` config section.
 
@@ -1944,7 +1946,7 @@ class Manager:
         their interlock groups, so a group is never without them.
 
         Args:
-            replaced: The outputs ``unregister_remote_outputs`` took out, by id.
+            replaced: What ``unregister_remote_outputs`` took out.
             errors: Why an entry is not registered is added here, or that its
                 device is not configured; a start, which gives none, keeps
                 it. One whose device is only away follows it once it is there.
@@ -1995,7 +1997,7 @@ class Manager:
             return None
         return f"its device '{name}' is not in remote_devices"
 
-    def _register_remote_output(self, out_cfg: dict, config: dict, replaced: dict[str, Any]) -> None:
+    def _register_remote_output(self, out_cfg: dict, config: dict, replaced: dict[Any, Any]) -> None:
         """Build one ``remote_outputs`` entry and register it; see ``register_remote_outputs``.
 
         Raises:
@@ -2082,6 +2084,10 @@ class Manager:
                 show_in_ha=show_in_ha,
                 area=area,
             )
+
+            previous = replaced.get((COVER, entity_id))
+            if previous is not None and previous.remote_target == remote_cover.remote_target:
+                remote_cover.take_over(previous)
 
             # Set the device manager reference if the device is already loaded.
             device = self.remote_devices.get_device(device_id)
@@ -2201,7 +2207,7 @@ class Manager:
             )
 
 
-    def unregister_remote_outputs(self) -> dict[str, Any]:
+    def unregister_remote_outputs(self) -> dict[Any, Any]:
         """Remove all remote outputs and covers from their managers.
 
         Their device callbacks are taken off, so a removed entry stops
@@ -2213,11 +2219,12 @@ class Manager:
         successor there.
 
         Returns:
-            The removed outputs by id, for ``register_remote_outputs``.
+            The removed outputs by id, and the covers by ``(COVER, id)``, for
+            ``register_remote_outputs``.
         """
         from boneio.core.remote.zigbee2mqtt import Zigbee2MQTTDevice
 
-        removed: dict[str, Any] = {}
+        removed: dict[Any, Any] = {}
         remote_ids = [oid for oid, o in self.outputs._outputs.items() if getattr(o, "is_remote", False)]
         for oid in remote_ids:
             removed[oid] = self.outputs._outputs.pop(oid)
@@ -2227,6 +2234,8 @@ class Manager:
         remote_cover_ids = [cid for cid, c in self.covers._covers.items() if getattr(c, "is_remote", False)]
         for cid in remote_cover_ids:
             cover = self.covers._covers.pop(cid)
+            cover.let_go()
+            removed[COVER, cid] = cover
             device = getattr(cover, "_device_manager", None)
             if isinstance(device, MQTTRemoteDevice):
                 device.unregister_cover_callbacks(

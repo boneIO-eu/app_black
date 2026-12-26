@@ -110,7 +110,7 @@ const CoverItem: React.FC<CoverItemProps> = memo(({ cover, action, isGrid, error
             onClick={() => action(cover.id, cover.name, 'stop')}
             title={t('covers.stop')}
             aria-label={t('covers.stop')}
-            disabled={blocked || (cover.current_operation === 'idle' && !mayMove)}
+            disabled={!mayMove && (blocked || cover.current_operation === 'idle')}
           >
             <FaStop />
           </button>

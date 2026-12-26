@@ -45,15 +45,21 @@ All notable changes to boneIO Black are documented in this file.
   unknown.
 - **The buttons and sliders of a remote cover work in the panel**, whatever connects its
   device: each press ended in an error. One with slats has the slat controls too. Stop
-  can always be pressed, as not every device tells that its cover moves. When the
-  device does not take a command, the panel says so.
+  can always be pressed, as not every device tells that its cover moves; from a cover
+  group it goes to every cover, reachable or not. When the device does not take a
+  command, the panel says so.
+- **A cover over MQTT never moves late.** Without a connection to the broker a command
+  is refused; it used to wait and move the cover when the broker was back.
 - **Covers of a boneIO Black on CAN that is not added in Settings can be used as remote
   covers**. They, and its outputs, also stay usable after a save of the remote devices.
   A cover's position is known once the controller is added.
 - **A remote cover that has not told its position yet is "unknown", not closed.**
-  The panel says so too, without a percent. Neither "is open" nor "is closed" holds for
-  it in a condition, and a cover group leaves it out of its position but still sends it
-  the commands.
+  The panel says so too, without a percent, and so does Home Assistant of a cover group
+  that has only such covers. A group with others leaves it out of its position but still
+  sends it the commands. In a condition it still counts as closed; the log says so once.
+- **A save of the remote devices keeps what is known of their covers**: position and
+  slats. A new command to a remote cover also cancels the slats still to be put back.
+- **Remote covers are no longer offered to other controllers**, which could not use them.
 
 ### 🔔 Buzzer
 

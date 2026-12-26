@@ -39,13 +39,17 @@ STATE_TOPIC, POS_TOPIC = f"{PEER}/cover/blind/state", f"{PEER}/cover/blind/pos"
 
 
 class Broker:
-    """Retained messages, a replay on every subscribe, one copy per client and filter."""
+    """Retained messages, a replay on every subscribe, one copy per client and filter.
+
+    A client publishes through its own queue, as it does in a session.
+    """
 
     def __init__(self):
         self.retained: dict[str, str] = {}
         self.filters: dict[MQTTClient, set[str]] = {}
         self.sent: list[tuple[str, str]] = []
         self._queue: list[tuple[str, str, bool]] = []
+        self._publishing: dict[MQTTClient, asyncio.Task] = {}
 
     def client(self, prefix: str) -> MQTTClient:
         helper = MagicMock(ha_discovery=False, ha_types=[], subscribe_topic=f"{prefix}/cmd/+/+/#", publish_own=True,
@@ -66,28 +70,40 @@ class Broker:
                 raise MqttError("not connected")
             self.filters[client] -= set(topics)
 
-        def send_message(topic, payload, retain=False, qos=0):
+        async def publish(topic, payload="", retain=False, qos=0):
             self._queue.append((topic, payload, retain))
 
-        client.subscribe, client.unsubscribe, client.send_message = subscribe, unsubscribe, send_message
+        client.subscribe, client.unsubscribe, client.publish = subscribe, unsubscribe, publish
         return client
 
     async def connect(self, client: MQTTClient) -> None:
-        """A new session: what the client listens on is subscribed again."""
+        """A new session: what the client listens on is subscribed again, and what waited goes out."""
         self.filters[client] = set()
         client._connection_established = True
+        client.publish_queue.set_connected(True)
+        self._publishing[client] = asyncio.create_task(client._handle_publish())
         await client.subscribe(topics=list(client._mqtt_energy_listeners))
 
     def disconnect(self, client: MQTTClient) -> None:
         self.filters.pop(client, None)
         client._connection_established = False
+        client.publish_queue.set_connected(False)
+        self._publishing.pop(client).cancel()
+
+    def close(self) -> None:
+        for client in list(self._publishing):
+            self.disconnect(client)
 
     async def publish(self, topic: str, payload: str, retain: bool = False) -> None:
         self._queue.append((topic, payload, retain))
         await self.settle()
 
     async def settle(self) -> None:
-        while self._queue:
+        while True:
+            for client in list(self._publishing):
+                await client.publish_queue.join()
+            if not self._queue:
+                return
             topic, payload, retain = self._queue.pop(0)
             self.sent.append((topic, payload))
             if retain:
@@ -167,7 +183,9 @@ def peer_cover(bus, cls=TimeBasedCover, cover_id="blind", position=0, ms=300, **
 
 @pytest.fixture
 async def broker():
-    return Broker()
+    broker = Broker()
+    yield broker
+    broker.close()
 
 
 @pytest.fixture
@@ -258,7 +276,8 @@ async def test_offline_makes_it_unavailable_and_online_available(broker, here, p
     assert cover.current_operation == OPENING
 
     manager.heard.clear()
-    await broker.publish(f"{PEER}/state", "offline")
+    await broker.publish(f"{PEER}/state", "offline", retain=True)
+    await asyncio.sleep(0.01)
     assert cover.available is False and cover.current_operation == IDLE  # nobody sees it move any more
     assert manager.heard[-1].state.available is False
     await broker.publish(f"{PEER}/state", "online", retain=True)
@@ -354,6 +373,7 @@ async def test_an_esphome_cover_with_a_position(broker, here):
     cover = manager.covers.get_cover("far_gate")
     assert shown(cover) == (True, OPEN, 40) and cover.tilt == 25
     await broker.publish("esp/status", "offline", retain=True)
+    await asyncio.sleep(0.01)
     assert cover.available is False
 
 
@@ -380,7 +400,7 @@ async def test_a_generic_device_is_available_and_its_position_unknown(broker, he
 # ── before any state ─────────────────────────────────────────────────────
 
 
-async def test_before_any_state_neither_condition_holds(broker, here):
+async def test_before_any_state_a_condition_takes_it_for_closed(broker, here):
     manager = controller(config(), here)
     await start(manager)
     cover = manager.covers.get_cover("far_blind")
@@ -393,9 +413,9 @@ async def test_before_any_state_neither_condition_holds(broker, here):
         assert _check_state_condition(condition, manager._resolve_entity_state) == compiled
         return compiled
 
-    assert [holds("is_open"), holds("is_closed")] == [False, False]
-    await broker.publish(STATE_TOPIC, CLOSED, retain=True)
     assert [holds("is_open"), holds("is_closed")] == [False, True]
+    await broker.publish(STATE_TOPIC, OPEN, retain=True)
+    assert [holds("is_open"), holds("is_closed")] == [True, False]
 
 
 async def test_the_panel_hears_that_an_unheard_cover_can_be_reached(broker, here):
@@ -415,7 +435,8 @@ async def test_a_group_counts_only_the_covers_it_has_heard(broker, here):
     await broker.settle()
     assert group.available is True and group.state == UNKNOWN and group.is_open is None
     assert broker.retained["boneio/blk_here/cover/all/availability"] == "online"
-    assert not {"boneio/blk_here/cover/all/state", "boneio/blk_here/cover/all/pos"} & broker.retained.keys()
+    assert broker.retained["boneio/blk_here/cover/all/state"] == "None"
+    assert "boneio/blk_here/cover/all/pos" not in broker.retained
 
     await broker.publish(STATE_TOPIC, CLOSED, retain=True)
     await broker.publish(POS_TOPIC, '{"position": 0}', retain=True)
@@ -628,9 +649,9 @@ async def test_on_a_bus_without_a_broker_and_on_a_composite_one(broker, here, co
     manager = controller(cfg, bus)
     await start(manager)
     cover = manager.covers.get_cover("far_blind")
-    assert shown(cover) == (True, UNKNOWN, 0)
+    assert shown(cover) == (composite, UNKNOWN, 0)  # without a broker nothing can reach it
     await bus.deliver(STATE_TOPIC, CLOSED)
-    assert shown(cover) == (True, CLOSED, 0)
+    assert shown(cover) == (composite, CLOSED, 0)
     cfg["remote_outputs"] = []
     await manager._reload_remote_outputs()
     listeners = here._mqtt_energy_listeners if composite else bus._listeners

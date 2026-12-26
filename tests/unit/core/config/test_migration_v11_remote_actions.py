@@ -296,8 +296,7 @@ def test_v11_cover_over_mqtt_targets_boneio_prefix():
 
     asyncio.run(run())
 
-    bus.send_message.assert_called_once_with(topic="boneio/blk_abc/cmd/cover/cov_1/set", payload="OPEN",
-                                             retain=False)
+    bus.send_command.assert_called_once_with("boneio/blk_abc/cmd/cover/cov_1/set", "OPEN")
 
 
 # --------------------------------------------------------------- the files

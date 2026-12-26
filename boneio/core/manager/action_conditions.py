@@ -28,6 +28,7 @@ from datetime import time as dt_time
 from typing import TYPE_CHECKING, Any
 
 from boneio.core.utils import sun as sun_utils
+from boneio.core.utils.conditions import counts_as_closed
 
 if TYPE_CHECKING:
     from boneio.core.manager.sun import SunProvider
@@ -319,8 +320,8 @@ def _check_is_open(entity: Any) -> bool:
     return bool(entity.is_open)
 
 def _check_is_closed(entity: Any) -> bool:
-    """cover: entity.is_open == False; not while it is None, unknown"""
-    return entity.is_open is not None and not entity.is_open
+    """cover: entity.is_open == False, or None, unknown"""
+    return counts_as_closed(entity)
 
 
 # Mapping: (entity_type, expected_state) → evaluator function

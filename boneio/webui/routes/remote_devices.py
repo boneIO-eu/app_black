@@ -16,7 +16,7 @@ from boneio.core.net.discovery_guard import (
     DiscoveryTargetError,
     assert_target_allowed,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from boneio.core.manager import Manager
 from boneio.core.remote.base import RemoteDevice, RemoteDeviceProtocol
@@ -72,8 +72,8 @@ class RemoteCoverAction(BaseModel):
     """Model for remote cover action request."""
     
     action: str  # OPEN, CLOSE, STOP, TOGGLE, SET_POSITION, TILT
-    position: int | None = None
-    tilt_position: int | None = None
+    position: int | None = Field(None, ge=0, le=100)
+    tilt_position: int | None = Field(None, ge=0, le=100)
 
 
 @router.get("")
@@ -751,16 +751,15 @@ async def control_remote_cover(
             detail=f"Invalid action. Must be one of: {', '.join(valid_actions)}"
         )
     
-    needed = {"SET_POSITION": action_data.position, "TILT": action_data.tilt_position}
-    if action in needed and needed[action] is None:
+    # Only with its own action: the devices read a value ahead of the action,
+    # and a STOP must not become a movement.
+    kwargs: dict[str, Any] = {
+        "SET_POSITION": {"position": action_data.position}, "TILT": {"tilt_position": action_data.tilt_position},
+    }.get(action, {})
+    if None in kwargs.values():
         raise HTTPException(status_code=400, detail=f"{action} needs a value")
 
-    kwargs: dict[str, Any] = {}
-    if action_data.position is not None:
-        kwargs["position"] = action_data.position
-    if action_data.tilt_position is not None:
-        kwargs["tilt_position"] = action_data.tilt_position
-    
+    manager.cancel_tilt_restore(device_id, cover_id)
     success = await manager.remote_devices.control_cover(
         device_id=device_id,
         cover_id=cover_id,

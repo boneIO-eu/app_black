@@ -98,6 +98,9 @@ class BlackDiscoveryPublisher:
         covers = []
         if hasattr(self._manager, "covers") and self._manager.covers:
             for cover_id, cover in self._manager.covers._covers.items():
+                # A cover of another device is not driven from here, nor its state published.
+                if getattr(cover, "is_remote", False) is True:
+                    continue
                 cover_info: dict[str, Any] = {
                     "id": cover_id,
                     "name": getattr(cover, "name", cover_id),

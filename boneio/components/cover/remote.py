@@ -286,6 +286,19 @@ class RemoteCoverOutput:
             return True
         return False
 
+    def take_over(self, previous: RemoteCoverOutput) -> None:
+        """Start from what the entry this one replaces after a reload knew of the same cover of the same device.
+
+        Not its movement: that is told again while it goes on.
+        """
+        self._position, self._tilt = previous._position, previous._tilt
+        self._last_timestamp = previous._last_timestamp
+        self._supports_tilt = previous._supports_tilt
+
+    def let_go(self) -> None:
+        """Its device is about to go: keep what only that knew."""
+        self._supports_tilt = self.supports_tilt
+
     def _register_state_callback(self) -> None:
         """Register a cover state change callback on the device manager.
 

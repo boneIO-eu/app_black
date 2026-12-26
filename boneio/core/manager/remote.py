@@ -366,6 +366,7 @@ class RemoteDeviceManager:
             outputs=outputs,
             covers=covers,
         )
+        device.has_broker = self._message_bus is None or self._message_bus.broker_connected is not None
         # Discovery is retained and came once, before this device was
         # configured (adding it reloads the section): start from what it told.
         # Set after construction, so discovery keeps refilling these lists.
@@ -670,8 +671,8 @@ class RemoteDeviceManager:
                     _LOGGER.info("Closed session for WLED device '%s'", device_id)
                 elif device.protocol == RemoteDeviceProtocol.ZIGBEE2MQTT:
                     await cast(Any, device).stop()
-                elif isinstance(device, MQTTRemoteDevice) and self._message_bus is not None:
-                    await device.stop(self._message_bus)
+                elif isinstance(device, MQTTRemoteDevice):
+                    await device.stop()
             except Exception as e:
                 _LOGGER.error("Failed to stop connection for device '%s': %s", device_id, e)
 
@@ -1032,6 +1033,7 @@ class RemoteDeviceManager:
         self._pending_config = None
 
         kept = self._kept_connections(remote_devices_config or [])
+        known = {device_id: device for device_id, device in self._devices.items() if isinstance(device, MQTTRemoteDevice)}
 
         # Stop existing connections first: a controller serves only so many
         await asyncio.gather(self._stop_boneio_api_connections(kept), self._stop_connections())
@@ -1039,6 +1041,10 @@ class RemoteDeviceManager:
         self._devices.clear()
 
         errors = await self._configure_devices(remote_devices_config or [], kept)
+        for device_id, previous in known.items():
+            device = self._devices.get(device_id)
+            if isinstance(device, MQTTRemoteDevice) and device.device_type == previous.device_type:
+                device.take_over(previous)
 
         # Start WLED WS listeners and Zigbee2MQTT subscriptions immediately
         errors += self._start_wled_ws_listeners()
