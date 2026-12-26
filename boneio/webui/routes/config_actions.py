@@ -661,6 +661,8 @@ async def _edit_input(entity_id: str, change: Callable[[dict, str], Any]) -> tup
             raise HTTPException(status_code=500, detail=f"Saving the input failed: {err.reason}") from err
         invalidate_config_cache(section=section, section_data=written)
         applied = outcome(_hot_update_input(app_state, section, written[index]))
+        if applied["applied"]:
+            await app_state.manager.look_again_at_left_out(section)
     await tell_stored([section])
     return section, result, applied
 

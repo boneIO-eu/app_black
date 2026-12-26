@@ -12,6 +12,7 @@ holds that the running objects get it in the shape they always did.
 from __future__ import annotations
 
 import importlib
+from collections.abc import Iterable
 from typing import Any
 
 #: Every config section, and the module holding its model, in the order the
@@ -58,6 +59,12 @@ _MODULES = {
     "boneio": "system",
 }
 SECTIONS = frozenset(_MODULES)
+
+
+def build(sections: Iterable[str]) -> None:
+    """Build the models of these sections, those of them that are sections, which is most of the cost of a first read."""
+    for section in SECTIONS.intersection(sections):
+        importlib.import_module(f"{__name__}.{_MODULES[section]}")
 
 
 def read(section: str, data: Any, *, at_start: bool = False, lenient: bool = False) -> tuple[Any, list[str]]:

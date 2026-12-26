@@ -89,12 +89,12 @@ def secret_sections() -> frozenset[str]:
     return frozenset(name for name, rule in document["properties"].items() if holds_secret(rule))
 
 
-#: Sections one reload applies together, so what is wrong in one may be told
-#: under the name of the other; ``input`` is the name of the second pair.
-_APPLIED_TOGETHER = (("output", "output_group"), ("event", "binary_sensor", "input"))
+#: Sections that one reload applies together with another, by the name their
+#: failures are told under; ``input`` is no section.
+RELOADED_AS = {"output_group": "output", "event": "input", "binary_sensor": "input"}
 
 
 def entry_sections(name: str) -> str:
     """The sections, in words, where an entry told of under ``name`` may be."""
-    group = next((group for group in _APPLIED_TOGETHER if name in group), (name,))
-    return " or ".join(section for section in group if section != "input")
+    own = RELOADED_AS.get(name, name)
+    return " or ".join(section for section in (own, *RELOADED_AS) if section != "input" and RELOADED_AS.get(section, section) == own)

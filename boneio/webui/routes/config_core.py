@@ -36,7 +36,7 @@ from boneio.core.config.models.remote_devices import (
     zigbee2mqtt_topic_errors,
 )
 from boneio.core.config.secret_masking import mask_secrets, restore_secrets
-from boneio.core.config.sections import ACCESS_SECTIONS, AGENT_SECRET_KEYS, RESTART_REQUIRED_SECTIONS
+from boneio.core.config.sections import ACCESS_SECTIONS, AGENT_SECRET_KEYS, RELOADED_AS, RESTART_REQUIRED_SECTIONS
 from boneio.core.config.yaml_util import (
     _strip_empty_strings_deep,
     clear_config_cache,
@@ -1505,7 +1505,7 @@ async def standing(section: str) -> dict:
         waits = section in helper.restart_required_sections or not await asyncio.to_thread(_runs_as_stored, section)
         return outcome([{"section": section, "error": NEEDS_RESTART}] if waits else [])
     failed = manager.failed_reloads
-    name = {"output_group": "output", "event": "input", "binary_sensor": "input"}.get(section, section)
+    name = RELOADED_AS.get(section, section)
     if name in failed or section in failed or not await asyncio.to_thread(_runs_as_stored, section):
         return {}
     return outcome([])

@@ -13,7 +13,7 @@ import random
 import re
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
@@ -49,8 +49,9 @@ from boneio.core.config import ConfigHelper
 from boneio.core.config.at_start import reasons_of, still_left_out
 from boneio.core.config.migrations import taken_out_of
 from boneio.core.config.models import SECTIONS
-from boneio.core.config.sections import RESTART_REQUIRED_SECTIONS, entry_sections
-from boneio.core.config.yaml_util import section_as_started
+from boneio.core.config.models import build as build_models
+from boneio.core.config.sections import RELOADED_AS, RESTART_REQUIRED_SECTIONS, entry_sections
+from boneio.core.config.yaml_util import normalize_section, section_as_started
 from boneio.core.discovery import BlackDiscoveryPublisher
 from boneio.core.events import EventBus
 from boneio.core.manager.action_conditions import precompile_conditions, should_execute_action
@@ -103,8 +104,6 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-#: Sections one reload applies together, by the name ``Manager.failed_reloads`` knows them under.
-_RELOAD_ALIASES = {"output_group": OUTPUT, EVENT_ENTITY: "input", BINARY_SENSOR: "input"}
 #: What the reload of a section does besides its own, by the name its reasons are kept under:
 #: another section's reload, ``group_members`` for the covers of the cover groups,
 #: or ``alarm_outputs`` for the outputs of the alarms, which they take and lose as they run.
@@ -352,7 +351,7 @@ class Manager:
         self.usage_history = UsageHistory(self, Path(config_file_path).parent / USAGE_FILENAME)
         self.usage_history.configure((self._config_helper.get_config() or {}).get("usage_history"))
         for reason in reasons_of(self._config_helper.left_out):
-            own = _RELOAD_ALIASES.get(reason.fault["section"], reason.fault["section"])
+            own = RELOADED_AS.get(reason.fault["section"], reason.fault["section"])
             self.keep_failed({(own, own): [reason]})
 
         # 4a. Remote devices and the outputs and covers of theirs listed in
@@ -1716,6 +1715,22 @@ class Manager:
         configure_logger(log_config, debug=0)
         _LOGGER.info("Logger configuration reloaded successfully")
 
+    def _reload_usage_history(self) -> None:
+        """Adopt the ``usage_history`` section as a start reads it: what does not read there collects nothing."""
+        errors: list[str] = []
+        section = (self._config_helper.get_config() or {}).get("usage_history")
+        self.usage_history.configure(normalize_section("usage_history", section, errors) if section else None)
+        if errors:
+            raise EntriesFailed(errors)
+
+    def _read_for_reload(self, sections: Iterable[str]) -> dict:
+        """Read the files again, and build the models these sections are read with; both take too long for the event loop."""
+        config = self._config_helper.reload_config()
+        for own in sections:
+            also = [name for name, other in RELOADED_AS.items() if other == own]
+            build_models({own, *also, *_ALSO_RELOADED.get(own, ())})
+        return config
+
     async def _reload_remote_devices(self) -> None:
         """Reload remote devices configuration from config file.
 
@@ -2329,7 +2344,11 @@ class Manager:
     @staticmethod
     def _reasons_by_section(found: dict[tuple[str, str], Reason]) -> dict[str, Reason]:
         sections = dict.fromkeys(section for section, _ in found)
-        return {name: joined(why for (section, _), why in found.items() if section == name) for name in sections}
+        # Two reloads may look at one entry, as at irrigation in the template section.
+        return {
+            name: joined(dict.fromkeys(part for (section, _), why in found.items() if section == name for part in why.parts))
+            for name in sections
+        }
 
     async def _reload_section(self, section: str, reload: Callable[[], Any]) -> tuple[str, ...]:
         """Run one section's reload; its reasons replace those it found before. Never raises.
@@ -2337,7 +2356,7 @@ class Manager:
         The caller holds ``_reload_lock``. Returns whose reasons are new, as
         ``_reload_reasons`` names them.
         """
-        own = _RELOAD_ALIASES.get(section, section)
+        own = RELOADED_AS.get(section, section)
         ran = (own, *_ALSO_RELOADED.get(own, ()))
         found: dict[tuple[str, str], Reason] = {}
         try:
@@ -2382,18 +2401,34 @@ class Manager:
         parts = [part for why in found.values() for part in why.parts]
         known = {*parts, *(told for part in parts for told in part.instead)}
         for section in dict.fromkeys(fault["section"] for fault in before.values()):
-            own = _RELOAD_ALIASES.get(section, section)
+            own = RELOADED_AS.get(section, section)
             if own not in ran:
                 continue
             try:
-                written = await asyncio.to_thread(self._config_helper.get_config, as_stored=True)
+                still = reasons_of(await asyncio.to_thread(self._still_left_out, section))
             except Exception:  # noqa: BLE001 - the files do not load now, so nothing was put right
                 still = [part for part, fault in before.items() if fault["section"] == section]
-            else:
-                still = reasons_of(still_left_out(section, (written or {}).get(section)))
             if still := [reason for reason in still if reason not in known]:
                 found[own, own] = joined([*filter(None, [found.get((own, own))]), *still])
         return found
+
+    def _still_left_out(self, section: str) -> list[dict[str, str]]:
+        """:func:`still_left_out` of what the file holds now; reads it and builds the models, so not on the event loop."""
+        return still_left_out(section, (self._config_helper.get_config(as_stored=True) or {}).get(section))
+
+    async def look_again_at_left_out(self, section: str) -> None:
+        """After a change of one entry that needed no reload: drop what the start left out of ``section`` and is put right."""
+        async with self._reload_lock:
+            own = RELOADED_AS.get(section, section)
+            kept = {
+                where: joined(parts) if parts else None
+                for where, why in self._reload_reasons.items() if where == (own, own) and any(p.fault for p in why.parts)
+                for parts in [[part for part in why.parts if not part.fault]]
+            }
+            if not kept:
+                return
+            found = await self._with_left_out({where: why for where, why in kept.items() if why}, (own,))
+            self._reload_reasons = {where: why for where, why in self._reload_reasons.items() if where not in kept} | found
 
     async def _reload_by_button(self, section: str, reload: Callable[[], Any]) -> None:
         """Reload one section for a button in Home Assistant, from the configuration in memory."""
@@ -2498,9 +2533,7 @@ class Manager:
             # Read by reload_config above; the route then tells the clients.
             "client_permissions": lambda: None,
             "mcp": lambda: None,  # Read from the configuration on every request
-            "usage_history": lambda: self.usage_history.configure(
-                (self._config_helper.get_config() or {}).get("usage_history")
-            ),  # Usage counts for AI suggestions: on, off and forget
+            "usage_history": self._reload_usage_history,  # Usage counts for AI suggestions: on, off and forget
         }
 
         # Reload config cache in ConfigHelper
@@ -2508,7 +2541,7 @@ class Manager:
         # instead of full validation. Run in thread executor
         # because it still does file I/O (reading YAML files from disk).
         try:
-            config = await asyncio.to_thread(self._config_helper.reload_config)
+            config = await asyncio.to_thread(self._read_for_reload, reload_sections or _DEFAULT_RELOAD)
             # Update areas mapping from reloaded config
             self._config_helper.set_areas(config.get("areas", []))
         except Exception as e:
@@ -2520,7 +2553,7 @@ class Manager:
             for section in reload_sections or _DEFAULT_RELOAD:
                 if section not in hot_reloadable_sections:
                     continue  # no reload would take it back
-                own = _RELOAD_ALIASES.get(section, section)
+                own = RELOADED_AS.get(section, section)
                 self._reload_reasons[own, own] = _NotLoaded(why, why.for_readers)
             return {"status": "error", "message": why.for_readers, "reason": str(why),
                     "reloaded_sections": [], "failed_sections": []}
@@ -2565,9 +2598,9 @@ class Manager:
         found = self._reasons_by_section({where: why for where, why in self._reload_reasons.items() if where[1] in ran})
         # Under the name it was asked for.
         for section in sections_to_reload:
-            if (why := found.get(_RELOAD_ALIASES.get(section, section))) is not None:
+            if (why := found.get(RELOADED_AS.get(section, section))) is not None:
                 failed[section] = why
-        asked = {_RELOAD_ALIASES.get(section, section) for section in sections_to_reload}
+        asked = {RELOADED_AS.get(section, section) for section in sections_to_reload}
         failed.update({section: why for section, why in found.items() if section not in asked})
         reloaded_sections = [section for section in sections_to_reload if section not in failed]
         failed_sections = [{"section": section, "error": reason} for section, reason in failed.items()]

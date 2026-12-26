@@ -254,6 +254,10 @@ All notable changes to boneIO Black are documented in this file.
 - **A configuration that is wrong shows its content to an administrator only.** A
   read-only account and an API key read which sections are wrong, not the
   values quoted in the errors. The log and an administrator get every error as before.
+- **A quick action that puts a mistyped action right takes its notice away**, and a
+  fault that two reloads look at is listed once.
+- **A usage history setting that does not read turns the history off after a save
+  too**, as it does at a start; a save used to turn it on.
 - **The hardware errors list only what does not work now.** An output without its
   expander was added again with every save of the outputs, and stayed in the list
   after it was moved to another terminal or deleted. A display that did not start

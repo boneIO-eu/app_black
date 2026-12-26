@@ -765,8 +765,10 @@ def normalize_section(
             reasons += reasons_of(told) if value is not None else [joined(errors, section)]
         else:
             kept = []
-            for entry in data:
-                if running is not None and isinstance(entry, dict) and (
+            # Only these are read once more by themselves: on a controller that is what takes the time.
+            wrong = {int(at.group(1)) for error in errors if (at := re.match(rf"{section}\[(\d+)\]", error))}
+            for index, entry in enumerate(data):
+                if running is not None and index in wrong and isinstance(entry, dict) and (
                     why := models.read(section, [entry], at_start=True)[1]
                 ) and running(entry) and (
                     (started := as_started(section, [entry]))[0] is None or started[1]
@@ -774,8 +776,11 @@ def normalize_section(
                     reasons.append(refused(entry, why, started[1]))
                 else:
                     kept.append(entry)
+            # Without those the rest mostly reads.
+            value, told = models.read(section, kept, at_start=True)[0] if len(kept) < len(data) else None, []
             data = kept
-            value, told = as_started(section, data)
+            if value is None:
+                value, told = as_started(section, data)
             if value is None:  # one of them, or what is between them, no start goes on without
                 value, between = [], True
                 for entry in data:

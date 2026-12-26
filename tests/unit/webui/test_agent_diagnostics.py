@@ -427,6 +427,65 @@ async def test_a_remote_entry_whose_device_is_not_configured_is_named(home, monk
         assert manager.lacks_device(entry) is None and manager.lacks_device({"device_id": "gone2"})
 
 
+async def test_a_quick_action_that_puts_a_left_out_action_right_takes_the_notice_away(home, monkeypatch, tmp_path):
+    import yaml
+
+    from boneio.webui.routes import config_actions
+
+    lamp = {"action": "output", "boneio_output": "lamp"}
+    good = yaml.safe_load(application.CONFIG)
+    good["event"] = [{"id": "btn", "boneio_input": "in_01", "actions": {"single": [{"acton": "output"}], "double": [lamp]}},
+                     {"id": "btn2", "boneio_input": "in_03", "actions": {"single": [{"acton": "output"}]}}]
+    monkeypatch.setattr(application, "CONFIG", yaml.safe_dump(good, sort_keys=False))
+    async for ctl in home():
+        manager = ctl.manager
+        path = tmp_path / "config" / "config.yaml"
+        state = SimpleNamespace(manager=manager, yaml_config_file=str(path), websocket_manager=None)
+        for module in (config_core, config_actions):
+            monkeypatch.setattr(module, "_app_state", state, raising=False)
+        monkeypatch.setattr(config_actions, "_get_app_state", lambda: state)
+
+        def named() -> list[str]:
+            return [error["id"] for error in manager.shown_errors]
+
+        assert named() == ["btn", "btn2"]
+        fixed = {"click_type": "single", "index": 0, "action_def": lamp}
+        assert (await config_actions.update_quick_action({"entity_id": "btn", **fixed}))["applied"] is True
+        assert named() == ["btn2"] and list(manager.failed_reloads) == ["input"]
+        await config_actions.delete_quick_action({"entity_id": "btn2", "click_type": "single", "index": 0})
+        assert named() == [] and manager.failed_reloads == {}
+
+
+async def test_one_reason_of_a_section_is_told_once(home, monkeypatch, tmp_path):
+    import yaml
+
+    good = yaml.safe_load(application.CONFIG)
+    next(entry for entry in good["template"] if entry["id"] == "garden")["area"] = 5
+    monkeypatch.setattr(application, "CONFIG", yaml.safe_dump(good, sort_keys=False))
+    async for ctl in home():
+        # The irrigation in it is looked at by two reloads.
+        for section in ("irrigation", "template", "irrigation"):
+            assert [error["id"] for error in ctl.manager.shown_errors] == ["garden"]
+            (failed,) = (await ctl.manager.reload_config([section]))["failed_sections"]
+            assert failed["section"] == "template" and failed["error"].count("'garden'") == 1
+
+
+async def test_usage_history_is_reloaded_as_a_start_reads_it(home, tmp_path):
+    """What does not read collects nothing, and is told."""
+    async for ctl in home():
+        manager = ctl.manager
+        path = tmp_path / "config" / "config.yaml"
+        text = path.read_text()
+        assert manager.usage_history.enabled
+        path.write_text(text + "usage_history: {enabled: maybe, days: 7}\n")
+        await manager.reload_config(["usage_history"])
+        assert not manager.usage_history.enabled and manager.usage_history.days == 7
+        assert [error["kind"] for error in manager.shown_errors] == ["off"]
+        path.write_text(text)
+        assert (await manager.reload_config(["usage_history"]))["status"] == "success"
+        assert manager.usage_history.enabled and manager.usage_history.days == 30 and manager.shown_errors == []
+
+
 async def test_an_output_of_an_alarm_removed_while_it_sounds_and_put_back(home, monkeypatch, tmp_path):
     """Removed by one call, another template saved by the next: the alarm sounds on, and the siren joins it again."""
     import yaml

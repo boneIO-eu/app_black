@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import yaml
@@ -69,6 +69,7 @@ def store(monkeypatch, tmp_path):
     app_state = MagicMock()
     app_state.yaml_config_file = str(config_file)
     app_state.manager.inputs._inputs = {}
+    app_state.manager.look_again_at_left_out = AsyncMock()
     monkeypatch.setattr(config_actions, "_get_app_state", lambda: app_state)
     monkeypatch.setattr(config_actions, "invalidate_config_cache", invalidate)
     monkeypatch.setattr(config_actions, "_quick_action_lock", asyncio.Lock())
