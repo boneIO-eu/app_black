@@ -275,9 +275,9 @@ def _has_legacy_fields(doc: dict) -> bool:
         return True
 
     # v8: entries that never ran and the section models refuse
-    from boneio.core.config.migrations.v8_dead_entries import _fixes
+    from boneio.core.config.migrations.v8_dead_entries import _fixes, has_pins
 
-    return bool(_fixes(doc))
+    return has_pins(doc) or bool(_fixes(doc))
 
 
 def run_migrations(

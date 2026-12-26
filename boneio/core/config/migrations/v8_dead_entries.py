@@ -62,23 +62,38 @@ _TARGETS = {"output": "boneio_output", "cover": "boneio_cover"}
 
 
 def _pin_of(action: dict) -> str | None:
-    """What the ``pin`` of an action should be called; None when it is no target."""
+    """What the ``pin`` of an action should be called; None when it is no target, which is a text."""
     target = _TARGETS.get(str(action.get("action")).lower())
-    return target if target and action.get("pin") and not action.get(target) else None
+    pin = action.get("pin")
+    return target if target and pin and isinstance(pin, str) and not action.get(target) else None
+
+
+def has_pins(doc: dict) -> bool:
+    """Whether an action names its target by ``pin``."""
+    return any(_pin_of(action) for action in _actions(doc))
+
+
+def _actions(doc: dict) -> list[dict]:
+    """Every action of a config."""
+    return [
+        action
+        for section in _ACTION_SECTIONS
+        for item in (doc[section] if isinstance(doc.get(section), list) else [])
+        if isinstance(item, dict) and (actions := item.get("actions"))
+        for listed in (actions.values() if isinstance(actions, dict) else [actions])
+        for action in (listed if isinstance(listed, list) else [])
+        if isinstance(action, dict)
+    ]
 
 
 def name_targets(doc: dict) -> dict:
     """Call the ``pin`` of an action what it is; the actions are changed in place."""
-    for section in _ACTION_SECTIONS:
-        for item in doc[section] if isinstance(doc.get(section), list) else []:
-            actions = item.get("actions") if isinstance(item, dict) else None
-            for listed in actions.values() if isinstance(actions, dict) else [actions]:
-                for action in listed if isinstance(listed, list) else []:
-                    if isinstance(action, dict) and (target := _pin_of(action)):
-                        action.pop(target, None)
-                        renamed = {target if key == "pin" else key: value for key, value in action.items()}
-                        action.clear()
-                        action.update(renamed)
+    for action in _actions(doc):
+        if target := _pin_of(action):
+            action.pop(target, None)
+            renamed = {target if key == "pin" else key: value for key, value in action.items()}
+            action.clear()
+            action.update(renamed)
     return doc
 
 
@@ -88,7 +103,7 @@ def _pins(_section: str, node: yaml.Node) -> list[tuple[int, int, str]]:
         return [edit for item in node.value for edit in _pins(_section, item)]
     if not isinstance(node, yaml.MappingNode):
         return []
-    held = {key.value: value.value for key, value in node.value if isinstance(value, yaml.ScalarNode)}
+    held = {key.value: value.value for key, value in node.value if value.tag == "tag:yaml.org,2002:str"}
     target = _pin_of(held)
     return [in_place_of(key, target) for key, _ in node.value if target and key.value == "pin"] + [
         edit for _, value in node.value for edit in _pins(_section, value)]

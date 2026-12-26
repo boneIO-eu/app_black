@@ -261,6 +261,28 @@ event:
         assert "      boneio_output: fan  # lampa\n" in path.read_text()
 
 
+@pytest.mark.parametrize("pin", ["12", "[fan]", "{a: 1}", "true"])
+@pytest.mark.parametrize("version", [7, 12])
+def test_a_pin_that_is_no_text_is_no_target(tmp_path, version, pin):
+    """1.6 stopped at it; the action is left out like any other that names no output."""
+    path = tmp_path / "config.yaml"
+    path.write_text(f"{BONEIO}  config_version: {version}\n{REST}"
+                    f"event: [{{id: e, boneio_input: in_05, actions: {{single: [{{action: output, pin: {pin}}}]}}}}]\n")
+    config, told = _start(path)
+    assert config["event"][0]["actions"]["single"] == []
+    # The update takes out what never ran and says so in the log; later it is a mistake.
+    assert _said(told) == ([] if version < 8 else [("action", "event", "e", E)])
+
+
+def test_a_file_without_a_version_is_rewritten_for_a_pin_alone(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text(f"{BONEIO}{REST}event:\n- id: e\n  boneio_input: in_05\n  actions:\n    single:\n"
+                    "    - action: output\n      pin: fan\n")
+    assert _start(path)[0]["event"][0]["actions"]["single"][0]["boneio_output"] == "fan"
+    text = path.read_text()
+    assert "pin: fan" not in text and "      boneio_output: fan\n" in text and "config_version: 12" in text
+
+
 @pytest.mark.parametrize("line", ["5: x", "on: x", "~: x", "5: x\nabc: y", "logger: {logs: {5: debug}}"])
 def test_a_key_that_is_no_text(tmp_path, line):
     path = tmp_path / "config.yaml"
