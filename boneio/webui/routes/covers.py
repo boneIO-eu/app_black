@@ -51,7 +51,9 @@ async def cover_action(cover_id: str, action_data: CoverAction, manager: Manager
         raise HTTPException(status_code=400, detail="Invalid action")
     
     with caused("panel"):
-        if action == "open":
+        if getattr(cover, "is_remote", False) is True:
+            await manager.run_cover_command(cover, action.upper())
+        elif action == "open":
             await cover.open()
         elif action == "close":
             await cover.close()
@@ -86,7 +88,10 @@ async def set_cover_position(cover_id: str, position_data: CoverPosition, manage
         raise HTTPException(status_code=400, detail="Invalid position")
     
     with caused("panel"):
-        await cover.set_cover_position(position)
+        if getattr(cover, "is_remote", False) is True:
+            await manager.run_cover_command(cover, "SET_POSITION", {"position": position})
+        else:
+            await cover.set_cover_position(position)
     
     return {"status": "success"}
 
@@ -121,6 +126,9 @@ async def set_cover_tilt(cover_id: str, tilt_data: CoverTilt, manager: Manager =
     if isinstance(cover, VenetianCover) or getattr(cover, "is_group", False) is True:
         with caused("panel"):
             await cover.set_tilt(tilt)
+    elif getattr(cover, "is_remote", False) is True:
+        with caused("panel"):
+            await manager.run_cover_command(cover, "TILT", {"tilt_position": tilt})
     else:
         raise HTTPException(status_code=400, detail="Cover does not support tilt control")
     

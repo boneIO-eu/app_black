@@ -35,6 +35,11 @@ All notable changes to boneIO Black are documented in this file.
 - **A group shows its members that no longer exist**, marked, so that they can be taken
   out: covers, outputs of a device that was removed, sensors of a thermostat.
 
+### 📡 Remote devices
+
+- **The buttons and the slider of a remote cover work in the panel**, whatever connects
+  its device: each press ended in an error.
+
 ### 🔔 Buzzer
 
 - **A button, sensor or schedule can play a melody on the buzzer of a boneIO Black
