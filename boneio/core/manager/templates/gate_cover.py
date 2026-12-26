@@ -92,7 +92,7 @@ class GateCoverManager:
             if pulse_id:
                 pulse_output = self._manager.outputs.get_output(pulse_id)
                 if pulse_output is None:
-                    raise NotApplied(f"pulse_output '{pulse_id}' not found")
+                    raise NotApplied(f"pulse_output '{pulse_id}' not found", lacks=[pulse_id])
             else:
                 raise NotApplied(f"pulse_output is required for mode '{control_mode}'")
         elif control_mode == "separate":
@@ -102,16 +102,16 @@ class GateCoverManager:
             if open_id:
                 open_output = self._manager.outputs.get_output(open_id)
                 if open_output is None:
-                    raise NotApplied(f"open_output '{open_id}' not found")
+                    raise NotApplied(f"open_output '{open_id}' not found", lacks=[open_id])
             if close_id:
                 close_output = self._manager.outputs.get_output(close_id)
                 if close_output is None:
-                    raise NotApplied(f"close_output '{close_id}' not found")
+                    raise NotApplied(f"close_output '{close_id}' not found", lacks=[close_id])
             if stop_id:
                 stop_output = self._manager.outputs.get_output(stop_id)
                 if stop_output is None:
                     _LOGGER.warning("Gate %s: stop_output '%s' not found", entity_id, stop_id)
-                    missing.append(Reason(f"stop_output '{stop_id}' not found"))
+                    missing.append(Reason(f"stop_output '{stop_id}' not found", lacks=[stop_id]))
             if not open_id and not close_id:
                 raise NotApplied("open_output or close_output is required for mode 'separate'")
 

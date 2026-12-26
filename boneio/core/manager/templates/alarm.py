@@ -116,7 +116,7 @@ class AlarmManager:
             output = self._manager.outputs.get_output(out_id)
             if output is None:
                 _LOGGER.error("Alarm %s: output '%s' not found", entity_id, out_id)
-                missing.append(Reason(f"output '{out_id}' not found", "an output it names is not found"))
+                missing.append(Reason(f"output '{out_id}' not found", "an output it names is not found", lacks=[out_id]))
                 continue
             alarm_outputs.append(AlarmOutput(output=output, output_type=out_type))
 

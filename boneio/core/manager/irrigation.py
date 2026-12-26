@@ -90,7 +90,7 @@ class IrrigationManager:
 
         if not zones:
             _LOGGER.warning("Irrigation controller '%s' has no valid zones", ctrl_id)
-            problems.append(Reason("no zone is left"))
+            problems.append(Reason("no zone is left", lacks=() if cfg.get("zones") else None))
             return None
 
         # Build water sources
@@ -200,7 +200,7 @@ class IrrigationManager:
         valve: BasicOutput | None = self._manager.outputs.get_output(valve_id)
         if valve is None:
             _LOGGER.error("Irrigation zone '%s': valve '%s' not found", zone_id, valve_id)
-            problems.append(Reason(f"zone '{zone_id}': valve '{valve_id}' not found"))
+            problems.append(Reason(f"zone '{zone_id}': valve '{valve_id}' not found", lacks=[valve_id]))
             return None
 
         # Home Assistant, the panel and the MCP tools set durations in whole
@@ -257,7 +257,7 @@ class IrrigationManager:
             output = self._manager.outputs.get_output(str(oid))
             if output is None:
                 _LOGGER.error("Water source '%s': output '%s' not found", ws_id, oid)
-                problems.append(Reason(f"water source '{ws_id}': output '{oid}' not found"))
+                problems.append(Reason(f"water source '{ws_id}': output '{oid}' not found", lacks=[str(oid)]))
                 return None
             outputs.append(output)
 

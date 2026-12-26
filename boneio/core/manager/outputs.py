@@ -298,7 +298,7 @@ class OutputManager:
                 else:
                     _LOGGER.warning("Output '%s' not found in _outputs. Available keys: %s", 
                                    x, list(self._outputs.keys())[:10])
-                    left_out.append(Reason(f"output '{x}' not found"))
+                    left_out.append(Reason(f"output '{x}' not found", lacks=[x]))
             if errors is not None:
                 errors.extend(joined([why], f"output group '{group_id}'") for why in left_out)
             return outputs
@@ -313,7 +313,7 @@ class OutputManager:
                 _LOGGER.warning(
                     "Output group %s doesn't have any members. Omitting.", group_copy.get(ID)
                 )
-                raise NotApplied("no output is left in it")
+                raise NotApplied("no output is left in it", lacks=())  # each is told of already
             
             _id = sanitize_string(group_copy.pop(ID))
             _name = group_copy.pop("name", _id)
@@ -561,6 +561,16 @@ class OutputManager:
             Output group instance or None if not found
         """
         return self._configured_output_groups.get(id)
+
+    def dead_ids(self) -> set[str]:
+        """Ids, in lower case, of the outputs without their expander and of the groups that have only such ones."""
+        dead = {str(e["id"]).lower() for e in self._manager._hardware_errors if e.get("type") == "output"}
+        groups = {
+            str(group[ID]).lower() for group in self._outputs_group
+            if group.get("outputs") and self.get_output_group(sanitize_string(str(group[ID]))) is None
+            and dead.issuperset(str(member).lower() for member in group["outputs"])
+        }
+        return dead | groups
 
     def boneio_output(self, output_id: str) -> str:
         """The board terminal (``boneio_output``, lower case) an output is on, or ""."""

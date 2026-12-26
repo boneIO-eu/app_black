@@ -46,17 +46,16 @@ Found = list[dict[str, str]] | str
 
 
 def _problem(what: str, do: str, since: str | None = None) -> dict[str, str]:
-    what = " ".join(what.split())
-    return {"what": what if len(what) <= 400 else what[:399] + "…", **({"since": since} if since else {}), "do": do}
+    return {"what": " ".join(what.split()), **({"since": since} if since else {}), "do": do}
 
 
 def _names(names: Iterable[str], most: int = 8) -> str:
     return _listed([f"'{name}'" for name in names], most)
 
 
-def _listed(known: list[str], most: int = 8) -> str:
+def _listed(known: list[str], most: int = 8, between: str = ", ") -> str:
     more = f" and {len(known) - most} more" if len(known) > most else ""
-    return ", ".join(known[:most]) + more
+    return between.join(known[:most]) + more
 
 
 def _for(seconds: float) -> str:
@@ -135,24 +134,18 @@ def _clock(manager: Any) -> Found:
                      "In the panel: Settings > Device > Time zone.")]
 
 
-#: Sections whose entries need outputs: without them they fail for no fault of their own.
-_NEEDS_OUTPUTS = frozenset({
-    "output", "cover", "cover_group", "template", "irrigation", "schedule", "virtual_energy_sensor",
-})
-
-
 def _configuration(manager: Any) -> Found:
-    dead = _dead_outputs(manager)
-    follows: dict[str, None] = {}
+    dead = manager.outputs.dead_ids()
+    follows: list[str] = []
     # One broken file is the reason of every section that was to be reloaded.
     sections: dict[str, list[str]] = {}
-    # Outputs without their expander are named with it already, so what follows from them comes first.
-    for section, why in sorted(manager.failed_reloads.items(), key=lambda item: bool(dead) and item[0] == "output"):
-        told = [part.told() for part in why.parts if not part.restart]
-        if dead and section in _NEEDS_OUTPUTS:
-            follows.update(dict.fromkeys(told))
-        elif told:
-            sections.setdefault("; ".join(told), []).append(entry_sections(section))
+    for section, whys in manager.faults.items():
+        faults = []
+        for why in whys:
+            only_follows = dead and why.lacks is not None and all(output.lower() in dead for output in why.lacks)
+            (follows if only_follows else faults).append(why.told())
+        if faults:
+            sections.setdefault("; ".join(faults), []).append(entry_sections(section))
     found = [
         _problem(
             told,
@@ -164,9 +157,8 @@ def _configuration(manager: Any) -> Found:
     ]
     if follows:
         found.insert(0, _problem(
-            f"most likely for want of the outputs that do not work: {'; '.join(follows)}",
-            "Change nothing in these entries. Put the outputs right first, then diagnose again: what is still listed "
-            "has a fault of its own.",
+            f"for want of the outputs that do not work: {_listed(follows, between='; ')}",
+            "Change nothing in these entries: they work again with those outputs, after a restart.",
         ))
     return found
 

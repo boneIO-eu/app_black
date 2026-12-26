@@ -92,7 +92,7 @@ class ThermostatManager:
         if output is None:
             output = self._manager.outputs.get_output_group(output_id)
         if output is None:
-            raise NotApplied(f"output '{output_id}' not found")
+            raise NotApplied(f"output '{output_id}' not found", lacks=[output_id])
 
         thermostat = BoneIOThermostat(
             id=entity_id,

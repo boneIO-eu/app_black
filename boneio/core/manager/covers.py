@@ -129,13 +129,13 @@ class CoverManager:
             if not open_relay:
                 _LOGGER.error("Can't configure cover %s. Open relay doesn't exist.", _id)
                 if errors is not None:
-                    errors.append(Reason(f"cover '{_id}': open relay '{open_relay_id}' not found"))
+                    errors.append(Reason(f"cover '{_id}': open relay '{open_relay_id}' not found", lacks=[open_relay_id]))
                 continue
 
             if not close_relay:
                 _LOGGER.error("Can't configure cover %s. Close relay doesn't exist.", _id)
                 if errors is not None:
-                    errors.append(Reason(f"cover '{_id}': close relay '{close_relay_id}' not found"))
+                    errors.append(Reason(f"cover '{_id}': close relay '{close_relay_id}' not found", lacks=[close_relay_id]))
                 continue
 
             try:
@@ -589,8 +589,11 @@ class CoverManager:
         config = self._manager._config_helper.get_config() or {}
         configured = {strip_accents(str(entry[ID])) for entry in config.get("cover_group") or () if entry.get(ID)}
         there = self._remote_cover_ids(config) | self._covers.keys()
+        # A cover that is configured and not there is told of itself.
+        known = {strip_accents(str(entry[ID])) for entry in config.get(COVER) or () if entry.get(ID)}
         return [
-            Reason(f"cover group '{group_id}': none of its covers exists: {', '.join(group.members)}")
+            Reason(f"cover group '{group_id}': none of its covers exists: {', '.join(group.members)}",
+                   lacks=() if known.issuperset(group.members) else None)
             for group_id, group in self._groups.items()
             if group_id in configured and there.isdisjoint(group.members)
         ]

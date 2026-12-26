@@ -1,6 +1,7 @@
 import { useState, useContext, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from '@/api/axios';
+import { countHardware } from '@/api/hardwareErrors';
 import { WebSocketContext } from '@/contexts/WebSocketContext';
 import ViewToggle from './ViewToggle';
 import { isOutputEvent, isCoverEvent, isGroupEvent, CoverState, GroupState, OutputState } from '../hooks/useWebSocket';
@@ -97,7 +98,7 @@ export default function OutputsView({error}: {error: string | null}) {
     const fetchHardwareErrors = async () => {
       try {
         const { data } = await axios.get('/api/hardware/errors');
-        setHardwareErrorsCount(data.errors?.length || 0);
+        setHardwareErrorsCount(countHardware(data.errors));
       } catch (err) {
         console.error('Failed to fetch hardware errors:', err);
       }

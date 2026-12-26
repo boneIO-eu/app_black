@@ -57,16 +57,22 @@ class Reason(str):
     its id. Any other text is given with its own ``for_readers``.
     ``restart``: nothing is wrong with the entry, it waits for a restart.
     ``parts``: the reasons a list of them is made of, else only this one.
+    ``lacks``: ids of the outputs it is only for want of, none when it follows
+    from what is told beside it; None for a fault of the entry itself.
     """
 
     for_readers: str
     restart: bool
     parts: tuple[Reason, ...]
+    lacks: frozenset[str] | None
 
-    def __new__(cls, text: str, for_readers: str | None = None, restart: bool = False) -> Reason:
+    def __new__(
+        cls, text: str, for_readers: str | None = None, restart: bool = False, lacks: Iterable[str] | None = None
+    ) -> Reason:
         reason = super().__new__(cls, text)
         reason.for_readers = text if for_readers is None else for_readers
         reason.restart = restart
+        reason.lacks = None if lacks is None else frozenset(lacks)
         reason.parts = (reason,)
         return reason
 
@@ -97,6 +103,7 @@ def joined(reasons: Iterable[str], of: str = "") -> Reason:
         start + "; ".join(known),
         start + "; ".join(reason.for_readers for reason in known),
         restart=bool(known) and all(reason.restart for reason in known),
+        lacks=None if any(reason.lacks is None for reason in known) else set().union(*(r.lacks for r in known)),
     )
     if not of:
         reason.parts = tuple(part for one in known for part in one.parts)
@@ -106,9 +113,9 @@ def joined(reasons: Iterable[str], of: str = "") -> Reason:
 class NotApplied(ValueError):
     """An entry of the configuration cannot work, in words a reader may read (see :class:`Reason`)."""
 
-    def __init__(self, text: str, restart: bool = False) -> None:
+    def __init__(self, text: str, restart: bool = False, lacks: Iterable[str] | None = None) -> None:
         super().__init__(text)
-        self.reason = Reason(text, restart=restart)
+        self.reason = Reason(text, restart=restart, lacks=lacks)
 
 
 class StartErrors(list[str]):

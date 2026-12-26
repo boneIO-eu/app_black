@@ -121,7 +121,7 @@ async def test_every_trouble_is_told_with_what_to_do(home, monkeypatch):
         for words in (
             "the supply is 11.6 V, below 20 V", "output expander 'mcp1' at address 0x20 did not answer",
             "at the start; without it these outputs do not work: 'lamp', 'fan'", "presses are not read on inputs 'btn', 'door'",
-            "most likely for want of the outputs that do not work: schedule 'night'", "output 'lamp': its expander", f"schedule 'night': {HIDDEN}",
+            "for want of the outputs that do not work: output group 'both'", f"schedule 'night': {HIDDEN}",
             "saved changes in mqtt run only after a restart; event 'btn': it moves to P8_10 after a restart "
             "(section event or binary_sensor)", "Zigbee devices 'socket' cannot be reached",
             "Modbus device 'Meter' (id 'meter') does not answer", "CAN: it did not start", "clock is not set", "90 MB free",
@@ -288,20 +288,51 @@ async def test_a_dead_expander_is_one_cause_and_what_follows_from_it(home, monke
     from boneio.core.manager import outputs
 
     monkeypatch.setitem(outputs._EXPANDER_CLASS, "mcp", MagicMock(side_effect=OSError(121, "hunter2")))
-    monkeypatch.setattr(application, "CONFIG", application.CONFIG + "cover_group: [{id: all, covers: [blind, other]}]\n")
+    monkeypatch.setattr(application, "CONFIG", application.CONFIG + """
+cover:
+  - {id: blind, open_relay: up, close_relay: down, open_time: 1s, close_time: 1s}
+  - {id: awning, open_relay: up, close_relay: down, open_time: 1s, close_time: 1s}
+cover_group: [{id: all, covers: [blind, awning]}]
+""")
     async for ctl in home():
         answer = await ctl.ask()
         hardware, follows = answer["problems"]
         assert hardware["what"].startswith("output expander 'mcp_left' at address 0x")
         assert "without it these outputs do not work: 'lamp', 'fan', 'up', 'down', 'valve1'" in hardware["what"]
-        for name in ("cover 'blind'", "cover group 'all'", "thermostat 'heating'", "schedule 'night'"):
+        for name in ("cover 'blind'", "cover group 'all'", "thermostat 'heating'", "output group 'both'"):
             assert name in follows["what"]
         assert "Change nothing in these entries" in follows["do"]
 
 
-def test_a_long_list_and_a_long_reason_are_cut():
+async def test_a_fault_of_its_own_is_named_beside_a_dead_expander_and_nothing_twice(home, monkeypatch):
+    from boneio.core.manager import outputs
+
+    monkeypatch.setitem(outputs._EXPANDER_CLASS, "mcp", MagicMock(side_effect=OSError(121, "hunter2")))
+    many = "".join(f"  - {{id: c{n}, open_relay: up, close_relay: down, open_time: 1s, close_time: 1s}}\n" for n in range(12))
+    faults = "".join(f"  - {{id: w{n}, open_relay: gone{n}, close_relay: down, open_time: 1s, close_time: 1s}}\n" for n in range(12))
+    monkeypatch.setattr(application, "CONFIG", application.CONFIG + f"""
+cover:
+{many}{faults}
+cover_group: [{{id: all, covers: [c1, c2]}}, {{id: typo, covers: [c33, c34]}}]
+template:
+  - {{id: heating, platform: thermostat, sensor_id: t1, output_id: both}}
+""")
+    async for ctl in home():
+        _, follows, *rest = [problem["what"] for problem in (await ctl.ask())["problems"]]
+        assert follows.endswith(" more") and "w1" not in follows and "typo" not in follows
+        groups, covers = rest
+        # Every one of them, whole: each has to be corrected.
+        assert all(f"cover 'w{n}': open relay 'gone{n}' not found" in covers for n in range(12))
+        assert groups == "cover group 'typo': none of its covers exists: c33, c34"
+
+        await ctl.manager.reload_config(["output"])
+        shown = [error for error in ctl.manager.shown_errors if "'lamp'" in error["message"]]
+        assert [error["type"] for error in shown if "group" not in error["message"] and "energy" not in error["message"]] == ["output"]
+        assert "its expander is not available" in ctl.manager.failed_reloads["output"]  # the save is told all the same
+
+
+def test_a_long_list_ends_with_how_many_more_there_are():
     assert agent._names([str(n) for n in range(20)]).endswith("'7' and 12 more")
-    assert len(agent._problem("x" * 5000, "y")["what"]) == 400
 
 
 @pytest.mark.parametrize(("link", "words"), [

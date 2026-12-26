@@ -323,7 +323,9 @@ class Scheduler:
                 "Schedule '%s' has no usable actions; it will not be armed.", entry.id
             )
             if errors is not None and entry.config_enabled and config.get("actions"):
-                errors.append(Reason(f"schedule '{entry.id}': none of its actions can run"))
+                needed = [isinstance(action, dict) and action.get("boneio_output") for action in config["actions"]]
+                errors.append(Reason(f"schedule '{entry.id}': none of its actions can run",
+                                     lacks=map(str, needed) if all(needed) else None))
             # After the restore, deliberately: a schedule with nothing to
             # do stays unarmed no matter what anyone switched on.
             entry.enabled = False

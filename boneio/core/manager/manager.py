@@ -2277,14 +2277,26 @@ class Manager:
         return self._reasons_by_section(left_out | self._reload_reasons)
 
     @property
-    def shown_errors(self) -> list[dict[str, Any]]:
-        """What the panel lists as not working: the hardware, and the entries of :attr:`failed_reloads`.
+    def faults(self) -> dict[str, list[Reason]]:
+        """The single reasons of :attr:`failed_reloads` by section, but for those that wait for a restart.
 
-        For an administrator. Not what only waits for a restart, which the panel tells elsewhere.
+        An output without its expander is among the hardware errors, not here as well.
         """
+        listed = tuple(f"output '{error['id']}': " for error in self._hardware_errors if error.get("type") == "output")
+        found = {
+            section: [part for part in why.parts if not part.restart and not (section == OUTPUT and part.startswith(listed))]
+            for section, why in self.failed_reloads.items()
+        }
+        return {section: parts for section, parts in found.items() if parts}
+
+    @property
+    def shown_errors(self) -> list[dict[str, Any]]:
+        """What the panel lists as not working: the hardware, and :attr:`faults`. For an administrator."""
+        # What the start left out has an entry of its own there, with its place.
+        told = {error["message"] for error in self._hardware_errors if error.get("type") == "config"}
         return self._hardware_errors + [
             {"type": "config", "id": section, "section": section, "message": f"{why} (config.yaml, {entry_sections(section)})"}
-            for (section, _), whys in self._reload_reasons.items() for why in whys.parts if not why.restart
+            for section, whys in self.faults.items() for why in whys if why not in told
         ]
 
     @staticmethod
@@ -2292,8 +2304,13 @@ class Manager:
         sections = dict.fromkeys(section for section, _ in found)
         return {name: joined(why for (section, _), why in found.items() if section == name) for name in sections}
 
-    async def _reload_section(self, section: str, reload: Callable[[], Any]) -> tuple[str, ...]:
+    async def _reload_section(
+        self, section: str, reload: Callable[[], Any], from_files: bool = True
+    ) -> tuple[str, ...]:
         """Run one section's reload; its reasons replace those it found before. Never raises.
+
+        ``from_files``: the configuration in memory was just read. If not, it is
+        still without what the start left out, which stays told of.
 
         The caller holds ``_reload_lock``. Returns whose reasons are new, as
         ``_reload_reasons`` names them.
@@ -2320,7 +2337,7 @@ class Manager:
         # What the start left out of these sections is looked at too: told by ``found`` if it is still so.
         self._hardware_errors[:] = [
             error for error in self._hardware_errors
-            if error.get("type") != "config" or _RELOAD_ALIASES.get(error["section"], error["section"]) not in ran
+            if not from_files or error.get("type") != "config" or _RELOAD_ALIASES.get(error["section"], error["section"]) not in ran
         ]
         self._reloaded = self._reloaded | set(ran)
         return ran
@@ -2328,7 +2345,7 @@ class Manager:
     async def _reload_by_button(self, section: str, reload: Callable[[], Any]) -> None:
         """Reload one section for a button in Home Assistant, from the configuration in memory."""
         async with self._reload_lock:
-            await self._reload_section(section, reload)
+            await self._reload_section(section, reload, from_files=False)
 
     async def change_area(
         self, source: str, config_id: str, area: str | None, persist: Callable[[], Awaitable[None]]

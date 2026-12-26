@@ -1136,9 +1136,9 @@ class SensorManager:
         # Track used IDs to detect duplicates
         used_ids: set[str] = set()
 
-        def left_out(why: str) -> None:
+        def left_out(why: str, lacks: list[str] | None = None) -> None:
             self.failed_at_start[VIRTUAL_ENERGY_SENSOR, VIRTUAL_ENERGY_SENSOR].append(
-                Reason(f"virtual energy sensor '{config.get(ID) or sanitize_string(name or '')}': {why}")
+                Reason(f"virtual energy sensor '{config.get(ID) or sanitize_string(name or '')}': {why}", lacks=lacks)
             )
 
         for config in self._virtual_energy_sensor_configs:
@@ -1160,7 +1160,7 @@ class SensorManager:
             output = self._manager.outputs.get_output(output_id)
             if not output:
                 _LOGGER.error("Output '%s' not found for virtual_energy_sensor '%s'", output_id, name)
-                left_out(f"output '{output_id}' not found")
+                left_out(f"output '{output_id}' not found", lacks=[output_id])
                 continue
 
             # Generate ID if not provided
@@ -1459,7 +1459,7 @@ class SensorManager:
         # Get the output reference
         output = self._manager.outputs.get_output(output_id)
         if not output:
-            raise NotApplied(f"output '{output_id}' not found")
+            raise NotApplied(f"output '{output_id}' not found", lacks=[output_id])
 
         # Generate ID if not provided
         sensor_id = config.get("id") or sanitize_string(name)

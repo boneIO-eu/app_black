@@ -348,6 +348,10 @@ async def test_a_mistyped_action_left_out_at_a_start_is_shown_until_it_is_put_ri
         shown = [(e["section"], e["id"], e["place"]) for e in manager.shown_errors]
         assert shown == [("event", "btn", "actions.single[0]")]
 
+        # The button in Home Assistant reloads what is in memory, which is without the action; the file still has it.
+        await manager._reload_by_button("input", manager.inputs.reload_inputs)
+        assert [e.get("place") for e in manager.shown_errors] == ["actions.single[0]"] and "input" in manager.failed_reloads
+
         assert "event" in await reload(manager, MISTYPED)
         (shown,) = manager.shown_errors  # told once, now as the reload found it
         assert shown["section"] == "input" and "event 'btn': event[0].actions.single[0].boneio_output" in shown["message"]
