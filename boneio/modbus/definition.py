@@ -11,6 +11,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Discriminator, Tag, model_validator
 
+from boneio.exceptions import NotApplied
 from boneio.modbus.heat_pump import REQUIRED_ROLES, ROLE_KINDS
 
 DEVICES_DIR = Path(__file__).parent / "devices"
@@ -266,4 +267,12 @@ def load_definition(model: str) -> DeviceDefinition:
     path = _files().get(model)
     if path is None:
         raise FileNotFoundError(f"No device definition for model {model!r}")
-    return _read_definition(path)
+    try:
+        return _read_definition(path)
+    except ValueError as err:
+        # The files come with the application and are checked before a release.
+        what = str(err) if isinstance(err, json.JSONDecodeError) else "it does not hold what a definition does"
+        raise NotApplied(
+            f"the definition file {path.relative_to(DEVICES_DIR)} was changed or damaged on this controller "
+            f"({what}): install this version of the application again"
+        ) from err

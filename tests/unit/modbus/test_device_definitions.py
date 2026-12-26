@@ -160,3 +160,23 @@ def test_a_temperature_module_is_not_described_as_a_relay(name):
     r4 = load_definition(name)
     assert {r.device_class for b in r4.registers_base for r in b.registers} == {"temperature"}
     assert "relay" not in f"{r4.model} {r4.description}".lower()
+
+
+@pytest.mark.parametrize("text, what", [
+    ('{\n  "model": "OR-WE-517" \n  "manufacturer": "ORNO"}', "Expecting ',' delimiter: line 3 column 3 (char 28)"),
+    ('{"model": "OR-WE-517"}', "it does not hold what a definition does"),
+])
+def test_a_changed_definition_file_is_named(tmp_path, monkeypatch, text, what):
+    """The file comes with the application: the person hears which one it is and what helps, and a start goes on."""
+    from boneio.exceptions import StartErrors, goes_on, reason_of
+    from boneio.modbus import definition
+
+    (tmp_path / "energy_meters").mkdir()
+    (tmp_path / "energy_meters" / "broken-meter.json").write_text(text)
+    monkeypatch.setattr(definition, "DEVICES_DIR", tmp_path)
+    with pytest.raises(ValueError) as caught:
+        definition.load_definition("broken-meter")
+    assert goes_on(caught.value, StartErrors())
+    assert reason_of(caught.value, "modbus device 'meter'") == (
+        "modbus device 'meter': the definition file energy_meters/broken-meter.json was changed or damaged on this "
+        f"controller ({what}): install this version of the application again")

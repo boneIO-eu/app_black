@@ -6,6 +6,11 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+### 🔌 Modbus
+
+- **A changed or damaged Modbus definition file is named**, with what helps: installing
+  this version of the application again.
+
 ## v1.7.0.dev8 (2026-12-26) — 1.7 development line
 
 Eighth build of the 1.7 line, cut from `dev-1.7`: another boneIO Black can be
