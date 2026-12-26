@@ -556,6 +556,17 @@ async def test_a_controller_without_one_valve_is_told_of_and_completed(house):
     assert [z.id for z in house.garden.zones] == ["lawn", "beds", "pots"]
 
 
+async def test_a_watering_time_that_does_not_read_is_told_and_waters_at_no_time(house, caplog):
+    entry = {**GARDEN, "schedule": [{"time": "6"}, {"time": "18:00"}]}
+    await house.start(entry)
+    assert "schedule 1: time '6' is not HH:MM" in caplog.text
+    assert len(house.garden._schedule_tasks) == 1
+    for _ in range(2):  # told as long as it is there
+        assert "schedule 1: time '6' is not HH:MM, such as 18:00: this run is left out" in (await house.reload())["template"]
+    assert await house.save({**GARDEN, "schedule": [{"time": "06:00"}, {"time": "18:00"}]}) == {}
+    assert len(house.garden._schedule_tasks) == 2
+
+
 async def test_a_controller_of_its_own_section_runs_on_and_takes_a_new_area(house):
     entry = {k: v for k, v in GARDEN.items() if k != "platform"}
     areas = [{"id": "out", "name": "Outside"}]

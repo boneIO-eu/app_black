@@ -1328,10 +1328,9 @@ class IrrigationController:
 
         earliest: datetime | None = None
         for schedule in self._schedule:
-            time_str = schedule.get("time", "06:00")
             days = str(schedule.get("days", "daily")).strip().lower()
-            candidate = _next_fire_time(time_str, days)
-            if earliest is None or candidate < earliest:
+            candidate = _next_fire_time(schedule.get("time"), days)
+            if candidate is not None and (earliest is None or candidate < earliest):
                 earliest = candidate
         return earliest
 
@@ -1368,10 +1367,9 @@ class IrrigationController:
         # Strategy: collect fire times from all schedules, sort, pick Nth
         earliest: datetime | None = None
         for schedule in self._schedule:
-            time_str = schedule.get("time", "06:00")
             days = str(schedule.get("days", "daily")).strip().lower()
-            candidate = _nth_fire_time(time_str, days, n=cycles_until_run)
-            if earliest is None or candidate < earliest:
+            candidate = _nth_fire_time(schedule.get("time"), days, n=cycles_until_run)
+            if candidate is not None and (earliest is None or candidate < earliest):
                 earliest = candidate
         return earliest
 
@@ -1380,13 +1378,16 @@ class IrrigationController:
 
         Cancels any existing schedule tasks first, then creates new ones.
         Each schedule entry gets its own long-lived asyncio.Task that
-        sleeps until the next fire time.
+        sleeps until the next fire time. An entry whose time does not read
+        gets none: no water is better than water at a time nobody chose.
         """
         self.stop_schedules()
         if not self._schedule:
             _LOGGER.debug("Irrigation %s: no schedules configured", self.id)
             return
         for idx, schedule in enumerate(self._schedule):
+            if read_time(schedule.get("time")) is None:
+                continue
             task = asyncio.create_task(
                 self._run_schedule_loop(idx, schedule),
                 name=f"irrigation_{self.id}_schedule_{idx}",
@@ -1396,7 +1397,7 @@ class IrrigationController:
                 "Irrigation %s: schedule task #%d started (time=%s, days=%s)",
                 self.id,
                 idx,
-                schedule.get("time", "06:00"),
+                schedule["time"],
                 schedule.get("days", "daily"),
             )
 
@@ -1427,7 +1428,7 @@ class IrrigationController:
             schedule_idx: Index of this schedule in the schedule list.
             schedule: Schedule configuration dict with 'time' and 'days'.
         """
-        time_str = schedule.get("time", "06:00")
+        time_str = schedule["time"]
         days = str(schedule.get("days", "daily")).strip().lower()
         consecutive_errors = 0
 
@@ -1510,7 +1511,16 @@ def _local_now() -> datetime:
     return dt.datetime.now(local_tz)
 
 
-def _next_fire_time(time_str: str, days: str) -> datetime:
+def read_time(value: Any) -> tuple[int, int] | None:
+    """The hour and minute of a schedule time such as ``18:00``; None when it is none."""
+    try:
+        hour, minute = (int(part) for part in value.split(":"))
+    except (AttributeError, ValueError):
+        return None
+    return (hour, minute) if 0 <= hour <= 23 and 0 <= minute <= 59 else None
+
+
+def _next_fire_time(time_str: Any, days: str) -> datetime | None:
     """Compute next fire time for a schedule entry.
 
     Shorthand for ``_nth_fire_time(time_str, days, n=1)``.
@@ -1518,7 +1528,7 @@ def _next_fire_time(time_str: str, days: str) -> datetime:
     return _nth_fire_time(time_str, days, n=1)
 
 
-def _nth_fire_time(time_str: str, days: str, n: int = 1) -> datetime:
+def _nth_fire_time(time_str: Any, days: str, n: int = 1) -> datetime | None:
     """Compute the Nth upcoming fire time for a schedule entry.
 
     The user-configured ``time_str`` (e.g. "18:00") is in **local time**.
@@ -1531,16 +1541,13 @@ def _nth_fire_time(time_str: str, days: str, n: int = 1) -> datetime:
         n: Which occurrence to return (1 = next, 2 = the one after, etc.).
 
     Returns:
-        Nth fire time as a timezone-aware UTC datetime.
+        Nth fire time as a timezone-aware UTC datetime; None when the time
+        does not read.
     """
+    if (target := read_time(time_str)) is None:
+        return None
+    target_h, target_m = target
     now_local = _local_now()
-
-    try:
-        hh, mm = time_str.split(":", 1)
-        target_h = int(hh)
-        target_m = int(mm)
-    except Exception:
-        target_h, target_m = 6, 0
 
     allowed_days = _DAYS_MAP.get(days, _DAYS_MAP["daily"])
     found = 0

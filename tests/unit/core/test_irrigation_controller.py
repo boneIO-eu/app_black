@@ -1589,13 +1589,22 @@ class TestNextFireTime:
         result_local = result.astimezone(self.CEST)
         assert result_local.weekday() == 2
 
-    @patch(f"{MODULE}._local_now")
-    def test_next_fire_time_invalid_time_defaults(self, mock_local):
-        mock_local.return_value = datetime(2026, 4, 6, 5, 0, 0, tzinfo=self.CEST)
-        result = _next_fire_time("bad:time", "daily")
-        # Defaults to 06:00 local = 04:00 UTC
-        assert result.hour == 4
-        assert result.minute == 0
+    @pytest.mark.parametrize("time", ["bad:time", "25:00", "18:60", "6", "18.00", "18:00:00", "-1:00", "", None, 1080])
+    def test_a_time_that_does_not_read_is_never(self, time):
+        assert _next_fire_time(time, "daily") is None
+
+    async def test_a_run_whose_time_does_not_read_is_left_out_and_the_others_go_on(self):
+        ctrl = _make_controller(schedule=[{"time": "25:00"}, {"time": "18:00"}, {"time": "6", "days": "mon"}])
+        ctrl.start_schedules()
+        try:
+            assert [task.get_name() for task in ctrl._schedule_tasks] == [f"irrigation_{ctrl.id}_schedule_1"]
+            assert ctrl._compute_next_run_time() == _next_fire_time("18:00", "daily")
+            assert ctrl._compute_zone_next_run_time(ctrl.zones[0]) == _next_fire_time("18:00", "daily")
+        finally:
+            ctrl.stop_schedules()
+        ctrl = _make_controller(schedule=[{"time": "25:00"}])
+        assert ctrl._compute_next_run_time() is None and ctrl._compute_zone_next_run_time(ctrl.zones[0]) is None
+        await ctrl.publish_all_states()
 
 
 # ── State loading ────────────────────────────────────────────────────────────

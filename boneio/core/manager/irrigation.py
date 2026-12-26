@@ -105,6 +105,15 @@ class IrrigationManager:
             schedule = []
 
         from boneio.components.irrigation import IrrigationController
+        from boneio.components.irrigation.controller import read_time
+
+        for number, run in enumerate(schedule, 1):
+            if read_time(run.get("time")) is None:
+                _LOGGER.warning("Irrigation controller '%s': schedule %d: time '%s' is not HH:MM, such as 18:00; "
+                                "this run is left out", ctrl_id, number, run.get("time"))
+                problems.append(Reason(
+                    f"schedule {number}: time '{run.get('time')}' is not HH:MM, such as 18:00: this run is left out",
+                    f"schedule {number}: its time is not HH:MM, such as 18:00: this run is left out"))
 
         ctrl = IrrigationController(
             id=ctrl_id,

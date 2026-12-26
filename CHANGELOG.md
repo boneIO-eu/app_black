@@ -173,6 +173,11 @@ All notable changes to boneIO Black are documented in this file.
   panel shows only the entries they change. An agent can also read only the
   entries it needs. The same is there over HTTP:
   `POST /api/config/{section}/entries`.
+- **A watering time that does not read no longer waters at 06:00.** A time such
+  as `6` or `25:00` in a schedule, for example from a pasted AI answer, was
+  taken for six in the morning, or stopped that schedule with an error. That run
+  is left out now, the others go on, and the save and the log say which one it
+  is.
 - **An AI agent sets thermostats, gates and irrigation.** It adds, changes and
   removes them in the templates one by one, saved at once or as a proposal,
   depending on its key. It reads which fields each kind has and which
