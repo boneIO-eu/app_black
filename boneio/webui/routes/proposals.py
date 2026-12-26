@@ -34,6 +34,7 @@ from boneio.core.config.proposals import PROPOSALS_FILENAME, Proposal, ProposalE
 from boneio.core.config.secret_masking import mask_secrets
 from boneio.core.config.sections import (
     ACCESS_SECTIONS,
+    AGENT_ENTRY_PLATFORMS,
     AGENT_SECRET_KEYS,
     PERSON_ONLY_SECTIONS,
     RESTART_REQUIRED_SECTIONS,
@@ -147,10 +148,11 @@ async def propose_section(section: str, body: NewProposal, request: Request):
             status_code=403,
             detail=f"{_where_a_person_sets(section)} It is not proposed.",
         )
-    if section in secret_sections():
+    if section in secret_sections() and not (body.changes is not None and section in AGENT_ENTRY_PLATFORMS):
         raise HTTPException(
             status_code=403,
-            detail=f"'{section}' holds secrets and is changed in the panel only.",
+            detail=f"'{section}' holds secrets and is changed in the panel only." if section not in AGENT_ENTRY_PLATFORMS
+            else f"'{section}' as a whole is saved in the panel only: propose single entries in 'changes'.",
         )
     if body.changes is not None:
         edit = await config_entries.prepare(section, body.changes)

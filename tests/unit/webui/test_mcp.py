@@ -959,8 +959,10 @@ def test_home_assistant_areas_need_the_native_api(device):
 
 
 @pytest.mark.parametrize(("section", "says", "not_says"), [
-    # Alarm codes: neither saved nor proposed, so the agent is not sent to boneio_propose.
-    ("template", "only a person changes it", "files it for approval"),
+    # Passwords: neither saved nor proposed, so the agent is not sent to boneio_propose.
+    ("remote_devices", "only a person changes it", "files it for approval"),
+    # The whole section never, some of its entries one by one.
+    ("template", "Send single entries in 'changes'", "files it for approval"),
     # Applied at a restart: a person approves a proposal.
     ("lm75", "boneio_propose files it for approval", "only a person"),
 ])

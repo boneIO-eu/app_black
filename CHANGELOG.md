@@ -173,6 +173,16 @@ All notable changes to boneIO Black are documented in this file.
   panel shows only the entries they change. An agent can also read only the
   entries it needs. The same is there over HTTP:
   `POST /api/config/{section}/entries`.
+- **An AI agent sets thermostats, gates and irrigation.** It adds, changes and
+  removes them in the templates one by one, saved at once or as a proposal,
+  depending on its key. It reads which fields each kind has and which
+  temperature sensors there are, and is told before the save when something is
+  missing or an output, sensor or input does not exist. An alarm stays yours
+  alone: no key and no proposal can add, change or remove one or touch its
+  codes, and an armed or triggered alarm goes on while something beside it is
+  saved.
+- **A PIN or password written in config.yaml without quotes is hidden too** from
+  read-only accounts, API keys and, for passwords, in the panel.
 - **An AI agent is told when its save is stored but not applied.** The MCP tools
   that save, and the approval of a proposal, answer with `applied` and, when it
   is false, with the reason for each section - a restart it waits for, too. A

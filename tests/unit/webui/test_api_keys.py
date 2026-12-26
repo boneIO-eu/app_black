@@ -397,8 +397,11 @@ class TestStore:
         (KeyScope.READ, "POST", "/api/config/event/entries", False),
         (KeyScope.PROPOSE, "POST", "/api/config/event/entries", False),
         (KeyScope.WRITE, "POST", "/api/config/event/entries", True),
+        # Thermostats, gates and irrigation in it; the route keeps the alarms out.
+        (KeyScope.WRITE, "POST", "/api/config/template/entries", True),
+        (KeyScope.PROPOSE, "POST", "/api/config/template/entries", False),
         *[(KeyScope.WRITE, "POST", f"/api/config/{section}/entries", False)
-          for section in ("template", "remote_devices", "mqtt", "web", "boneio", "modbus", "mcp", "client_permissions",
+          for section in ("remote_devices", "mqtt", "web", "boneio", "modbus", "mcp", "client_permissions",
                           "usage_history")],
         # Nothing outside the scopes, whatever the owner may do.
         (KeyScope.WRITE, "GET", "/api/accounts", False),

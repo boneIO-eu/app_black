@@ -43,6 +43,7 @@ from boneio.core.config.onewire_address import loaded_address
 from boneio.core.config.secret_masking import MASK, is_secret_key
 from boneio.core.config.sections import (
     ACCESS_SECTIONS,
+    AGENT_ENTRY_PLATFORMS,
     AGENT_SECRET_KEYS,
     PERSON_ONLY_SECTIONS,
     SINGLE_BLOCK_SECTIONS,
@@ -60,6 +61,7 @@ from boneio.core.utils import strip_accents
 from boneio.core.utils.naming import resolve_id
 from boneio.core.utils.timeperiod import plain_time_periods
 from boneio.core.utils.util import sanitize_string
+from boneio.webui import template_entries
 from boneio.webui.action_validation import validate_section_actions
 from boneio.webui.routes import config_core
 from boneio.webui.routes.config_core import router
@@ -253,18 +255,37 @@ def _guard(section: str, stored: Any, ops: list) -> None:
     """Refuse changes nobody may make this way, whoever asks: the one place that sees every one before it is made.
 
     A section holding secrets or deciding access is saved whole, by a person,
-    with the checks only that save makes.
+    with the checks only that save makes. Of one in AGENT_ENTRY_PLATFORMS only
+    entries of those platforms are changed. Runs before anything is said about
+    how a change is written.
 
     Raises:
-        HTTPException: 404 for no section, 403 for one not changed entry by entry.
+        HTTPException: 404 for no section, 403 for one not changed entry by
+            entry and for an alarm, 422 for a platform that is none.
     """
     if section not in config_models.SECTIONS:
         raise HTTPException(status_code=404, detail=f"Not a configuration section: '{section}'")
     if section in PERSON_ONLY_SECTIONS:
         where = "under Settings > Access > API access" if section in ACCESS_SECTIONS else "under Settings > Access"
         raise HTTPException(status_code=403, detail=f"'{section}' is set by a person in the panel, {where}.")
-    if section in secret_sections():
+    if section in AGENT_ENTRY_PLATFORMS:
+        listed = ops if isinstance(ops, list) else [ops]
+        if any(template_entries.alarm_op(section, stored, op) for op in listed):
+            raise HTTPException(status_code=403, detail=template_entries.ALARM_IS_A_PERSONS)
+        wrong = [f"{_label(number, op)}: {error}" for number, op in enumerate(listed, 1)
+                 if (error := template_entries.platform_error(section, op))]
+        if wrong:
+            raise _refused(section, wrong)
+    elif section in secret_sections():
         raise HTTPException(status_code=403, detail=f"'{section}' holds secrets and is changed in the panel only.")
+
+
+def _label(number: int, op: Any) -> str:
+    """What a refusal calls a change: its number, and the id it names."""
+    name = op.get("id") if isinstance(op, dict) else None
+    if name in (None, "") and isinstance(op, dict) and isinstance(op.get("add"), dict):
+        name = op["add"].get("id") or op["add"].get("name")
+    return f"change {number}" + (f" (id {str(name)!r})" if name not in (None, "") else "")
 
 
 def _holds_mask(value: Any) -> bool:
@@ -404,14 +425,8 @@ def apply_ops(
                                  "correct it in the panel's file editor."])
     errors: list[str] = []
 
-    def label(number: int, op: Any) -> str:
-        name = op.get("id") if isinstance(op, dict) else None
-        if name is None and isinstance(op, dict) and isinstance(op.get("add"), dict):
-            name = op["add"].get("id") or op["add"].get("name")
-        return f"change {number}" + (f" (id {str(name)!r})" if name not in (None, "") else "")
-
     def note(number: int, op: Any, *said: str) -> None:
-        errors.extend(f"{label(number, op)}: {line}" for line in said)
+        errors.extend(f"{_label(number, op)}: {line}" for line in said)
 
     if single:
         block, named = copy.deepcopy(dict(stored or {})), dict[str, None]()
@@ -469,7 +484,7 @@ def apply_ops(
                                  f'{{"id": {json.dumps(name)}, "set": {{…}}}}, or give the new one another "id".')
                 continue
             claims.update(dict.fromkeys(claimed))
-            fresh.append((entry, name, label(number, op)))
+            fresh.append((entry, name, _label(number, op)))
             continue
         wanted = str(op["id"])
         found = matching(ids, wanted)
@@ -494,7 +509,7 @@ def apply_ops(
         entries[index] = copy.deepcopy(entries[index])
         op = {**op, "set": {key: value for key, value in op.get("set", {}).items() if key != "id"}}
         entry, names = entries[index], dict.fromkeys([*op["set"], *op.get("unset", [])])
-        labels[index] = label(number, op)
+        labels[index] = _label(number, op)
         named_by[index] = names
         fields = _cleaned(op["set"])
         unknown += _unknown_fields(section, wanted, fields, names, entry)
@@ -603,7 +618,12 @@ def _unknown_fields(section: str, entry: str, fields: dict, names: Iterable[str]
     """What a change names and the controller has no use for: said, not refused, as the file may hold it."""
     schema, definitions = _entry_schema(section)
     out = []
+    platform = {**stored, **fields}.get("platform") if section in AGENT_ENTRY_PLATFORMS else None
+    own = {*template_entries.COMMON_FIELDS, *template_entries.PLATFORM_FIELDS.get(platform, ())} if platform else None
     for name in names:
+        if own is not None and name not in own and name in schema.get("properties", {}):
+            out.append({"entry": entry, "field": name, "hint": f"a {platform} has no such field"})
+            continue
         top = {name: fields[name]} if name in fields else {} if name in stored else {name: None}
         for path in _unread(top, [schema], definitions):
             if _FLAT_ACTIONS.fullmatch(path):
@@ -806,6 +826,18 @@ def _with_runtime_ids(section: str, value: Any) -> Any:
     return [{**entry, "id": known} if (known := runtime_id(section, entry)) else entry for entry in value]
 
 
+def _running_errors(section: str, edit: Edit) -> list[str]:
+    """Why a changed or new template could not run, as ``section[index].path: message``."""
+    manager = config_core._get_app_state().manager
+    before = [(old, edit.named.get(index)) for index, old in enumerate(edit.stored or []) if index not in edit.removed]
+    return [
+        f"{section}[{position}].{path}: {what}"
+        for position, (old, names) in enumerate([*before, *((None, entry) for entry in edit.new())])
+        if names is not None
+        for path, what in template_entries.entry_errors(section, edit.data[position], old, names, manager)
+    ]
+
+
 async def prepare(section: str, ops: Any, key: Any = None, filed: bool = False) -> Edit:
     """The changes made and checked as a save checks them, the text of the file included, for ``key`` if one asks.
 
@@ -840,7 +872,10 @@ async def _prepared(section: str, ops: Any, key: Any, filed: bool = False) -> tu
             key, section, _with_runtime_ids(section, edit.stored), _with_runtime_ids(section, edit.data))
     # It takes stale fields out of the actions, in every entry; of those only what was named is written.
     edit.data = copy.deepcopy(edit.data)
-    if errors := await config_core.check_section(section, edit.data):
+    errors = await config_core.check_section(section, edit.data)
+    if section in ("template", "irrigation"):
+        errors += _running_errors(section, edit)
+    if errors:
         errors = _explained(section, errors, edit)
         if has_legacy_actions({section: edit.stored}):
             errors.append("the file still spells actions on other devices the old way, which boneio_get_config shows "

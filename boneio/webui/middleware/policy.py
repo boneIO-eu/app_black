@@ -388,6 +388,17 @@ def key_may_write(section: str) -> bool:
     )
 
 
+def key_may_change_entries(section: str) -> bool:
+    """Whether a write-scoped API key may change single entries of this section.
+
+    Beside those it may save, sections of which only some platforms are its to
+    set; which, the route decides entry by entry.
+    """
+    from boneio.core.config.sections import AGENT_ENTRY_PLATFORMS
+
+    return section in AGENT_ENTRY_PLATFORMS or key_may_write(section)
+
+
 def key_allows(scope: KeyScope, method: str, path: str) -> bool:
     """Whether an API key of this scope may make this request."""
     method = method.upper()
@@ -395,8 +406,9 @@ def key_allows(scope: KeyScope, method: str, path: str) -> bool:
         match = pattern.match(path)
         if method == allowed_method and match:
             section = match.groupdict().get("section")
-            saves = method == "PUT" or path.endswith("/entries")
-            return not (saves and section and not key_may_write(section))
+            if section and path.endswith("/entries"):
+                return key_may_change_entries(section)
+            return not (method == "PUT" and section and not key_may_write(section))
     return False
 
 

@@ -40,6 +40,11 @@ PROTECTED_FILENAMES = frozenset({
 AGENT_SECRET_KEYS = frozenset({"encryption_key", "code"})
 
 
+#: Sections with secrets whose entries of these platforms an agent may set all
+#: the same: one by one, never the section, and never an entry of another
+#: platform (see boneio.webui.template_entries).
+AGENT_ENTRY_PLATFORMS = {"template": frozenset({"thermostat", "gate_cover", "irrigation"})}
+
 #: Sections that decide who may reach or change the controller: what another
 #: boneIO Black may do over CAN, and whether the MCP server answers at all.
 #: Saving one, in the form or in the file editor, wants the password again,

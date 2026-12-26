@@ -537,7 +537,7 @@ def test_a_file_with_older_remote_actions_says_to_send_the_section(house):
     assert "send the whole section in 'data'" in _refusal(house, "event", {"id": "in_02", "set": {"name": "x"}})
 
 
-@pytest.mark.parametrize("section", ["template", "remote_devices", "mqtt", "web", "mcp", "client_permissions",
+@pytest.mark.parametrize("section", ["remote_devices", "mqtt", "web", "mcp", "client_permissions",
                                      "usage_history"])
 async def test_no_one_changes_entries_of_a_section_with_secrets_or_access(house, section):
     # Not an administrator either: those sections have checks of their own in the whole-section save.
@@ -758,16 +758,16 @@ async def test_a_proposal_somebody_made_true_already_is_approved_without_a_write
     assert not (house.config_file.parent / "backups").exists()
 
 
-async def test_a_diff_hides_codes_and_keys(house, monkeypatch):
+async def test_a_diff_hides_passwords_and_keys(house, monkeypatch):
     monkeypatch.setattr(config_entries, "secret_sections", frozenset)
     house.config_file.write_text(CONFIG + (
-        "template:\n- id: t\n  platform: thermostat\n  sensor_id: s\n  output_id: lamp\n  codes:\n  - {code: '975', name: Ja}\n"), encoding="utf-8")
+        "remote_devices:\n- id: d\n  name: D\n  protocol: esphome_api\n  esphome_api:\n    host: h\n"
+        "    password: 975\n    encryption_key: k3y\n"), encoding="utf-8")
     store = proposal_routes._store()
-    made = store.add("template", None, "", "key:x", "", changes=[{"id": "t", "set": {"name": "T", "encryption_key": "k3y"}}])
+    made = store.add("remote_devices", None, "", "key:x", "", changes=[{"id": "d", "set": {"name": "T"}}])
     entry = (await _pending())[made.id]
     assert "problem" not in entry, entry
-    diff = entry["diff"]
-    assert "+  name: T" in diff and "975" not in diff and "k3y" not in diff
+    assert "+  name: T" in entry["diff"] and "975" not in entry["diff"] and "k3y" not in entry["diff"]
 
 
 async def test_a_proposal_is_stale_when_its_own_entry_changed(house):

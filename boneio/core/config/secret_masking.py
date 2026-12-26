@@ -58,6 +58,11 @@ def is_secret_key(key: Any) -> bool:
     return isinstance(key, str) and key.strip().lower() in SECRET_KEYS
 
 
+def _is_set(value: Any) -> bool:
+    """Whether a secret has a value; a PIN written without quotes is a number."""
+    return bool(value) if isinstance(value, str) else isinstance(value, int | float) and not isinstance(value, bool)
+
+
 def _walk_mask(value: Any, extra: frozenset[str] = frozenset()) -> Any:
     """Recursively copy a structure, replacing secret values with the mask.
 
@@ -72,7 +77,7 @@ def _walk_mask(value: Any, extra: frozenset[str] = frozenset()) -> Any:
         masked: dict[Any, Any] = {}
         for key, item in value.items():
             secret = is_secret_key(key) or (isinstance(key, str) and key.strip().lower() in extra)
-            if secret and isinstance(item, str) and item:
+            if secret and _is_set(item):
                 masked[key] = MASK
             else:
                 masked[key] = _walk_mask(item, extra)
@@ -164,7 +169,7 @@ def restore_secrets(incoming: Any, stored: Any) -> Any:
                 previous = stored_map.get(key)
                 # If nothing is stored, drop the key rather than writing the
                 # placeholder into config.yaml.
-                if isinstance(previous, str) and previous:
+                if _is_set(previous):
                     resolved[key] = previous
                 continue
             resolved[key] = restore_secrets(item, stored_map.get(key))
