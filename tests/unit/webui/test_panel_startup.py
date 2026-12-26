@@ -323,3 +323,38 @@ asyncio.run(asyncio.to_thread(web_server._import_panel, True))
 assert "boneio.webui.routes.native_api" in sys.modules
 """
     subprocess.run([sys.executable, "-c", code], check=True, timeout=60)
+
+
+async def test_a_silent_client_of_the_loading_page_does_not_hold_the_panel_back(monkeypatch):
+    """Browsers connect ahead of time and say nothing for minutes."""
+    import asyncio
+    import socket
+
+    from boneio.webui import web_server
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    clients = []
+
+    def connect_and_say_nothing(_native_enabled):
+        clients.append(socket.create_connection(("127.0.0.1", port)))
+        # Connections are taken in turn: once the next one is answered, this one is waited for.
+        with socket.create_connection(("127.0.0.1", port), timeout=20) as other:
+            other.sendall(b"GET / HTTP/1.0\r\n\r\n")
+            assert other.recv(100).startswith(b"HTTP/1.1 503")
+
+    monkeypatch.setattr(web_server, "_import_panel", connect_and_say_nothing)
+    server = web_server.WebServer.__new__(web_server.WebServer)
+    server.__dict__.update(
+        _port=port, _expose="all", _local_inputs_ready=False, _last_failure=None, config_helper=None,
+        stack_imported=asyncio.Event(), _stack_ready=False,
+    )
+    try:
+        await asyncio.wait_for(server._import_behind_loading_page(), timeout=20)
+        assert server._stack_ready and clients
+        panel = await asyncio.start_server(lambda *_a: None, "0.0.0.0", port)
+        panel.close()
+    finally:
+        for client in clients:
+            client.close()

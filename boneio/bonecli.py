@@ -235,6 +235,7 @@ def run(
 
     from yaml import YAMLError
 
+    from boneio.core import recovery
     from boneio.core.config import load_config_from_file
     from boneio.core.events import GracefulExit
     from boneio.core.recovery import RecoveryReason, StartupFailures, describe_config_error
@@ -257,6 +258,7 @@ def run(
             draw_crash,
             draw_status,
             init_early_oled,
+            note_last_failure,
         )
         init_early_oled()
         draw_status("Loading config...")
@@ -266,15 +268,25 @@ def run(
         def draw_status(msg: str) -> None: pass  # noqa: E731
         def draw_config_error(msg: str) -> None: pass  # noqa: E731
         def draw_crash(exc: BaseException) -> None: pass  # noqa: E731
+        def note_last_failure(text: str) -> None: pass  # noqa: E731
 
     def _recover(reason: RecoveryReason) -> int:
+        recovery.start_finished()
+        _hide_failure_page()
         # Imported only here: the panel's web stack costs seconds to import,
         # and a controller that starts normally never needs it.
-        from boneio.webui.recovery import run_recovery
+        try:
+            from boneio.webui.recovery import run_recovery
 
-        return run_recovery(config, reason)
+            return run_recovery(config, reason)
+        except Exception as err:
+            _LOGGER.error("Recovery mode is not available: %s", err, exc_info=True)
+            from boneio.core.failure_page import retry_later
+
+            return retry_later(config, reason, recovery.read_web_settings(config))
 
     failures = StartupFailures(config)
+    crashes = failures.count
     if failures.in_crash_loop():
         _LOGGER.error(
             "boneIO crashed during startup %d times in a row. Starting the "
@@ -296,6 +308,17 @@ def run(
                 RecoveryReason(kind="config", message="Config file is empty or missing", file=config)
             )
         configure_logger(log_config=_config.get("logger") or {}, debug=debug)
+        web = recovery.web_settings(_config) or recovery.WebSettings()
+        # Neither is ever a reason for the start to fail.
+        with contextlib.suppress(Exception):
+            recovery.watch_start(web)
+        if crashes:
+            with contextlib.suppress(Exception):
+                from boneio.core import failure_page
+
+                last = failures.last_reason()
+                failure_page.show(web, last, trying=True)
+                note_last_failure(f"Last error ({crashes} of {recovery.CRASH_LOOP_THRESHOLD}): {last.error}")
         draw_status("Importing modules...")
         # Granular timing of runner sub-imports to find the bottleneck
         _t_a = _time.monotonic()
@@ -343,6 +366,33 @@ def run(
         draw_crash(err)
         failures.record(err)
         return 1
+
+
+def _hide_failure_page() -> None:
+    """Give the panel's port back, if the page saying what failed has it."""
+    if page := sys.modules.get("boneio.core.failure_page"):
+        page.hide()
+
+
+def _start_failed(err: Exception) -> int:
+    """The start died before :func:`run` could deal with it, or of dealing with it.
+
+    What it needs itself may be what is missing, so nothing is used here but
+    the standard library and the two modules that need no more.
+    """
+    from boneio.core import recovery
+
+    _LOGGER.error("boneIO could not start: %s", err, exc_info=True)
+    argv = sys.argv
+    config = next((argv[i + 1] for i, a in enumerate(argv[:-1]) if a in ("-c", "--config")), "./config.yaml")
+    reason = recovery.describe_crash(err)
+    reason.failures = recovery.StartupFailures(config).record(err)
+    if reason.failures < recovery.CRASH_LOOP_THRESHOLD:
+        return 1
+    from boneio.core.failure_page import retry_later
+
+    _hide_failure_page()
+    return retry_later(config, reason, recovery.read_web_settings(config))
 
 
 def run_modbus_command(
@@ -419,7 +469,17 @@ def run_modbus_command(
 
 def main() -> int:
     """Start boneIO."""
+    try:
+        return _main()
+    except Exception as err:
+        if sys.argv[1:2] != ["run"]:
+            raise
+        exit_code = _start_failed(err)
+    _exit_now(exit_code)
+    return exit_code
 
+
+def _main() -> int:
     args = get_arguments()
     debug = args.debug
 

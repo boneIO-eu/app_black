@@ -141,6 +141,11 @@
       $("reason-title").textContent = "The configuration could not be loaded";
       $("reason-summary").textContent =
         "Fix the file below, check it, then restart. Nothing else runs until then.";
+    } else if (r.damaged) {
+      $("reason-title").textContent = "A part of the program is missing or damaged";
+      $("reason-summary").textContent =
+        "Every start fails the same way until this version is installed again. Over SSH: " +
+        "~/boneio/venv/bin/pip install --force-reinstall boneio==" + data.version;
     } else {
       $("reason-title").textContent = "boneIO kept crashing while starting";
       $("reason-summary").textContent =

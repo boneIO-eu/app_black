@@ -80,6 +80,7 @@ from boneio.core.manager.virtual_switches import VirtualSwitchManager
 from boneio.core.messaging import MessageBus
 from boneio.core.remote.controller_store import ControllerStore
 from boneio.core.state import StateManager
+from boneio.core.recovery import not_a_hang
 from boneio.core.state.manager import ALARM_PHASE_SECTION
 from boneio.core.utils.naming import resolve_id
 from boneio.core.utils.timeperiod import parse_time_to_ms, parse_time_to_seconds
@@ -478,9 +479,11 @@ class Manager:
         # Run system migration startup check (discovers pending migrations,
         # detects bootstrap_required, applies if helper is installed).
         try:
-            migration_status = self.migration_runner.startup_check(
-                progress_callback=self.display.show_migration_progress
-            )
+            # Minutes, on a controller several releases behind.
+            with not_a_hang():
+                migration_status = self.migration_runner.startup_check(
+                    progress_callback=self.display.show_migration_progress
+                )
             _LOGGER.info(
                 "Migration startup_check finished: status=%s, pending=%d, bootstrap_required=%s",
                 migration_status.value,

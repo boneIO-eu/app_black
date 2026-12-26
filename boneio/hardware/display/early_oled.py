@@ -25,6 +25,7 @@ _LOGGER = logging.getLogger(__name__)
 _early_device: Any | None = None
 _fonts: dict[str, Any] | None = None
 _taken_over: bool = False  # Set True when DisplayManager takes control
+_last_failure: str | None = None  # Drawn under every status of this start
 
 
 def _get_fonts() -> dict[str, Any] | None:
@@ -62,6 +63,11 @@ def _get_fonts() -> dict[str, Any] | None:
             _LOGGER.debug("PIL not available, OLED text rendering disabled")
             return None
     return _fonts
+
+
+def _wrap(text: str, lines: int) -> list[str]:
+    """Text in lines of about the display's width, with dots where it was cut."""
+    return textwrap.wrap(text, width=25, max_lines=lines, placeholder="...")
 
 
 def init_early_oled() -> Any | None:
@@ -118,6 +124,12 @@ def is_taken_over() -> bool:
     return _taken_over
 
 
+def note_last_failure(text: str) -> None:
+    """Keep what the last start failed of under the status lines of this one."""
+    global _last_failure
+    _last_failure = text
+
+
 def draw_status(message: str, device: Any | None = None) -> None:
     """Draw a startup/status message on the OLED display.
 
@@ -140,6 +152,8 @@ def draw_status(message: str, device: Any | None = None) -> None:
             draw.text((3, 3), "bone", font=fonts["danube"], fill=1)
             draw.text((53, 3), "iO", font=fonts["danube"], fill=1)
             draw.text((3, 30), message, font=fonts["small"], fill=1)
+            for i, line in enumerate(_wrap(_last_failure or "", 2)):
+                draw.text((3, 45 + 9 * i), line, font=fonts["extraSmall"], fill=1)
     except Exception as err:
         _LOGGER.debug("Failed to draw status on OLED: %s", err)
 
@@ -166,7 +180,7 @@ def draw_error(title: str, detail: str, device: Any | None = None) -> None:
             return
 
         # Wrap detail text to fit ~25 chars per line
-        wrapped = textwrap.wrap(detail, width=25)[:4]  # Max 4 lines
+        wrapped = _wrap(detail, 4)
 
         with canvas(dev) as draw:
             # Warning triangle icon
@@ -259,7 +273,7 @@ def draw_recovery(title: str, message: str, url: str | None = None, device: Any 
         if fonts is None:
             return
 
-        lines = textwrap.wrap(message, width=25)[: 3 if url else 4]
+        lines = _wrap(message, 3 if url else 4)
         if url:
             lines.append(url)
 

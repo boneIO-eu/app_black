@@ -3,10 +3,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import errno
 import gc
 import logging
 import os
 import sys
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -21,6 +23,7 @@ if TYPE_CHECKING:
 
 from boneio.webui import bind
 from boneio.webui.bind import Exposure, immediate_binds
+from boneio.core import recovery
 from boneio.core.config import ConfigHelper
 from boneio.core.manager import Manager
 
@@ -30,6 +33,17 @@ _LOGGER = logging.getLogger(__name__)
 #: started. Nothing
 #: waits on this any more, so it can outlast a slow cold boot of dockerd.
 LATE_BRIDGE_WAIT_SECONDS = bind.BRIDGE_WAIT_SECONDS * 5
+
+
+#: Pauses before the panel is started again, for each failure in a row.
+RETRY_SECONDS = (5.0, 15.0, 60.0)
+
+#: And after those. A failed import is seconds of the only core each time, and
+#: what is left by then does not go by itself soon.
+RETRY_LATER_SECONDS = 600.0
+
+#: A client of the loading page that says nothing for this long is let go.
+_LOADING_CLIENT_SECONDS = 5
 
 
 def _armv7_cpython() -> bool:
@@ -125,10 +139,24 @@ def _without_lifespan(app):
     return wrapped
 
 
-def _loading_page(local_inputs_ready: bool) -> bytes:
-    """Continue the proxy splash while the panel imports. No external assets."""
+def _loading_page(
+    local_inputs_ready: bool, last_failure: recovery.RecoveryReason | None = None, hangs: bool = False
+) -> bytes:
+    """Continue the proxy splash while the panel imports. No external assets.
+
+    It is served without a login, so of the last start it tells the class of
+    the error and nothing of its message.
+    """
     en = "Local input monitoring is active. " if local_inputs_ready else ""
     pl = "Monitorowanie wejść lokalnych jest aktywne. " if local_inputs_ready else ""
+    if last_failure is not None:
+        tries = (min(last_failure.failures + 1, recovery.CRASH_LOOP_THRESHOLD), recovery.CRASH_LOOP_THRESHOLD)
+        error = last_failure.error or "?"
+        en = f"It stopped with an error ({error}), this is try {tries[0]} of {tries[1]}. {en}"
+        pl = f"Ostatnio zatrzymał je błąd ({error}), to próba {tries[0]} z {tries[1]}. {pl}"
+    if hangs:
+        en += "It takes much longer than it should, the log says where it stands. "
+        pl += "Trwa to dużo dłużej, niż powinno; w logu jest miejsce, w którym stoi. "
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -168,14 +196,21 @@ class WebServer:
         debug_level: int = 0,
         expose: str = Exposure.ALL,
         local_inputs_ready: bool = False,
+        last_failure: recovery.RecoveryReason | None = None,
     ) -> None:
         """Initialize the web server.
 
         Args:
             expose: Which addresses to answer on — see :class:`Exposure`.
+            last_failure: What the start before this one died of.
         """
         self._expose = expose
         self._local_inputs_ready = local_inputs_ready
+        self._last_failure = last_failure
+        #: What the panel does not work for, None while it does.
+        self._failure: recovery.RecoveryReason | None = None
+        self._port_taken = False
+        self._stack_ready = False
         if logger is None:
             logger = {}
         if auth is None:
@@ -192,7 +227,8 @@ class WebServer:
         #: request means the page waits on it. Work that can wait, waits for
         #: this.
         self.first_response = asyncio.Event()
-        #: Set once the web stack is in sys.modules. Importing it is the single
+        #: Set once the web stack is in sys.modules, or known not to get there.
+        #: Importing it is the single
         #: heaviest thing this controller does at boot, and on a one-core
         #: BeagleBone anything else importing at the same time just takes the
         #: CPU away from it. Whoever else has bulky imports to do waits for
@@ -221,41 +257,151 @@ class WebServer:
         return load_or_create_jwt_secret(Path(self._yaml_config_file).parent)
 
     async def start_webserver(self) -> None:
-        """Start the web server."""
+        """Serve the panel until the application ends.
+
+        Never raises for a reason of the panel's own: outputs, inputs and
+        automations do not depend on it, so it alone is started again, and
+        meanwhile its address says that it does not work.
+        """
         with _panel_gc():
-            await self._serve()
+            failures = 0
+            while True:
+                started = time.monotonic()
+                try:
+                    await self._serve()
+                    if self._shutdown_event.is_set():
+                        return
+                    raise RuntimeError("the web server ended by itself")
+                except Exception as err:  # noqa: BLE001 - see above
+                    if self._shutdown_event.is_set():
+                        _LOGGER.warning("The web server ended with an error: %s", err)
+                        return
+                    if time.monotonic() - started > recovery.STABLE_AFTER_SECONDS:
+                        failures = 0
+                    failures += 1
+                    await self._failed(err, failures)
+                if self._shutdown_event.is_set():
+                    return
+
+    async def _failed(self, err: Exception, failures: int) -> None:
+        """Say everywhere that the panel does not work, and wait for the next try.
+
+        Args:
+            err: What it died of.
+            failures: How many times in a row, this one included.
+        """
+        # Nobody has to wait for the panel any more.
+        self.stack_imported.set()
+        recovery.start_finished()
+        while isinstance(err, ExceptionGroup):
+            err = err.exceptions[0]
+        self._port_taken = isinstance(err, OSError) and err.errno == errno.EADDRINUSE
+        reason = recovery.describe_crash(err)
+        reason.kind = "web"
+        # A missing part comes with a new installation, and that with a restart.
+        pause = None
+        if not reason.damaged:
+            pause = RETRY_SECONDS[failures - 1] if failures <= len(RETRY_SECONDS) else RETRY_LATER_SECONDS
+        again = f"trying it again in {pause:.0f} s" if pause is not None else "install this version again"
+        _LOGGER.error(
+            "The panel does not work (%s); everything else does, %s.", reason.message, again, exc_info=err
+        )
+        already_told, self._failure = self._failure is not None, reason
+        if not already_told:
+            self._show_notice()
+        errors = self.manager._hardware_errors
+        errors[:] = [e for e in errors if e.get("type") != "panel"]
+        errors.append({
+            "type": "panel",
+            "id": "panel",
+            "error": reason.error,
+            "message": f"The panel stopped working since the last start ({reason.error}). The log says why.",
+        })
+        await asyncio.to_thread(self._show_page, reason, pause)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._shutdown_event.wait(), pause)
+
+    def _listens(self) -> None:
+        """The panel has its port."""
+        recovery.start_finished()
+        if self._failure is not None:
+            _LOGGER.info("The panel works again")
+            self._failure = None
+            with contextlib.suppress(Exception):
+                from boneio.hardware.display.early_oled import draw_status
+
+                draw_status("Ready")
+
+    def _show_page(self, reason: recovery.RecoveryReason, pause: float | None) -> None:
+        with contextlib.suppress(Exception):
+            from boneio.core import failure_page
+
+            web = recovery.WebSettings(port=self._port, expose=str(self._expose))
+            failure_page.show(web, reason, retry_in=pause)
+
+    def _show_notice(self) -> None:
+        """Keep it on the display until the panel is back."""
+        with contextlib.suppress(Exception):
+            title = "Panel not working"
+            if (oled := self.manager.display.get_oled()) is not None:
+                oled.show_notice(title, self._notice_lines, still_needed=lambda: self._failure is not None)
+            else:  # no screens configured, the display still shows the start
+                from boneio.hardware.display.early_oled import draw_recovery
+
+                draw_recovery(title=title, message=" ".join(self._notice_lines()))
+
+    def _notice_lines(self) -> list[str]:
+        if (reason := self._failure) is None:
+            return []
+        what = f"Port {self._port} is in use." if self._port_taken else str(reason.error)
+        return [what, "Outputs work.", "See the log."]
+
+    @staticmethod
+    async def _free_the_port() -> None:
+        """Take the page saying what failed down, if it is up."""
+        if page := sys.modules.get("boneio.core.failure_page"):
+            await asyncio.to_thread(page.hide)
 
     async def _serve(self) -> None:
         _LOGGER.info("Starting HYPERCORN web server...")
         self._server_running = True
+        if not self._stack_ready:
+            await self._import_behind_loading_page()
+        await self._serve_panel()
 
+    async def _import_behind_loading_page(self) -> None:
         # Start a dummy server to show a loading screen while heavy imports run
         # This prevents the web UI from appearing completely unresponsive for 20s
-        html = _loading_page(self._local_inputs_ready)
-        response = (
-            b"HTTP/1.1 503 Service Unavailable\r\n"
-            b"Content-Type: text/html; charset=utf-8\r\n"
-            b"Cache-Control: no-store\r\n"
-            b"Retry-After: 2\r\n"
-            b"Connection: close\r\n"
-            b"Content-Length: " + str(len(html)).encode() + b"\r\n"
-            b"\r\n" + html
-        )
+        def response() -> bytes:
+            watch = recovery.start_watch
+            html = _loading_page(self._local_inputs_ready, self._last_failure, watch is not None and watch.hangs)
+            return (
+                b"HTTP/1.1 503 Service Unavailable\r\n"
+                b"Content-Type: text/html; charset=utf-8\r\n"
+                b"Cache-Control: no-store\r\n"
+                b"Retry-After: 2\r\n"
+                b"Connection: close\r\n"
+                + (b"X-BoneIO-Failure: loading\r\n" if self._last_failure is not None else b"")
+                + b"Content-Length: " + str(len(html)).encode() + b"\r\n"
+                b"\r\n" + html
+            )
 
         async def dummy_handler(
             reader: asyncio.StreamReader, writer: asyncio.StreamWriter
         ) -> None:
             try:
-                request_line = await reader.readline()
-                if not request_line:
-                    return
-                while True:
-                    line = await reader.readline()
-                    if not line or line == b"\r\n":
-                        break
+                # Browsers connect ahead of time and say nothing.
+                async with asyncio.timeout(_LOADING_CLIENT_SECONDS):
+                    request_line = await reader.readline()
+                    if not request_line:
+                        return
+                    while True:
+                        line = await reader.readline()
+                        if not line or line == b"\r\n":
+                            break
 
-                writer.write(response)
-                await writer.drain()
+                    writer.write(response())
+                    await writer.drain()
             except Exception:
                 pass
             finally:
@@ -263,10 +409,10 @@ class WebServer:
                 with contextlib.suppress(Exception):
                     await writer.wait_closed()
 
+        await self._free_the_port()
         try:
-            dummy_server = await asyncio.start_server(
-                dummy_handler, "0.0.0.0", self._port
-            )
+            hosts = [b.rsplit(":", 1)[0] for b in await asyncio.to_thread(immediate_binds, self._expose, self._port)]
+            dummy_server = await asyncio.start_server(dummy_handler, hosts, self._port)
             _LOGGER.info(f"Loading screen active on port {self._port}")
         except Exception as err:
             _LOGGER.warning(f"Could not bind dummy server on port {self._port}: {err}")
@@ -276,19 +422,31 @@ class WebServer:
 
         loop = asyncio.get_running_loop()
         native_enabled = getattr(self.config_helper, "native_api_enabled", False) is True
-        await loop.run_in_executor(None, _import_panel, native_enabled)
+        try:
+            await loop.run_in_executor(None, _import_panel, native_enabled)
+        finally:
+            if dummy_server:
+                # Frees the port at once. Not waited for: that would last until
+                # the last client has gone, and one may stay without a word.
+                dummy_server.close()
+        self._stack_ready = True
         self.stack_imported.set()
+        _LOGGER.debug("Loading screen closed, starting actual server")
 
-        if dummy_server:
-            dummy_server.close()
-            await dummy_server.wait_closed()
-            _LOGGER.debug("Loading screen closed, starting actual server")
-
+    async def _serve_panel(self) -> None:
         from hypercorn.asyncio import serve
         from hypercorn.config import Config
 
+        listens = self._listens
+
+        class _Config(Config):
+            def create_sockets(self):
+                sockets = super().create_sockets()
+                listens()
+                return sockets
+
         # Configure hypercorn (moved from __init__ for lazy loading)
-        self._hypercorn_config = Config()
+        self._hypercorn_config = _Config()
         # Only what exists now: the panel answers on the loopback at once, and
         # docker0 is added by a second listener when Docker brings it up.
         self._hypercorn_config.bind = await asyncio.to_thread(
@@ -327,18 +485,20 @@ class WebServer:
                 "Shutdown trigger activated, Hypercorn will now shutdown gracefully"
             )
 
-        from boneio.webui.app import init_app
+        if getattr(self, "app", None) is None:
+            from boneio.webui.app import init_app
 
-        # Initialize FastAPI app
-        self.app = init_app(
-            manager=self.manager,
-            yaml_config_file=self._yaml_config_file,
-            auth_config=self._auth_config,
-            jwt_secret=self.jwt_secret,
-            config_helper=self.config_helper,
-            web_server=self,
-            web_security=self._security_config,
-        )
+            # Once: it adds to an application that takes nothing more after
+            # its first request.
+            self.app = init_app(
+                manager=self.manager,
+                yaml_config_file=self._yaml_config_file,
+                auth_config=self._auth_config,
+                jwt_secret=self.jwt_secret,
+                config_helper=self.config_helper,
+                web_server=self,
+                web_security=self._security_config,
+            )
 
         # Assign websocket manager back to Manager so it can broadcast events
         if hasattr(self.app, "state") and hasattr(self.app.state, "websocket_manager"):
@@ -363,6 +523,7 @@ class WebServer:
 
             await self.app(scope, receive, _send)
 
+        await self._free_the_port()
         server_task = asyncio.create_task(
             serve(
                 app=cast("Framework", _announce_first_response),
@@ -388,7 +549,9 @@ class WebServer:
             _LOGGER.info("Hypercorn server task completed")
         except asyncio.CancelledError:
             _LOGGER.info("Hypercorn server task cancelled")
-            pass  # Expected due to cancellation
+            if asyncio.current_task().cancelling():
+                raise  # the application ends
+            raise RuntimeError("the web server was cancelled") from None
         finally:
             if late_bridge:
                 late_bridge.cancel()

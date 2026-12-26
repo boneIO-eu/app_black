@@ -26,8 +26,9 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
+from boneio.core import failure_page
 from boneio.core.atomic_file import write_atomically
 from boneio.core.auth.store import UserStore
 from boneio.core.config.sections import PROTECTED_FILENAMES
@@ -475,13 +476,19 @@ def build_app(
         return {"status": "success"}
 
     @app.get("/{filename:path}")
-    async def page(filename: str):
+    async def page(filename: str, request: Request):
         """The recovery page and its two assets; anything else gets the page."""
         if filename in ("recovery.js", "recovery.css"):
             return FileResponse(STATIC_DIR / filename, headers={"Cache-Control": "no-store"})
+        # What anybody may know before signing in, as the page without a login says it.
+        failure = failure_page.Failure.of(state.reason)
+        headers = {"Cache-Control": "no-store", failure_page.HEADER: failure.state}
         if filename.startswith("api/"):
-            return JSONResponse(status_code=404, content={"detail": "Not available in recovery mode"})
-        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-store"})
+            return JSONResponse(status_code=404, content={"detail": "Not available in recovery mode"}, headers=headers)
+        lang = failure_page.language(request.headers.get("accept-language"))
+        why = f'<div lang="{lang}"><p>{failure_page.title(failure, lang)}</p>{failure_page.facts(failure, lang)}</div>'
+        shell = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        return HTMLResponse(shell.replace("<!-- why -->", why), headers=headers)
 
     # Same order as the regular app: auth innermost, then CSRF, then headers.
     app.add_middleware(AuthMiddleware)

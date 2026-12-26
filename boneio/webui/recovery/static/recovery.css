@@ -166,3 +166,7 @@ details pre { background: var(--panel-2); padding: 10px; border-radius: 6px; max
   .editor { height: 50vh; }
   .backups th:nth-child(3), .backups td:nth-child(3) { display: none; }
 }
+
+#login-view dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0 0 16px; }
+#login-view dt { color: var(--muted); }
+#login-view dd { margin: 0; overflow-wrap: anywhere; }

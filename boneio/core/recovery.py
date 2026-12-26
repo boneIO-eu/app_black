@@ -20,7 +20,11 @@ Two things send a controller there:
   same, :data:`CRASH_LOOP_THRESHOLD` times running. A single crash is not
   enough: a broker or a bus that is not ready yet is worth another try, which
   is what systemd gives it. Only a start that stays up for
-  :data:`STABLE_AFTER_SECONDS` clears the count.
+  :data:`STABLE_AFTER_SECONDS` clears the count. A program with a part missing
+  or damaged fails the same way every time and counts as a loop at once.
+
+Where recovery cannot run, :mod:`boneio.core.failure_page` answers instead.
+A start that neither ends nor finishes is told by :class:`StartWatch`.
 
 This module holds the part of that which does not need the web stack, so the
 CLI can decide cheaply whether to go there at all.
@@ -33,9 +37,12 @@ import json
 import logging
 import os
 import re
+import sys
 import tempfile
+import threading
 import time
 import traceback
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -64,13 +71,22 @@ _MAX_TRACEBACK_CHARS = 8000
 DEFAULT_WEB_PORT = 8090
 
 
+#: How long a start may take, from the configuration being read to the panel
+#: listening, before it counts as hung. The slowest measured on a BeagleBone is
+#: under two minutes with everything cold; waiting for udev adds at most one
+#: and the web stack is given two. System migrations are not counted, see
+#: :func:`not_a_hang`.
+HANG_AFTER_SECONDS = 600
+
+
 @dataclass
 class RecoveryReason:
     """Why the controller is in recovery, in a form the panel can show.
 
     Attributes:
         kind: ``"config"`` for a configuration that did not load, ``"crash"``
-            for a crash loop.
+            for a crash loop. ``"hang"`` and ``"web"`` (only the panel does not
+            work) are told by the failure page and never lead to recovery.
         message: The error, as the application reported it.
         file: The file the error points at, when it points at one.
         line: 1-based line in that file.
@@ -78,6 +94,9 @@ class RecoveryReason:
         details: A traceback, for a crash.
         failures: Crashes counted, for a crash loop.
         at: When it happened, as a UNIX timestamp.
+        error: The class of the exception, for a crash. Unlike the message it
+            quotes nothing, so it may be told without a login.
+        damaged: The crash is one of :func:`is_damage`.
     """
 
     kind: str
@@ -88,6 +107,8 @@ class RecoveryReason:
     details: str | None = None
     failures: int = 0
     at: float = field(default_factory=time.time)
+    error: str | None = None
+    damaged: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """The reason as plain JSON-serialisable data."""
@@ -136,6 +157,22 @@ def describe_config_error(err: BaseException, config_file: str) -> RecoveryReaso
     return reason
 
 
+def is_damage(err: BaseException) -> bool:
+    """Whether a part of the installed program is missing or damaged.
+
+    Such a start fails the same way each time, until the program is installed
+    again. A library that did not fit in memory is not that: the next start may
+    have the room.
+    """
+    if isinstance(err, SyntaxError):
+        return True
+    if isinstance(err, ImportError):
+        return "allocate memory" not in str(err)
+    if isinstance(err, FileNotFoundError) and isinstance(err.filename, str):
+        return Path(err.filename).is_relative_to(Path(__file__).parents[1])
+    return False
+
+
 def describe_crash(err: BaseException) -> RecoveryReason:
     """A :class:`RecoveryReason` for a crash, traceback included.
 
@@ -150,6 +187,8 @@ def describe_crash(err: BaseException) -> RecoveryReason:
         kind="crash",
         message=f"{type(err).__name__}: {err}",
         details=details[-_MAX_TRACEBACK_CHARS:],
+        error=type(err).__name__,
+        damaged=is_damage(err),
     )
 
 
@@ -201,17 +240,22 @@ class StartupFailures:
         """True when the next start should go to recovery instead."""
         return self.count >= CRASH_LOOP_THRESHOLD
 
-    def record(self, err: BaseException) -> int:
+    def record(self, err: BaseException, starting: bool = True) -> int:
         """Count one more crash.
 
         Args:
             err: What the application died of.
+            starting: It died before it ran. A damaged program is then a loop
+                at once; one that was already running may only have been
+                replaced under it by an update.
 
         Returns:
             The new count.
         """
         reason = describe_crash(err)
         reason.failures = self.count + 1
+        if starting and reason.damaged:
+            reason.failures = max(reason.failures, CRASH_LOOP_THRESHOLD)
         self._write({"count": reason.failures, "last": reason.to_dict()})
         return reason.failures
 
@@ -295,7 +339,8 @@ class WebSettings:
         return f"http://{address}:{self.port}"
 
 
-def _web_from_mapping(config: Any) -> WebSettings | None:
+def web_settings(config: Any) -> WebSettings | None:
+    """How the panel should listen by a configuration that was read, None when it is no mapping."""
     if not isinstance(config, dict):
         return None
     if "web" not in config:
@@ -362,10 +407,10 @@ def read_web_settings(config_file: str) -> WebSettings:
     Returns:
         The settings to listen with.
     """
-    from boneio.core.config.yaml_util import load_yaml_file
-
     try:
-        settings = _web_from_mapping(load_yaml_file(config_file))
+        from boneio.core.config.yaml_util import load_yaml_file
+
+        settings = web_settings(load_yaml_file(config_file))
         if settings is not None:
             return settings
     except Exception as err:  # noqa: BLE001 - any failure falls back to the text
@@ -378,3 +423,105 @@ def read_web_settings(config_file: str) -> WebSettings:
     if not text.strip():
         return WebSettings()
     return _web_from_text(text)
+
+
+class StartWatch:
+    """Notices a start that neither ends nor gets as far as the panel.
+
+    A thread of its own, asleep but for the end of the time, since whatever
+    holds the start usually holds the event loop too. It only tells: where the
+    start stands in the log, that it hangs on the display and, while nothing
+    else has the port, at the panel's address. It ends nothing, the outputs may
+    well be working.
+
+    Args:
+        web: How the panel listens.
+    """
+
+    def __init__(self, web: WebSettings) -> None:
+        self._web = web
+        self._over = threading.Event()
+        self._held = False
+        self._deadline = time.monotonic() + HANG_AFTER_SECONDS
+        #: Whether the start was found to hang and has not finished since.
+        self.hangs = False
+        #: Shows a title and lines while the last argument returns True, for a
+        #: display that belongs to somebody else by then. False when it could not.
+        self.show_notice: Callable[[str, str, Callable[[], bool]], bool] | None = None
+        threading.Thread(target=self._run, name="start-watch", daemon=True).start()
+
+    def finished(self) -> None:
+        """The panel listens, or what became of the start is known otherwise."""
+        self._over.set()
+        self.hangs = False
+
+    @contextlib.contextmanager
+    def hold(self) -> Iterator[None]:
+        """Do not count the time spent inside."""
+        self._held = True
+        try:
+            yield
+        finally:
+            self._deadline = time.monotonic() + HANG_AFTER_SECONDS
+            self._held = False
+
+    def _run(self) -> None:
+        while not self._over.wait(max(self._deadline - time.monotonic(), 1.0)):
+            if self._held or time.monotonic() < self._deadline:
+                continue
+            self.hangs = True
+            reason = RecoveryReason(kind="hang", message="boneIO did not finish starting")
+            # Each on its own: the log and the display can hang on just what
+            # the start hangs on, and the page is what somebody sees from afar.
+            for tell in (self._page, self._log, self._display):
+                try:
+                    tell(reason)
+                except Exception as err:  # noqa: BLE001 - the rest still tells
+                    _LOGGER.warning("Could not tell that the start hangs: %s", err)
+            return
+
+    def _page(self, reason: RecoveryReason) -> None:
+        from boneio.core import failure_page
+
+        failure_page.show(self._web, reason)
+        if self._over.is_set():
+            failure_page.hide()
+
+    def _log(self, _reason: RecoveryReason) -> None:
+        names = {thread.ident: thread.name for thread in threading.enumerate()}
+        stacks = "\n".join(
+            f"--- {names.get(ident, ident)}\n{''.join(traceback.format_stack(frame))}"
+            for ident, frame in sys._current_frames().items()
+            if ident != threading.get_ident()
+        )
+        _LOGGER.error("boneIO has not finished starting in %.0f s. It stands at:\n%s", HANG_AFTER_SECONDS, stacks)
+
+    def _display(self, reason: RecoveryReason) -> None:
+        from boneio.core import failure_page
+        from boneio.hardware.display.early_oled import draw_recovery
+
+        title, message = failure_page.for_display(reason)
+        if self.show_notice is None or not self.show_notice(title, message, lambda: self.hangs):
+            draw_recovery(title=title, message=message, url=failure_page.address(self._web))
+
+
+#: The watch over the start going on, when the panel is configured.
+start_watch: StartWatch | None = None
+
+
+def watch_start(web: WebSettings) -> None:
+    """Begin to watch the start, if there is a panel to wait for."""
+    global start_watch
+    if web.enabled:
+        start_watch = StartWatch(web)
+
+
+def start_finished() -> None:
+    """End the watch over the start, if there is one."""
+    if start_watch is not None:
+        start_watch.finished()
+
+
+def not_a_hang() -> contextlib.AbstractContextManager[None]:
+    """Around work that may take minutes in a start and has limits of its own."""
+    return start_watch.hold() if start_watch is not None else contextlib.nullcontext()

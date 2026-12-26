@@ -8,9 +8,11 @@ import logging
 import os
 import signal
 import sys
+import threading
 import time
 import warnings
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from boneio.const import (
@@ -47,6 +49,7 @@ from boneio.const import (
     USERNAME,
     VIRTUAL_ENERGY_SENSOR,
 )
+from boneio.core import recovery
 from boneio.core.config import ConfigHelper
 from boneio.core.config.area_references import warn_dangling_areas
 from boneio.core.events import EventBus, GracefulExit
@@ -347,6 +350,26 @@ def _show_station_notice(manager: Any) -> bool:
     return True
 
 
+def _notice_from_thread(
+    loop: asyncio.AbstractEventLoop, manager: Any, title: str, message: str, still_needed: Callable[[], bool]
+) -> bool:
+    """Show a notice on the running display, asked for by another thread.
+
+    Returns:
+        False when the event loop does not run or there is no such display:
+        the thread may then draw on it itself.
+    """
+    shown = threading.Event()
+
+    def show() -> None:
+        if (oled := manager.display.get_oled()) is not None:
+            oled.show_notice(title, lambda: [message], still_needed=still_needed)
+            shown.set()
+
+    loop.call_soon_threadsafe(show)
+    return shown.wait(5)
+
+
 def _draw_startup_status(device: Any | None, message: str) -> None:
     """Draw a startup status message on the OLED display.
 
@@ -574,6 +597,8 @@ async def async_run(
         early_oled_device=early_oled_device,
         **manager_kwargs,
     )
+    if recovery.start_watch is not None:
+        recovery.start_watch.show_notice = partial(_notice_from_thread, loop, manager)
     # Convert coroutines to Tasks
     message_bus.set_manager(manager=manager)
     # Add manager tasks (get_tasks returns dict, we need values)
@@ -584,7 +609,7 @@ async def async_run(
     # compete for the single core. CAN interface setup stays asynchronous.
     _draw_startup_status(early_oled_device, "Starting GPIO...")
     await manager.set_startup_status("starting_gpio", "Starting GPIO...")
-    gpio_manager = get_gpio_manager()
+    gpio_manager = get_gpio_manager(loop)
     if gpio_manager and gpio_manager._inputs:  # Only start if there are inputs
         _LOGGER.info("Starting GPIO manager")
         try:
@@ -634,6 +659,7 @@ async def async_run(
             logger=config.get("logger", {}),
             debug_level=debug,
             local_inputs_ready=local_inputs_ready,
+            last_failure=startup_failures.last_reason() if startup_failures.count else None,
             # 'all' keeps the panel on every interface, which is what it has
             # always done. 'proxy' takes it off the LAN and leaves it reachable
             # over TLS through Caddy, or through an SSH tunnel — the answer to
@@ -907,6 +933,11 @@ async def async_run(
             with contextlib.suppress(asyncio.CancelledError):
                 await main_gather
 
+        else:
+            # Nobody asked for an end: whatever a task died of is a crash. A
+            # cancelled one ends the application, and is none.
+            main_gather.result()
+
         return 0
     except asyncio.CancelledError:
         _LOGGER.info("Main task cancelled")
@@ -917,12 +948,12 @@ async def async_run(
     except Exception as e:
         _LOGGER.error(f"Unexpected error: {type(e).__name__} - {e}", exc_info=True)
         _draw_crash(e)
-        startup_failures.record(e)
+        startup_failures.record(e, starting=False)
         return 1
     except BaseException as e:
         _LOGGER.error(f"Unexpected BaseException: {type(e).__name__} - {e}", exc_info=True)
         _draw_crash(e)
-        startup_failures.record(e)
+        startup_failures.record(e, starting=False)
         return 1
     finally:
         _LOGGER.info("Cleaning up resources...")

@@ -9,19 +9,21 @@ from __future__ import annotations
 
 import errno
 import logging
+import socket
 import time
 
 import pytest
 
 from boneio.core.auth.models import Role
 from boneio.core.auth.store import USERS_FILENAME, UserStore
+from boneio.core import failure_page
 from boneio.core.recovery import CRASH_LOOP_THRESHOLD, StartupFailures
 from boneio.hardware.display import early_oled
 from boneio.webui.recovery import server
 
 
 class _Time:
-    """Stands in for ``time`` in the server module; sleeping is only recorded."""
+    """Stands in for ``time`` where the wait is; sleeping is only recorded."""
 
     monotonic = staticmethod(time.monotonic)
 
@@ -35,8 +37,12 @@ class _Time:
 @pytest.fixture
 def config_file(tmp_path):
     path = tmp_path / "config.yaml"
-    path.write_text("boneio:\n  name: x\nweb:\n  port: 8090\n")
-    return str(path)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    path.write_text(f"boneio:\n  name: x\nweb:\n  port: {port}\n")
+    yield str(path)
+    failure_page.hide()
 
 
 @pytest.fixture
@@ -54,7 +60,7 @@ def crash_loop(config_file):
 @pytest.fixture
 def clock(monkeypatch):
     clock = _Time()
-    monkeypatch.setattr(server, "time", clock)
+    monkeypatch.setattr(failure_page, "time", clock)
     return clock
 
 
@@ -84,11 +90,11 @@ def test_no_admin_hands_back_to_a_normal_start(monkeypatch, config_file, crash_l
     assert code == 1
     assert crash_loop.count == CRASH_LOOP_THRESHOLD - 1
     assert not crash_loop.in_crash_loop()
-    assert clock.slept == [server.REFUSED_RETRY_SECONDS]
+    assert clock.slept == [failure_page.REFUSED_RETRY_SECONDS]
 
     assert len(drawn) == 1
     assert drawn[0]["title"] == "Start failed"
-    assert drawn[0]["message"].startswith(f"Retrying in {server.REFUSED_RETRY_SECONDS} s.")
+    assert drawn[0]["message"].startswith(f"Retrying in {failure_page.REFUSED_RETRY_SECONDS} s.")
     assert "/dev/i2c-2" in drawn[0]["message"]
     assert kept == [True]
 
@@ -160,4 +166,21 @@ def test_a_panel_that_fails_to_serve_keeps_the_crash_loop(monkeypatch, config_fi
 
     assert server.run_recovery(config_file, crash_loop.last_reason()) == 1
     assert crash_loop.count == CRASH_LOOP_THRESHOLD
-    assert clock.slept == []
+    # A minute with the page in place of the panel, not a restart every second.
+    assert clock.slept == [failure_page.REFUSED_RETRY_SECONDS]
+
+
+def test_a_recovery_that_is_damaged_makes_way_for_a_normal_start(monkeypatch, config_file, crash_loop, clock, oled):
+    # It never comes, and the outputs would never be driven again.
+    monkeypatch.setenv("INVOCATION_ID", "test")
+    store = UserStore.for_config_file(config_file)
+    store.load()
+    store.add_user("pawel", "haslo-admina", Role.ADMIN)
+
+    async def missing(*args, **kwargs):
+        raise ModuleNotFoundError("No module named 'fastapi'")
+
+    monkeypatch.setattr(server, "_serve", missing)
+
+    assert server.run_recovery(config_file, crash_loop.last_reason()) == 1
+    assert crash_loop.count == CRASH_LOOP_THRESHOLD - 1
