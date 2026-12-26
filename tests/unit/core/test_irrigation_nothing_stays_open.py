@@ -286,7 +286,7 @@ async def test_what_a_restart_brings_back_on_is_turned_off(house):  # noqa: F811
     await house.start(garden(), YARD)
     for name in ("valve_1", "pump", "valve_3"):
         house.relay(name).state = "ON"
-    await Manager._turn_off_leftovers(MagicMock(irrigation=house.irrigation, templates=AsyncMock()))
+    await Manager._turn_off_leftovers(MagicMock(irrigation=house.irrigation, templates=AsyncMock(failed_at_start={})))
     assert on(house) == []
 
 

@@ -437,3 +437,26 @@ async def test_what_was_on_at_a_power_cut_stays_off_when_it_is_put_back(black):
     await one.power_cut()
     await one.put_back("motor", "valve_1", "pump")
     assert one.on() == []
+
+
+@pytest.mark.parametrize("cut", ["power_cut", "restart"])
+@pytest.mark.parametrize("sources, gone", [(["pump"], "valve_1"), (["pump", "motor"], "motor")], ids=["no zone", "no source"])
+async def test_a_pump_whose_irrigation_does_not_come_up_is_turned_off(black, sources, gone, cut):
+    one = await black({**GARDEN, "zones": GARDEN["zones"][:1], "water_sources": [{"id": "well", "outputs": sources}]})
+    await one.manager.irrigation.controllers["garden"].start_full_cycle()
+    await until(lambda: set(one.on()) == {"valve_1", *sources})
+    await one.take(gone)
+    await getattr(one, cut)()
+    await one.calm()
+    assert one.on() == []
+
+
+async def test_no_pump_runs_against_closed_valves_when_the_next_one_is_refused(black):
+    one = await black({**GARDEN, "valve_overlap": "1s"})
+    garden = one.manager.irrigation.controllers["garden"]
+    await garden.start_full_cycle()
+    await until(lambda: one.on() == ["valve_1", "pump"])
+    await rename(one, "valve_2")
+    await garden.next_valve()
+    await one.calm()
+    assert one.on() == [] and garden.is_idle

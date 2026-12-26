@@ -66,7 +66,8 @@ Worth a look on every controller; the rest needs nothing from you.
   cycle does not go on. A siren on another device sounds once that device is connected,
   except over MQTT, which does not tell whether the command arrived.
 - **No siren, heater, gate relay, valve or pump stays on after a change** made just as it
-  was being switched. A pause of the watering turns off the pump too.
+  was being switched. A pause of the watering turns off the pump too, and so does a next
+  valve that may not open.
 - **Two thermostats can share one heater, and two alarms one siren.** It stays on until
   the last one is done with it.
 - **Disarming leaves alone what the alarm did not turn on.** A triggered alarm cannot be

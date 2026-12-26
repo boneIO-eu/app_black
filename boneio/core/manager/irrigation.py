@@ -46,6 +46,8 @@ class IrrigationManager:
         # Who handles each subscribed topic now. A topic is subscribed once,
         # and its messages go to whatever handler was registered last.
         self._topic_handlers: dict[str, Callable[[str, str], Awaitable[None]]] = {}
+        #: Every output the entries named as the application started, also of what did not come up.
+        self._named_at_start: set[str] = set()
 
         #: Why controllers, or parts of them, did not come up with the application.
         self.failed_at_start: FailedAtStart = {
@@ -57,6 +59,7 @@ class IrrigationManager:
 
     def _initialize(self, irrigation_config: list[dict[str, Any]]) -> None:
         for cfg in irrigation_config:
+            self._named_at_start |= self._outputs_there(cfg)
             problems: list[str] = []
             ctrl = self._build_controller(cfg, problems)
             if problems:
@@ -202,6 +205,18 @@ class IrrigationManager:
         """Turn off the valves and pumps a restart brought back on; once, as the application starts."""
         for ctrl in list(self._controllers.values()):
             await self._close_leftovers(ctrl)
+        # And those of a controller or water source that did not come up: nothing else would.
+        for output_id in self._named_at_start:
+            output = self._manager.outputs.get_output(output_id)
+            if output is None or output.state != ON or any(
+                output_id == own.id for ctrl in self._controllers.values() for own in ctrl.outputs
+            ):
+                continue
+            _LOGGER.warning("Output '%s' is on for an irrigation that did not come up, turning it off", output_id)
+            try:
+                await output.async_turn_off()
+            except Exception as err:
+                _LOGGER.error("Failed to turn off output '%s': %s", output_id, err)
 
     def _build_zone(self, zone_cfg: dict[str, Any], problems: list[str]) -> IrrigationZone | None:
         zone_id = str(zone_cfg.get("id", "")).strip()

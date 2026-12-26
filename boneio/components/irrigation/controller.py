@@ -753,10 +753,15 @@ class IrrigationController:
             # Handle valve overlap: start next before stopping current
             if self._valve_overlap_s > 0:
                 next_zone = self._zones[next_idx]
+                opened = False
                 try:
-                    await self._open_valve(run, next_idx)
+                    opened = await self._open_valve(run, next_idx)
                 except Exception as err:
                     _LOGGER.error("Failed to turn on next zone %s: %s", next_zone.id, err)
+                if not opened and run == self._run:
+                    # The pump would run against closed valves.
+                    await self._handle_interlock_fault(next_zone.id, None)
+                    return
                 if not await self._wait(run, self._valve_overlap_s):
                     return
                 await self._close_valve(finished_idx, run)
