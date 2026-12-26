@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -440,6 +440,35 @@ def replace_files(main: Path, version: int, texts: dict[Path, str], expected: di
         write_atomically(file, with_mark_of(file, text))
     _LOGGER.warning("Config migration v%d changed %s (copies in backups/)", version, names)
     return True
+
+
+#: What migrations took out of the files in this process, by config.yaml: see :func:`note_taken_out`.
+_TAKEN_OUT: dict[str, list[dict[str, str]]] = {}
+
+
+def note_taken_out(main: Path, version: int, doc: dict, gone: Iterable[tuple[tuple, Path]]) -> None:
+    """Remember the actions a migration took out of the files, for the panel to say where the originals are.
+
+    Args:
+        main: config.yaml.
+        version: The migration's.
+        doc: The configuration before it.
+        gone: Where in ``doc`` each action was, and the file it was in.
+    """
+    from boneio.core.config.at_start import name_of, place_of, told_of
+
+    for (section, i, *place), file in gone:
+        copy = f"{_backup_name(file, main.parent)}.pre-v{version}"
+        kept = (main.parent / "backups" / copy).is_file()
+        _TAKEN_OUT.setdefault(str(main.resolve()), []).append(told_of(
+            "taken_out" if kept else "taken_out_no_copy", section, name_of(doc[section][i], i), place_of(place),
+            copy if kept else "",
+        ))
+
+
+def taken_out_of(config_file: str) -> list[dict[str, str]]:
+    """What was taken out of these files since the process started, as the panel shows it; told once."""
+    return _TAKEN_OUT.pop(str(Path(config_file).resolve()), [])
 
 
 def _backup_name(file: Path, config_dir: Path) -> str:

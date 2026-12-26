@@ -37,8 +37,8 @@ def test_the_sequences_a_remote_input_sends_are_kept():
 
 
 #: What a file may hold there from before these fields were read, and a start went over.
-HOLD_JUNK = [None, "abc", "1,5s", True, {"seconds": 3}, [], -5, "-1s", float("nan"), float("inf")]
-SEQUENCE_JUNK = [None, [], True, {"double_then_long": "true"}, {"double_then_long": 1}]
+HOLD_JUNK = ["abc", "1,5s", True, {"seconds": 3}, [], -5, "-1s", float("nan"), float("inf")]
+SEQUENCE_JUNK = [[], True, {"double_then_long": "true"}, {"double_then_long": 1}]
 
 REMOTE = {"id": "btn", "remote_source": "mqtt", "device_id": "peer", "input_id": "in_01", "mode": "event"}
 

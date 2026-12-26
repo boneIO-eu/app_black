@@ -242,7 +242,8 @@ def test_its_input_is_refused_without_raising():
     devices = MagicMock()
     devices.get_device.return_value = None
     inputs: dict = {}
-    RemoteInputRegistrar(MagicMock()).register_all(
+    manager = MagicMock(lacks_device=lambda _entry: None)
+    RemoteInputRegistrar(manager).register_all(
         inputs, devices, [{"device_id": "blk_269255", "remote_source": "boneio_api", "input_id": "in_01"}]
     )
     assert inputs == {}

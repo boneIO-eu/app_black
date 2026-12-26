@@ -108,8 +108,8 @@ class RemoteInputRegistrar:
             remote_device_manager: Initialized :class:`RemoteDeviceManager`.
             remote_inputs_config: List of remote input dicts from
                 ``config['remote_inputs']``.
-            errors: Why an entry is not registered is added here. Not for one
-                whose device is not there: it is registered with the device.
+            errors: Why an entry is not registered is added here. One whose
+                device is configured but not there is registered with it.
         """
         for _ in self.register_steps(inputs_dict, remote_device_manager, remote_inputs_config, errors):
             pass
@@ -211,6 +211,8 @@ class RemoteInputRegistrar:
                 custom_id,
                 device_id,
             )
+            if why := self._manager.lacks_device(ri_cfg):
+                raise NotApplied(why)
             return False
 
         name = ri_cfg.get("name") or custom_id

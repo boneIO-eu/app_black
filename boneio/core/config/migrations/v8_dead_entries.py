@@ -39,6 +39,7 @@ back as intended is not written.
 
 from __future__ import annotations
 
+import copy
 import functools
 import logging
 import re
@@ -47,7 +48,7 @@ from typing import Any
 
 import yaml
 
-from boneio.core.config.migrations import edit_scalars, in_place_of, register_migration, replace_files
+from boneio.core.config.migrations import edit_scalars, in_place_of, note_taken_out, register_migration, replace_files
 from boneio.core.config.yaml_compat import FastSafeLoader
 
 _LOGGER = logging.getLogger(__name__)
@@ -185,6 +186,14 @@ def _fixes(doc: dict, schedules: bool = False) -> list[tuple[tuple, Any]]:
         if isinstance(device, dict) and "update_interval" in device and _under_a_second(device["update_interval"]):
             fixes.append((("modbus_devices", i, "update_interval"), "1s"))
     return fixes
+
+
+def dead_actions(doc: dict, fixes: list[tuple[tuple, Any]]) -> list[tuple]:
+    """The path of every action that goes with these fixes: a list whose every action goes is one of them."""
+    actions = [(path, value) for path, value in fixes if path[2] == "actions"]
+    return [at for path, value in actions
+            for at in ([(*path, j) for j in range(len(functools.reduce(lambda held, part: held[part], path, doc)))]
+                       if value == [] else [path])]
 
 
 def refused(doc: dict) -> list[tuple[tuple, Any]]:
@@ -351,8 +360,10 @@ def _persist(config_file: str) -> bool | None:
         texts[file] = "".join(lines)
         applied += [(path, value) for path, _, _, value in file_fixes]
 
+    before = copy.deepcopy(doc)
     _apply(doc, applied)
     # The fixes do not depend on each other, so the files may come in any order.
     if texts and not replace_files(main, 8, texts, doc):
         return False
+    note_taken_out(main, 8, before, [(path, roots[path[0]][0]) for path in dead_actions(before, applied)])
     return None if done else False

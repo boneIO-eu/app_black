@@ -69,6 +69,8 @@ _SAID = {
     "can": "the input is left out, a CAN input is a number",
     "twice": "it is left out, a later group has the same id",
     "port": "the bus is left out, this controller has no such port",
+    "taken_out": "the update took this action out, as it could never run; the original is in backups/{field}",
+    "taken_out_no_copy": "the update took this action out, as it could never run",
 }
 
 
@@ -81,13 +83,13 @@ def told_of(kind: str, section: str, name: str, place: str, field: str = "", why
     return item
 
 
-def _name(entry: Any, index: Any) -> str:
+def name_of(entry: Any, index: Any) -> str:
     """What to call an entry of a list."""
     known = (entry.get(key) for key in ("id", "name", "boneio_input")) if isinstance(entry, dict) else ()
     return str(next((name for name in known if name), index))
 
 
-def _place(path: list) -> str:
+def place_of(path: list) -> str:
     return "".join(f"[{part}]" if isinstance(part, int) else f".{part}" for part in path).lstrip(".")
 
 
@@ -110,31 +112,25 @@ def without_dead_entries(doc: dict) -> list[dict[str, str]]:
     Returns:
         What was taken out, as the panel shows it.
     """
-    from boneio.core.config.migrations.v8_dead_entries import _apply, _missing_field, refused
+    from boneio.core.config.migrations.v8_dead_entries import _apply, _missing_field, dead_actions, refused
     from boneio.core.config.migrations.v11_remote_actions import is_legacy
 
     told = []
     listed = doc.get("schedule")
     schedules = [(i, entry) for i, entry in enumerate(listed if isinstance(listed, list) else []) if isinstance(entry, dict)]
-    told += [told_of("schedule", "schedule", _name(entry, i), "") for i, entry in schedules if not entry.get("actions")]
+    told += [told_of("schedule", "schedule", name_of(entry, i), "") for i, entry in schedules if not entry.get("actions")]
     fixes = refused(doc)
-    for path, value in fixes:
-        section, i, *place = path
-        entry = doc[section][i]
-        if place[0] != "actions":
-            told.append(told_of("interval", section, _name(entry, i), place[0]))
-            continue
-        # A list whose every action goes is one fix, any other one per action.
-        at = place if value == [] else place[:-1]
-        actions = _at(entry, at)
-        for j in range(len(actions)) if value == [] else place[-1:]:
-            told.append(told_of("action", section, _name(entry, i), _place([*at, j]), _missing_field(actions[j]) or ""))
+    for fix in fixes:
+        for section, i, *place in dead_actions(doc, [fix]) or [fix[0]]:
+            entry = doc[section][i]
+            kind, field = ("action", _missing_field(_at(entry, place)) or "") if place[0] == "actions" else ("interval", "")
+            told.append(told_of(kind, section, name_of(entry, i), place_of(place), field))
     _apply(doc, fixes)
 
     for i, entry in schedules:
         actions = entry.get("actions")
         if isinstance(actions, list) and any(map(is_legacy, actions)):
-            told += [told_of("target", "schedule", _name(entry, i), _place(["actions", j]))
+            told += [told_of("target", "schedule", name_of(entry, i), place_of(["actions", j]))
                      for j, action in enumerate(actions) if is_legacy(action)]
             entry["actions"] = [action for action in actions if not is_legacy(action)]
     return told
@@ -149,12 +145,12 @@ def without_refused(section: str, data: Any) -> tuple[Any, list[dict[str, str]]]
 
     Returns:
         The section, None when all of it goes, and what was left out as the
-        panel shows it; the section as it was, and nothing, when an error in
-        it is not of that sort.
+        panel shows it, but for a null, which is nothing written; ``data``
+        itself, and nothing, when an error in it is not of that sort.
     """
     from boneio.core.config import models
 
-    data, told = _copied(data), []
+    written, data, told = data, _copied(data), []
     for _ in range(50):  # one thing left out may uncover another
         errors = models.errors_of(section, data)
         if not errors:
@@ -170,19 +166,19 @@ def without_refused(section: str, data: Any) -> tuple[Any, list[dict[str, str]]]
                 if error["type"] != "value_error":  # whose text may quote the value
                     missing = [error["loc"][-1]] if error["type"] == "missing" else []
                     for at, _ in found:
-                        inside = _place([*path[len(at):], *missing])
+                        inside = place_of([*path[len(at):], *missing])
                         whys.setdefault(tuple(at), []).append(f"{inside}: {error['msg']}" if inside else error["msg"])
             else:
                 unmended.add(tuple(path))
         # A union gives an error for each of its types: one of them mended is enough.
         if any(not any(at[: len(path)] == path for at in ops) for path in unmended):
-            return data, []
+            return written, []
         for at, (kind, value) in ops.items():
             if any(at[:n] in ops and _goes(ops[at[:n]][1]) for n in range(len(at))):
                 continue  # what it is in goes as a whole
             if kind:
-                name, inside = (_name(data[at[0]], at[0]), at[1:]) if at and isinstance(data, list) else ("", at)
-                told.append(told_of(kind, section, name, _place(list(inside)), value[0] if isinstance(value, tuple) else "",
+                name, inside = (name_of(data[at[0]], at[0]), at[1:]) if at and isinstance(data, list) else ("", at)
+                told.append(told_of(kind, section, name, place_of(list(inside)), value[0] if isinstance(value, tuple) else "",
                                     "; ".join(dict.fromkeys(whys.get(at, ())))))
         if () in ops:
             return None, told
@@ -194,7 +190,7 @@ def without_refused(section: str, data: Any) -> tuple[Any, list[dict[str, str]]]
                 del parent[at[-1]]
             else:
                 parent[at[-1]] = value
-    return data, []
+    return written, []
 
 
 def reasons_of(told: list[dict[str, str]]) -> list[Reason]:
@@ -246,6 +242,11 @@ def _mend(section: str, data: Any, path: list, error: Any) -> list[tuple[list, t
     kind, context = error["type"], error.get("ctx") or {}
     value = error["input"]
 
+    if kind == "null_not_allowed":
+        # Nothing is written there, which is what it says without it.
+        ops = [([*path, name], ("", None)) for name in context["fields"]]
+        new = section in _NEW_SECTIONS and section != "client_permissions"
+        return ops if new or all(_field_mended(section, at, error) for at, _ in ops) else None
     if kind in ("int_type", "float_type") and isinstance(value, bool):
         return [(path, ("number", int(value)))]
     if kind == "negative_delay":
@@ -273,7 +274,7 @@ def _mend(section: str, data: Any, path: list, error: Any) -> list[tuple[list, t
         return [(path[:1], _CAREFUL.get((section, str(path[0])), ("value", None)))]
 
     # The fields it is about, each below the path; none when the path ends in the field.
-    fields = context.get("fields") if kind in ("null_not_allowed", "not_allowed_here") else None
+    fields = context.get("fields") if kind == "not_allowed_here" else None
     places = [[*path, name] for name in fields] if fields else [path]
     ops = [_field_mended(section, at, error) for at in places]
     return None if None in ops else ops  # type: ignore[return-value]

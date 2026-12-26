@@ -449,17 +449,22 @@ async def test_a_remote_input_that_cannot_work_costs_no_other_and_one_without_it
     device = SimpleNamespace(topic_prefix="boneio/dev", protocol="mqtt")
     devices = SimpleNamespace(get_device={"dev": device}.get)
     house.canopen = None
+    house.config = {"remote_devices": [{"id": "dev"}, {"id": "away"}]}
+    house.lacks_device = lambda entry: Manager.lacks_device(
+        SimpleNamespace(remote_devices=devices, _config_helper=house._config_helper), entry)
     inputs = {"door": object()}
     errors: list[str] = []
     RemoteInputRegistrar(house).register_all(inputs, devices, [
         _far(id="door"), _far(id="", device_id=""), _far(id="z", remote_source="zigbee2mqtt"), _far(id="c", remote_source="can"),
-        _far(id="odd", remote_source="smoke"), _far(id="away", device_id="removed"), _far(id="good"),
+        _far(id="odd", remote_source="smoke"), _far(id="off", device_id="away"), _far(id="good"),
+        _far(id="lost", device_id="removed"),
     ], errors)
     assert set(inputs) == {"door", "good"}
     text = "; ".join(errors)
+    assert "remote input 'lost': its device 'removed' is not in remote_devices" in text
     for bad in ("door", "in_01", "z", "c", "odd"):
         assert f"remote input '{bad}': " in text
-    assert "away" not in text
+    assert "'off'" not in text
 
 
 @pytest.fixture
@@ -483,17 +488,19 @@ def remote(house):
 
 
 async def test_a_remote_output_that_cannot_work_costs_no_other_and_one_without_its_device_waits(house, remote):
-    house.config = {"remote_outputs": [
+    house.config = {"remote_devices": [{"id": "dev"}, {"id": "away"}], "remote_outputs": [
         {"id": "fan", "device_id": "dev", "output_id": "1", "remote_source": "mqtt"},
         {"id": "bad", "device_id": "", "output_id": "1", "remote_source": "mqtt"},
         {"id": "soon", "device_id": "dev", "output_id": "2", "remote_source": "mqtt", "momentary_turn_on": "soon"},
-        {"id": "good", "device_id": "removed", "output_id": "3", "remote_source": "mqtt"},
+        {"id": "good", "device_id": "away", "output_id": "3", "remote_source": "mqtt"},
+        {"id": "lost", "device_id": "removed", "output_id": "3", "remote_source": "mqtt"},
     ]}
     why = await failed_async(remote._reload_remote_outputs())
     assert "remote output 'fan': another output has this id" in why
     assert "remote_outputs 'bad': remote_outputs[0].device_id: Field required" in why
     assert "remote_outputs 'soon': " in why and "'good'" not in why
-    assert set(remote.outputs._outputs) == {"fan", "good"}
+    assert "remote output 'lost': its device 'removed' is not in remote_devices" in why
+    assert set(remote.outputs._outputs) == {"fan", "good", "lost"}
 
 
 # ── virtual switches, schedules, thresholds, location, display ───────────

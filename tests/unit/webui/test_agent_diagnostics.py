@@ -391,6 +391,42 @@ async def test_an_entry_with_a_part_left_out_is_named_and_put_right_by_entry(hom
         assert len(await said()) == 1 and "'two'" in (await said())[0]
 
 
+async def test_a_remote_entry_whose_device_is_not_configured_is_named(home, monkeypatch, tmp_path):
+    import yaml
+
+    good = yaml.safe_load(application.CONFIG)
+    good["remote_outputs"].append({"id": "far", "name": "Far", "remote_source": "can", "device_id": "gone", "output_id": "7"})
+    good["remote_outputs"].append({"id": "roller", "name": "Roller", "remote_source": "mqtt", "device_id": "gone",
+                                   "output_id": "c1", "output_type": "cover"})
+    good["remote_inputs"].append(
+        {"id": "far_btn", "name": "Far", "remote_source": "mqtt", "device_id": "gone", "input_id": "in_01"})
+    monkeypatch.setattr(application, "CONFIG", yaml.safe_dump(good, sort_keys=False))
+    want = [f"{what}: its device 'gone' is not in remote_devices"
+            for what in ("remote output 'far'", "remote output 'roller'", "remote input 'far_btn'")]
+    async for ctl in home():
+        manager = ctl.manager
+        await until(lambda: "remote_inputs" in manager.failed_reloads)
+        for _ in range(2):
+            assert sorted(error["message"].partition(" (config.yaml")[0] for error in manager.shown_errors) == sorted(want)
+            said = " ".join(problem["what"] for problem in (await ctl.ask())["problems"])
+            assert all(what in said for what in want)
+            await manager.reload_config(["remote_devices"])
+
+        path = tmp_path / "config" / "config.yaml"
+        config = yaml.safe_load(path.read_text())
+        config["remote_devices"].append({"id": "gone", "name": "Back", "protocol": "mqtt"})
+        config["remote_outputs"][-2]["remote_source"] = "mqtt"
+        path.write_text(yaml.safe_dump(config))
+        assert (await manager.reload_config(["remote_devices"]))["status"] == "success"
+        assert manager.failed_reloads == {}
+
+        # A controller heard on the CAN bus is in no configuration; without a bus there is none to hear.
+        entry = {"device_id": "can_5"}
+        assert manager.lacks_device(entry)
+        monkeypatch.setitem(manager.config_helper.get_config(), "can", {"node_id": 1})
+        assert manager.lacks_device(entry) is None and manager.lacks_device({"device_id": "gone2"})
+
+
 async def test_an_output_of_an_alarm_removed_while_it_sounds_and_put_back(home, monkeypatch, tmp_path):
     """Removed by one call, another template saved by the next: the alarm sounds on, and the siren joins it again."""
     import yaml

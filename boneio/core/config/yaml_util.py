@@ -768,8 +768,10 @@ def normalize_section(
             for entry in data:
                 if running is not None and isinstance(entry, dict) and (
                     why := models.read(section, [entry], at_start=True)[1]
-                ) and running(entry):
-                    reasons.append(refused(entry, why, as_started(section, [entry])[1]))
+                ) and running(entry) and (
+                    (started := as_started(section, [entry]))[0] is None or started[1]
+                ):  # else it is a null, which a start reads as well
+                    reasons.append(refused(entry, why, started[1]))
                 else:
                     kept.append(entry)
             data = kept
@@ -1395,7 +1397,7 @@ def _read_sections(doc: dict, downgraded: bool = False, left_out: list | None = 
             if mended is None:
                 left_out += told
                 continue
-            if told:
+            if mended is not raw:
                 raw = mended
                 left_out += told
                 value, section_errors = models.read(section, raw, at_start=True, lenient=True)

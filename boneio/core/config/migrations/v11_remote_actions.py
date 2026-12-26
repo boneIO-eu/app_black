@@ -67,7 +67,7 @@ from typing import Any
 
 import yaml
 
-from boneio.core.config.migrations import register_migration, replace_files
+from boneio.core.config.migrations import note_taken_out, register_migration, replace_files
 from boneio.core.config.migrations.v8_dead_entries import (
     _ACTION_SECTIONS,
     _DROP,
@@ -429,4 +429,8 @@ def _persist_v11(config_file: str) -> bool | None:
         if file_edits.tail and lines and not lines[-1].endswith("\n"):
             lines[-1] += "\n"
         texts[file] = "".join(lines + file_edits.tail)
-    return None if replace_files(main, 11, texts, expected) else False
+    if not replace_files(main, 11, texts, expected):
+        return False
+    roots = _section_roots(main)
+    note_taken_out(main, 11, doc, [(path, roots[path[0]][0]) for path, _, _ in plan.dropped])
+    return None

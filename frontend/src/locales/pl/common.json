@@ -731,6 +731,8 @@
     "hardware_errors_title": "Błędy Inicjalizacji Sprzętu",
     "hardware_errors_hint": "Sprzęt sterownika zgłasza problemy. Sprawdź połączenia, adresy I2C układów i zasilanie. Gdy wpis dotyczy config.yaml, popraw go i zapisz.",
     "config_left_out": {
+      "taken_out": "config.yaml, {{where}}: aktualizacja usunęła tę akcję, bo i tak nie mogła zadziałać. Oryginał jest w folderze backups, w pliku {{missing}}. Ta informacja zniknie po restarcie.",
+      "taken_out_no_copy": "config.yaml, {{where}}: aktualizacja usunęła tę akcję, bo i tak nie mogła zadziałać. Ta informacja zniknie po restarcie.",
       "action": "config.yaml, {{where}}: ta akcja nie ma pola „{{missing}}”, więc sterownik uruchomił się bez niej. Sprawdź, czy w nazwie pola nie ma literówki.",
       "wrong_action": "config.yaml, {{where}}: pola „{{missing}}” tej akcji nie da się odczytać, więc sterownik uruchomił się bez tej akcji.",
       "target": "config.yaml, {{where}}: ta akcja steruje urządzeniem, którego nie ma w remote_devices, więc jest pomijana. Wskaż inne wyjście albo ją usuń.",

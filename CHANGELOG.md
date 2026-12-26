@@ -99,6 +99,16 @@ All notable changes to boneIO Black are documented in this file.
   errors until you correct it. A save still refuses them, and saving something
   else does not take the entry away. The same mistake in many entries is one
   line, and the place is in words: "single click, action 1".
+- **Actions that nobody can run are taken out by the update, and it says which.** An
+  action without a target or with a misspelt key, such as `acton: output`, never did
+  anything. Settings → Maintenance → Hardware errors lists each until the next
+  restart: the entry, the place, and the copy in the `backups` folder that has the
+  original, such as `backups/config.yaml.pre-v8`.
+- **A remote output or input whose device is not in the remote devices is named**
+  under Hardware errors and by `boneio_diagnose`. The update makes such an entry of an
+  old action on a device that is gone; nothing said why it did nothing.
+- **An empty field in config.yaml, such as `min_duration:` with nothing after it, is
+  nothing written.** It was listed as a value that does not read.
 - **A `delay` without a unit in an action of a remote input is seconds again
   after the update.** 1.6 took `delay: 120` there for two minutes, and 1.7 for
   0.12 s. The update now writes `120s`, and does the same for `transition`.

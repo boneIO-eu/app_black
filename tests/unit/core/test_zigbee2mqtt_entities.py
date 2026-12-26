@@ -63,6 +63,7 @@ SINGLE_ACTION = {"single": [{"action": "output", "boneio_output": "gniazdko", "a
 
 def config(**overrides):
     cfg = {
+        "remote_devices": [{"id": "zigbee", "name": "Zigbee", "protocol": "zigbee2mqtt", "zigbee2mqtt": {}}],
         "remote_outputs": [
             {"id": "gniazdko", "remote_source": "zigbee2mqtt", "device_id": "zigbee",
              "output_id": f"{PLUG}/state", "output_type": "switch"},

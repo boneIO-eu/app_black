@@ -113,7 +113,7 @@ CASES: dict[str, tuple[dict, list[tuple]]] = {
     "delay below 0": (_event({**GOOD, "delay": "-5s"}), [("delay", "event", "e", f"{E}.delay")]),
     "repeat with a delay": (_event({**GOOD, "repeat": True, "delay": "5s"}), [("repeat", "event", "e", f"{E}.repeat")]),
     "probability nan": (_event(GOOD, {**GOOD, "probability": float("nan")}), [("wrong_action", "event", "e", R)]),
-    "effect null": (_event({**GOOD, "effect": None}), [("value", "event", "e", f"{E}.effect")]),
+    "effect null": (_event({**GOOD, "effect": None}), []),
     "effect_speed as text": (_event({**GOOD, "effect_speed": "5", "palette": 1.5}),
                              [("value", "event", "e", f"{E}.effect_speed"), ("value", "event", "e", f"{E}.palette")]),
     "tilt_step": (_event({"action": "cover", "boneio_cover": "c", "data": {"tilt_step": 0}}),
@@ -133,8 +133,7 @@ CASES: dict[str, tuple[dict, list[tuple]]] = {
                                       ("loop", "virtual_switch", "a", "actions.on_turn_off[0]")]),
     "a CAN input": ({"remote_inputs": [{"id": "r", "remote_source": "can", "device_id": "5", "input_id": "in_01"}]},
                     [("can", "remote_inputs", "r", "")]),
-    "a sensor's name": ({"binary_sensor": [{"id": "b", "boneio_input": "in_06", "name": None}]},
-                        [("value", "binary_sensor", "b", "name")]),
+    "a sensor's name": ({"binary_sensor": [{"id": "b", "boneio_input": "in_06", "name": None}]}, []),
     "a cover's facade": ({"cover": [{**COVER, "facade_azimuth": 1000, "facade_min_elevation": "x"}]},
                          [("value", "cover", "c", "facade_azimuth"), ("value", "cover", "c", "facade_min_elevation")]),
     "a device's bus": ({"modbus_devices": [{"id": "m", "address": 1, "model": "sdm120", "bus": 7, "read_only": "x",
@@ -156,7 +155,7 @@ CASES: dict[str, tuple[dict, list[tuple]]] = {
     # The actions of a remote input went unchecked in 1.6.
     "a remote input's other fields": (
         _remote({**GOOD, "topic": "a", "brightness": "5", "transition": None, "delay": "soon"}),
-        [("value", "remote_inputs", "r", f"{E}.{f}") for f in ("topic", "transition", "brightness", "delay")]),
+        [("value", "remote_inputs", "r", f"{E}.{f}") for f in ("topic", "brightness", "delay")]),
     "a remote input's unknown action": (_remote(GOOD, {"action": "dance"}, "x"),
                                         [("wrong_action", "remote_inputs", "r", R),
                                          ("wrong_action", "remote_inputs", "r", "actions.single[2]")]),

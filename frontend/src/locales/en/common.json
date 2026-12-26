@@ -791,6 +791,8 @@
     "hardware_errors_title": "Hardware Initialization Errors",
     "hardware_errors_hint": "The controller's hardware reports problems. Check the connections, the I2C addresses of its chips and the power supply. For what is said of config.yaml, correct the entry and save it.",
     "config_left_out": {
+      "taken_out": "config.yaml, {{where}}: the update took this action out, because it could never run. The original is in the backups folder, in {{missing}}. This notice goes with the next restart.",
+      "taken_out_no_copy": "config.yaml, {{where}}: the update took this action out, because it could never run. This notice goes with the next restart.",
       "action": "config.yaml, {{where}}: this action has no “{{missing}}”, so the controller started without it. Check for a misspelt key.",
       "wrong_action": "config.yaml, {{where}}: the “{{missing}}” of this action does not read, so the controller started without the action.",
       "target": "config.yaml, {{where}}: this action drives a device that is not in remote_devices, so it is left out. Point it at another output or remove it.",

@@ -122,7 +122,7 @@ def without_unreadable(section: str, data: Any) -> tuple[Any, list[tuple[str, st
     Hold times, sequences and :data:`_ONCE_UNREAD`. For a start and a reload:
     a file may hold anything there from that time, and an action without its
     limit is better than a controller that does not start. A save refuses such
-    a value.
+    a value. A null is nothing written, and is left out without a word.
 
     Args:
         section: One of :data:`SECTIONS`.
@@ -134,7 +134,7 @@ def without_unreadable(section: str, data: Any) -> tuple[Any, list[tuple[str, st
         def kept(entry: dict) -> dict:
             unread = [key for key, kinds in fields.items() if key in entry and not isinstance(entry[key], kinds)]
             name = entry.get("id") or entry.get("name") or ""
-            left_out.extend((str(name), key) for key in unread)
+            left_out.extend((str(name), key) for key in unread if entry[key] is not None)
             return {key: value for key, value in entry.items() if key not in unread}
 
         return [kept(entry) if isinstance(entry, dict) else entry for entry in data], left_out
@@ -158,7 +158,8 @@ def without_unreadable(section: str, data: Any) -> tuple[Any, list[tuple[str, st
         for key, inner in value.items():
             path = f"{where}.{key}" if where else str(key)
             if key in fields and not reads(key, inner):
-                left_out.append((str(name), path))
+                if inner is not None:
+                    left_out.append((str(name), path))
             elif key == "actions" or where:
                 out[key] = cleaned(inner, path, HOLD_TIMES)
             else:

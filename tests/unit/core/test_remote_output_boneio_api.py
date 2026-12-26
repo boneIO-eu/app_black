@@ -993,7 +993,7 @@ assert 'aioboneio' not in sys.modules and 'boneio.core.remote.boneio_api' not in
 
 async def test_the_first_such_device_is_imported_off_the_loop(peer, monkeypatch):  # noqa: F811
     """Added to a running controller, too, and while the outputs of the others are still there."""
-    config = {"remote_devices": [], "remote_outputs": [_entry("relay", "0", device_id="other")]}
+    config = {"remote_devices": [{"id": "other"}], "remote_outputs": [_entry("relay", "0", device_id="other")]}
     manager = _controller(config, peer.store)
     remote, order = manager.remote_devices, []
     monkeypatch.setattr("boneio.core.manager.remote.asyncio.to_thread", AsyncMock(
@@ -1001,9 +1001,9 @@ async def test_the_first_such_device_is_imported_off_the_loop(peer, monkeypatch)
     create = remote._create_device
     monkeypatch.setattr(remote, "_create_device", lambda config: order.append("created") or create(config))
     monkeypatch.setattr(remote, "_start_boneio_api_connections", AsyncMock(return_value=[]))
-    config["remote_devices"] = [_device(1)]
+    config["remote_devices"] = [{"id": "other", "name": "Other", "protocol": "mqtt"}, _device(1)]
     await manager._reload_remote_devices()
-    assert order == [("boneio.core.remote.boneio_api", True), "created"]
+    assert order == [("boneio.core.remote.boneio_api", True), "created", "created"]
 
 
 @pytest.mark.parametrize("block", [None, {"host": "10.0.0.9"}])

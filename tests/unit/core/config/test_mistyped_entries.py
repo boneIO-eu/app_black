@@ -7,9 +7,12 @@ import traceback
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
+from boneio.core.config.at_start import still_left_out
 from boneio.core.config.config_helper import ConfigHelper
-from boneio.core.config.yaml_util import load_config_from_file
+from boneio.core.config.migrations import taken_out_of
+from boneio.core.config.yaml_util import load_config_from_file, normalize_section
 from boneio.exceptions import ConfigurationException
 from boneio.core.auth.models import Role
 from boneio.webui.routes import system
@@ -91,6 +94,86 @@ async def test_what_an_upgrade_has_still_to_take_out_is_no_mistake(written, monk
     left_out: list[dict] = []
     assert len(load_config_from_file(path, left_out=left_out)["event"][0]["actions"]["single"]) == 1
     assert left_out == [] and (await _check(path, monkeypatch))["status"] == "success"
+
+
+UPDATED = """boneio: {name: x, device_type: 32x10a, version: '1.0', config_version: 7}
+output: [{id: lamp, boneio_output: out_01, output_type: light}]
+event: !include parts/event.yaml
+binary_sensor:
+- boneio_input: in_02
+  actions:
+    pressed:
+    - {action: output, boneio_output: lamp}
+    - {action: output}
+schedule:
+- id: eve
+  name: Eve
+  trigger: {event: sunset}
+  actions:
+  - action: output
+    boneio_output: lamp
+  - action: remote_output
+    remote_device: gone
+    output_id: x
+"""
+
+
+@pytest.mark.parametrize("no_copies", [False, True])
+async def test_what_the_update_took_out_is_listed_until_the_next_restart(written, tmp_path, no_copies):
+    """Nothing of it ever ran, and it is no fault any more: it is told, and where the original is."""
+    from boneio.core.manager.manager import Manager
+
+    (tmp_path / "parts").mkdir()
+    (tmp_path / "parts" / "event.yaml").write_text(
+        "- id: btn\n  boneio_input: in_01\n  actions:\n    single:\n    - acton: output\n", encoding="utf-8")
+    if no_copies:
+        (tmp_path / "backups").write_text("a file")
+    path = written(UPDATED)
+    assert load_config_from_file(path, left_out=[]) and "acton" not in (tmp_path / "parts" / "event.yaml").read_text()
+
+    left_out: list[dict] = []
+    load_config_from_file(path, left_out=left_out)  # as the manager reads it, a moment later
+    assert left_out == []
+    manager = Manager.__new__(Manager)
+    manager._hardware_errors, manager._reload_reasons = [], {}
+    manager._taken_out = taken_out_of(path)
+    kind = "taken_out_no_copy" if no_copies else "taken_out"
+    assert [(e["type"], e["kind"], e["section"], e["id"], e["place"], e["missing"]) for e in manager.shown_errors] == [
+        ("config", kind, section, name, place, "" if no_copies else copy) for section, name, place, copy in (
+            ("event", "btn", "actions.single[0]", "parts__event.yaml.pre-v8"),
+            ("binary_sensor", "in_02", "actions.pressed[1]", "config.yaml.pre-v8"),
+            ("schedule", "eve", "actions[1]", "config.yaml.pre-v11"))]
+    for error in manager.shown_errors if not no_copies else ():
+        assert (tmp_path / "backups" / error["missing"]).is_file() and f"backups/{error['missing']}" in error["message"]
+    assert manager.failed_reloads == {}
+    assert taken_out_of(path) == []  # once
+
+
+@pytest.mark.parametrize(("section", "entry"), [
+    ("event", {"id": "a", "boneio_input": "in_01", "actions": {"long": [
+        {"action": "output", "boneio_output": "lamp", "min_duration": None, "max_duration": None}]}}),
+    ("remote_inputs", {"id": "a", "name": "A", "remote_source": "mqtt", "device_id": "b", "input_id": "in_01", "value_key": None,
+                       "mqtt_sequences": None, "actions": {"single": [{
+                           "action": "output", "boneio_output": "lamp", "delay": None, "condition": None, "transition": None}]}}),
+    ("template", {"id": "a", "platform": "gate_cover", "pulse_output": "lamp", "allow_frontend_control": None, "area": None}),
+    ("cover", {"id": "a", "open_relay": "lamp", "close_relay": "b", "open_time": "1s", "close_time": "1s", "facade_azimuth": None}),
+    ("binary_sensor", {"id": "a", "boneio_input": "in_01", "name": None}),
+    ("threshold", {"id": "a", "sensor_id": "t", "above": 5, "below": None, "name": None}),
+])
+def test_a_null_is_nothing_written_and_nobody_is_told(written, caplog, section, entry):
+    """Older panels wrote one for every field left empty."""
+    text = HEAD % "" + yaml.safe_dump({section: [entry]}, sort_keys=False)
+    left_out: list[dict] = []
+    (read,) = load_config_from_file(written(text), left_out=left_out)[section]
+    assert left_out == [] and "left out" not in caplog.text
+    if "actions" in entry:
+        (action,) = next(actions for actions in read["actions"].values() if actions)
+        assert action["boneio_output"] == "lamp" and not action.get("min_duration") and not action.get("delay")
+    told: list[str] = []
+    assert len(normalize_section(section, [entry], told)) == 1 and told == []
+    # Nor by the reload of a section whose entries go on as they were when they do not read.
+    assert len(normalize_section(section, [entry], told, running=lambda _entry: True)) == 1 and told == []
+    assert still_left_out(section, [entry]) == []
 
 
 def test_a_single_modbus_section_is_read_everywhere(written):

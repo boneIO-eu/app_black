@@ -27,13 +27,15 @@ describe('HardwareErrors - what a start left out of config.yaml', () => {
       fault('btn', 'actions.single[0]'),
       fault('eve', 'actions[1].delay', { section: 'schedule', kind: 'delay' }),
       fault('b', 'actions.sinle', { kind: 'value' }),
+      fault('c', 'actions.double[1]', { kind: 'taken_out', missing: 'config.yaml.pre-v8' }),
       fault('', 'port', { section: 'mqtt', kind: 'number' }),
       { type: 'sensor', sensor_type: 'ina', id: 'i', name: 'INA', address: 64, error: 'brak', message: 'x' },
     ]} />);
-    const [action, delay, slot, port] = lines();
+    const [action, delay, slot, taken, port] = lines();
     expect(action).toMatch(/^config\.yaml, event 'btn', pojedyncze kliknięcie, akcja 1: .*„boneio_output”/);
     expect(delay).toContain("schedule 'eve', akcja 2, delay: ");
     expect(slot).toContain("event 'b', sinle: ");
+    expect(taken).toMatch(/^config\.yaml, event 'c', podwójne kliknięcie, akcja 2: .*backups.* config\.yaml\.pre-v8\./);
     expect(port).toContain('config.yaml, mqtt, port: ');
     expect(screen.getByText(/INA \(0x40\): brak/)).toBeTruthy();
   });

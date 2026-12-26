@@ -27,6 +27,7 @@ from boneio.core.remote.esphome import ESPHomeRemoteDevice  # noqa: E402
 from boneio.integration.interlock import SoftwareInterlockManager  # noqa: E402
 
 CONFIG = {
+    "remote_devices": [{"id": "can_5", "name": "Slave", "protocol": "can", "can": {"serial": "00c0ffee"}}],
     "remote_outputs": [{"id": "slave_out_01", "name": "Slave OUT_01", "remote_source": "can",
                         "device_id": "can_5", "output_id": "0"}],
     "remote_inputs": [{"id": "korytarz_przycisk_1", "remote_source": "can", "device_id": "ein4", "input_id": "1",
@@ -178,7 +179,7 @@ async def test_a_reloaded_remote_output_leaves_no_stale_copy_in_its_interlock_gr
     manager, _ = _manager()
     manager.outputs._interlock_manager = SoftwareInterlockManager()
     manager._config_helper.get_config.return_value = {
-        "remote_outputs": [{**CONFIG["remote_outputs"][0], "interlock_group": "brama"}]}
+        "remote_devices": CONFIG["remote_devices"], "remote_outputs": [{**CONFIG["remote_outputs"][0], "interlock_group": "brama"}]}
     manager.register_remote_outputs()
     manager.outputs.get_output("slave_out_01")._state = "ON"
 
@@ -220,7 +221,7 @@ async def test_a_remote_and_a_local_output_stay_interlocked_across_an_output_rel
     manager.publish_ha_discovery = MagicMock()
     manager._loop = MagicMock(create_task=lambda coro: coro.close())
     manager._config_helper.get_config.return_value = {
-        "remote_outputs": [{**CONFIG["remote_outputs"][0], "interlock_group": "brama"}]}
+        "remote_devices": CONFIG["remote_devices"], "remote_outputs": [{**CONFIG["remote_outputs"][0], "interlock_group": "brama"}]}
     manager.register_remote_outputs()
 
     outputs._initialize_outputs(relay_pins=[{"id": "zamek", "kind": "mcp", "mcp_id": "mcp1", "pin": 3,
@@ -245,7 +246,7 @@ class _Relay:
 def _interlocked(manager) -> _Relay:
     manager.outputs._interlock_manager = SoftwareInterlockManager()
     manager._config_helper.get_config.return_value = {
-        "remote_outputs": [{**CONFIG["remote_outputs"][0], "interlock_group": "brama"}]}
+        "remote_devices": CONFIG["remote_devices"], "remote_outputs": [{**CONFIG["remote_outputs"][0], "interlock_group": "brama"}]}
     manager.register_remote_outputs()
     local = _Relay("zamek")
     manager.outputs._interlock_manager.register(local, ["brama"])

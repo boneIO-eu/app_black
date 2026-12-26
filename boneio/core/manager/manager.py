@@ -10,6 +10,7 @@ from pathlib import Path
 import json
 import logging
 import random
+import re
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
@@ -46,6 +47,7 @@ from boneio.const import (
 from boneio.core.cause import caused
 from boneio.core.config import ConfigHelper
 from boneio.core.config.at_start import reasons_of, still_left_out
+from boneio.core.config.migrations import taken_out_of
 from boneio.core.config.models import SECTIONS
 from boneio.core.config.sections import RESTART_REQUIRED_SECTIONS, entry_sections
 from boneio.core.config.yaml_util import section_as_started
@@ -197,6 +199,9 @@ class Manager:
     #: The reloads made since the start, by the name their reasons are kept under.
     _reloaded: frozenset[str] = frozenset()
 
+    #: What an update took out of config.yaml, as the panel shows it until the next restart.
+    _taken_out: list[dict[str, str]] = []
+
     def __init__(
         self,
         message_bus: MessageBus,
@@ -280,6 +285,7 @@ class Manager:
 
         # Hardware errors storage for WebUI
         self._hardware_errors: list[dict[str, Any]] = []
+        self._taken_out = taken_out_of(config_file_path)
 
         # Pending delayed actions: key = "input_id" -> list of asyncio.Tasks
         # Used by the delay/delay_cancel_on action system (e.g. motion sensors)
@@ -1859,9 +1865,9 @@ class Manager:
 
         Args:
             replaced: The outputs ``unregister_remote_outputs`` took out, by id.
-            errors: Why an entry is not registered is added here; a start,
-                which gives none, keeps it. Not for one whose device is not
-                there: it follows the device once it is.
+            errors: Why an entry is not registered is added here, or that its
+                device is not configured; a start, which gives none, keeps
+                it. One whose device is only away follows it once it is there.
         """
         config = self._config_helper.get_config()
         starting = errors is None
@@ -1880,6 +1886,9 @@ class Manager:
                 _LOGGER.exception("Remote output %s could not be set up; skipped", out_cfg.get("id") or out_cfg)
                 entry = out_cfg.get("id") or out_cfg.get("output_id") or ""
                 errors.append(reason_of(err, f"remote output '{entry}'"))
+            else:
+                if why := self.lacks_device(out_cfg):
+                    errors.append(Reason(f"remote output '{out_cfg.get('id') or out_cfg['output_id']}': {why}"))
         if starting:
             self.keep_failed({("remote_outputs", "remote_outputs"): errors})
 
@@ -1894,6 +1903,17 @@ class Manager:
             remote_output_count,
             remote_cover_count,
         )
+
+    def lacks_device(self, entry: dict) -> str | None:
+        """Why an entry on another device follows nothing: the configuration has no such device. Not for one that is only away."""
+        config = self._config_helper.get_config()
+        devices = config.get("remote_devices") or []
+        name = entry.get("device_id")
+        if config.get("can") is not None and re.fullmatch(r"can_\d+", str(name)):
+            return None  # another boneIO Black, there once it is heard on the bus
+        if self.remote_devices.get_device(name) is not None or any(isinstance(device, dict) and str(device.get("id")) == str(name) for device in devices):
+            return None
+        return f"its device '{name}' is not in remote_devices"
 
     def _register_remote_output(self, out_cfg: dict, config: dict, replaced: dict[str, Any]) -> None:
         """Build one ``remote_outputs`` entry and register it; see ``register_remote_outputs``.
@@ -2296,8 +2316,11 @@ class Manager:
 
     @property
     def shown_errors(self) -> list[dict[str, Any]]:
-        """What the panel lists as not working: the hardware, and :attr:`faults`. For an administrator."""
-        return self._hardware_errors + [
+        """What the panel lists as not working: the hardware, and :attr:`faults`. For an administrator.
+
+        Until a restart also what an update took out of config.yaml.
+        """
+        return self._hardware_errors + self._taken_out + [
             why.fault or
             {"type": "config", "id": section, "section": section, "message": f"{why} (config.yaml, {entry_sections(section)})"}
             for section, whys in self.faults.items() for why in whys
