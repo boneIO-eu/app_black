@@ -57,6 +57,12 @@ All notable changes to boneIO Black are documented in this file.
   timers, and thermostats the temperature and mode set from Home Assistant. An
   alarm entry that is itself changed still starts from its last armed or disarmed
   state.
+- **An alarm goes on when one of its outputs is deleted or comes back.** With its
+  siren deleted, the next save of any template built the alarm again: a triggered
+  one fell silent, and an entry or exit delay was over. Now it keeps its state, the
+  save and Hardware errors name the output that is missing, and a siren that sounds
+  is turned off when the alarm ends. An output that is there again joins the alarm
+  at once, and sounds if the alarm is triggered.
 - **A save of the ADC sensors takes effect at once.** It used to wait for the
   next restart, with nothing saying so. A sensor you remove stops sending
   readings, and one with a new ID sends them under that ID.

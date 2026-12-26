@@ -178,6 +178,8 @@ def _alarm(*outputs) -> BoneIOAlarmPanel:
     a = BoneIOAlarmPanel.__new__(BoneIOAlarmPanel)
     a._id = "alarm"
     a._outputs = [AlarmOutput(o) for o in outputs]
+    a.named_outputs = [(o.id, "siren") for o in outputs]
+    a._outputs_on = False
     return a
 
 

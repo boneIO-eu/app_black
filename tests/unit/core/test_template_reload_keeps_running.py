@@ -136,11 +136,15 @@ class House:
     async def reload(self) -> dict[str, str]:
         """What a save of the section does; the reasons it ends with, by section."""
         self.helper.set_areas(self.helper.reload_config().get("areas", []))
+        failed: dict[str, str] = {}
         try:
             await Manager._reload_templates_and_irrigation(self.manager)
         except ReloadFailed as err:
-            return {section: str(why) for (section, _), why in err.failed.items()}
-        return {}
+            failed = {section: str(why) for (section, _), why in err.failed.items()}
+        # As Manager._reload_section adds them.
+        for why in self.templates.alarms_without():
+            failed["template"] = "; ".join(filter(None, [failed.get("template"), str(why)]))
+        return failed
 
     async def save(self, *template, **sections) -> dict[str, str]:
         self.write(*template, **sections)
@@ -389,6 +393,94 @@ async def test_a_missing_siren_is_told_of_at_every_save_and_silences_nothing_unt
     house.outputs._outputs["bell"] = Relay("bell")
     assert await house.save(entry, HEATING) == {}
     assert [o.output.id for o in house.alarm.outputs] == ["siren", "bell"]
+
+
+LOST = {"template": "alarm panel 'alarm': output 'siren' not found"}
+
+
+@pytest.mark.parametrize("state", ["arming", "pending", "triggered", "armed_away", "disarmed"])
+async def test_an_alarm_is_not_built_anew_for_an_output_that_goes_or_comes_back(house, state):
+    entry = {**ALARM, "arming_time": "10min" if state == "arming" else "10ms", "delay_time": "10min", "trigger_time": "10min",
+             "outputs": [{"id": "siren"}, {"id": "motor"}]}
+    await house.start(entry, HEATING)
+    alarm, siren = house.alarm, house.relay("siren")
+    if state != "disarmed":
+        await alarm.handle_command("", PIN % "ARM_AWAY")
+        await until(lambda: alarm.state != "arming" or state == "arming")
+    if state in ("pending", "triggered"):
+        house.templates.on_input_event("in_02" if state == "pending" else "in_01", "released")
+        await until(lambda: alarm.state == state)
+    if state == "triggered":
+        await until(lambda: siren.state == house.relay("motor").state == "ON")
+    stored = copy.deepcopy(house.store.state)
+    before = siren.state
+
+    house.outputs._outputs.pop("siren")
+    house.templates.rebind_outputs()  # as the reload of the outputs does
+    assert [str(why) for why in house.templates.alarms_without()] == list(LOST.values())
+    assert await house.save(entry, WARMER) == LOST
+    assert await house.save(entry, HEATING) == LOST
+    assert house.alarm is alarm and alarm.state == state and siren.state == before
+    assert [o.output.id for o in alarm.outputs] == ["motor"]
+
+    back = house.outputs._outputs["siren"] = Relay("siren")
+    house.templates.rebind_outputs()
+    await asyncio.sleep(0.02)
+    assert back.state == before  # it sounds at once if the alarm does
+    assert await house.save(entry, WARMER) == {} and house.templates.alarms_without() == []
+    assert house.alarm is alarm and alarm.state == state and back.calls == (["ON"] if state == "triggered" else [])
+    assert [o.output.id for o in alarm.outputs] == ["siren", "motor"]
+    assert house.relay("motor").calls == (["ON"] if state == "triggered" else [])
+    assert (house.store.state.get("alarm_phase"), house.store.state.get("alarm_control_panel")) == (
+        stored.get("alarm_phase"), stored.get("alarm_control_panel"))
+
+
+async def test_a_siren_taken_out_while_it_sounds_ends_with_the_alarm_and_is_not_used_again(house):
+    entry = {**ALARM, "trigger_time": "10min", "outputs": [{"id": "siren"}, {"id": "motor", "type": "light"}]}
+    await house.start(entry, HEATING)
+    siren = house.relay("siren")
+    await house.alarm.handle_command("", "TRIGGER")
+    house.outputs._outputs.pop("siren")
+    assert await house.save(entry, WARMER) == LOST
+
+    await house.alarm.handle_command("", PIN % "DISARM")
+    assert siren.calls == ["ON", "OFF"] and house.relay("motor").state == "OFF"
+
+    await house.alarm.handle_command("", "TRIGGER")
+    await house.alarm.handle_command("", PIN % "DISARM")
+    assert siren.calls == ["ON", "OFF"] and house.relay("motor").calls == ["ON", "OFF"] * 2
+
+
+async def test_a_siren_that_comes_back_just_as_the_alarm_ends_stays_off(house):
+    await house.start({**ALARM, "trigger_time": "10min"}, HEATING)
+    await house.alarm.handle_command("", "TRIGGER")
+    house.outputs._outputs.pop("siren")
+    house.templates.rebind_outputs()
+    back = house.outputs._outputs["siren"] = Relay("siren")
+    house.templates.rebind_outputs()
+    await house.alarm.handle_command("", PIN % "DISARM")
+    await asyncio.sleep(0.02)
+    assert back.state == "OFF" and house.alarm.state == "disarmed"
+
+
+async def test_a_siren_that_comes_back_between_the_disarm_and_the_relays_brings_no_alarm_back(house):
+    await house.start({**ALARM, "trigger_time": "10min"}, HEATING)
+    alarm = house.alarm
+    await alarm.handle_command("", "TRIGGER")
+    house.outputs._outputs.pop("siren")
+    house.templates.rebind_outputs()
+    finish = alarm._finish_coming_to_rest
+
+    async def with_a_reload_first() -> None:
+        house.outputs._outputs["siren"] = Relay("siren")
+        house.templates.rebind_outputs()
+        await finish()
+
+    alarm._finish_coming_to_rest = with_a_reload_first
+    await alarm.handle_command("", PIN % "DISARM")
+    await asyncio.sleep(0.02)
+    assert not house.store.state.get("alarm_phase")  # a restart would sound the siren
+    assert house.relay("siren").state == "OFF" and alarm.state == "disarmed"
 
 
 async def test_a_thermostat_whose_output_was_not_there_comes_up_with_the_next_save(house):

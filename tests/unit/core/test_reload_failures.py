@@ -123,7 +123,8 @@ async def test_an_alarm_without_one_of_its_sirens_runs_and_is_told_of(house):
     templates = TemplateManager(house, [])
     house.config = {"template": [{**ALARM, "outputs": [{"id": "siren"}, {"id": "fan"}]}]}
 
-    why = await failed_async(templates.reload_templates())
+    await templates.reload_templates()
+    (why,) = templates.alarms_without()
     assert why == "alarm panel 'alarm': output 'siren' not found"
     # Of an alarm a reader is told nothing but its id.
     assert why.for_readers == "alarm panel 'alarm': an output it names is not found"
@@ -321,7 +322,11 @@ async def test_a_reader_learns_nothing_of_a_secret_by_writing_it_into_an_entry(h
     for text in (secret, "0000"):
         section, house.config = READ_BY_A_KEY[kind](text)
         owner = TemplateManager(house, []) if section == "template" else IrrigationManager(house, [])
-        why = await failed_async(owner.reload_templates() if section == "template" else owner.reload_irrigation())
+        if section == "template":
+            await owner.reload_templates()
+            (why,) = owner.alarms_without()
+        else:
+            why = await failed_async(owner.reload_irrigation())
         assert text in why  # an administrator reads it
         told[text] = why.for_readers.replace(text, "<what I wrote>")
     assert told[secret] == told["0000"]
@@ -462,6 +467,7 @@ def remote(house):
     """A real manager's remote outputs, over the house's outputs and covers."""
     manager = Manager.__new__(Manager)
     manager._config_helper = house._config_helper
+    manager.templates = MagicMock(alarms_without=lambda: [])
     manager._event_bus, manager._message_bus, manager._topic_prefix = MagicMock(), MagicMock(), "boneio/test"
     manager.remote_devices = MagicMock()
     manager.remote_devices.get_device.return_value = None
@@ -633,6 +639,7 @@ def manager(house):
     for name in ("outputs", "covers", "inputs", "modbus", "sensors", "display", "usage_history", "templates", "irrigation"):
         setattr(m, name, MagicMock())
     m.templates.reload_templates = AsyncMock()
+    m.templates.alarms_without.return_value = []
     m.irrigation.reload_irrigation = AsyncMock()
     m._publish_discovery_for_sections = AsyncMock()
     return m

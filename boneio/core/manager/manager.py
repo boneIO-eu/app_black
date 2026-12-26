@@ -104,13 +104,15 @@ _LOGGER = logging.getLogger(__name__)
 #: Sections one reload applies together, by the name ``Manager.failed_reloads`` knows them under.
 _RELOAD_ALIASES = {"output_group": OUTPUT, EVENT_ENTITY: "input", BINARY_SENSOR: "input"}
 #: What the reload of a section does besides its own, by the name its reasons are kept under:
-#: another section's reload, or ``group_members`` for the covers of the cover groups.
+#: another section's reload, ``group_members`` for the covers of the cover groups,
+#: or ``alarm_outputs`` for the outputs of the alarms, which they take and lose as they run.
 _ALSO_RELOADED = {
+    OUTPUT: ("alarm_outputs",),
     COVER: ("group_members",),
     "cover_group": ("group_members",),
-    "remote_devices": ("remote_outputs", "remote_inputs", "group_members"),
-    "remote_outputs": ("group_members",),
-    "template": ("irrigation",),
+    "remote_devices": ("remote_outputs", "remote_inputs", "group_members", "alarm_outputs"),
+    "remote_outputs": ("group_members", "alarm_outputs"),
+    "template": ("irrigation", "alarm_outputs"),
 }
 #: What a reload without a list of sections reloads.
 _DEFAULT_RELOAD = (OUTPUT, COVER, "input", "modbus_devices", "sensor", "cover_group")
@@ -2328,6 +2330,8 @@ class Manager:
             found = {(own, own): reason_of(err)}
             if not isinstance(err, EntriesFailed):
                 ran = (own,)  # how far it got is not known
+        if "alarm_outputs" in ran and (without := self.templates.alarms_without()):
+            found["template", "alarm_outputs"] = joined(without)
         found = await self._with_left_out(found, ran)
         self._reload_reasons = {
             where: why for where, why in self._reload_reasons.items() if where[1] not in ran

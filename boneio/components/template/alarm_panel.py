@@ -187,6 +187,8 @@ class AlarmOutput:
     def __init__(self, output: BasicOutput, output_type: str = OUTPUT_SIREN) -> None:
         self.output = output
         self.output_type = output_type
+        #: No output has its id any more. It is only turned off, if this alarm turned it on.
+        self.gone = False
 
 
 class AlarmPinCode:
@@ -292,6 +294,8 @@ class BoneIOAlarmPanel:
         self._topic_prefix = topic_prefix
         self._zones = zones
         self._outputs = outputs
+        #: The id and type of every output the configuration names, also of one that is not there.
+        self.named_outputs = [(o.output.id, o.output_type) for o in outputs]
         self._input_manager = input_manager
         self._codes = codes or []
         self._code_arm_required = code_arm_required
@@ -327,7 +331,9 @@ class BoneIOAlarmPanel:
         self._outputs_on = False
         # The outputs among them that are on by its doing.
         self._turned_on: set[str] = set()
-        # Turns on what is on another device and could not be reached.
+        # The outputs whose ON was not carried out, or whose device was away.
+        self._missed: set[str] = set()
+        # Turns on those of them that are on another device.
         self._retry: asyncio.Future | None = None
         # Stopped for good: another object may have this id by now, so this
         # one changes, stores and publishes no state any more.
@@ -381,8 +387,14 @@ class BoneIOAlarmPanel:
 
     @property
     def outputs(self) -> list[AlarmOutput]:
-        """Get alarm outputs."""
-        return self._outputs
+        """The alarm outputs that are there."""
+        return [o for o in self._outputs if not o.gone]
+
+    @property
+    def missing_outputs(self) -> list[str]:
+        """The ids of the outputs the configuration names and that are not there."""
+        there = {o.output.id for o in self.outputs}
+        return [output_id for output_id, _ in self.named_outputs if output_id not in there]
 
     @property
     def codes(self) -> list[AlarmPinCode]:
@@ -898,7 +910,7 @@ class BoneIOAlarmPanel:
         self._cancel_all_timers()
         self._state = TRIGGERED
         # Before the first relay: that one tells nobody why it is on.
-        self._keep_phase(TRIGGERED, [o.output.id for o in self._outputs])
+        self._keep_phase(TRIGGERED, [o.output.id for o in self.outputs])
         self._triggered_zone = zone_name
         self._triggered_input = input_id
         self._publish_state()
@@ -926,17 +938,23 @@ class BoneIOAlarmPanel:
         that then comes on is turned off again, and the rest stays off.
         """
         self._outputs_on = True
-        missed: set[str] = set()
-        for alarm_output in self._outputs:
+        self._missed = set()
+        await self._turn_on(self.outputs)
+
+    async def _turn_on(self, alarm_outputs: list[AlarmOutput]) -> None:
+        """Turn on these outputs, as long as the alarm is triggered."""
+        for alarm_output in alarm_outputs:
+            if not self._outputs_on:
+                return
             self._turned_on.add(alarm_output.output.id)
             try:
                 if await alarm_output.output.async_turn_on():
                     _LOGGER.info("Alarm output %s (%s) activated",
                                   alarm_output.output.id, alarm_output.output_type)
                 else:
-                    missed.add(alarm_output.output.id)
+                    self._missed.add(alarm_output.output.id)
             except Exception as err:
-                missed.add(alarm_output.output.id)
+                self._missed.add(alarm_output.output.id)
                 _LOGGER.error("Failed to activate alarm output %s: %s",
                                alarm_output.output.id, err)
             finally:
@@ -944,27 +962,26 @@ class BoneIOAlarmPanel:
                     await self._turn_off(alarm_output)
             if not self._outputs_on:
                 return
-        if any(getattr(o.output, "is_remote", False) is True for o in self._outputs):
+        remote = [o.output.id for o in alarm_outputs if getattr(o.output, "is_remote", False) is True]
+        for output_id in remote:
+            if output_id in self._missed:
+                _LOGGER.warning("Alarm %s: output %s did not come on, trying again while triggered", self._id, output_id)
+        if remote:
             if self._retry is not None:
                 self._retry.cancel()
-            self._retry = asyncio.ensure_future(self._reach_remote_outputs(missed))
+            self._retry = asyncio.ensure_future(self._reach_remote_outputs())
 
-    async def _reach_remote_outputs(self, missed: set[str]) -> None:
+    async def _reach_remote_outputs(self) -> None:
         """While triggered, turn on again what another device missed, once it is back.
 
-        Args:
-            missed: Outputs whose ON was not carried out. One whose device is
-                seen away joins them: it may have lost its state. One that is
-                switched off while its device is there stays off.
+        One whose device is seen away joins those that were missed: it may
+        have lost its state. One that is switched off while its device is
+        there stays off.
         """
-        for alarm_output in self._outputs:
-            if getattr(alarm_output.output, "is_remote", False) is True and alarm_output.output.id in missed:
-                _LOGGER.warning(
-                    "Alarm %s: output %s did not come on, trying again while triggered", self._id, alarm_output.output.id
-                )
+        missed = self._missed
         while self._outputs_on:
             await asyncio.sleep(REMOTE_RETRY_S)
-            for alarm_output in self._outputs:
+            for alarm_output in self.outputs:
                 output = alarm_output.output
                 if not self._outputs_on:
                     return
@@ -993,7 +1010,9 @@ class BoneIOAlarmPanel:
         for alarm_output in self._outputs:
             if self._outputs_on:
                 return
-            if alarm_output.output_type != OUTPUT_SIREN and alarm_output.output.id not in self._turned_on:
+            if (alarm_output.gone or alarm_output.output_type != OUTPUT_SIREN) and (
+                alarm_output.output.id not in self._turned_on
+            ):
                 continue
             await self._turn_off(alarm_output)
 
@@ -1073,14 +1092,39 @@ class BoneIOAlarmPanel:
             self._publish_code_lock(self.code_locked_remaining_s is not None)
         _LOGGER.info("Alarm panel %s started", self._id)
 
-    def rebind_outputs(self, resolve: Callable[[Any], Any]) -> None:
-        """Swap each alarm output for the one registered now under its id.
+    def rebind_outputs(self, find: Callable[[str], Any]) -> None:
+        """Hold the outputs registered now under the ids the configuration names.
+
+        The alarm keeps its state and timers. An output that was not there
+        joins it, and is turned on if the alarm is triggered. One that is gone
+        is used no more, but if this alarm turned it on, it is turned off when
+        the alarm ends.
 
         Args:
-            resolve: Maps a held output to the current one.
+            find: Gives the output of an id, or None.
         """
-        for alarm_output in self._outputs:
-            alarm_output.output = resolve(alarm_output.output)
+        held = {o.output.id: o for o in self._outputs}
+        joined = []
+        for output_id, output_type in self.named_outputs:
+            current, alarm_output = find(output_id), held.get(output_id)
+            if current is None:
+                if alarm_output is not None and not alarm_output.gone:
+                    _LOGGER.warning("Alarm %s: its output %s is gone", self._id, output_id)
+                    alarm_output.gone = True
+                continue
+            if alarm_output is None:
+                alarm_output = held[output_id] = AlarmOutput(current, output_type)
+                joined.append(alarm_output)
+            elif alarm_output.gone:
+                alarm_output.gone = False
+                joined.append(alarm_output)
+            alarm_output.output = current
+        # A new list, in the order of the configuration: the one until now may be gone through.
+        self._outputs = [held[output_id] for output_id in dict.fromkeys(i for i, _ in self.named_outputs) if output_id in held]
+        # An alarm that is just being disarmed still has its outputs on, and must not be stored as triggered.
+        if joined and self._outputs_on and self._state == TRIGGERED:
+            self._keep_phase(TRIGGERED, [o.output.id for o in self.outputs])
+            asyncio.ensure_future(self._turn_on(joined))
 
     async def go_on(self) -> None:
         """Go on with what a restart broke off: pending or triggered, each with its full time again.
@@ -1108,7 +1152,7 @@ class BoneIOAlarmPanel:
         for alarm_output in self._outputs:
             output = alarm_output.output
             if (
-                alarm_output.output_type == OUTPUT_SIREN and output.state == ON
+                alarm_output.output_type == OUTPUT_SIREN and not alarm_output.gone and output.state == ON
                 and self._state != TRIGGERED
                 and not self._outputs_on and not self.sounds_elsewhere(output.id)
             ):

@@ -15,7 +15,7 @@ from boneio.components.template.alarm_panel import (
 from boneio.const import ALARM_CONTROL_PANEL
 from boneio.core.state.manager import ALARM_PHASE_SECTION
 from boneio.core.utils.timeperiod import parse_time_to_seconds
-from boneio.exceptions import NotApplied, Reason
+from boneio.exceptions import NotApplied, Reason, joined
 
 if TYPE_CHECKING:
     from boneio.core.manager.manager import Manager
@@ -82,20 +82,19 @@ class AlarmManager:
 
     # -- Configuration -------------------------------------------------------
 
-    def configure(self, config: dict[str, Any]) -> list[str]:
+    def configure(self, config: dict[str, Any]) -> None:
         """Configure an alarm panel from YAML config.
 
         Args:
             config: Alarm panel configuration dictionary. It holds the codes,
                 so neither a log line nor an error may quote it.
 
-        Returns:
-            What the alarm works without, though the configuration names it.
+        An output it names that is not there is no error: see
+        :meth:`BoneIOAlarmPanel.rebind_outputs` and :meth:`without_outputs`.
 
         Raises:
             ValueError: It cannot work; the text says why.
         """
-        missing: list[str] = []
         entity_id: str = config.get("id", "")
         name: str = config.get("name") or entity_id
         area = config.get("area")
@@ -110,13 +109,14 @@ class AlarmManager:
 
         # Parse outputs
         alarm_outputs: list[AlarmOutput] = []
+        named_outputs: list[tuple[str, str]] = []
         for out_cfg in config.get("outputs", []):
             out_id = out_cfg.get("id", "")
             out_type = out_cfg.get("type", "siren")
+            named_outputs.append((out_id, out_type))
             output = self._manager.outputs.get_output(out_id)
             if output is None:
                 _LOGGER.error("Alarm %s: output '%s' not found", entity_id, out_id)
-                missing.append(Reason(f"output '{out_id}' not found", "an output it names is not found", lacks=[out_id]))
                 continue
             alarm_outputs.append(AlarmOutput(output=output, output_type=out_type))
 
@@ -189,6 +189,7 @@ class AlarmManager:
             state_manager=self._manager.state_manager,
         )
 
+        alarm.named_outputs = named_outputs
         alarm.sounds_elsewhere = lambda output_id: any(
             a is not alarm and a.sounds(output_id) for a in self._items
         )
@@ -212,7 +213,14 @@ class AlarmManager:
             "Configured alarm panel '%s' (%d zones, %d outputs, %d PIN codes)",
             entity_id, len(zones), len(alarm_outputs), len(pin_codes),
         )
-        return missing
+
+    def without_outputs(self) -> list[Reason]:
+        """Which outputs the alarms work without, though the configuration names them."""
+        return [
+            joined([Reason(f"output '{output_id}' not found", "an output it names is not found", lacks=[output_id])],
+                   f"alarm panel '{alarm.id}'")
+            for alarm in self._items for output_id in alarm.missing_outputs
+        ]
 
     def run_on(self, alarm: BoneIOAlarmPanel, config: dict[str, Any]) -> None:
         """Take from ``config`` what an alarm built from the same one does not have yet.

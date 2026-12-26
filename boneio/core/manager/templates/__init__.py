@@ -56,7 +56,9 @@ class TemplateManager:
         }
 
         #: Why entries, or parts of them, did not come up with the controller.
-        self.failed_at_start: FailedAtStart = {("template", "template"): StartErrors()}
+        self.failed_at_start: FailedAtStart = {
+            ("template", "template"): StartErrors(), ("template", "alarm_outputs"): StartErrors(),
+        }
         errors = self.failed_at_start["template", "template"]
         managers = {
             "thermostat": self._thermostats, "alarm_control_panel": self._alarms, "gate_cover": self._gates,
@@ -76,6 +78,7 @@ class TemplateManager:
                     entry.get("id", "?"), platform, err,
                 )
                 errors.append(reason_of(err, of))
+        self.failed_at_start["template", "alarm_outputs"] += self.alarms_without()
 
         _LOGGER.info(
             "TemplateManager initialized: %d thermostats, %d alarm panels, %d gate covers",
@@ -238,7 +241,11 @@ class TemplateManager:
         for gate in self._gates.items:
             gate.rebind_outputs(lambda o: outputs.resolve_current(o, holder=f"Gate '{gate.id}'"))
         for alarm in self._alarms.items:
-            alarm.rebind_outputs(lambda o: outputs.resolve_current(o, holder=f"Alarm panel '{alarm.id}'"))
+            alarm.rebind_outputs(outputs.get_output)
+
+    def alarms_without(self) -> list[Reason]:
+        """Which outputs the alarms work without now, whatever reload took them away."""
+        return self._alarms.without_outputs()
 
     def _configure(self, manager: Any, entry: dict[str, Any]) -> None:
         """Build one entry and keep what it was built from."""
@@ -256,9 +263,8 @@ class TemplateManager:
         return compared
 
     def _outputs_there(self, entry: dict[str, Any]) -> set[str]:
-        """Which of the outputs ``entry`` names are registered now."""
+        """Which of the outputs ``entry`` names are registered now, but for those of an alarm."""
         named = [entry.get(key) for key in ("output_id", "pulse_output", "open_output", "close_output", "stop_output")]
-        named += [output.get("id") for output in entry.get("outputs") or []]
         outputs = self._manager.outputs
         groups_too = entry["platform"] == "thermostat"
         return {
@@ -270,7 +276,12 @@ class TemplateManager:
         }
 
     def _runs_as(self, manager: Any, entry: dict[str, Any]) -> bool:
-        """Whether building ``entry`` again would give what runs under its id now."""
+        """Whether building ``entry`` again would give what runs under its id now.
+
+        An alarm takes an output that appeared, and does without one that is
+        gone, as it runs: built anew it would be silent, and an entry delay
+        over (see :meth:`rebind_outputs`).
+        """
         built = self._built.get((entry["platform"], entry["id"]))
         if built is None or sum(item.id == entry["id"] for item in manager.items) != 1:
             return False
@@ -301,10 +312,11 @@ class TemplateManager:
         Handles adding, removing, and updating all template entities
         without requiring a full application restart. An entry is built anew
         only if that gives something else than what runs: its configuration
-        changed, or an output it names appeared or is gone. Any other keeps
-        its object with state and timers - an alarm stays armed or triggered -
-        and is only announced and published again. Of an entry that does not
-        read, what runs under its id goes on as it was.
+        changed, or an output it names appeared or is gone, which an alarm
+        takes as it runs. Any other keeps its object with state and timers - an
+        alarm stays armed or triggered - and is only announced and published
+        again. Of an entry that does not read, what runs under its id goes on
+        as it was.
 
         Raises:
             RuntimeError: Some entries, or parts of them, do not work. Raised

@@ -230,8 +230,8 @@ SAID = {
     "schedule": ["schedule 'night': none of its actions can run"],
     "sensor": ["sensor 'attic': hunter2"],
     "irrigation": ["irrigation 'yard': zone 'bed': valve 'gone' not found; no zone is left"],
-    "template": ["thermostat 'heating': output 'gone' not found", "alarm panel 'alarm': output 'gone' not found",
-                 "gate cover 'gate': pulse_output 'gone' not found",
+    "template": ["thermostat 'heating': output 'gone' not found", "gate cover 'gate': pulse_output 'gone' not found",
+                 "alarm panel 'alarm': output 'gone' not found",
                  "irrigation 'garden': zone 'lawn': valve 'gone' not found; no zone is left"],
 }
 
@@ -272,7 +272,8 @@ async def test_what_a_start_goes_on_without_is_named_until_a_reload_brings_it_up
 
         # A reload that finds the same says it once.
         await manager.reload_config([*SAID])
-        assert {section: [str(part) for part in why.parts] for section, why in manager.failed_reloads.items()} == told
+        assert {section: sorted(map(str, why.parts)) for section, why in manager.failed_reloads.items()} == {
+            section: sorted(whys) for section, whys in told.items()}
 
         path = tmp_path / "config" / "config.yaml"
         config = yaml.safe_load(path.read_text())
@@ -388,6 +389,47 @@ async def test_an_entry_with_a_part_left_out_is_named_and_put_right_by_entry(hom
             await save("output_group", {"id": "both", "set": {"name": "New"}})
         assert err.value.detail["errors"] == ["output_group: Output IDs are not unique: two."]
         assert len(await said()) == 1 and "'two'" in (await said())[0]
+
+
+async def test_an_output_of_an_alarm_removed_while_it_sounds_and_put_back(home, monkeypatch, tmp_path):
+    """Removed by one call, another template saved by the next: the alarm sounds on, and the siren joins it again."""
+    import yaml
+
+    from boneio.webui.routes import config_entries
+
+    good = yaml.safe_load(application.CONFIG)
+    siren = {"id": "siren", "boneio_output": "out_07", "output_type": "switch"}
+    good["output"].append(siren)
+    entry = next(entry for entry in good["template"] if entry["id"] == "alarm")
+    entry["outputs"] = [{"id": "siren"}, {"id": "valve1", "type": "light"}]
+    monkeypatch.setattr(application, "CONFIG", yaml.safe_dump(good, sort_keys=False))
+    monkeypatch.setattr(config_core, "_schedule_debounced_cache_rebuild", lambda _file: None)
+    config_core._config_cache.update(data=None, stamp=None)
+    async for ctl in home():
+        manager = ctl.manager
+        path = tmp_path / "config" / "config.yaml"
+        monkeypatch.setattr(config_core, "_app_state", SimpleNamespace(manager=manager, yaml_config_file=str(path)))
+
+        async def save(section: str, change: dict) -> dict:
+            return await config_entries.change_entries(section, config_entries.Entries(changes=[change]))
+
+        alarm = manager.templates.alarm_manager.get("alarm")
+        await alarm.handle_command("", "TRIGGER")
+        await until(lambda: manager.outputs.get_output("siren").state == "ON")
+
+        answer = await save("output", {"id": "siren", "remove": True})
+        assert answer["applied"] is False and [e["section"] for e in answer["not_applied"]] == ["template"]
+        assert "alarm panel 'alarm'" in str(answer["not_applied"])
+        await save("template", {"id": "heating", "set": {"name": "Heat"}})
+        assert manager.templates.alarm_manager.get("alarm") is alarm and alarm.state == "triggered"
+        assert [str(why) for why in manager.failed_reloads["template"].parts] == ["alarm panel 'alarm': output 'siren' not found"]
+        assert "alarm panel 'alarm'" in " ".join(problem["what"] for problem in (await ctl.ask())["problems"])
+
+        assert (await save("output", {"add": siren}))["applied"] is True
+        assert manager.failed_reloads == {} and alarm.state == "triggered"
+        await until(lambda: manager.outputs.get_output("siren").state == "ON")
+        await alarm.handle_command("", '{"action": "DISARM", "code": "1234"}')
+        assert manager.outputs.get_output("siren").state == "OFF"
 
 
 async def test_a_dead_expander_is_one_cause_and_what_follows_from_it(home, monkeypatch):

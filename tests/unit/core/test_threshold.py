@@ -188,8 +188,9 @@ async def test_threshold_reloads_after_the_outputs_its_actions_target():
     manager._hardware_errors = []
     manager._reload_lock = asyncio.Lock()
     manager._config_helper = MagicMock()
-    for name in ("outputs", "covers", "inputs", "modbus", "sensors", "irrigation", "display", "usage_history"):
+    for name in ("outputs", "covers", "inputs", "modbus", "sensors", "irrigation", "display", "usage_history", "templates"):
         setattr(manager, name, MagicMock())
+    manager.templates.alarms_without.return_value = []
     manager._publish_discovery_for_sections = AsyncMock()
     order: list[str] = []
 
