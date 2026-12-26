@@ -40,6 +40,15 @@ describe('HardwareErrors - what a start left out of config.yaml', () => {
     expect(screen.getByText(/INA \(0x40\): brak/)).toBeTruthy();
   });
 
+  it('says what is wrong with the supply and the temperature, and what to do', () => {
+    render(<HardwareErrors errors={[
+      { type: 'power', id: 'supply_alert', voltage: 20.8, threshold: 20, message: 'x' },
+      { type: 'temperature', id: 'overheat_alert', temperature: 76.1, threshold: 74, message: 'x' },
+    ]} />);
+    expect(screen.getByText(/20\.8 V.*24 V/).textContent).not.toContain('{{');
+    expect(screen.getByText(/przegrzewa.*76\.1 °C.*74 °C/)).toBeTruthy();
+  });
+
   it('shows one line for the same fault of many entries', () => {
     render(<HardwareErrors errors={[
       ...Array.from({ length: 12 }, (_, i) => fault(`b${i}`, `actions.single[${i}]`)),

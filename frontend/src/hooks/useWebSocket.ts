@@ -203,7 +203,25 @@ export interface ClientAreasEvent {
   event_type: 'client_areas';
 }
 
-export type StateUpdate = InputEvent | OutputEvent | SensorEvent | CoverEvent | ModbusDeviceEvent | ModbusStatusEvent | GroupEvent | ScheduleEvent | ConfigReloadEvent | StartupStatusEvent | StatesSentEvent | ClientAreasEvent;
+/** An alarm about the controller itself that stands: its supply is too low, or it overheats. */
+export interface ControllerAlarm {
+  id: 'supply_alert' | 'overheat_alert';
+  /** Volts, or °C whatever unit the sensor is shown in. */
+  value: number;
+  threshold: number;
+  /** When it rose, by a clock of the controller's own: tells one rise from another, no time of day. */
+  raised_at: number;
+  /** The sensor that measured it, for overheating. */
+  sensor_id?: string | null;
+}
+
+/** Every alarm about the controller itself that stands now: on each change, and with every resync. */
+export interface ControllerAlarmsEvent {
+  event_type: 'controller_alarms';
+  alarms: ControllerAlarm[];
+}
+
+export type StateUpdate = InputEvent | OutputEvent | SensorEvent | CoverEvent | ModbusDeviceEvent | ModbusStatusEvent | GroupEvent | ScheduleEvent | ConfigReloadEvent | StartupStatusEvent | StatesSentEvent | ClientAreasEvent | ControllerAlarmsEvent;
 
 // Type guards
 

@@ -59,7 +59,7 @@ import LoginView from './components/LoginView';
 import OnboardingWizard from './components/OnboardingWizard';
 import SecurityUpdatePrompt from './components/SecurityUpdatePrompt';
 import Layout from './components/Layout';
-import { useWebSocket, requestStateResync, StateUpdate, InputEvent, OutputEvent, SensorEvent, CoverEvent, ModbusDeviceEvent, GroupEvent, isOutputEvent, isGroupEvent, isConfigReloadEvent } from './hooks/useWebSocket';
+import { useWebSocket, requestStateResync, StateUpdate, InputEvent, OutputEvent, SensorEvent, CoverEvent, ModbusDeviceEvent, GroupEvent, ControllerAlarm, isOutputEvent, isGroupEvent, isConfigReloadEvent } from './hooks/useWebSocket';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { useTranslation } from './hooks/useTranslation';
 import { NoticeCallout, SettingsPage } from './components/UISettings/ui';
@@ -217,6 +217,7 @@ function AppContent() {
   const [modbus_devices, setModbusDevices] = useState<ModbusDeviceEvent[]>([]);
   const [covers, setCovers] = useState<CoverEvent[]>([]);
   const [groups, setGroups] = useState<GroupEvent[]>([]);
+  const [alarms, setAlarms] = useState<ControllerAlarm[]>([]);
   const { isAuthenticated, isAuthRequired } = useAuth();
   const { isApiAvailable, panelState, refetch } = useAppInit();
   const { error, addMessageListener, addConnectionStateListener } = useWebSocket();
@@ -311,6 +312,7 @@ function AppContent() {
       setModbusDevices([]);
       setCovers([]);
       setGroups([]);
+      setAlarms([]);
       return;
     }
 
@@ -341,6 +343,8 @@ function AppContent() {
         setCovers(prev => upsert(prev, message));
       } else if (isGroupEvent(message)) {
         setGroups(prev => upsert(prev, message));
+      } else if (message.event_type === 'controller_alarms') {
+        setAlarms(message.alarms);
       } else if (isConfigReloadEvent(message)) {
         // What was read of the configuration is old from here on: a settings
         // page opened later would save it back.
@@ -409,7 +413,7 @@ function AppContent() {
   }
 
   return (
-    <WebSocketContext.Provider value={{ outputs, inputs, sensors, modbus_devices, covers, groups }}>
+    <WebSocketContext.Provider value={{ outputs, inputs, sensors, modbus_devices, covers, groups, alarms }}>
       <Suspense fallback={
         <Layout>
           <div className="flex items-center justify-center h-full min-h-[60vh]">

@@ -40,7 +40,12 @@ vi.mock('./components/SecurityUpdatePrompt', () => ({ default: () => null }));
 vi.mock('./components/UpdateFailedNotice', () => ({ default: () => null }));
 vi.mock('./components/ReauthDialog', () => ({ default: () => null }));
 vi.mock('./components/OutputsView', () => ({
-  default: () => <p data-testid="shown">{useContext(WebSocketContext)?.outputs.map((o) => o.entity_id).join(' ')}</p>,
+  default: () => (
+    <>
+      <p data-testid="shown">{useContext(WebSocketContext)?.outputs.map((o) => o.entity_id).join(' ')}</p>
+      <p data-testid="alarms">{useContext(WebSocketContext)?.alarms.map((a) => a.id).join(' ')}</p>
+    </>
+  ),
 }));
 // The other pages are only fetched ahead of time.
 window.requestIdleCallback = (() => 0) as unknown as typeof window.requestIdleCallback;
@@ -88,4 +93,12 @@ it('asks whether the controller restarted when the connection comes back, not wh
   expect(socket.refetch).not.toHaveBeenCalled();
   await act(() => { socket.connected(false); socket.connected(true); });
   expect(socket.refetch).toHaveBeenCalledTimes(1);
+});
+
+it('takes the alarms of the controller as they are sent, also that there are none', async () => {
+  const alarms = (...ids: string[]) => ({ event_type: 'controller_alarms', alarms: ids.map((id) => ({ id })) });
+  await send(alarms('supply_alert', 'overheat_alert'));
+  expect(screen.getByTestId('alarms').textContent).toBe('supply_alert overheat_alert');
+  await send(alarms());
+  expect(screen.getByTestId('alarms').textContent).toBe('');
 });

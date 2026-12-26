@@ -763,8 +763,7 @@
       "on_turn_off": "po wyłączeniu",
       "action": "akcja {{n}}",
       "several": "{{names}} i jeszcze {{more}} (razem {{all}})"
-    },
-    "supply_voltage_low": "Zasilanie {{voltage}} V, poniżej {{threshold}} V. Przekaźniki 24 V mogą klikać, nie załączając styków. Sprawdź zasilacz — sterownik wymaga 24 V DC."
+    }
   },
   "areas": {
     "import_button": "Importuj obszary z Home Assistant",
@@ -2185,6 +2184,15 @@
     "pin_error": "Nie udało się wysłać polecenia",
     "pin_backspace": "Usuń cyfrę",
     "pin_digits": "Wpisano cyfr: {{n}}"
+  },
+  "controller_alarm": {
+    "supply_title": "Za niskie napięcie zasilania",
+    "supply_text": "Sterownik boneIO Black wymaga 24 V DC. Przekaźniki mogą klikać, nie załączając styków. Sprawdź zasilacz.",
+    "overheat_title": "Sterownik się przegrzewa",
+    "overheat_text": "Jest zbyt gorący od ponad godziny (limit {{threshold}} °C). Zapewnij przewiew w szafie i sprawdź, co ją nagrzewa. Alarm zniknie, gdy sterownik ostygnie.",
+    "details": "Szczegóły",
+    "fold": "Zwiń",
+    "unfold": "Rozwiń"
   },
   "startup": {
     "initializing": "Inicjalizacja...",

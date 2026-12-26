@@ -36,6 +36,8 @@ export interface GraphCardProps {
   subtitle?: string;
   /** Optional key-value attributes to display (e.g. disk_total_gb: 868.6) */
   attributes?: Record<string, number | string | boolean | null> | null;
+  /** The value is one the controller raised an alarm on: shown red */
+  alarm?: boolean;
 }
 
 /** Format a numeric/string value for display */
@@ -106,7 +108,9 @@ function GraphCardBase({
   fillColor = 'rgba(16, 185, 129, 0.10)',
   subtitle,
   attributes,
+  alarm = false,
 }: GraphCardProps) {
+  const valueColor = alarm ? ' text-error' : '';
   const hasChart = historyPoints.length > 1;
 
   // Grid layout — compact card with chart below
@@ -127,7 +131,7 @@ function GraphCardBase({
           </div>
           <div className="shrink-0 text-right">
             <div className="flex items-baseline justify-end gap-2">
-              <span className="text-2xl font-mono leading-none">
+              <span className={`text-2xl font-mono leading-none${valueColor}`}>
                 {formatValue(value)}
               </span>
               {unit && (
@@ -178,7 +182,7 @@ function GraphCardBase({
         )}
         <div className="text-right shrink-0">
           <div className="flex items-baseline gap-2 justify-end">
-            <span className="text-2xl font-mono">
+            <span className={`text-2xl font-mono${valueColor}`}>
               {formatValue(value)}
             </span>
             {unit && (
@@ -207,6 +211,7 @@ function areEqual(prev: GraphCardProps, next: GraphCardProps): boolean {
     prev.isGrid === next.isGrid &&
     prev.accentColor === next.accentColor &&
     prev.attributes === next.attributes &&
+    prev.alarm === next.alarm &&
     (prev.historyPoints?.length ?? 0) === (next.historyPoints?.length ?? 0) &&
     prevLast?.timestamp === nextLast?.timestamp &&
     prevLast?.value === nextLast?.value

@@ -1,5 +1,6 @@
 import { ReactNode } from 'react';
 import Navigation, { BottomNav } from './Navigation';
+import ControllerAlarmBanner from './ControllerAlarmBanner';
 import StartupBanner from './StartupBanner';
 import MigrationBanner from './MigrationBanner';
 import AnonymousAccessBanner from './AnonymousAccessBanner';
@@ -29,6 +30,7 @@ export default function Layout({ children, fullHeight = false }: LayoutProps) {
     <div className="w-full max-w-screen h-screen grid">
       <div className={clsx("flex flex-col min-w-0", { "max-h-screen": fullHeight })}>
         <Navigation />
+        <ControllerAlarmBanner />
         <AnonymousAccessBanner />
         <StartupBanner />
         <MigrationBanner />

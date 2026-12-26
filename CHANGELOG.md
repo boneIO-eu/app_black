@@ -48,6 +48,9 @@ All notable changes to boneIO Black are documented in this file.
   back at 72 °C. It is in the log, in Settings → Maintenance → Hardware errors, in
   what an agent finds with `boneio_diagnose`, and in Home Assistant as the diagnostic
   sensor "Overheating". Only the controller's own temperature sensor counts.
+- **A red banner on every page of the panel** while the controller overheats or its
+  supply is too low, with the value and what to do. It folds, and goes by itself. The
+  controller's temperature is red on the Sensors page.
 
 ## v1.7.0.dev8 (2026-12-26) — 1.7 development line
 

@@ -823,8 +823,7 @@
       "on_turn_off": "when turned off",
       "action": "action {{n}}",
       "several": "{{names}} and {{more}} more ({{all}} in all)"
-    },
-    "supply_voltage_low": "Supply {{voltage}} V, below {{threshold}} V. The 24 V relays may click without closing their contacts. Check the power supply — the controller needs 24 V DC."
+    }
   },
   "areas": {
     "import_button": "Import areas from Home Assistant",
@@ -2186,6 +2185,15 @@
     "pin_error": "Could not send the command",
     "pin_backspace": "Delete digit",
     "pin_digits": "{{n}} digits entered"
+  },
+  "controller_alarm": {
+    "supply_title": "Supply voltage too low",
+    "supply_text": "The boneIO Black controller needs 24 V DC. Its relays may click without closing their contacts. Check the power supply.",
+    "overheat_title": "The controller is overheating",
+    "overheat_text": "It has been too hot for over an hour (limit {{threshold}} °C). Give the cabinet some air and check what heats it. The alarm goes once the controller has cooled down.",
+    "details": "Details",
+    "fold": "Collapse",
+    "unfold": "Expand"
   },
   "startup": {
     "initializing": "Initializing...",

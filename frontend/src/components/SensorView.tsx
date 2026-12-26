@@ -59,7 +59,8 @@ const GROUP_ORDER = ['adc', 'board', 'system', 'other'];
 
 export default function SensorView() {
   const { t } = useTranslation();
-  const { sensors, modbus_devices } = useContext(WebSocketContext);
+  const { sensors, modbus_devices, alarms } = useContext(WebSocketContext);
+  const alarmSensor = alarms.find((alarm) => alarm.sensor_id)?.sensor_id;
   const [isGrid, setIsGrid] = useState(() => {
     const saved = localStorage.getItem('sensorViewMode');
     return saved ? saved === 'grid' : true;
@@ -169,6 +170,7 @@ export default function SensorView() {
                         strokeColor={group.strokeColor}
                         fillColor={group.fillColor}
                         attributes={sensor.attributes}
+                        alarm={sensor.id === alarmSensor}
                       />
                       </LongPressWrapper>
                     ))}
@@ -201,6 +203,7 @@ export default function SensorView() {
             strokeColor={cardGroup?.strokeColor}
             fillColor={cardGroup?.fillColor}
             attributes={cardSensor.attributes}
+            alarm={cardSensor.id === alarmSensor}
           />
         </EntityInfoCard>
       )}

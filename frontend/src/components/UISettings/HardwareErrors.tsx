@@ -1,6 +1,7 @@
 import React from 'react';
 import { FaExclamationTriangle } from 'react-icons/fa';
 import { useTranslation } from '@/hooks/useTranslation';
+import { alarmWords } from '@/utils/controllerAlarms';
 import { SettingsCard } from './ui';
 
 interface HardwareError {
@@ -13,6 +14,7 @@ interface HardwareError {
   error?: string;
   message: string;
   voltage?: number;
+  temperature?: number;
   threshold?: number;
   /** Of type `config`: what the start went on without, and where in config.yaml it is. */
   kind?: string;
@@ -65,6 +67,11 @@ function configFaults(errors: HardwareError[], t: Translate): string[] {
   });
 }
 
+function alarmLine(err: HardwareError, t: Translate): string {
+  const { title, value, text } = alarmWords(err.id, err.voltage ?? err.temperature, err.threshold, t);
+  return `${title}: ${value}. ${text}`;
+}
+
 const HardwareErrors: React.FC<HardwareErrorsProps> = ({ errors }) => {
   const { t } = useTranslation();
 
@@ -100,11 +107,8 @@ const HardwareErrors: React.FC<HardwareErrorsProps> = ({ errors }) => {
                 <>
                   {err.sensor_type?.toUpperCase()} {err.name} (0x{err.address?.toString(16)}): {err.error}
                 </>
-              ) : err.type === 'power' ? (
-                t('system_update.supply_voltage_low', {
-                  voltage: err.voltage?.toFixed(1) ?? '?',
-                  threshold: err.threshold ?? '?',
-                })
+              ) : err.type === 'power' || err.type === 'temperature' ? (
+                alarmLine(err, t as Translate)
               ) : err.type === 'display' ? (
                 <>
                   {err.name} (0x{err.address?.toString(16)}): {err.error}

@@ -1,5 +1,6 @@
 import { createContext } from 'react';
 import type {
+  ControllerAlarm,
   CoverEvent,
   GroupEvent,
   InputEvent,
@@ -25,6 +26,7 @@ export const WebSocketContext = createContext<{
   modbus_devices: ModbusDeviceEvent[];
   covers: CoverEvent[];
   groups: GroupEvent[];
+  alarms: ControllerAlarm[];
 }>({
   outputs: [],
   inputs: [],
@@ -32,4 +34,5 @@ export const WebSocketContext = createContext<{
   modbus_devices: [],
   covers: [],
   groups: [],
+  alarms: [],
 });
