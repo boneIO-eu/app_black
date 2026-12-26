@@ -604,7 +604,7 @@ def _run_config_migrations(
     When config_file is provided, changes are persisted to the YAML file
     and config_version is updated so migrations won't run again.
 
-    Legacy remote action types and a single modbus section are rewritten in
+    Legacy remote action types, an action's ``pin`` and a single modbus section are rewritten in
     memory whatever the version and ``migrations_left`` say: no section model
     takes them, and a file that already claims the current version but still
     holds them must load.
@@ -628,6 +628,7 @@ def _run_config_migrations(
         migrations_left,
         run_migrations,
     )
+    from boneio.core.config.migrations.v8_dead_entries import name_targets
     from boneio.core.config.migrations.v9_modbus_buses import migrate_v9_modbus_buses
     from boneio.core.config.migrations.v11_remote_actions import (
         has_legacy_actions,
@@ -643,7 +644,7 @@ def _run_config_migrations(
     if left or current_version < CURRENT_SCHEMA_VERSION:
         doc, new_version = run_migrations(doc, current_version, config_file)
         changed = new_version > current_version or migrations_left(doc) != left
-    doc = migrate_v9_modbus_buses(doc)
+    doc = migrate_v9_modbus_buses(name_targets(doc))
     if has_legacy_actions(doc):
         doc = migrate_v11_remote_actions(doc)
     if left_out is not None:

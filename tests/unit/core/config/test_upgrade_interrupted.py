@@ -47,6 +47,7 @@ def _old(version: int) -> dict[str, Any]:
     button = {
         "id": "btn", "boneio_input": "in_01", **was(6, {"gpio_mode": "gpio"}, {}), **was(8, {"pin": "P8_1"}, {}),
         "actions": {"single": [{**LAMP, "transition": was(2, 2, "2s")}, *dead, *remote],
+                    "triple": [was(8, {"action": "output", "pin": "lamp"}, LAMP)],
                     "double": [{**LAMP, **was(2, {"transition": 0}, {})}, *black], "long": dead},
     }
     config: dict[str, Any] = {
@@ -65,6 +66,8 @@ def _old(version: int) -> dict[str, Any]:
              "wled": {"host": "10.0.0.6", **was(4, {"effects": [{"id": 0, "name": "Solid"}], "port": 80}, {"port": 80})}},
             *was(11, [], [{"id": "blk_abc", "name": "blk_abc", "protocol": "mqtt", "device_type": "boneio_black"}]),
         ],
+        "remote_inputs": [{"id": "far", "remote_source": "esphome_api", "device_id": "esp", "input_id": "b",
+                           "actions": {"single": [{**LAMP, "delay": was(11, 120, "120s")}]}}],
         "modbus": was(9, {"uart": "uart4", "baudrate": 9600}, [{"id": "rs485", "port": "uart4", "baudrate": 9600}]),
         "modbus_devices": [{"id": "meter", "address": 1, "model": "sdm120", "update_interval": was(8, "500ms", "1s")}],
     }
@@ -173,6 +176,8 @@ def test_an_upgrade_stopped_anywhere(tmp_path, disk, form, version):
     assert writes and expected is not None and disk.start(whole) == expected
     single = [action.get("boneio_output") for action in expected["event"][0]["actions"]["single"]]
     assert single == ["lamp", "esp_pump"] and expected["mqtt"]["password"] == "tajne"
+    assert [a["boneio_output"] for a in expected["event"][0]["actions"]["triple"]] == ["lamp"]
+    assert expected["remote_inputs"][0]["actions"]["single"][0]["delay"].total_in_seconds == 120
 
     # Version 0 goes through every migration, so what a failure does is seen there in full.
     failures = {"includes": ("cut", "once", "full"), "by hand": ("cut", "full")}
@@ -252,6 +257,23 @@ def test_discovery_switched_off_after_the_upgrade_stays_off(tmp_path, disk):
         started = disk.start(folder)
         assert started["mqtt"]["ha_discovery"]["enabled"] is False
         assert started["modbus"][0]["port"] == "uart4"
+
+
+def test_a_delay_still_to_be_given_its_unit_is_settled_by_a_save(tmp_path, disk):
+    """What is saved was shown with the unit, so a bare number in it is a new one."""
+    folder = _put(tmp_path / "x", _includes(_old(10)))
+    path = str(folder / "config.yaml")
+    started = disk.start(folder, "full", 0)
+    text = (folder / "config.yaml").read_text().replace("config_version: 10", "config_version: 12\n  migrations_left: [1102]")
+    (folder / "config.yaml").write_text(text)
+    assert disk.start(folder, "full", 0)["remote_inputs"] == started["remote_inputs"]
+
+    remote = copy.deepcopy(started["remote_inputs"])
+    remote[0]["actions"]["single"][0]["delay"] = 500
+    assert update_config_section(path, "remote_inputs", remote)["status"] == "success"
+
+    assert _boneio(folder)["migrations_left"] == []
+    assert disk.start(folder)["remote_inputs"][0]["actions"]["single"][0]["delay"].total_in_seconds == 0.5
 
 
 @pytest.mark.parametrize("files", [_one_line(_old(10)), _includes(_old(10), keep=())], ids=["one line", "all apart"])

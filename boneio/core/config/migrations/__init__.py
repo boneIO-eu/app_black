@@ -32,9 +32,12 @@ LEFT = "migrations_left"
 #: to be written; an earlier one takes the config_version at its word.
 LEFT_APP_VERSION = "1.7.0dev8"
 
+#: What ``migrations_left`` calls the second step of v11, which waits by itself.
+DURATIONS_LEFT = 1102
+
 #: The migration a save of a section settles, though it is still to be written:
 #: what it adds was shown to whoever saved, so what they saved is their decision.
-SETTLED_BY_SAVE = {"output": 10, "mqtt": 12}
+SETTLED_BY_SAVE = {"output": 10, "mqtt": 12, "remote_inputs": DURATIONS_LEFT}
 
 # Minimum app version that introduced each schema version.
 # Used by the WebUI to warn before rolling back to an incompatible version.
@@ -67,12 +70,14 @@ class Migration:
             Returning False, or raising, means that a file still has the old
             shape: the migration then goes into ``migrations_left`` and runs
             again, in memory and on the files, at the next start.
+        left_as: Its number in ``migrations_left``, when another step has its version.
     """
 
     version: int
     name: str
     migrate_dict: Callable[[dict], dict]
     migrate_file: Callable[[str], bool | None] | None = None
+    left_as: int | None = None
 
 
 # Global ordered registry of migrations
@@ -83,6 +88,7 @@ def register_migration(
     version: int,
     name: str,
     migrate_file: Callable[[str], bool | None] | None = None,
+    left_as: int | None = None,
 ) -> Callable:
     """Decorator to register a dict migration function.
 
@@ -90,6 +96,7 @@ def register_migration(
         version: Target schema version after this migration.
         name: Human-readable description.
         migrate_file: Optional file-level persistence function.
+        left_as: See :class:`Migration`.
 
     Returns:
         Decorator that registers the function and returns it unchanged.
@@ -102,6 +109,7 @@ def register_migration(
                 name=name,
                 migrate_dict=fn,
                 migrate_file=migrate_file,
+                left_as=left_as,
             )
         )
         # Keep sorted by version
@@ -254,6 +262,12 @@ def _has_legacy_fields(doc: dict) -> bool:
     if has_legacy_actions(doc):
         return True
 
+    # v11: a delay in seconds without a unit
+    from boneio.core.config.migrations.v11_remote_input_seconds import has_bare_durations
+
+    if has_bare_durations(doc):
+        return True
+
     # v12: discovery switched off in so many words
     from boneio.core.config.migrations.v12_ha_discovery_on import discovery_switched_off
 
@@ -313,7 +327,8 @@ def run_migrations(
     left = set(left)
 
     for migration in _MIGRATIONS:
-        if migration.version <= from_version and migration.version not in left:
+        number = migration.left_as or migration.version
+        if migration.version <= from_version and number not in left:
             continue
         if migration.version > CURRENT_SCHEMA_VERSION:
             break
@@ -335,7 +350,7 @@ def run_migrations(
                     migration.version,
                     e,
                 )
-            left = left - {migration.version} if done else left | {migration.version}
+            left = left - {number} if done else left | {number}
 
     new_version = max(CURRENT_SCHEMA_VERSION, from_version)
 
@@ -511,5 +526,6 @@ from boneio.core.config.migrations import (
     v9_modbus_buses,  # noqa: E402, F401
     v10_buzzer,  # noqa: E402, F401
     v11_remote_actions,  # noqa: E402, F401
+    v11_remote_input_seconds,  # noqa: E402, F401
     v12_ha_discovery_on,  # noqa: E402, F401
 )

@@ -90,7 +90,20 @@ All notable changes to boneIO Black are documented in this file.
   action does not take ended in recovery mode after the update to 1.7. The
   controller now starts without the part that does not read, leaves
   config.yaml as it is, and lists each such place under Settings > Hardware
-  errors until you correct it. A save still refuses them.
+  errors until you correct it. A save still refuses them, and saving something
+  else does not take the entry away. The same mistake in many entries is one
+  line, and the place is in words: "single click, action 1".
+- **A `delay` without a unit in an action of a remote input is seconds again
+  after the update.** 1.6 took `delay: 120` there for two minutes, and 1.7 for
+  0.12 s. The update now writes `120s`, and does the same for `transition`.
+  **If you ran a development build of 1.7**, it has already passed that step:
+  look for a `delay` or `transition` that is a bare number under
+  `remote_inputs` in config.yaml, and give it its unit.
+- **An action that names its output or cover by `pin`, as configurations from
+  before 1.0 do, keeps working after the update.** It was taken for one that
+  does nothing and removed. The update now writes `boneio_output` or
+  `boneio_cover` in its place. If a development build of 1.7 has removed such
+  actions, they are in the `.pre-v8` copy in the `backups` folder.
 - **Saving a section kept in config.yaml keeps the comments at the left margin
   inside it**, above the section. Such a comment used to end the section, and
   the rest of it was left in the file. A form that cannot be saved is refused

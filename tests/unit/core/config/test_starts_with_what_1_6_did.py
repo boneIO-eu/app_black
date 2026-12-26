@@ -139,7 +139,8 @@ CASES: dict[str, tuple[dict, list[tuple]]] = {
                          [("value", "cover", "c", "facade_azimuth"), ("value", "cover", "c", "facade_min_elevation")]),
     "a device's bus": ({"modbus_devices": [{"id": "m", "address": 1, "model": "sdm120", "bus": 7, "read_only": "x",
                                             "entity_visibility": {"a": 5}}]},
-                       [("value", "modbus_devices", "m", f) for f in ("bus", "read_only", "entity_visibility")]),
+                       [("value", "modbus_devices", "m", "bus"), ("read_only", "modbus_devices", "m", "read_only"),
+                        ("value", "modbus_devices", "m", "entity_visibility")]),
     "a block of another protocol": (
         {"remote_devices": [{"id": "esp", "name": "E", "protocol": "mqtt", "zigbee2mqtt": {}, "can": {}, "boneio_api": 5}]},
         [("value", "remote_devices", "esp", f) for f in ("can", "zigbee2mqtt", "boneio_api")]),
@@ -151,7 +152,7 @@ CASES: dict[str, tuple[dict, list[tuple]]] = {
     "sections of 1.7": ({"mcp": None, "native_api": "x", "cover_group": [5], "threshold": [{"id": "t"}],
                          "usage_history": {"enabled": "maybe"}},
                         [("value", "native_api", "", ""), ("value", "cover_group", "0", ""), ("value", "threshold", "t", ""),
-                         ("value", "usage_history", "", "enabled")]),
+                         ("off", "usage_history", "", "enabled")]),
     # The actions of a remote input went unchecked in 1.6.
     "a remote input's other fields": (
         _remote({**GOOD, "topic": "a", "brightness": "5", "transition": None, "delay": "soon"}),
@@ -189,6 +190,75 @@ def test_what_does_not_read_is_left_out_whole_where_less_would_do_more(tmp_path)
     path = tmp_path / "config.yaml"
     path.write_text(f"{BONEIO}  config_version: 7\n{REST}" + yaml.safe_dump(_remote(WRONG_CONDITION)))
     assert _start(path)[0]["remote_inputs"][0]["actions"]["single"] == []
+
+
+def test_what_does_not_read_is_taken_on_the_careful_side(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text(f"{BONEIO}  config_version: 7\n{REST}usage_history: {{enabled: 'no', inputs: 'no'}}\n"
+                    "modbus_devices: [{id: m, address: 1, model: sdm120, read_only: 'yes'}]\n")
+    config = _start(path)[0]
+    assert config["modbus_devices"][0]["read_only"] is True
+    assert (config["usage_history"]["enabled"], config["usage_history"]["inputs"]) == (False, False)
+
+
+# ----------------------------------------------------------------- what reads, but otherwise
+
+
+@pytest.mark.parametrize("written, meant", [
+    ("120", 120), ('"120"', 120), ("0.5", 0.5), ("1e2", 100), ("0", 0), ("500ms", 0.5), ("2min", 120), ("'5 s'", 5)])
+@pytest.mark.parametrize("form", ["{{action: output, boneio_output: fan, {field}: {value}}}",
+                                  "action: output\n        boneio_output: fan\n        {field}: {value}  # tyle"])
+@pytest.mark.parametrize("field", ["delay", "transition"])
+def test_a_bare_delay_of_a_remote_input_stays_seconds(tmp_path, field, form, written, meant):
+    """1.6 gave it to what runs the action as it was, where it is seconds; elsewhere a bare number is milliseconds."""
+    path = tmp_path / "config.yaml"
+    action = form.format(field=field, value=written)
+    head = "id: r, remote_source: esphome_api, device_id: esp, input_id: b"
+    text = (f"{BONEIO}  config_version: 7\n{REST}remote_inputs:\n  - " + head.replace(", ", "\n    ")
+            + f"\n    actions:\n      single:\n      - {action}\n")
+    path.write_text(text)
+    for start in range(2):
+        action = _start(path)[0]["remote_inputs"][0]["actions"]["single"][0]
+        assert action[field].total_in_seconds == meant, start
+    assert load_yaml_file(str(path))["boneio"] == {"name": "x", "device_type": "32x10a", "version": "1.1", "config_version": 12}
+    assert load_config_from_file(str(path))["remote_inputs"][0]["actions"]["single"][0][field].total_in_seconds == meant
+
+    # A file a development build of 1.7 has moved past it holds milliseconds, as the panel says.
+    path.write_text(text.replace("config_version: 7", "config_version: 12"))
+    if written in ("120", '"120"'):
+        assert _start(path)[0]["remote_inputs"][0]["actions"]["single"][0][field].total_in_seconds == 0.12
+
+
+def test_a_bare_delay_of_an_input_stays_milliseconds(tmp_path):
+    """1.6 read these by its schema."""
+    path = tmp_path / "config.yaml"
+    path.write_text(f"{BONEIO}  config_version: 7\n" + yaml.safe_dump({**yaml.safe_load(REST), **_event({**GOOD, "delay": 500})}))
+    assert _start(path)[0]["event"][0]["actions"]["single"][0]["delay"].total_in_seconds == 0.5
+
+
+@pytest.mark.parametrize("version", [0, 7, 12])
+def test_an_action_that_names_its_target_by_pin_goes_on(tmp_path, version):
+    """As configs from before 1.0 do; 1.6 ran them."""
+    path = tmp_path / "config.yaml"
+    path.write_text(f"""{BONEIO}  config_version: {version}
+{REST}cover: [{{id: c, open_relay: up, close_relay: down, open_time: 30s, close_time: 30s}}]
+event:
+- id: e
+  boneio_input: in_05
+  pin: P8_1
+  actions:
+    single:
+    - action: output
+      pin: fan  # lampa
+    - {{action: Cover, pin: "c", action_cover: OPEN}}
+    - {{action: output, pin: other, boneio_output: lamp}}
+""")
+    for start in range(2):
+        config, told = _start(path)
+        actions = config["event"][0]["actions"]["single"]
+        assert [a.get("boneio_output") or a.get("boneio_cover") for a in actions] == ["fan", "c", "lamp"] and told == [], start
+    if version < 12:
+        assert "      boneio_output: fan  # lampa\n" in path.read_text()
 
 
 @pytest.mark.parametrize("line", ["5: x", "on: x", "~: x", "5: x\nabc: y", "logger: {logs: {5: debug}}"])

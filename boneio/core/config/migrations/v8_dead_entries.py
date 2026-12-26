@@ -11,6 +11,9 @@ controller does:
 - a Modbus ``update_interval`` under a second, which the coordinator never
   honoured, raised to ``1s``.
 
+An action that names its output or cover by ``pin``, as before 1.0, did run
+and is not one of them: the key becomes ``boneio_output`` or ``boneio_cover``.
+
 Before:
     event:
       - boneio_input: in_01
@@ -44,7 +47,7 @@ from typing import Any
 
 import yaml
 
-from boneio.core.config.migrations import register_migration, replace_files
+from boneio.core.config.migrations import edit_scalars, in_place_of, register_migration, replace_files
 from boneio.core.config.yaml_compat import FastSafeLoader
 
 _LOGGER = logging.getLogger(__name__)
@@ -52,6 +55,43 @@ _LOGGER = logging.getLogger(__name__)
 _ACTION_SECTIONS = ("event", "binary_sensor", "remote_inputs", "virtual_switch", "schedule")
 _INPUT_SECTIONS = ("event", "binary_sensor")
 _DROP = object()
+
+
+#: The key an action names its target by; ``pin`` was read when it was not there.
+_TARGETS = {"output": "boneio_output", "cover": "boneio_cover"}
+
+
+def _pin_of(action: dict) -> str | None:
+    """What the ``pin`` of an action should be called; None when it is no target."""
+    target = _TARGETS.get(str(action.get("action")).lower())
+    return target if target and action.get("pin") and not action.get(target) else None
+
+
+def name_targets(doc: dict) -> dict:
+    """Call the ``pin`` of an action what it is; the actions are changed in place."""
+    for section in _ACTION_SECTIONS:
+        for item in doc[section] if isinstance(doc.get(section), list) else []:
+            actions = item.get("actions") if isinstance(item, dict) else None
+            for listed in actions.values() if isinstance(actions, dict) else [actions]:
+                for action in listed if isinstance(listed, list) else []:
+                    if isinstance(action, dict) and (target := _pin_of(action)):
+                        action.pop(target, None)
+                        renamed = {target if key == "pin" else key: value for key, value in action.items()}
+                        action.clear()
+                        action.update(renamed)
+    return doc
+
+
+def _pins(_section: str, node: yaml.Node) -> list[tuple[int, int, str]]:
+    """The same as edits of a file: each such ``pin`` below ``node``."""
+    if isinstance(node, yaml.SequenceNode):
+        return [edit for item in node.value for edit in _pins(_section, item)]
+    if not isinstance(node, yaml.MappingNode):
+        return []
+    held = {key.value: value.value for key, value in node.value if isinstance(value, yaml.ScalarNode)}
+    target = _pin_of(held)
+    return [in_place_of(key, target) for key, _ in node.value if target and key.value == "pin"] + [
+        edit for _, value in node.value for edit in _pins(_section, value)]
 
 
 @functools.cache
@@ -71,7 +111,7 @@ def _missing_field(action: Any) -> str | None:
     """
     from pydantic import ValidationError
 
-    if not isinstance(action, dict):
+    if not isinstance(action, dict) or _pin_of(action):
         return None
     try:
         # A start reads an empty text as nothing written.
@@ -156,7 +196,7 @@ def _apply(doc: dict, fixes: list[tuple[tuple, Any]]) -> None:
 )
 def migrate_v8_dead_entries(doc: dict) -> dict:
     """Make the in-memory config what the files will hold after _persist."""
-    fixes = _fixes(doc)
+    fixes = _fixes(name_targets(doc))
     for path, value in fixes:
         _LOGGER.warning(
             "Config migration v8: %s %s",
@@ -263,10 +303,11 @@ def _persist(config_file: str) -> bool | None:
     from boneio.core.config.yaml_util import load_yaml_file
 
     main = Path(config_file)
+    named = edit_scalars(config_file, _ACTION_SECTIONS, _pins, name_targets)
     doc = load_yaml_file(str(main))
     fixes = _fixes(doc)
     if not fixes:
-        return None
+        return None if named else False
 
     roots = _section_roots(main)
     planned: dict[Path, list[tuple[tuple, yaml.Node, yaml.Node | None, Any]]] = {}
@@ -278,7 +319,7 @@ def _persist(config_file: str) -> bool | None:
             continue
         planned.setdefault(file, []).append((path, node, key, value))
 
-    done = len(fixes) == sum(map(len, planned.values()))
+    done = named and len(fixes) == sum(map(len, planned.values()))
     texts: dict[Path, str] = {}
     applied: list[tuple[tuple, Any]] = []
     for file, file_fixes in planned.items():
