@@ -20,6 +20,9 @@ import time
 from datetime import datetime
 from typing import Any
 
+#: How far up the calls the words are looked for: past those of ``logging``, the code that logs and two that called it.
+_FRAMES = 10
+
 #: A place where the logging call fills in an argument, or ``%%``.
 _PLACEHOLDER = re.compile(r"%(?:\(\w+\))?[-#0 +]*\d*(?:\.\d+)?[a-zA-Z%]")
 
@@ -49,8 +52,12 @@ def _words(record: logging.LogRecord) -> str | None:
     if not isinstance(message, str):
         return None
     frame: Any = sys._getframe(1)
-    while frame is not None and not any(constant is message for constant in frame.f_code.co_consts):
+    for _ in range(_FRAMES):
+        if frame is None or any(constant is message for constant in frame.f_code.co_consts):
+            break
         frame = frame.f_back
+    else:
+        frame = None
     if frame is None:
         return None
     if not record.args:

@@ -34,7 +34,7 @@ from boneio.components.input import (
 from boneio.components.input.threshold import ThresholdInput
 from boneio.const import BINARY_SENSOR, EVENT_ENTITY, RELEASED
 from boneio.core.remote.base import RemoteDeviceProtocol
-from boneio.exceptions import NotApplied, Reason, reason_of
+from boneio.exceptions import NotApplied, Reason, goes_on, reason_of
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
@@ -378,8 +378,8 @@ class RemoteInputRegistrar:
         Args:
             inputs_dict: Shared ``InputManager._inputs`` dictionary.
             thresholds_config: The section's entries.
-            errors: What failed is added here, whatever it was, and the other
-                thresholds are registered.
+            errors: What failed is added here and the other thresholds are
+                registered; see ``goes_on``.
         """
         for cfg in thresholds_config or []:
             threshold_id = cfg.get("id", "")
@@ -391,7 +391,7 @@ class RemoteInputRegistrar:
             try:
                 self._register_threshold(inputs_dict, cfg)
             except Exception as err:
-                if errors is None:
+                if not goes_on(err, errors):
                     raise
                 _LOGGER.exception("Could not set up threshold '%s'", threshold_id)
                 errors.append(reason_of(err, f"threshold '{threshold_id}'"))

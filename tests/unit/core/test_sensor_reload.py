@@ -50,6 +50,7 @@ class House:
         self.manager.publish_ha_discovery = lambda id, ha_type, payload: self.helper.add_autodiscovery_msg(
             topic=f"homeassistant/{ha_type}/blk0001/{id}/config", ha_type=ha_type, payload=payload)
         sensors = self.sensors = SensorManager.__new__(SensorManager)
+        sensors.failed_at_start = {("sensor", "sensor"): [], ("adc", "adc"): []}
         sensors._manager = self.manager
         sensors._temp_sensors, sensors._dallas_sensors, sensors._sun_sensors, sensors._adc_sensors = [], [], [], []
         sensors._configure_dallas_sensors(dallas=None, sensors=config.get("sensor"))

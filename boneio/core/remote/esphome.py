@@ -383,6 +383,7 @@ class ESPHomeRemoteDevice(RemoteDevice):
             _LOGGER.debug("Connection already started for '%s'", self._name)
             return
 
+        self._note_reached(False)
         # The connection, its reconnects and every report from the device run in
         # the context they were started in: whatever command opened it, nothing
         # caused them.
@@ -408,6 +409,7 @@ class ESPHomeRemoteDevice(RemoteDevice):
     async def _on_connect(self) -> None:
         """Callback when connected to ESPHome device."""
         self._connected = True
+        self._note_reached(True)
         _LOGGER.info("Connected to ESPHome device '%s'", self._name)
 
         if not self._client:
@@ -510,6 +512,7 @@ class ESPHomeRemoteDevice(RemoteDevice):
             expected_disconnect: True if disconnect was expected (e.g. user requested)
         """
         self._connected = False
+        self._note_reached(False)
         if expected_disconnect:
             _LOGGER.info("Disconnected from ESPHome device '%s' (expected)", self._name)
         else:

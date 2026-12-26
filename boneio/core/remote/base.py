@@ -7,6 +7,7 @@ Each protocol (MQTT, CAN, Lox, ESPHome) will have its own implementation.
 from __future__ import annotations
 
 import logging
+import time
 from abc import ABC, abstractmethod
 from enum import Enum, StrEnum
 from typing import TYPE_CHECKING, Any
@@ -58,6 +59,9 @@ class RemoteDevice(ABC):
     
     #: Whether what a command does to an output is reported before the command is answered.
     reports_before_answer: bool = False
+
+    #: When the device stopped being reached, or was first tried in vain, by ``time.monotonic()``.
+    lost_at: float | None = None
 
     def __init__(
         self,
@@ -111,6 +115,13 @@ class RemoteDevice(ABC):
         """Get device type."""
         return self._device_type
     
+    def _note_reached(self, reached: bool) -> None:
+        """Keep since when the device is not reached."""
+        if reached:
+            self.lost_at = None
+        elif self.lost_at is None:
+            self.lost_at = time.monotonic()
+
     @property
     def reachable(self) -> bool | None:
         """Whether the device can be reached now; None when that is not known, or nobody has tried yet."""

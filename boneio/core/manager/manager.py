@@ -12,7 +12,7 @@ import logging
 import random
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
@@ -46,7 +46,7 @@ from boneio.const import (
 from boneio.core.cause import caused
 from boneio.core.config import ConfigHelper
 from boneio.core.config.models import SECTIONS
-from boneio.core.config.sections import RESTART_REQUIRED_SECTIONS
+from boneio.core.config.sections import RESTART_REQUIRED_SECTIONS, entry_sections
 from boneio.core.config.yaml_util import section_as_started
 from boneio.core.discovery import BlackDiscoveryPublisher
 from boneio.core.events import EventBus
@@ -80,6 +80,7 @@ from boneio.hardware.i2c.bus import SMBus2I2C
 from boneio.migrations import MigrationRunner
 from boneio.exceptions import (
     EntriesFailed,
+    FailedAtStart,
     ModbusWriteFailed,
     ModbusWriteRejected,
     NEEDS_RESTART,
@@ -87,6 +88,7 @@ from boneio.exceptions import (
     NotApplied,
     Reason,
     ReloadFailed,
+    StartErrors,
     joined,
     raise_failed,
     reason_of,
@@ -187,6 +189,9 @@ class Manager:
         web_active: Whether web server is active
         web_port: Web server port
     """
+
+    #: The reloads made since the start, by the name their reasons are kept under.
+    _reloaded: frozenset[str] = frozenset()
 
     def __init__(
         self,
@@ -325,9 +330,6 @@ class Manager:
             modbus_devices=modbus_devices,
         )
 
-        if self.modbus.start_errors:
-            self._reload_reasons["modbus_devices", "modbus_devices"] = joined(self.modbus.start_errors)
-
         # 4. CoverManager (depends on outputs)
         self.covers = CoverManager(
             manager=self,
@@ -339,7 +341,7 @@ class Manager:
         # Off unless configured: hourly usage counts for an AI to learn from.
         self.usage_history = UsageHistory(self, Path(config_file_path).parent / USAGE_FILENAME)
         self.usage_history.configure((self._config_helper.get_config() or {}).get("usage_history"))
-        # Shown beside the hardware's until a reload applies the section.
+        # Shown beside the hardware's until a reload looks at the section.
         self._hardware_errors += self._config_helper.left_out
 
         # 4a. Remote devices and the outputs and covers of theirs listed in
@@ -353,11 +355,13 @@ class Manager:
             event_bus=event_bus,
             controllers=ControllerStore.beside(config_file_path),
         )
+        failed: FailedAtStart = {(name, name): StartErrors() for name in (OUTPUT, "cover_group")}
         self.register_remote_outputs()
         # Output groups take their members from local and remote outputs alike.
-        self.outputs._configure_output_groups()
+        self.outputs._configure_output_groups(failed[OUTPUT, OUTPUT])
         # Cover groups likewise take local and remote covers.
-        self.covers._configure_cover_groups()
+        self.covers._configure_cover_groups(errors=failed["cover_group", "cover_group"])
+        failed["cover_group", "group_members"] = StartErrors(self.covers.refresh_cover_groups())
 
         # 4b. Virtual switches — flags with no hardware, read by conditions and
         # set by actions. Before anything whose actions may target one: the
@@ -444,6 +448,12 @@ class Manager:
 
         # Configure virtual energy sensors (must be after outputs are initialized)
         self.sensors.configure_virtual_energy_sensors()
+
+        # What the start went on without is told as a reload would tell it.
+        self.keep_failed(failed)
+        for part in (self.modbus, self.covers, self.sensors, self.inputs, self.virtual_switches, self.templates,
+                     self.irrigation, self.scheduler):
+            self.keep_failed(part.failed_at_start)
 
         # NOTE: Input event listener is registered in InputManager.__init__
         # (removing duplicate registration here that caused double event handling)
@@ -1763,7 +1773,8 @@ class Manager:
         Delegates to :meth:`InputManager.register_remote_inputs`.
         With early_ids, run once for lightweight devices and then with
         remaining=True for devices loaded after the web stack. A reload
-        passes ``errors`` for what cannot be registered.
+        passes ``errors`` for what cannot be registered; a start keeps it,
+        with why devices did not start.
         """
         # At start the remote devices are built in the background, after the
         # remote outputs and covers: bind those to their devices now, or no
@@ -1772,9 +1783,11 @@ class Manager:
             if isinstance(entity, (RemoteOutputBase, RemoteCoverOutput)):
                 entity._resolve_device_manager()
         config = self._config_helper.get_config()
+        starting = errors is None
+        errors = [] if starting else errors
         # A start has it from the models already, and does not load them for this.
         remote_inputs_config = (
-            config.get("remote_inputs", []) if errors is None else section_as_started(config, "remote_inputs", errors)
+            config.get("remote_inputs", []) if starting else section_as_started(config, "remote_inputs", errors)
         )
         if early_ids:
             remote_inputs_config = [
@@ -1783,9 +1796,17 @@ class Manager:
         # Only the initial batch runs before the panel. Keep reloads and
         # their handover of previous states synchronous.
         if early_ids is not None and not remaining:
-            await self.inputs.register_startup_inputs(self.remote_devices, remote_inputs_config)
+            await self.inputs.register_startup_inputs(self.remote_devices, remote_inputs_config, errors)
         else:
             self.inputs.register_remote_inputs(self.remote_devices, remote_inputs_config, errors)
+        if starting:
+            of_devices, self.remote_devices.start_errors = self.remote_devices.start_errors, []
+            # A reload meanwhile told of them already.
+            self.keep_failed({
+                (section, section): found
+                for section, found in (("remote_devices", of_devices), ("remote_inputs", errors))
+                if section not in self._reloaded
+            })
         if remaining:
             return  # only ESPHome/WLED left, CAN and MQTT are already listening
         if self.canopen is not None:
@@ -1821,13 +1842,16 @@ class Manager:
 
         Args:
             replaced: The outputs ``unregister_remote_outputs`` took out, by id.
-            errors: Why an entry is not registered is added here. Not for one
-                whose device is not there: it follows the device once it is.
+            errors: Why an entry is not registered is added here; a start,
+                which gives none, keeps it. Not for one whose device is not
+                there: it follows the device once it is.
         """
         config = self._config_helper.get_config()
+        starting = errors is None
+        errors = [] if starting else errors
         # A start has it from the models already, and does not load them for this.
         remote_outputs_config: list[dict] = (
-            config.get("remote_outputs", []) if errors is None else section_as_started(config, "remote_outputs", errors)
+            config.get("remote_outputs", []) if starting else section_as_started(config, "remote_outputs", errors)
         )
         replaced = replaced or {}
 
@@ -1837,9 +1861,10 @@ class Manager:
                 self._register_remote_output(out_cfg, config, replaced)
             except Exception as err:  # noqa: BLE001 - logged, and the next entry is built
                 _LOGGER.exception("Remote output %s could not be set up; skipped", out_cfg.get("id") or out_cfg)
-                if errors is not None:
-                    entry = out_cfg.get("id") or out_cfg.get("output_id") or ""
-                    errors.append(reason_of(err, f"remote output '{entry}'"))
+                entry = out_cfg.get("id") or out_cfg.get("output_id") or ""
+                errors.append(reason_of(err, f"remote output '{entry}'"))
+        if starting:
+            self.keep_failed({("remote_outputs", "remote_outputs"): errors})
 
         outputs = self.outputs._outputs
         for members in self.outputs._interlock_manager.groups.values():
@@ -2224,13 +2249,35 @@ class Manager:
             with caused(None):
                 return await self._reload_config_locked(reload_sections)
 
+    def keep_failed(self, failed: Mapping[tuple[str, str], list[str]]) -> None:
+        """Keep why entries do not work that no reload found: until the next one of the reload named looks at them."""
+        for where, errors in failed.items():
+            if errors:
+                self._reload_reasons[where] = joined([*filter(None, [self._reload_reasons.get(where)]), *errors])
+
     @property
     def failed_reloads(self) -> dict[str, Reason]:
         """Why a section is not applied, or not all of it, by section; until it is.
 
-        A :class:`Reason` each: its text is for an administrator.
+        A :class:`Reason` each: its text is for an administrator. It counts
+        from the start: also what the start went on without.
         """
-        return self._reasons_by_section(self._reload_reasons)
+        left_out = {
+            (own := _RELOAD_ALIASES.get(error["section"], error["section"]), str(i)): Reason(error["message"])
+            for i, error in enumerate(self._hardware_errors) if error.get("type") == "config"
+        }
+        return self._reasons_by_section(left_out | self._reload_reasons)
+
+    @property
+    def shown_errors(self) -> list[dict[str, Any]]:
+        """What the panel lists as not working: the hardware, and the entries of :attr:`failed_reloads`.
+
+        For an administrator. Not what only waits for a restart, which the panel tells elsewhere.
+        """
+        return self._hardware_errors + [
+            {"type": "config", "id": section, "section": section, "message": f"{why} (config.yaml, {entry_sections(section)})"}
+            for (section, _), whys in self._reload_reasons.items() for why in whys.parts if not why.restart
+        ]
 
     @staticmethod
     def _reasons_by_section(found: dict[tuple[str, str], Reason]) -> dict[str, Reason]:
@@ -2262,11 +2309,12 @@ class Manager:
         self._reload_reasons = {
             where: why for where, why in self._reload_reasons.items() if where[1] not in ran
         } | found
-        if not any(where[0] == own for where in found):
-            self._hardware_errors[:] = [
-                error for error in self._hardware_errors
-                if error.get("type") != "config" or _RELOAD_ALIASES.get(error["section"], error["section"]) != own
-            ]
+        # What the start left out of these sections is looked at too: told by ``found`` if it is still so.
+        self._hardware_errors[:] = [
+            error for error in self._hardware_errors
+            if error.get("type") != "config" or _RELOAD_ALIASES.get(error["section"], error["section"]) not in ran
+        ]
+        self._reloaded = self._reloaded | set(ran)
         return ran
 
     async def _reload_by_button(self, section: str, reload: Callable[[], Any]) -> None:
@@ -2341,31 +2389,6 @@ class Manager:
         """Body of :meth:`reload_config`; the caller holds ``_reload_lock``."""
         _LOGGER.info("Starting config reload")
 
-        # Reload config cache in ConfigHelper
-        # Uses fast path: load_yaml_file() + merge_board_config() (~0.5-1s)
-        # instead of full validation. Run in thread executor
-        # because it still does file I/O (reading YAML files from disk).
-        try:
-            config = await asyncio.to_thread(self._config_helper.reload_config)
-            # Update areas mapping from reloaded config
-            self._config_helper.set_areas(config.get("areas", []))
-        except Exception as e:
-            _LOGGER.error("Failed to reload config: %s", getattr(e, "reason", e))
-            # Safety net: if fast-reload fails, force-clear cache so the next
-            # get_config() re-reads from disk (via full validation as fallback).
-            self._config_helper._config_cache = None
-            why = reason_of(e)
-            for section in reload_sections or _DEFAULT_RELOAD:
-                own = _RELOAD_ALIASES.get(section, section)
-                self._reload_reasons[own, own] = _NotLoaded(why, why.for_readers)
-            return {"status": "error", "message": why.for_readers, "reason": str(why),
-                    "reloaded_sections": [], "failed_sections": []}
-
-        # The files load again; what was to be reloaded when they did not is still as it was.
-        for where, why in self._reload_reasons.items():
-            if isinstance(why, _NotLoaded):
-                self._reload_reasons[where] = NOT_RELOADED_SINCE
-
         failed: dict[str, Reason] = {}
 
         # Sections that support hot reload (some are async, some are sync)
@@ -2401,6 +2424,33 @@ class Manager:
                 (self._config_helper.get_config() or {}).get("usage_history")
             ),  # Usage counts for AI suggestions: on, off and forget
         }
+
+        # Reload config cache in ConfigHelper
+        # Uses fast path: load_yaml_file() + merge_board_config() (~0.5-1s)
+        # instead of full validation. Run in thread executor
+        # because it still does file I/O (reading YAML files from disk).
+        try:
+            config = await asyncio.to_thread(self._config_helper.reload_config)
+            # Update areas mapping from reloaded config
+            self._config_helper.set_areas(config.get("areas", []))
+        except Exception as e:
+            _LOGGER.error("Failed to reload config: %s", getattr(e, "reason", e))
+            # Safety net: if fast-reload fails, force-clear cache so the next
+            # get_config() re-reads from disk (via full validation as fallback).
+            self._config_helper._config_cache = None
+            why = reason_of(e)
+            for section in reload_sections or _DEFAULT_RELOAD:
+                if section not in hot_reloadable_sections:
+                    continue  # no reload would take it back
+                own = _RELOAD_ALIASES.get(section, section)
+                self._reload_reasons[own, own] = _NotLoaded(why, why.for_readers)
+            return {"status": "error", "message": why.for_readers, "reason": str(why),
+                    "reloaded_sections": [], "failed_sections": []}
+
+        # The files load again; what was to be reloaded when they did not is still as it was.
+        for where, why in self._reload_reasons.items():
+            if isinstance(why, _NotLoaded):
+                self._reload_reasons[where] = NOT_RELOADED_SINCE
 
         # If specific sections requested, filter
         if reload_sections:

@@ -35,6 +35,8 @@ def test_remote_outputs_are_registered_before_any_action_is_parsed(monkeypatch):
     seen: list[tuple[str, bool]] = []
 
     class Inputs:
+        failed_at_start: dict = {}
+
         def __init__(self, manager, **_kwargs):
             manager.parse_actions("IN_01", {"single": []})
 
@@ -80,7 +82,7 @@ def test_output_groups_are_built_after_the_remote_outputs_they_may_hold(monkeypa
         ):
             monkeypatch.setattr(manager_module, name, MagicMock(name=name))
     outputs = MagicMock(name="outputs")
-    outputs._configure_output_groups.side_effect = lambda: order.append("groups")
+    outputs._configure_output_groups.side_effect = lambda _errors: order.append("groups")
     monkeypatch.setattr(manager_module, "OutputManager", MagicMock(return_value=outputs))
     monkeypatch.setattr(Manager, "register_remote_outputs", lambda self: order.append("remote"))
 

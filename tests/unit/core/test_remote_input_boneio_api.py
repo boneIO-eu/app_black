@@ -77,6 +77,7 @@ async def here(peer):  # noqa: F811
     async def start(inputs: list[dict], port: int, **more):
         config = {"remote_devices": [_device(port)], "remote_outputs": [], "remote_inputs": inputs, **more}
         manager = _controller(config, peer.store)
+        manager._reload_reasons = {}
         manager._config_helper.native_api_enabled = False
         manager._config_helper.topic_prefix = "boneio/blk_here"
         manager.virtual_switches = MagicMock()

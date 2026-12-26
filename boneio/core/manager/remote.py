@@ -90,6 +90,8 @@ class RemoteDeviceManager:
         self._cycle_state: dict[str, int] = {}
         self._pending_config: list[dict[str, Any]] | None = remote_devices_config
         self._initialized = False
+        #: Why devices did not start with the controller; for :meth:`Manager.register_remote_inputs`, which takes them.
+        self.start_errors: list[str] = []
         # Zigbee2MQTT base topic -> whether its bridge said it is online.
         self._z2m_bridges: dict[str, bool] = {}
         self._listening_for_bridges = False
@@ -469,10 +471,11 @@ class RemoteDeviceManager:
         if not light or not heavy:
             return set()
         self._pending_config = heavy
-        await self._configure_devices(light)
+        errors = await self._configure_devices(light)
         if self._pending_config is not heavy:
             return set()  # a reload took ownership
-        await self._start_zigbee2mqtt()
+        self.start_errors += errors
+        self.start_errors += await self._start_zigbee2mqtt()
         await self._listen_for_zigbee2mqtt_bridges()
         return {cfg["id"] for cfg in light if cfg.get("id")}
 
@@ -494,16 +497,16 @@ class RemoteDeviceManager:
             _LOGGER.debug("Configuring %d remote device(s) in background...", len(pending))
             await self._warm_backends(pending)
             if self._pending_config is pending:
-                await self._configure_devices(pending)
+                self.start_errors += await self._configure_devices(pending)
             self._pending_config = None
         self._initialized = True
 
         # 2. Start WLED WebSocket listeners, connections to other controllers
         # and Zigbee2MQTT subscriptions immediately (lightweight)
-        self._start_wled_ws_listeners()
-        await self._start_boneio_api_connections()
+        self.start_errors += self._start_wled_ws_listeners()
+        self.start_errors += await self._start_boneio_api_connections()
         if not light_started:
-            await self._start_zigbee2mqtt()
+            self.start_errors += await self._start_zigbee2mqtt()
             await self._listen_for_zigbee2mqtt_bridges()
 
         # 3. Start ESPHome connections after delay
@@ -528,6 +531,7 @@ class RemoteDeviceManager:
                 _LOGGER.info("Started connection for ESPHome device '%s'", device_id)
             except Exception as e:
                 _LOGGER.error("Failed to start connection for ESPHome device '%s': %s", device_id, e)
+                self.start_errors.append(reason_of(e, f"remote device '{device_id}'"))
 
     def _start_wled_ws_listeners(self) -> list[str]:
         """Start WebSocket listeners for all WLED devices; returns those not started and why.

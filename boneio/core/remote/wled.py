@@ -678,6 +678,7 @@ class WLEDRemoteDevice(RemoteDevice):
             _LOGGER.debug("WLED WS listener already running for '%s'", self._name)
             return
         
+        self._note_reached(False)
         self._ws_task = asyncio.create_task(
             self._ws_listen_loop(),
             name=f"wled_ws_{self._id}",
@@ -702,6 +703,7 @@ class WLEDRemoteDevice(RemoteDevice):
                 _LOGGER.debug("Connecting WLED WS: %s", url)
                 self._ws = await session.ws_connect(url, heartbeat=30)
                 self._ws_connected = True
+                self._note_reached(True)
                 backoff_seconds = 5  # Reset on successful connect
                 
                 _LOGGER.info(
@@ -747,6 +749,7 @@ class WLEDRemoteDevice(RemoteDevice):
                 )
             finally:
                 self._ws_connected = False
+                self._note_reached(False)
                 self._ws = None
             
             # Reconnect with exponential backoff

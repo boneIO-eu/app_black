@@ -157,6 +157,12 @@ All notable changes to boneIO Black are documented in this file.
   `boneio_recent_problems` a key that may propose or save reads the warnings and
   errors since the start of the application. Names, addresses and other values are
   left out of them; the whole log stays in the panel under Diagnostics.
+- **What did not come up at a start is told, not only logged.** A cover, group,
+  thermostat, alarm, gate, irrigation controller, schedule, threshold, sensor,
+  input or remote entry that a start had to go on without is listed under
+  Settings → Maintenance → Hardware errors with the reason, until a save puts it
+  right, and `boneio_diagnose` names it. So does an entry that a save could not
+  apply. Without a single working output, covers used to be left out without a word.
 - **A configuration that is wrong shows its content to an administrator only.** A
   read-only account and an API key read which sections are wrong, not the
   values quoted in the errors. The log and an administrator get every error as before.

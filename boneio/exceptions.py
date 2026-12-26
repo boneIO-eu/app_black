@@ -56,15 +56,18 @@ class Reason(str):
     the same for both. It quotes no secret and nothing of an alarm panel but
     its id. Any other text is given with its own ``for_readers``.
     ``restart``: nothing is wrong with the entry, it waits for a restart.
+    ``parts``: the reasons a list of them is made of, else only this one.
     """
 
     for_readers: str
     restart: bool
+    parts: tuple[Reason, ...]
 
     def __new__(cls, text: str, for_readers: str | None = None, restart: bool = False) -> Reason:
         reason = super().__new__(cls, text)
         reason.for_readers = text if for_readers is None else for_readers
         reason.restart = restart
+        reason.parts = (reason,)
         return reason
 
     def told(self) -> Reason:
@@ -90,11 +93,14 @@ def joined(reasons: Iterable[str], of: str = "") -> Reason:
     """The reasons as one, said of the entry ``of`` when it is given."""
     known = [as_reason(reason) for reason in reasons]
     start = f"{of}: " if of else ""
-    return Reason(
+    reason = Reason(
         start + "; ".join(known),
         start + "; ".join(reason.for_readers for reason in known),
         restart=bool(known) and all(reason.restart for reason in known),
     )
+    if not of:
+        reason.parts = tuple(part for one in known for part in one.parts)
+    return reason
 
 
 class NotApplied(ValueError):
@@ -103,6 +109,19 @@ class NotApplied(ValueError):
     def __init__(self, text: str, restart: bool = False) -> None:
         super().__init__(text)
         self.reason = Reason(text, restart=restart)
+
+
+class StartErrors(list[str]):
+    """The reasons of what a start goes on without; any other failure ends the start, as it does without a list."""
+
+
+#: Reasons by the section to put right and by the reload that looks at it again.
+FailedAtStart = dict[tuple[str, str], StartErrors]
+
+
+def goes_on(err: Exception, errors: list[str] | None) -> bool:
+    """Whether what collects ``errors`` goes on after ``err``: a reload always, a start without an entry that cannot work."""
+    return errors is not None and (not isinstance(errors, StartErrors) or isinstance(err, NotApplied))
 
 
 class EntriesFailed(RuntimeError):

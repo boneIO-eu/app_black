@@ -16,7 +16,7 @@ from boneio.core.config.modbus_buses import device_bus, serial_device
 from boneio.core.config.modbus_buses import device_id as modbus_device_id
 from boneio.core.config.yaml_util import normalize_section
 from boneio.core.utils.timeperiod import TimePeriod, parse_time_to_ms, parse_time_to_seconds
-from boneio.exceptions import EntriesFailed, Reason, reason_of
+from boneio.exceptions import EntriesFailed, FailedAtStart, Reason, StartErrors, reason_of
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
@@ -54,18 +54,19 @@ class ModbusManager:
         # reload whether it must be built again.
         self._coordinator_built_from: dict[str, dict[str, Any]] = {}
         #: Why devices were not started with the controller.
-        self.start_errors: list[str] = []
+        self.failed_at_start: FailedAtStart = {("modbus_devices", "modbus_devices"): StartErrors()}
+        start_errors = self.failed_at_start["modbus_devices", "modbus_devices"]
 
         if modbus_devices and not self._bus_configs:
             _LOGGER.warning(
                 "%d Modbus devices configured but no Modbus bus; they are not started.",
                 len(modbus_devices),
             )
-            self.start_errors.append(Reason("no bus is configured in the modbus section, so no device works"))
+            start_errors.append(Reason("no bus is configured in the modbus section, so no device works"))
         elif modbus_devices:
             self._modbus_coordinators = self._configure_modbus_coordinators(
-                devices=list(self._unique_devices(modbus_devices, self.start_errors).values()),
-                errors=self.start_errors,
+                devices=list(self._unique_devices(modbus_devices, start_errors).values()),
+                errors=start_errors,
             )
 
         _LOGGER.info(
@@ -164,7 +165,7 @@ class ModbusManager:
                         why, restart = "a bus is started with the controller", True
                         if any(bus[ID] == inputs["bus"] for bus in self._bus_configs):
                             why, restart = "it could not be set up at the start", False
-                        elif errors is self.start_errors:
+                        elif isinstance(errors, StartErrors):
                             why, restart = "the modbus section has no such bus", False
                         errors.append(Reason(
                             f"modbus device '{device_id}': its bus '{inputs['bus']}' is not running; {why}", restart=restart,

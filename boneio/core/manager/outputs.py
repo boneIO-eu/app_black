@@ -49,7 +49,7 @@ from boneio.core.config.yaml_util import section_as_started
 from boneio.core.utils import TimePeriod, strip_accents
 from boneio.core.utils.util import registered_id
 from boneio.core.utils.util import sanitize_string
-from boneio.exceptions import EntriesFailed, NotApplied, Reason, joined, reason_of
+from boneio.exceptions import EntriesFailed, NotApplied, Reason, goes_on, joined, reason_of
 from boneio.hardware.gpio.expanders import MCP23017, PCA9685, PCF8575
 from boneio.integration.homeassistant import (
     ha_group_availabilty_message,
@@ -313,9 +313,7 @@ class OutputManager:
                 _LOGGER.warning(
                     "Output group %s doesn't have any members. Omitting.", group_copy.get(ID)
                 )
-                if errors is not None:
-                    raise NotApplied("no output is left in it")
-                return
+                raise NotApplied("no output is left in it")
             
             _id = sanitize_string(group_copy.pop(ID))
             _name = group_copy.pop("name", _id)
@@ -347,9 +345,9 @@ class OutputManager:
             try:
                 configure(group)
             except Exception as err:
-                if errors is None:
+                if not goes_on(err, errors):
                     raise
-                _LOGGER.exception("Could not set up output group '%s'", group.get(ID))
+                _LOGGER.error("Could not set up output group '%s'", group.get(ID), exc_info=not isinstance(err, NotApplied))
                 errors.append(reason_of(err, f"output group '{group.get(ID)}'"))
 
     def _create_output_group(self, id: str, name: str, members: list, **kwargs) -> Any:

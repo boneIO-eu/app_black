@@ -32,7 +32,7 @@ from boneio.const import (
 )
 from boneio.core.config.yaml_util import normalize_section
 from boneio.core.utils import TimePeriod
-from boneio.exceptions import EntriesFailed, I2CError, NotApplied, Reason, reason_of
+from boneio.exceptions import EntriesFailed, FailedAtStart, I2CError, NotApplied, Reason, StartErrors, reason_of
 from boneio.integration.homeassistant import (
     ha_adc_sensor_availabilty_message,
     ha_sensor_ina_availabilty_message,
@@ -88,6 +88,11 @@ class SensorManager:
         self._sun_sensors = []
         self._virtual_energy_sensors = []
         self._virtual_energy_sensor_configs = sensors.get(VIRTUAL_ENERGY_SENSOR, [])
+
+        #: Why sensors did not come up with the controller; those on I2C are hardware errors.
+        self.failed_at_start: FailedAtStart = {
+            (section, section): StartErrors() for section in ("sensor", "adc", VIRTUAL_ENERGY_SENSOR)
+        }
 
         # Configure all sensor types
         self._configure_temp_sensors(sensors=sensors)
@@ -395,11 +400,13 @@ class SensorManager:
             return
 
         # Create sensor instances
+        errors = self.failed_at_start["sensor", "sensor"]
         for sensor_config in sensors:
             address = sensor_config.get("address")
 
             if not address:
                 _LOGGER.warning("Sensor config missing address, skipping")
+                errors.append(Reason(f"sensor '{sensor_config.get(ID) or ''}': no address"))
                 continue
 
             _LOGGER.debug("Configuring 1-Wire sensor at address %s", address)
@@ -408,6 +415,7 @@ class SensorManager:
             sensor = self._create_dallas_sensor(
                 address=address,
                 sensor_config=sensor_config,
+                errors=errors,
             )
             if sensor:
                 self._dallas_sensors.append(sensor)
@@ -591,6 +599,9 @@ class SensorManager:
             sensor = self._create_adc_sensor(gpio)
             if sensor:
                 self._adc_sensors.append(sensor)
+            else:
+                why = "it could not be read" if gpio.get(PIN) else "no pin"
+                self.failed_at_start["adc", "adc"].append(Reason(f"adc '{self._adc_id(gpio) or ''}': {why}"))
 
     @staticmethod
     def _adc_id(gpio: dict) -> str:
@@ -1125,6 +1136,11 @@ class SensorManager:
         # Track used IDs to detect duplicates
         used_ids: set[str] = set()
 
+        def left_out(why: str) -> None:
+            self.failed_at_start[VIRTUAL_ENERGY_SENSOR, VIRTUAL_ENERGY_SENSOR].append(
+                Reason(f"virtual energy sensor '{config.get(ID) or sanitize_string(name or '')}': {why}")
+            )
+
         for config in self._virtual_energy_sensor_configs:
             name = config.get("name")
             output_id = config.get("output_id")
@@ -1137,12 +1153,14 @@ class SensorManager:
                     output_id,
                     sensor_type,
                 )
+                left_out("no name, output_id or sensor_type")
                 continue
 
             # Get the output reference
             output = self._manager.outputs.get_output(output_id)
             if not output:
                 _LOGGER.error("Output '%s' not found for virtual_energy_sensor '%s'", output_id, name)
+                left_out(f"output '{output_id}' not found")
                 continue
 
             # Generate ID if not provided
@@ -1151,6 +1169,7 @@ class SensorManager:
             # Check for duplicate IDs
             if sensor_id in used_ids:
                 _LOGGER.error("Duplicate virtual_energy_sensor ID '%s' (from name '%s'). Skipping.", sensor_id, name)
+                left_out("another one has this id; the first one is used")
                 continue
             used_ids.add(sensor_id)
 
@@ -1162,9 +1181,11 @@ class SensorManager:
 
             if sensor_type == "power" and power_usage is None:
                 _LOGGER.error("power_usage required for sensor_type='power' in virtual_energy_sensor '%s'", name)
+                left_out("no power_usage")
                 continue
             if sensor_type == "water" and flow_rate is None:
                 _LOGGER.error("flow_rate required for sensor_type='water' in virtual_energy_sensor '%s'", name)
+                left_out("no flow_rate")
                 continue
 
             # Create the sensor

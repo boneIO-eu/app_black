@@ -57,7 +57,7 @@ def home(broker, tmp_path, monkeypatch):  # noqa: F811
     """The running application, its GPIO lines read; ``ask()`` is what the tool answers."""
     broker.hold(application.OF_OTHERS)
     lines = SimpleNamespace(read=True)
-    monkeypatch.setattr("boneio.hardware.gpio.input.manager.GpioManager.reads", lambda self, pin: lines.read)
+    monkeypatch.setattr("boneio.hardware.gpio.input.manager.GpioManager.is_unread", lambda self, pin: not lines.read)
     monkeypatch.setattr(agent.shutil, "disk_usage", lambda path: SimpleNamespace(free=2 << 30))
 
     async def start(extra: str = ""):
@@ -120,14 +120,13 @@ async def test_every_trouble_is_told_with_what_to_do(home, monkeypatch):
         assert all(problem["do"] for problem in said.values())
         for words in (
             "the supply is 11.6 V, below 20 V", "output expander 'mcp1' at address 0x20 did not answer",
-            "outputs without their expander do not work: 'lamp'", "presses are not read on inputs 'btn', 'door'",
-            "its expander is not available", f"schedule 'night': {HIDDEN}",
+            "at the start; without it these outputs do not work: 'lamp', 'fan'", "presses are not read on inputs 'btn', 'door'",
+            "most likely for want of the outputs that do not work: schedule 'night'", "output 'lamp': its expander", f"schedule 'night': {HIDDEN}",
             "saved changes in mqtt run only after a restart; event 'btn': it moves to P8_10 after a restart "
             "(section event or binary_sensor)", "Zigbee devices 'socket' cannot be reached",
             "Modbus device 'Meter' (id 'meter') does not answer", "CAN: it did not start", "clock is not set", "90 MB free",
         ):
             assert any(words in what for what in said), words
-        assert any("in section output or output_group," in problem["do"] for problem in said.values())
         since = next(p["since"] for what, p in said.items() if "Meter" in what)
         assert since < answer["now"] and since[:10] <= answer["now"][:10]
         assert "since" in next(p for what, p in said.items() if "supply" in what)
@@ -139,7 +138,7 @@ async def test_a_lost_broker_and_bridge_are_told(home):
     async for ctl in home():
         ctl.broker.send("zigbee2mqtt/bridge/state", b"offline")
         await until(lambda: ctl.manager.remote_devices.get_device("z2m").reachable is False)
-        assert any("'Zigbee' cannot be reached" in p["what"] for p in (await ctl.ask())["problems"])
+        assert any("do nothing: 'Zigbee' (since 20" in p["what"] for p in (await ctl.ask())["problems"])
         ctl.client._connection_established = False
         (mqtt,) = [p["what"] for p in (await ctl.ask())["problems"] if "MQTT" in p["what"]]
         assert "the broker does not answer or refuses" in mqtt
@@ -194,18 +193,125 @@ async def test_modbus_devices_that_did_not_start_are_told_of_until_their_reload(
         assert "in section modbus_devices," in problem["do"]
 
 
+#: One entry of each kind that a start goes on without, and what is said of it.
+BROKEN = """
+location: {latitude: 52.4, longitude: 16.9}
+remote_outputs:
+  - {id: fan, name: Twice, remote_source: mqtt, device_id: blk00000a, output_id: out_03}
+remote_inputs:
+  - {id: garage_btn, name: Garage, remote_source: mqtt, device_id: blk00000a, input_id: in_04}
+  - {id: btn, name: Twice, remote_source: mqtt, device_id: blk00000a, input_id: in_05}
+output_group: [{id: both, outputs: [lamp, gone]}]
+cover:
+  - {id: blind, open_relay: gone, close_relay: down, open_time: 1s, close_time: 1s}
+  - {id: awning, open_relay: up, close_relay: gone, open_time: 1s, close_time: 1s}
+cover_group: [{id: all, covers: [blind, awning]}]
+threshold: [{id: door, sensor_id: t1, above: 5}]
+virtual_energy_sensor: [{id: ves, name: Ves, output_id: gone, sensor_type: power, power_usage: 60W}]
+sensor: [{id: attic, address: 28-0000098c7df0}]
+schedule:
+  - {id: night, name: Night, trigger: {type: time, at: '23:00'}, actions: [{action: output, boneio_output: gone}]}
+irrigation: [{id: yard, zones: [{id: bed, valve_id: gone, run_duration: 5min}]}]
+template:
+  - {id: heating, name: Heating, platform: thermostat, sensor_id: t1, output_id: gone}
+  - {id: alarm, platform: alarm_control_panel, codes: [{name: me, code: '1234'}], outputs: [{id: gone}],
+      zones: [{name: z, inputs: [door], arm_modes: [armed_away]}]}
+  - {id: gate, platform: gate_cover, pulse_output: gone}
+  - {id: garden, platform: irrigation, zones: [{id: lawn, valve_id: gone, run_duration: 5min}]}
+"""
+SAID = {
+    "remote_outputs": ["remote output 'fan': another output has this id"],
+    "remote_inputs": ["remote input 'btn': another input has this id"],
+    "output": ["output group 'both': output 'gone' not found"],
+    "cover": ["cover 'blind': open relay 'gone' not found", "cover 'awning': close relay 'gone' not found"],
+    "cover_group": ["cover group 'all': none of its covers exists: blind, awning"],
+    "threshold": ["threshold 'door': an input has this id"],
+    "virtual_energy_sensor": ["virtual energy sensor 'ves': output 'gone' not found"],
+    "schedule": ["schedule 'night': none of its actions can run"],
+    "sensor": ["sensor 'attic': hunter2"],
+    "irrigation": ["irrigation 'yard': zone 'bed': valve 'gone' not found; no zone is left"],
+    "template": ["thermostat 'heating': output 'gone' not found", "alarm panel 'alarm': output 'gone' not found",
+                 "gate cover 'gate': pulse_output 'gone' not found",
+                 "irrigation 'garden': zone 'lawn': valve 'gone' not found; no zone is left"],
+}
+
+
+@pytest.fixture
+def broken_home(home, monkeypatch):
+    """The house of the other tests with an entry of each kind broken; ``sections`` is it as it should be."""
+    import yaml
+
+    good = yaml.safe_load(application.CONFIG)
+    config = {**good, **yaml.safe_load(BROKEN)}
+    monkeypatch.setattr(application, "CONFIG", yaml.safe_dump(config, sort_keys=False))
+    monkeypatch.setattr("boneio.hardware.onewire.DallasSensor", MagicMock(side_effect=OSError("hunter2")))
+    return good
+
+
+async def test_what_a_start_goes_on_without_is_named_until_a_reload_brings_it_up(home, broken_home, tmp_path):
+    import yaml
+
+    async for ctl in home():
+        manager = ctl.manager
+        await until(lambda: "remote_inputs" in manager.failed_reloads)
+        told = {section: [str(part) for part in why.parts] for section, why in manager.failed_reloads.items()}
+        assert told == SAID
+        shown = [error["message"] for error in manager.shown_errors]
+        assert sorted(message.partition(" (config.yaml")[0] for message in shown) == sorted(
+            why for whys in told.values() for why in whys)
+
+        answer = await ctl.ask()
+        assert answer["parts"]["configuration"] == "problem"
+        said = " ".join(problem["what"] for problem in answer["problems"])
+        for section, whys in SAID.items():
+            for why in whys:
+                # Of an alarm an agent reads its id and no more, and no text of the operating system.
+                why = {"template": why.replace("alarm': output 'gone' not", "alarm': an output it names is not"),
+                       "sensor": f"sensor 'attic': {HIDDEN}"}.get(section, why)
+                assert why in said
+
+        # A reload that finds the same says it once.
+        await manager.reload_config([*SAID])
+        assert {section: [str(part) for part in why.parts] for section, why in manager.failed_reloads.items()} == told
+
+        path = tmp_path / "config" / "config.yaml"
+        config = yaml.safe_load(path.read_text())
+        kept = {k: v for k, v in config.items() if k not in SAID}
+        path.write_text(yaml.safe_dump({**kept, **broken_home}))
+        result = await manager.reload_config([*SAID])
+        assert result["status"] == "success", result
+        assert manager.failed_reloads == {} and manager.shown_errors == []
+        assert (await ctl.ask())["parts"]["configuration"] == "ok"
+
+
+async def test_a_dead_expander_is_one_cause_and_what_follows_from_it(home, monkeypatch):
+    from boneio.core.manager import outputs
+
+    monkeypatch.setitem(outputs._EXPANDER_CLASS, "mcp", MagicMock(side_effect=OSError(121, "hunter2")))
+    monkeypatch.setattr(application, "CONFIG", application.CONFIG + "cover_group: [{id: all, covers: [blind, other]}]\n")
+    async for ctl in home():
+        answer = await ctl.ask()
+        hardware, follows = answer["problems"]
+        assert hardware["what"].startswith("output expander 'mcp_left' at address 0x")
+        assert "without it these outputs do not work: 'lamp', 'fan', 'up', 'down', 'valve1'" in hardware["what"]
+        for name in ("cover 'blind'", "cover group 'all'", "thermostat 'heating'", "schedule 'night'"):
+            assert name in follows["what"]
+        assert "Change nothing in these entries" in follows["do"]
+
+
 def test_a_long_list_and_a_long_reason_are_cut():
     assert agent._names([str(n) for n in range(20)]).endswith("'7' and 12 more")
     assert len(agent._problem("x" * 5000, "y")["what"]) == 400
 
 
 @pytest.mark.parametrize(("link", "words"), [
-    ("pair_again", "'Garage' does not accept the key any more"), ("offline", "'Garage' cannot be reached"),
+    ("pair_again", "'Garage' does not accept the key any more"),
+    ("offline", "remote devices cannot be reached, their outputs and inputs do nothing: 'Garage'"),
 ])
 def test_a_controller_over_its_native_api_is_told_by_its_link(link, words):
     from datetime import UTC, datetime
 
-    garage = SimpleNamespace(name="Garage", reachable=False, link=link, since=datetime.now(UTC))
+    garage = SimpleNamespace(name="Garage", reachable=False, link=link, lost_at=None, since=datetime.now(UTC))
     manager = SimpleNamespace(remote_devices=SimpleNamespace(_initialized=True, get_all_devices=lambda: {"g": garage}))
     (problem,) = agent._remote_devices(manager)
     assert words in problem["what"]
@@ -231,6 +337,19 @@ def test_whether_a_device_is_reached_is_not_known_before_it_is_tried():
         assert device_.reachable is False
         setattr(device_, up, True)
         assert device_.reachable is True
+
+
+def test_since_when_a_device_is_not_reached():
+    from boneio.core.remote.can import CANInputDevice
+
+    device_ = CANInputDevice("inputs", "Inputs", 1)
+    assert device_.lost_at is None
+    device_.set_online(False)
+    first = device_.lost_at
+    device_.set_online(False)
+    assert first is not None and device_.lost_at == first
+    device_.set_online(True)
+    assert device_.lost_at is None
 
 
 def test_what_is_wrong_with_the_can_bus():
@@ -296,8 +415,9 @@ def test_the_number_and_the_time_asked_for_are_kept_to(device, problems, monkeyp
         assert reply["result"]["isError"] is True and "whole number" in _text(reply)
 
 
-def test_an_empty_answer_says_when_warnings_are_turned_off(device, problems):  # noqa: F811
-    root = logging.getLogger()
+@pytest.mark.parametrize("name", [None, "boneio"])
+def test_an_empty_answer_says_when_warnings_are_turned_off(device, problems, name):  # noqa: F811
+    root = logging.getLogger(name)
     level = root.level
     try:
         root.setLevel(logging.ERROR)

@@ -32,7 +32,7 @@ from boneio.core.manager.sensors import SensorManager  # noqa: E402
 from boneio.core.manager.sun import SunProvider  # noqa: E402
 from boneio.core.manager.templates import TemplateManager  # noqa: E402
 from boneio.core.manager.virtual_switches import VirtualSwitchManager  # noqa: E402
-from boneio.exceptions import HIDDEN, NEEDS_RESTART, ConfigurationException, ReloadFailed, reason_of  # noqa: E402
+from boneio.exceptions import HIDDEN, NEEDS_RESTART, ConfigurationException, NotApplied, ReloadFailed, reason_of  # noqa: E402
 
 THERMOSTAT = {"id": "heating", "platform": "thermostat", "sensor_id": "t1", "output_id": "fan"}
 GATE = {"id": "gate", "platform": "gate_cover", "pulse_output": "fan"}
@@ -514,6 +514,24 @@ async def test_a_schedule_that_cannot_work_costs_no_other(house, monkeypatch):
     scheduler.stop()
 
 
+async def test_a_schedule_that_cannot_be_planned_is_told_once_the_clock_is_set(house):
+    house.sun = MagicMock(configured=False)
+    house.sun.clock_ready.return_value = False
+    house.append_task = MagicMock()
+    house.parse_actions = lambda _pin, actions: actions
+    sunset = {"id": "eve", "trigger": {"type": "sun", "event": "sunset"}, "actions": [{"action": "mqtt"}]}
+    scheduler = Scheduler(house, [sunset])
+    house.sun.clock_ready.return_value = False
+    await scheduler.start()
+    house.keep_failed.assert_not_called()
+    house.sun.clock_ready.return_value = True
+    scheduler._next_fire = MagicMock(side_effect=NotApplied("no location is set"))
+    scheduler._plan()
+    house.keep_failed.assert_called_once_with({("schedule", "schedule"): ["schedule 'eve': no location is set"]})
+    scheduler._plan()  # every minute from then on
+    house.keep_failed.assert_called_once()
+
+
 async def test_schedules_added_to_a_controller_that_had_none_are_armed_and_the_wrong_ones_told_of(house, monkeypatch):
     house.parse_actions = lambda _id, actions: actions
     house.loop = asyncio.get_running_loop()
@@ -587,12 +605,13 @@ async def test_an_input_whose_pin_is_not_read_is_named(house, monkeypatch):
     house.parse_actions = lambda _pin, actions: actions
     inputs = InputManager(house, event_pins=[{"id": "bell", "pin": "P8_7"}, {"id": "no_pin"}],
                           binary_pins=[{"boneio_input": "IN_02", "pin": "P8_12"}])
-    assert inputs.silent() == ["bell", "no_pin", "in_02"]  # the lines are not requested yet
+    assert inputs.failed_at_start["input", "input"] == ["event 'no_pin': no pin"]
+    assert inputs.silent() == ["bell", "in_02"]  # the lines are not requested yet
     monkeypatch.setattr(gpio, "_running", True)
     (bell, door) = [definition.chip for definition in gpio._inputs]
     assert bell != door
     monkeypatch.setattr(gpio, "_requests", {bell: MagicMock()})
-    assert inputs.silent() == ["no_pin", "in_02"]  # the other chip was refused
+    assert inputs.silent() == ["in_02"]  # the other chip was refused
 
 
 # ── the manager ──────────────────────────────────────────────────────────
@@ -774,6 +793,12 @@ async def test_files_that_do_not_load_fail_every_section_asked_for(manager, aske
     assert set(manager.failed_reloads) == sections
     for why in manager.failed_reloads.values():
         assert "hunter2" in why and why.for_readers == "config.yaml, line 9"
+
+
+async def test_files_that_do_not_load_are_no_reason_a_reload_could_not_take_back(manager):
+    manager._config_helper.reload_config = MagicMock(side_effect=ConfigurationException("config.yaml, line 9"))
+    await manager.reload_config(["pca9685", "no_such_section", "cover"])
+    assert list(manager.failed_reloads) == ["cover"]
 
 
 async def test_an_error_nobody_worded_for_readers_is_not_the_message_of_a_failed_load(manager):

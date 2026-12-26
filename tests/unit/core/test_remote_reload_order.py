@@ -38,6 +38,7 @@ CONFIG = {
 def _manager() -> tuple[Manager, dict]:
     manager = Manager.__new__(Manager)
     manager._pending_delayed_actions = {}
+    manager._reload_reasons = {}
     manager.sun = None
     manager.canopen = None
     manager._event_bus = MagicMock()

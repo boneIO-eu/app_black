@@ -65,6 +65,18 @@ def test_a_text_handed_on_by_a_helper_is_told(log):
     assert [line["message"] for line in log.said()] == ["The port is gone", "No answer from …"]
 
 
+def test_the_words_are_looked_for_only_near_the_code_that_logs(log):
+    def deeper(message, calls):
+        if calls:
+            deeper(message, calls - 1)
+        else:
+            log.logger.warning(message)
+
+    deeper("a caller far away has these words", 20)
+    (line,) = log.said()
+    assert line["message"] is None and line["function"] == "deeper"
+
+
 def test_what_kind_of_error_it_was_is_told(log):
     log.logger.error("Cannot connect to %s: %s", "10.0.0.5", ConnectionRefusedError(errno.ECONNREFUSED, SECRET))
     log.logger.error("Refused: %s", ValueError(SECRET))

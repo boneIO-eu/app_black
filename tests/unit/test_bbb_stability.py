@@ -130,8 +130,8 @@ async def test_mixed_registration_subscribes_once():
     manager._config_helper.get_config.return_value = {"remote_inputs": [early, late]}
     await Manager.register_remote_inputs(manager, early_ids={"peer"})
     await Manager.register_remote_inputs(manager, early_ids={"peer"}, remaining=True)
-    manager.inputs.register_startup_inputs.assert_awaited_once_with(manager.remote_devices, [early])
-    manager.inputs.register_remote_inputs.assert_called_once_with(manager.remote_devices, [late], None)
+    manager.inputs.register_startup_inputs.assert_awaited_once_with(manager.remote_devices, [early], [])
+    manager.inputs.register_remote_inputs.assert_called_once_with(manager.remote_devices, [late], [])
     manager.inputs._remote_registrar.start.assert_awaited_once()
     manager.canopen.sync_module_modes.assert_awaited_once()
 

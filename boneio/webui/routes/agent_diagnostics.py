@@ -51,9 +51,12 @@ def _problem(what: str, do: str, since: str | None = None) -> dict[str, str]:
 
 
 def _names(names: Iterable[str], most: int = 8) -> str:
-    known = list(names)
+    return _listed([f"'{name}'" for name in names], most)
+
+
+def _listed(known: list[str], most: int = 8) -> str:
     more = f" and {len(known) - most} more" if len(known) > most else ""
-    return ", ".join(f"'{name}'" for name in known[:most]) + more
+    return ", ".join(known[:most]) + more
 
 
 def _for(seconds: float) -> str:
@@ -62,32 +65,40 @@ def _for(seconds: float) -> str:
     return f"{days} d {hours} h" if days else f"{hours} h {minutes} min" if hours else f"{minutes} min"
 
 
+def _dead_outputs(manager: Any) -> list[str]:
+    """The outputs that do not work for want of their expander."""
+    return [error.get("name") or error.get("id") for error in manager._hardware_errors if error.get("type") == "output"]
+
+
 def _hardware(manager: Any) -> Found:
-    found, outputs = [], []
+    found, expanders = [], []
     for error in manager._hardware_errors:
         kind, name = error.get("type"), error.get("name") or error.get("id")
         address = error.get("address")
         where = f" at address 0x{address:02X}" if isinstance(address, int) else ""
         why = f": {error['error'].told()}" if isinstance(error.get("error"), Reason) else ""
-        if kind == "output":
-            outputs.append(name)
-        elif kind == "expander":
-            found.append(_problem(
-                f"output expander '{error.get('id')}'{where} did not answer at the start; its outputs do not work",
-                "The person switches the controller off and on. If it is still so and the expander is the controller's "
-                "own, it is a fault for boneIO support; one that was added: check its wiring and address.",
-            ))
+        if kind == "expander":
+            expanders.append(f"'{error.get('id')}'{where}")
         elif kind == "display":
             found.append(_problem("the display did not start", "The person restarts the controller; if it has no "
                                   "display, turn it off in the oled section."))
-        elif kind != "power":  # that one is told by _supply
+        elif kind == "sensor":
             found.append(_problem(
                 f"{error.get('sensor_type', kind)} sensor '{name}'{where} does not work{why}",
                 "Check its section (lm75, mcp9808, ina219, ina226) and wiring; it is set up again at a restart.",
             ))
-    if outputs:
-        found.append(_problem(f"outputs without their expander do not work: {_names(outputs)}",
-                              "Put the expander right; or correct kind and the expander's id in the output section."))
+    dead = _dead_outputs(manager)
+    if expanders:
+        without = f"; without it these outputs do not work: {_names(dead)}" if dead else ""
+        found.insert(0, _problem(
+            f"output expander {', '.join(expanders)} did not answer at the start{without}",
+            "The person switches the controller off and on. If it is still so and the expander is the controller's "
+            "own, it is a fault for boneIO support; one that was added: check its wiring and address.",
+        ))
+    elif dead:
+        found.append(_problem(f"outputs without their expander do not work: {_names(dead)}",
+                              "Correct kind and the expander's id in the output section, or restart the controller if "
+                              "the expander was only added now."))
     return found
 
 
@@ -124,13 +135,25 @@ def _clock(manager: Any) -> Found:
                      "In the panel: Settings > Device > Time zone.")]
 
 
+#: Sections whose entries need outputs: without them they fail for no fault of their own.
+_NEEDS_OUTPUTS = frozenset({
+    "output", "cover", "cover_group", "template", "irrigation", "schedule", "virtual_energy_sensor",
+})
+
+
 def _configuration(manager: Any) -> Found:
+    dead = _dead_outputs(manager)
+    follows: dict[str, None] = {}
     # One broken file is the reason of every section that was to be reloaded.
     sections: dict[str, list[str]] = {}
-    for section, why in manager.failed_reloads.items():
-        if not why.restart:
-            sections.setdefault(why.told(), []).append(entry_sections(section))
-    return [
+    # Outputs without their expander are named with it already, so what follows from them comes first.
+    for section, why in sorted(manager.failed_reloads.items(), key=lambda item: bool(dead) and item[0] == "output"):
+        told = [part.told() for part in why.parts if not part.restart]
+        if dead and section in _NEEDS_OUTPUTS:
+            follows.update(dict.fromkeys(told))
+        elif told:
+            sections.setdefault("; ".join(told), []).append(entry_sections(section))
+    found = [
         _problem(
             told,
             f"Correct the entry named, in section {', '.join(names)}, and save it again; where your key may not "
@@ -139,12 +162,20 @@ def _configuration(manager: Any) -> Found:
         )
         for told, names in sections.items()
     ]
+    if follows:
+        found.insert(0, _problem(
+            f"most likely for want of the outputs that do not work: {'; '.join(follows)}",
+            "Change nothing in these entries. Put the outputs right first, then diagnose again: what is still listed "
+            "has a fault of its own.",
+        ))
+    return found
 
 
 def _restart(manager: Any) -> Found:
     waiting = dict.fromkeys(sorted(manager.config_helper.restart_required_sections))
-    told = [f"{why.told()} (section {entry_sections(section)})"
-            for section, why in manager.failed_reloads.items() if why.restart and section not in waiting]
+    told = [f"{part.told()} (section {entry_sections(section)})"
+            for section, why in manager.failed_reloads.items() if section not in waiting
+            for part in why.parts if part.restart]
     if waiting:
         told.insert(0, f"saved changes in {', '.join(waiting)} run only after a restart")
     if not told:
@@ -224,13 +255,13 @@ def _remote_devices(manager: Any) -> Found:
         elif device.reachable is not None:
             trouble = _LINKS.get(getattr(device, "link", None))
             if trouble is None:
-                offline.append(device.name)
+                offline.append(f"'{device.name}'" + (f" (since {at(device.lost_at)})" if device.lost_at else ""))
             else:
                 found.append(_problem(f"the controller '{device.name}' {trouble}",
                                       "In the panel: Settings > Connections > Remote Devices.",
                                       device.since.astimezone().strftime("%Y-%m-%d %H:%M:%S")))
     if offline:
-        found.append(_problem(f"remote devices {_names(offline)} cannot be reached: their outputs and inputs do nothing",
+        found.append(_problem(f"remote devices cannot be reached, their outputs and inputs do nothing: {_listed(offline)}",
                               "Check that each has power and is on the network (or on the CAN bus), and its address in "
                               "remote_devices."))
     if lost:
@@ -302,7 +333,7 @@ async def problems(
 ) -> dict:
     """The warnings and errors logged of late, without the values in them."""
     lines, left_out = PROBLEMS.recent(hours * 3600, limit)
-    quiet = logging.getLogger().getEffectiveLevel() > logging.WARNING
+    quiet = any(logging.getLogger(name).getEffectiveLevel() > logging.WARNING for name in (None, "boneio"))
     return {
         "lines": lines,
         **({"older_not_shown": left_out} if left_out else {}),

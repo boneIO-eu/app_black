@@ -21,4 +21,11 @@ describe('HardwareErrors - what a start left out of config.yaml', () => {
     for (const said of ['event', 'btn', 'actions.single[0]', 'boneio_output']) expect(text).toContain(said);
     for (const words of [en, pl]) expect(words.system_update.config_left_out[kind]).toContain('{{id}}');
   });
+
+  it('shows an entry that did not come up in the words of the controller', () => {
+    render(<HardwareErrors errors={[{
+      type: 'config', section: 'cover', id: 'cover', message: "cover 'blind': open relay 'up' not found (config.yaml, cover)",
+    }]} />);
+    expect(screen.getByText(/open relay 'up' not found/)).toBeTruthy();
+  });
 });

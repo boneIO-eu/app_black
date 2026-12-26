@@ -20,7 +20,7 @@ from boneio.components.virtual_switch import VirtualSwitch
 from boneio.const import VIRTUAL_SWITCH
 from boneio.core.messaging.dispatch import PRIVATE_META_KEY
 from boneio.core.utils.naming import resolve_id
-from boneio.exceptions import EntriesFailed, Reason, reason_of
+from boneio.exceptions import EntriesFailed, FailedAtStart, Reason, StartErrors, goes_on, reason_of
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
@@ -45,6 +45,8 @@ class VirtualSwitchManager:
         self._manager = manager
         self._switches: dict[str, VirtualSwitch] = {}
         self._entries: dict[str, dict] = {}
+        #: Why switches did not come up with the controller.
+        self.failed_at_start: FailedAtStart = {(VIRTUAL_SWITCH, VIRTUAL_SWITCH): StartErrors()}
         if config:
             self.configure(config)
 
@@ -52,13 +54,13 @@ class VirtualSwitchManager:
         """Build the switches, restoring the state of the ones that ask for it.
 
         One left out is added to ``errors``, and so is one whose actions
-        cannot be read; without ``errors`` the latter is raised.
+        cannot be read; at a start, without ``errors``, the latter is raised.
 
         The manager calls this after binding the object to
         ``manager.virtual_switches``: an action that targets another switch is
         resolved through that attribute, so it has to exist by then.
         """
-        reloading, errors = errors is not None, [] if errors is None else errors
+        errors = self.failed_at_start[VIRTUAL_SWITCH, VIRTUAL_SWITCH] if errors is None else errors
         for entry in config:
             # An explicit id wins; otherwise it is made from the name, so that
             # `name: Nie ma nas w domu` is enough and the config says the same
@@ -118,7 +120,7 @@ class VirtualSwitchManager:
             try:
                 switch.set_actions(self._manager.parse_actions(pin=switch.id, actions=raw))
             except Exception as err:
-                if not reloading:
+                if not goes_on(err, errors):
                     raise
                 _LOGGER.exception("Could not set the actions of virtual switch '%s'", switch.id)
                 errors.append(reason_of(err, f"virtual switch '{switch.id}': its actions"))

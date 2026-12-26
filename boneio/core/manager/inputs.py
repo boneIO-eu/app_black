@@ -39,7 +39,16 @@ from boneio.const import (
 from boneio.core.cause import caused, current, resumed
 from boneio.core.config.yaml_util import section_as_started
 from boneio.core.manager.remote_input_registrar import RemoteInputRegistrar
-from boneio.exceptions import EntriesFailed, GPIOInputException, NotApplied, reason_of
+from boneio.exceptions import (
+    EntriesFailed,
+    FailedAtStart,
+    GPIOInputException,
+    NotApplied,
+    Reason,
+    StartErrors,
+    goes_on,
+    reason_of,
+)
 from boneio.integration.homeassistant import (
     ha_binary_sensor_availabilty_message,
     ha_event_availabilty_message,
@@ -169,11 +178,15 @@ class InputManager:
         # -> monotonic deadline. Kept apart from _inputs so a reload keeps it.
         self._muted_until: dict[str, float] = {}
 
+        #: Why inputs did not come up with the controller.
+        self.failed_at_start: FailedAtStart = {
+            ("input", "input"): StartErrors(), ("threshold", "threshold"): StartErrors()
+        }
         # Configure inputs
-        self._configure_inputs()
+        self._configure_inputs(errors=self.failed_at_start["input", "input"])
         # Thresholds are inputs fed by sensors; their actions target the
         # outputs, covers and virtual switches the manager built before this.
-        self.register_thresholds(thresholds)
+        self.register_thresholds(thresholds, self.failed_at_start["threshold", "threshold"])
 
         # Register global input event listener
         # This catches all input events (entity_id="" means all entities)
@@ -196,8 +209,8 @@ class InputManager:
 
         Args:
             reload_config: If True, update existing inputs
-            errors: What failed is added here, whatever it was, and the other
-                inputs are configured.
+            errors: What failed is added here and the other inputs are
+                configured; see ``goes_on``.
         """
 
         def get_input_id_from_gpio(gpio: dict, pin: str) -> str:
@@ -217,6 +230,8 @@ class InputManager:
             if input_id in self._inputs:
                 if not reload_config:
                     _LOGGER.warning("Input %s is already configured. Omitting it.", input_id)
+                    if errors is not None:
+                        raise NotApplied("two inputs have this id; the first one is used")
                     return True
                 # During reload, we want to update existing inputs - don't block
                 return False
@@ -248,7 +263,7 @@ class InputManager:
 
             if check_if_input_configured(input_id):
                 return
-            if errors is not None:
+            if errors is not None and reload_config:
                 if input_id in configured:
                     raise NotApplied("two inputs have this id; the first one is used")
                 configured.add(input_id)
@@ -273,10 +288,12 @@ class InputManager:
                 existing_input=existing_input,
                 actions=self._manager.parse_actions(pin, gpio_copy.pop(ACTIONS, {})),
             )
+            if input_device is None and errors is not None:
+                raise NotApplied(f"its pin {pin} cannot be used")
 
             if input_device:
                 self._inputs[input_device.id] = input_device
-                if errors is not None:
+                if errors is not None and reload_config:
                     from boneio.hardware.gpio.input import get_gpio_manager
 
                     # The lines are requested once, at the start, and an input stays on the one it was made for.
@@ -303,7 +320,7 @@ class InputManager:
                 try:
                     configure_single_input(configure_sensor_func=configure, gpio=gpio, expected_class=expected_class)
                 except Exception as err:
-                    if errors is None and not isinstance(err, GPIOInputException):
+                    if not isinstance(err, GPIOInputException) and not goes_on(err, errors):
                         raise
                     _LOGGER.error("Failed to configure %s input: %s", kind, err)
                     if errors is not None:
@@ -614,14 +631,14 @@ class InputManager:
         return list(self._inputs.values())
 
     def silent(self) -> list[str]:
-        """Ids of the event and binary_sensor entries that report nothing: not set up, or their pin is not read."""
+        """Ids of the event and binary_sensor inputs that are set up and report nothing: their line is not read."""
         from boneio.hardware.gpio.input import get_gpio_manager
 
         found = []
         for gpio in [*self._event_pins, *self._binary_pins]:
             input_id = str(gpio.get(ID) or str(gpio.get("boneio_input") or "").lower() or gpio.get(PIN) or "")
             device = self._inputs.get(input_id)
-            if device is None or not get_gpio_manager().reads(device.pin):
+            if device is not None and get_gpio_manager().is_unread(device.pin):
                 found.append(input_id)
         return found
 
@@ -1273,10 +1290,12 @@ class InputManager:
         input_device.area = area
         self._announce_input(input_id, input_device)
 
-    async def register_startup_inputs(self, devices: Any, entries: list[dict[str, Any]]) -> None:
+    async def register_startup_inputs(
+        self, devices: Any, entries: list[dict[str, Any]], errors: list[str] | None = None
+    ) -> None:
         """Keep the loop responsive while binding a whole remote board."""
         deadline = time.monotonic() + 0.015
-        for _ in self._remote_registrar.register_steps(self._inputs, devices, entries):
+        for _ in self._remote_registrar.register_steps(self._inputs, devices, entries, errors):
             if time.monotonic() >= deadline:
                 await asyncio.sleep(0)
                 deadline = time.monotonic() + 0.015

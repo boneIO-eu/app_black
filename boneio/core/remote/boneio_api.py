@@ -623,6 +623,7 @@ class BoneioApiDevice(RemoteDevice):
         if link is self.link:
             return
         self.link, self._link_at = link, time.monotonic()
+        self._note_reached(link is LinkState.CONNECTED)
         if link is LinkState.NOT_PAIRED:
             _LOGGER.warning("Remote device '%s' (%s): not paired; pair it in Settings > Connections > Remote devices",
                             self.id, self._host)

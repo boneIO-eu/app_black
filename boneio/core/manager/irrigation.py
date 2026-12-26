@@ -12,7 +12,7 @@ from boneio.const import NEXT_VALVE, ON, PAUSE, RESUME
 from boneio.core.config.config_helper import same_section
 from boneio.core.config.yaml_util import ids_unread, section_as_started
 from boneio.core.utils.timeperiod import parse_time_to_seconds
-from boneio.exceptions import Reason, joined, raise_failed, reason_of
+from boneio.exceptions import FailedAtStart, Reason, StartErrors, joined, raise_failed, reason_of
 from boneio.integration.homeassistant import (
     _ha_irrigation_device,
     ha_irrigation_button_message,
@@ -47,13 +47,21 @@ class IrrigationManager:
         # and its messages go to whatever handler was registered last.
         self._topic_handlers: dict[str, Callable[[str, str], Awaitable[None]]] = {}
 
+        #: Why controllers, or parts of them, did not come up with the application.
+        self.failed_at_start: FailedAtStart = {
+            (section, "irrigation"): StartErrors() for section in ("irrigation", "template")
+        }
         self._initialize(irrigation_config)
 
         _LOGGER.info("IrrigationManager initialized with %d controllers", len(self._controllers))
 
     def _initialize(self, irrigation_config: list[dict[str, Any]]) -> None:
         for cfg in irrigation_config:
-            ctrl = self._build_controller(cfg, [])
+            problems: list[str] = []
+            ctrl = self._build_controller(cfg, problems)
+            if problems:
+                section = "template" if cfg.get("platform") == "irrigation" else "irrigation"
+                self.failed_at_start[section, "irrigation"].append(joined(problems, f"irrigation '{cfg.get('id') or ''}'"))
             if ctrl is None:
                 continue
             self._controllers[ctrl.id] = ctrl

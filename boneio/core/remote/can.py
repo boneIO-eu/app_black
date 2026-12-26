@@ -303,6 +303,7 @@ class CANInputDevice(RemoteDevice):
 
     def set_online(self, online: bool) -> None:
         self.is_online = online
+        self._note_reached(online)
 
     def feed_states(self, states: list[int], publish_only: bool) -> None:
         """States of inputs 1..n, in order."""

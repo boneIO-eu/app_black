@@ -336,7 +336,8 @@ async def test_a_mistyped_action_is_told_by_a_reload_and_the_old_one_goes_on(app
         before = settings(ctl.manager)
         why = await reload(ctl.manager, MISTYPED)
         assert "event 'btn': " in why["event"] and "boneio_output" in why["event"]
-        assert settings(ctl.manager) == before and ctl.manager._hardware_errors == []
+        assert settings(ctl.manager) == before
+        assert ["btn" in shown["message"] for shown in ctl.manager.shown_errors] == [True]
 
 
 async def test_a_mistyped_action_left_out_at_a_start_is_shown_until_it_is_put_right(application):
@@ -344,12 +345,13 @@ async def test_a_mistyped_action_left_out_at_a_start_is_shown_until_it_is_put_ri
         manager = ctl.manager
         held = settings(manager)["input 'btn'"]["_actions"]
         assert held["single"] == [] and held["double"]
-        shown = [(e["section"], e["id"], e["place"]) for e in manager._hardware_errors]
+        shown = [(e["section"], e["id"], e["place"]) for e in manager.shown_errors]
         assert shown == [("event", "btn", "actions.single[0]")]
 
         assert "event" in await reload(manager, MISTYPED)
-        assert len(manager._hardware_errors) == 1
+        (shown,) = manager.shown_errors  # told once, now as the reload found it
+        assert shown["section"] == "input" and "event 'btn': event[0].actions.single[0].boneio_output" in shown["message"]
 
         assert await reload(manager, WRITTEN) == {}
-        assert manager._hardware_errors == []
+        assert manager.shown_errors == []
         assert settings(manager)["input 'btn'"]["_actions"]["single"]

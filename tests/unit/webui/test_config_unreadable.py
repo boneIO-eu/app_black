@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import FastAPI, HTTPException, Request
@@ -293,7 +294,9 @@ async def test_the_manager_tells_place_and_reason_apart(device):
     config.write_text(config.read_text() + "mqtt:\n  password: !!hunter2\n", encoding="utf-8")
     manager = Manager.__new__(Manager)
     manager._config_helper = device.helper
-    manager._reload_reasons = {}
+    manager._reload_reasons, manager._hardware_errors = {}, []
+    for part in ("outputs", "covers", "inputs", "modbus", "sensors", "irrigation", "display"):
+        setattr(manager, part, MagicMock())
     result = await manager._reload_config_locked(["remote_devices"])
     assert "hunter2" not in manager.failed_reloads["remote_devices"].for_readers
     assert "hunter2" not in result["message"] and "hunter2" in result["reason"]

@@ -499,9 +499,9 @@ class GpioManager:
         key = (pin_info["chip"], pin_info["line"])
         return key in self._detectors
 
-    def reads(self, pin: str) -> bool:
-        """Whether changes of ``pin`` reach a registered input: the lines of its chip may have been refused."""
-        return self._running and self.is_pin_registered(pin) and PINS[pin]["chip"] in self._requests
+    def is_unread(self, pin: str) -> bool:
+        """Whether ``pin`` was registered and its changes are not read: the lines of its chip were refused."""
+        return self.is_pin_registered(pin) and not (self._running and PINS[pin]["chip"] in self._requests)
 
     @property
     def is_running(self) -> bool:

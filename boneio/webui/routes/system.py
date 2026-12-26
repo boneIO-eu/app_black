@@ -681,7 +681,8 @@ async def get_hardware_errors():
     Get hardware initialization errors.
     
     Returns list of hardware errors that occurred during startup,
-    such as I2C communication failures with MCP23017/PCF8575/PCA9685.
+    such as I2C communication failures with MCP23017/PCF8575/PCA9685,
+    and the entries of the configuration that do not work.
     
     Returns:
         Dictionary with errors list.
@@ -689,9 +690,7 @@ async def get_hardware_errors():
     errors = []
     
     if _app_state and hasattr(_app_state, 'manager'):
-        manager = _app_state.manager
-        hw_errors = getattr(manager, '_hardware_errors', [])
-        errors.extend(hw_errors)
+        errors.extend(getattr(_app_state.manager, "shown_errors", []))
     
     return {"errors": errors}
 

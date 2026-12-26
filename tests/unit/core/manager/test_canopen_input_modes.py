@@ -135,6 +135,7 @@ async def test_registering_remote_inputs_syncs_modes():
     from boneio.core.manager.manager import Manager
 
     mgr = Manager.__new__(Manager)
+    mgr._reload_reasons = {}
     mgr._config_helper = MagicMock()
     mgr._config_helper.get_config.return_value = {"remote_inputs": []}
     mgr.inputs = MagicMock()

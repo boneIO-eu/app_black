@@ -199,6 +199,7 @@ class Zigbee2MQTTDevice(RemoteDevice):
     async def start(self, message_bus: MessageBus) -> None:
         """Listen to the bridge. Returns at once: the broker may not be up."""
         self._bus = message_bus
+        self._note_reached(self.bridge_online)
         await message_bus.subscribe_and_listen(f"{self.base_topic}/#", self._on_message, retain_aware=True)
 
     async def stop(self) -> None:
@@ -347,6 +348,7 @@ class Zigbee2MQTTDevice(RemoteDevice):
         if rest == "bridge/state":
             was_online = self.bridge_online
             self.bridge_online = state_word(payload) == "online"
+            self._note_reached(self.bridge_online)
             if not self.bridge_online:
                 self._asked.clear()
                 self._gets.clear()

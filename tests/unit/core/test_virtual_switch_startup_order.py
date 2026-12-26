@@ -46,6 +46,8 @@ def build(monkeypatch):
     class Inputs:
         """Parses an input's actions at construction, as InputManager does."""
 
+        failed_at_start: dict = {}
+
         def __init__(self, manager, **_kwargs):
             parsed["input"] = manager.parse_actions("IN_01", INPUT_ACTIONS)
 

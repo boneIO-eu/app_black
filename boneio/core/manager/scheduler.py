@@ -41,7 +41,7 @@ from boneio.core.manager.action_conditions import (
 )
 from boneio.core.utils.naming import resolve_id
 from boneio.core.utils.sun import FACADE_EVENTS
-from boneio.exceptions import EntriesFailed, NotApplied, Reason, reason_of
+from boneio.exceptions import EntriesFailed, FailedAtStart, NotApplied, Reason, StartErrors, goes_on, reason_of
 
 if TYPE_CHECKING:
     from boneio.core.manager import Manager
@@ -278,22 +278,26 @@ class Scheduler:
         self._warned_clock = False
         self._skipped_today: set[str] = set()
         self._warned_facades: set[str] = set()
-        self._load(schedules or [])
+        # Whether the schedules that cannot be planned are still to be told of.
+        self._plan_untold = False
+        #: Why schedules did not come up with the controller.
+        self.failed_at_start: FailedAtStart = {("schedule", "schedule"): StartErrors()}
+        self._load(schedules or [], self.failed_at_start["schedule", "schedule"])
 
     # ── configuration ────────────────────────────────────────────────────
 
     def _load(self, schedules: list[dict], errors: list[str] | None = None) -> None:
         """Build entries and parse their actions once.
 
-        What fails is added to ``errors``, whatever it was, and the other
-        schedules are built; without it the first failure is raised.
+        What fails is added to ``errors`` and the other schedules are built;
+        see ``goes_on``.
         """
         self._entries = []
         for index, config in enumerate(schedules or []):
             try:
                 self._load_entry(config, index, errors)
             except Exception as err:
-                if errors is None:
+                if not goes_on(err, errors):
                     raise
                 schedule_id = config.get("id") or config.get("name") or ""
                 _LOGGER.exception("Could not set up schedule '%s'", schedule_id)
@@ -571,6 +575,7 @@ class Scheduler:
         if not self._entries:
             return
         self._catch_up()
+        self._plan_untold = errors is None
         self._plan(errors)
         self.publish_discovery()
         self.announce_all()
@@ -636,10 +641,19 @@ class Scheduler:
         return False
 
     def _plan(self, errors: list[str] | None = None) -> None:
-        """Make each enabled schedule's armed timer match its next firing; ``errors`` gets those that have none."""
+        """Make each enabled schedule's armed timer match its next firing; ``errors`` gets those that have none.
+
+        While the clock is not set nothing can be planned: then the first plan
+        that can be made tells the manager of them.
+        """
         now = datetime.now().astimezone()
         if not self._clock_ready(now):
+            self._plan_untold = self._plan_untold or errors is not None
             return
+        late = self._plan_untold and errors is None
+        self._plan_untold = False
+        if late:
+            errors = []
 
         for entry in self._entries:
             if not entry.enabled:
@@ -689,6 +703,9 @@ class Scheduler:
             # value from the same place.
             self._announce(entry)
             self._notify_panel(entry)
+
+        if late and errors:
+            self._manager.keep_failed({("schedule", "schedule"): errors})
 
     def _next_fire(self, entry: _Entry, now: datetime) -> datetime | None:
         """The next instant this schedule should fire, or None if not soon.

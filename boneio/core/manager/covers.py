@@ -18,7 +18,7 @@ from boneio.core.cause import caused
 from boneio.core.config.yaml_util import section_as_started
 from boneio.core.utils import TimePeriod, ensure_time_period, strip_accents
 from boneio.core.utils.util import registered_id
-from boneio.exceptions import CoverConfigurationException, Reason, raise_failed, reason_of
+from boneio.exceptions import CoverConfigurationException, FailedAtStart, Reason, StartErrors, goes_on, raise_failed, reason_of
 from boneio.integration import ha_cover_availabilty_message
 from boneio.integration.homeassistant import ha_cover_with_tilt_availabilty_message, set_meta
 
@@ -61,9 +61,9 @@ class CoverManager:
         self._group_specs: dict[str, tuple] = {}
         self._config_covers = cover_config
 
-        # Configure covers if outputs exist
-        if self._manager.outputs.get_all_outputs():
-            self._configure_covers()
+        #: Why covers did not come up with the controller.
+        self.failed_at_start: FailedAtStart = {(COVER, COVER): StartErrors()}
+        self._configure_covers(errors=self.failed_at_start[COVER, COVER])
 
         _LOGGER.info("CoverManager initialized with %d covers", len(self._covers))
 
@@ -72,8 +72,8 @@ class CoverManager:
 
         Args:
             reload_config: If True, reload configuration from file
-            errors: What failed is added here, whatever it was, and the other
-                covers are configured.
+            errors: What failed is added here and the other covers are
+                configured; see ``goes_on``.
         """
         # Reload configuration if requested
         if reload_config:
@@ -204,7 +204,7 @@ class CoverManager:
                 )
 
             except Exception as err:
-                if errors is None and not isinstance(err, CoverConfigurationException):
+                if not isinstance(err, CoverConfigurationException) and not goes_on(err, errors):
                     raise
                 _LOGGER.error("Failed to configure cover %s: %s", _id, err)
                 if errors is not None:

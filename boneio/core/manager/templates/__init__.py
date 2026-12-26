@@ -17,12 +17,15 @@ from boneio.core.config.yaml_util import ids_unread, section_as_started
 from boneio.core.manager.templates.alarm import AlarmManager, _hash_plain_codes
 from boneio.core.manager.templates.gate_cover import GateCoverManager
 from boneio.core.manager.templates.thermostat import ThermostatManager
-from boneio.exceptions import EntriesFailed, Reason, joined, reason_of
+from boneio.exceptions import EntriesFailed, FailedAtStart, Reason, StartErrors, joined, reason_of
 
 if TYPE_CHECKING:
     from boneio.core.manager.manager import Manager
 
 _LOGGER = logging.getLogger(__name__)
+
+#: What an entry of each platform is called when it is told of.
+_KINDS = {"thermostat": "thermostat", "alarm_control_panel": "alarm panel", "gate_cover": "gate cover"}
 
 
 class TemplateManager:
@@ -52,22 +55,27 @@ class TemplateManager:
             entry.get("id") for entry in template_config if entry.get("platform") == "alarm_control_panel"
         }
 
+        #: Why entries, or parts of them, did not come up with the controller.
+        self.failed_at_start: FailedAtStart = {("template", "template"): StartErrors()}
+        errors = self.failed_at_start["template", "template"]
+        managers = {
+            "thermostat": self._thermostats, "alarm_control_panel": self._alarms, "gate_cover": self._gates,
+        }
         for entry in template_config:
             platform = entry.get("platform", "")
+            if platform not in managers:
+                _LOGGER.warning("Unknown template platform: %s", platform)
+                continue
+            of = f"{_KINDS[platform]} '{entry.get('id') or ''}'"
             try:
-                if platform == "thermostat":
-                    self._configure(self._thermostats, entry)
-                elif platform == "alarm_control_panel":
-                    self._configure(self._alarms, entry)
-                elif platform == "gate_cover":
-                    self._configure(self._gates, entry)
-                else:
-                    _LOGGER.warning("Unknown template platform: %s", platform)
+                self._configure(managers[platform], entry)
+                errors += [joined([what], of) for what in self._built[platform, entry["id"]][2]]
             except Exception as err:
                 _LOGGER.error(
                     "Failed to configure template '%s' (%s): %s",
                     entry.get("id", "?"), platform, err,
                 )
+                errors.append(reason_of(err, of))
 
         _LOGGER.info(
             "TemplateManager initialized: %d thermostats, %d alarm panels, %d gate covers",
@@ -306,9 +314,9 @@ class TemplateManager:
 
         config = self._manager._config_helper.get_config()
         kinds = {
-            "thermostat": ("thermostat", self._thermostats),
-            "alarm_control_panel": ("alarm panel", self._alarms),
-            "gate_cover": ("gate cover", self._gates),
+            "thermostat": (_KINDS["thermostat"], self._thermostats),
+            "alarm_control_panel": (_KINDS["alarm_control_panel"], self._alarms),
+            "gate_cover": (_KINDS["gate_cover"], self._gates),
         }
         errors: list[str] = []
         # Irrigation is IrrigationManager's, though it stands in this section.
