@@ -63,6 +63,19 @@ def _is_set(value: Any) -> bool:
     return bool(value) if isinstance(value, str) else isinstance(value, int | float) and not isinstance(value, bool)
 
 
+def _mask_all(value: Any) -> Any:
+    """Everything in an alarm's codes but the names, whatever its shape: someone may have written it otherwise."""
+    if isinstance(value, dict):
+        return {
+            MASK if any(char.isdigit() for char in str(key)) else key:
+                item if key == "name" and isinstance(item, str) else _mask_all(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_mask_all(item) for item in value]
+    return MASK if _is_set(value) else value
+
+
 def _walk_mask(value: Any, extra: frozenset[str] = frozenset()) -> Any:
     """Recursively copy a structure, replacing secret values with the mask.
 
@@ -76,8 +89,11 @@ def _walk_mask(value: Any, extra: frozenset[str] = frozenset()) -> Any:
     if isinstance(value, dict):
         masked: dict[Any, Any] = {}
         for key, item in value.items():
-            secret = is_secret_key(key) or (isinstance(key, str) and key.strip().lower() in extra)
-            if secret and _is_set(item):
+            name = key.strip().lower() if isinstance(key, str) else ""
+            secret = name in SECRET_KEYS or name in extra
+            if "code" in extra and name in ("code", "codes"):
+                masked[key] = _mask_all(item)
+            elif secret and _is_set(item):
                 masked[key] = MASK
             else:
                 masked[key] = _walk_mask(item, extra)
@@ -198,8 +214,8 @@ def collect_secrets(config: Any) -> set[str]:
     def _walk(value: Any) -> None:
         if isinstance(value, dict):
             for key, item in value.items():
-                if is_secret_key(key) and isinstance(item, str) and item:
-                    found.add(item)
+                if is_secret_key(key) and _is_set(item):
+                    found.add(str(item))
                 else:
                     _walk(item)
         elif isinstance(value, list):

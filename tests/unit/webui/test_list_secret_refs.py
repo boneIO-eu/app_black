@@ -12,7 +12,7 @@ import yaml
 
 from boneio.core.auth.api_keys import KeyScope
 from boneio.core.config.secret_masking import MASK
-from boneio.core.config.yaml_util import load_config_from_file, load_yaml_file
+from boneio.core.config.yaml_util import load_config_from_file, load_yaml_file, update_config_section
 from boneio.webui.routes import config_core
 from boneio.webui.routes import proposals as proposal_routes
 from tests.unit.webui import test_mcp, test_remote_add_keeps_file
@@ -111,3 +111,18 @@ async def test_approving_a_proposed_device_keeps_the_neighbours_reference(panel)
     text = panel.config_file.read_text(encoding="utf-8")
     assert "192.168.1.50" in text
     assert "    password: !secret garage_password\n" in text and "s3cret" not in text
+
+
+def test_a_number_in_secrets_yaml_stays_a_reference(two_devices):
+    path = str(two_devices.config_file)
+    (two_devices.config_file.parent / "secrets.yaml").write_text(SECRETS.replace("shed-secret-42", "4242"), encoding="utf-8")
+    porch, shed = load_yaml_file(path)["remote_devices"]
+    assert shed["esphome_api"]["password"] == 4242
+    assert update_config_section(path, "remote_devices", [{**porch, "name": "Ganek"}, shed])["status"] == "success"
+    text, secrets = _texts(two_devices)
+    assert "    password: !secret shed_api\n" in text and "4242" not in text and secrets["shed_api"] == 4242
+
+    shed["esphome_api"]["password"] = "typed-77"
+    assert update_config_section(path, "remote_devices", [porch, shed])["status"] == "success"
+    text, secrets = _texts(two_devices)
+    assert "    password: !secret shed_api\n" in text and "typed-77" not in text and secrets["shed_api"] == "typed-77"

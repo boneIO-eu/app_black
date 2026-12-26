@@ -80,6 +80,7 @@ INSTRUCTIONS = (
     "defaults, and what follows from boneio_output or boneio_input (kind, pin, mcp_id), are filled in by the controller. "
     "After a removal, still_used_by lists what still names the removed entry (of MQTT topics only its own command "
     "topic): change that too. unknown_fields are fields the controller ignores: correct their names. "
+    "warnings tell what will not work as asked, such as a sensor not heard yet: tell the person. "
     "Durations are strings such as \"60s\" or \"500ms\". Secrets show as a "
     "mask, and sections holding them are changed in the panel only - of template, thermostats, gates (gate_cover) "
     "and irrigation are yours to change by 'changes', an alarm (alarm_control_panel) never is; boneio_describe_schema "

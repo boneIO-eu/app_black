@@ -90,7 +90,18 @@ async def test_a_save_beside_what_does_not_load_keeps_its_masked_password(device
     assert (device.files / "secrets.yaml").read_text(encoding="utf-8") == "broker: s3cret\n"
 
 
-@HOW
+async def test_a_section_with_secrets_is_repaired_in_the_panel_not_by_a_proposal(device, broken):
+    section, data, _ = await broken("secret")
+    person = SimpleNamespace(state=SimpleNamespace(user="pawel"))
+    filed = await proposals.file_proposal(section, data, "", person)
+    with pytest.raises(HTTPException) as err:
+        await proposals.approve_proposal(filed["id"], person, proposals.Approval(force=True))
+    assert err.value.status_code == 400
+    assert (await config_core.update_section_content(section, data))["status"] == "success"
+    await config_core.get_parsed_config()
+
+
+@pytest.mark.parametrize("how", ["missing", "syntax"])
 async def test_a_proposal_can_repair_what_does_not_load_once_confirmed(device, broken, how):
     section, data, names = await broken(how)
     person = SimpleNamespace(state=SimpleNamespace(user="pawel"))

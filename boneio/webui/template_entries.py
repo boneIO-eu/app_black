@@ -21,6 +21,7 @@ from boneio.const import SENSOR, TEXT_SENSOR
 from boneio.core.config.secret_masking import SECRET_KEYS
 from boneio.core.config.sections import AGENT_ENTRY_PLATFORMS, AGENT_SECRET_KEYS
 from boneio.core.utils import strip_accents
+from boneio.core.utils.timeperiod import ensure_time_period
 
 #: Said of every change that touches an alarm, whatever it is: it tells
 #: nothing about the alarm.
@@ -97,11 +98,14 @@ def alarm_op(section: str, stored: Any, op: Any) -> bool:
     if named is not None and (str(named) in alarms or str(named) not in others and _same_name(named) in like_alarms):
         return True
     added, fields, gone = op.get("add"), op.get("set"), op.get("unset")
+    waters = "irrigation" in (added.get("platform") if isinstance(added, dict) else None, next(
+        (entry.get("platform") for entry in entries if isinstance(entry, dict) and str(entry.get("id")) == str(named)), None))
     for part in (added, fields):
         for value in part if isinstance(part, list) else [part]:
             if not isinstance(value, dict):
                 continue
-            if _folded(value.get("platform")) == _folded(ALARM) or "outputs" in map(str.lower, map(str, value)):
+            # Of irrigation it is a mistake, told as one: the outputs of a water source.
+            if _folded(value.get("platform")) == _folded(ALARM) or not waters and "outputs" in map(str.lower, map(str, value)):
                 return True
     if isinstance(added, dict) and added.get("id") is not None and _same_name(added["id"]) in like_alarms:
         return True
@@ -128,7 +132,7 @@ def platform_error(section: str, op: Any) -> str | None:
 
 
 def known_sensors(manager: Any) -> list[dict]:
-    """The numeric sensors running now, by the id a thermostat or a threshold listens to."""
+    """The numeric sensors running now, by the id a thermostat or a threshold listens to, and what they read."""
     from boneio.webui.routes.sensors import _power_monitor_entries, _zigbee_sensors
 
     sensors = manager.sensors
@@ -144,16 +148,82 @@ def known_sensors(manager: Any) -> list[dict]:
     for device in manager.modbus.get_all_coordinators().values():
         for entities in (*device.get_all_entities(), *device.get_all_additional_entities()) if device else ():
             found += [
-                {"id": one.id, "name": f"{device.name} {one.name}", "unit": getattr(one, "unit_of_measurement", None)}
+                {"id": one.id, "name": f"{device.name} {one.name}", "unit": getattr(one, "unit_of_measurement", None),
+                 "device_class": getattr(one, "_device_class", None)}
                 for one in entities.values() if one.entity_type in (SENSOR, TEXT_SENSOR)
             ]
     found += [{"id": one["id"], "name": one["name"], "unit": one["unit"]} for one in _zigbee_sensors(manager)]
-    return list({one["id"]: {key: one.get(key) for key in ("id", "name", "unit")} for one in found}.values())
+    return list({one["id"]: {key: one.get(key) for key in ("id", "name", "unit", "device_class")} for one in found}.values())
+
+
+def _reads_temperature(sensor: dict) -> bool:
+    return sensor.get("device_class") == "temperature" or "°" in str(sensor.get("unit") or "")
 
 
 def temperature_sensors(manager: Any) -> list[dict]:
     """Those of :func:`known_sensors` that read a temperature."""
-    return [{"id": one["id"], "name": one["name"]} for one in known_sensors(manager) if "°" in str(one["unit"] or "")]
+    return [{"id": one["id"], "name": one["name"]} for one in known_sensors(manager) if _reads_temperature(one)]
+
+
+def _is_awaited(name: str, config: dict, manager: Any) -> bool:
+    """Whether a sensor that does not run could be one of a configured device that was not heard or did not come up."""
+    from boneio.webui.routes.config_entries import runtime_id
+
+    def entries(section: str) -> list[dict]:
+        return [entry for entry in _listed(config.get(section)) if isinstance(entry, dict)]
+
+    if any(name in (runtime_id(section, entry), str(entry.get("id") or "").replace(" ", ""))
+           for section in ("sensor", "adc", "lm75", "mcp9808") for entry in entries(section)):
+        return True
+    for entry in entries("virtual_energy_sensor"):
+        kinds = ("flow", "water") if entry.get("sensor_type") == "water" else ("power", "energy")
+        if name in (f"{runtime_id('virtual_energy_sensor', entry)}_{kind}" for kind in kinds):
+            return True
+    remote = getattr(manager, "remote_devices", None)
+    bridges = remote.get_all_available_devices() if remote else {}
+    for entry in entries("remote_devices"):
+        # A bridge that was heard tells its devices; what is not among them is none.
+        if entry.get("protocol") == "zigbee2mqtt" and not getattr(bridges.get(entry.get("id")), "devices", None) and (
+            re.fullmatch(rf"{re.escape(str(entry.get('id')))}_0x[0-9a-fA-F]{{16}}_.+", name)
+        ):
+            return True
+    running = manager.modbus.get_all_coordinators()
+    return any(name.startswith(known) and len(name) > len(known) and not running.get(known)
+               for entry in entries("modbus_devices") if (known := runtime_id("modbus_devices", entry)))
+
+
+def _alarm_outputs(config: dict) -> tuple[set[str], set[tuple]]:
+    """What the configured alarms turn on: the ids of the outputs, and where each is connected."""
+    platforms = AGENT_ENTRY_PLATFORMS["template"]
+    ids = {_same_name(output["id"]) for entry in _listed(config.get("template"))
+           if isinstance(entry, dict) and is_alarm(entry, platforms)
+           for output in _listed(entry.get("outputs")) if isinstance(output, dict) and output.get("id")}
+    return ids, {place for name in ids for place in _places(name, config)}
+
+
+def _places(name: str, config: dict) -> set[tuple]:
+    """Where the outputs called ``name`` are connected: the terminal, or the output of another device."""
+    from boneio.webui.routes.config_entries import runtime_id
+
+    found = set()
+    for section, keys in (("output", ("kind", "mcp_id", "pcf_id", "pca_id", "pin")),
+                          ("remote_outputs", ("device_id", "output_id"))):
+        for entry in _listed(config.get(section)):
+            if isinstance(entry, dict) and name in (_same_name(runtime_id(section, entry) or ""), _same_name(entry.get("id"))):
+                place = tuple(str(entry.get(key)) for key in keys)
+                if set(place) != {"None"}:
+                    found.add((section, *place))
+    return found
+
+
+def _is_an_alarms(name: str, config: dict, alarms: tuple[set[str], set[tuple]]) -> bool:
+    """Whether an output, or an output in the group of that name, is one an alarm turns on, under whatever id."""
+    names = {_same_name(name)}
+    for group in _listed(config.get("output_group")):
+        if isinstance(group, dict) and _same_name(group.get("id")) in names:
+            names |= {_same_name(member) for member in _listed(group.get("outputs"))}
+    ids, places = alarms
+    return not ids.isdisjoint(names) or any(not places.isdisjoint(_places(one, config)) for one in names)
 
 
 def _listed(value: Any) -> list:
@@ -212,41 +282,140 @@ def _lacks(entry: dict, platform: str) -> Iterator[tuple[str, str]]:
                         "a water source needs " + ("an id of its own" if name == "id" else "at least one output"))
 
 
-def entry_errors(section: str, entry: dict, old: dict | None, names: Iterable[str], manager: Any) -> list[tuple[str, str]]:
-    """Why a changed or new entry would not run, as (path, what is wrong): what its manager would refuse at the reload.
+_TIME = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 
-    An output, sensor or input that is gone is let through where the stored
-    entry named it already, as in the targets of actions.
+
+def _seconds(value: Any) -> float | None:
+    """A duration in seconds; None when it does not read, which the model says."""
+    try:
+        return ensure_time_period(value).total_in_seconds
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _twice(items: list, what: str, path: str) -> Iterator[tuple[str, str]]:
+    seen: set[str] = set()
+    for index, item in enumerate(items):
+        name = str(item.get("id") or "") if isinstance(item, dict) else ""
+        if name and name in seen:
+            yield f"{path}[{index}].id", f"'{name}' is used twice: each {what} has an id of its own"
+        seen.add(name)
+
+
+def _breaks(entry: dict, platform: str, names: set[str]) -> Iterator[tuple[str, str]]:
+    """The rules of a platform that fields a change names break: the path, and what is right there."""
+    if platform == "thermostat":
+        low, high = entry.get("min_temperature", 5.0), entry.get("max_temperature", 35.0)
+        if names & {"min_temperature", "max_temperature"} and _is_number(low) and _is_number(high) and low >= high:
+            yield "min_temperature", f"it is {low}, and has to be below max_temperature ({high})"
+        if "hysteresis" in names and _is_number(entry.get("hysteresis")) and entry["hysteresis"] < 0:
+            yield "hysteresis", "0 or more, in degrees, such as 0.5"
+    elif platform == "gate_cover":
+        if "pulse_duration" in names and _seconds(entry.get("pulse_duration")) == 0:
+            yield "pulse_duration", 'a pulse of no length moves no gate: give one such as "500ms"'
+        if entry.get("control_mode") == "separate" and names & {"control_mode", "open_output", "close_output"} and (
+            entry.get("open_output") and entry.get("open_output") == entry.get("close_output")
+        ):
+            yield "close_output", ("it is open_output too, and one output cannot both open and close: a gate moved by "
+                                   "one relay has control_mode 'cycle' and pulse_output")
+    else:
+        if "outputs" in names:
+            yield "outputs", ('irrigation has no outputs of its own; a pump or master valve is '
+                              '\'water_sources\': [{"id": …, "outputs": […]}]')
+        if "zones" in names:
+            zones = _listed(entry.get("zones"))
+            yield from _twice(zones, "zone", "zones")
+            for index, zone in enumerate(zones):
+                time = zone.get("run_duration") if isinstance(zone, dict) else None
+                if time is not None and (_is_number(time) or re.fullmatch(r"[\d.\s]+", str(time))
+                                         or (seconds := _seconds(time)) is not None and seconds < 1):
+                    yield f"zones[{index}].run_duration", f'{time!r} is no time to water: give it with its unit, such as "10min"'
+        if "water_sources" in names:
+            yield from _twice(_listed(entry.get("water_sources")), "water source", "water_sources")
+        if "schedule" in names:
+            for index, run in enumerate(_listed(entry.get("schedule"))):
+                time = run.get("time") if isinstance(run, dict) else None
+                if time is not None and not _TIME.fullmatch(str(time)):
+                    yield f"schedule[{index}].time", f'{time!r} is no time of day: give hours and minutes, such as "18:00"'
+        if names & {"valve_open_delay", "valve_overlap"} and _seconds(entry.get("valve_open_delay")) and (
+            _seconds(entry.get("valve_overlap"))
+        ):
+            yield "valve_overlap", "it and valve_open_delay exclude each other: unset one"
+
+
+def _short_runs(entry: dict, names: set[str]) -> Iterator[tuple[str, str]]:
+    """Zones that water for another time than the change says, or says none."""
+    for index, zone in enumerate(_listed(entry.get("zones")) if "zones" in names else ()):
+        if not isinstance(zone, dict):
+            continue
+        seconds = _seconds(zone.get("run_duration"))
+        if zone.get("run_duration") is None:
+            yield f"zones[{index}].run_duration", "none is given: the zone runs for 1min"
+        elif seconds is not None and 1 <= seconds < 60:
+            yield f"zones[{index}].run_duration", "the zone runs for 1min, the shortest run there is"
+
+
+def entry_errors(
+    section: str, entry: dict, old: dict | None, names: Iterable[str], manager: Any, config: dict
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """Why a changed or new entry would not run or not as meant, each as (path, what is wrong).
+
+    What its manager would refuse at the reload, the rules nothing else
+    checks, and an output that belongs to an alarm. An output, sensor or input
+    is let through where the stored entry named it already, as in the targets
+    of actions, and so is a rule broken in a field the change does not name.
 
     Args:
         entry: The entry as it will be; its fields read.
         old: The entry as stored, None for a new one.
         names: The fields the change names.
         manager: The running manager.
+        config: The whole configuration with the change made.
+
+    Returns:
+        What refuses the change, and what it is only told of.
     """
     platform = entry.get("platform") if section == "template" else "irrigation"
     if platform not in PLATFORM_FIELDS or platform == ALARM:
-        return []
-    errors = list(_lacks(entry, platform))
+        return [], []
     names = set(names)
+    errors = [*_lacks(entry, platform), *_breaks(entry, platform, names)]
+    warnings: list[tuple[str, str]] = []
     if platform == "thermostat" and "sensor_id" in names and "sensor_ids" not in names and entry.get("sensor_ids") and (
         entry.get("sensor_id") not in _listed(entry["sensor_ids"])
     ):
         errors.append(("sensor_id", "the entry has 'sensor_ids', which is what counts: set 'sensor_ids' instead"))
     was = {(kind, str(name)) for _, kind, name in _named(old or {}, platform)}
-    outputs = manager.outputs
+    outputs, alarms = manager.outputs, _alarm_outputs(config)
+    sensors: dict[str, dict] | None = None
     for path, kind, name in _named(entry, platform):
         if not name or (kind, str(name)) in was:
             continue
         name = str(name)
         if kind == "sensor":
-            if name not in (known := {one["id"] for one in known_sensors(manager)}):
+            if sensors is None:
+                sensors = {one["id"]: one for one in known_sensors(manager)}
+            if (sensor := sensors.get(name)) is None:
+                if _is_awaited(name, config, manager):
+                    warnings.append((path, f"the sensor '{name}' is not running yet: its device was not heard or did not "
+                                           "come up, and the thermostat waits for it"))
+                    continue
                 there = ", ".join(f"{one['id']} ({one['name']})" for one in temperature_sensors(manager)[:40])
-                errors.append((path, f"no sensor '{name}'; the temperature sensors running now: {there or 'none'}"
-                                     + ("" if known else ". A sensor is added in its own section first")))
+                errors.append((path, f"no sensor '{name}'; the temperature sensors running now: {there or 'none'}. One "
+                                     "that is not there is added in its own section first"))
+            elif (sensor.get("unit") or sensor.get("device_class")) and not _reads_temperature(sensor):
+                what = f"in {sensor['unit']}" if sensor.get("unit") else f"a {sensor['device_class']}"
+                warnings.append((path, f"'{name}' ({sensor['name']}) reads {what}, not a temperature"))
         elif kind == "input":
             if name not in manager.inputs.get_all_inputs():
                 errors.append((path, f"no input '{name}'; boneio_list_inputs lists them"))
+        elif _is_an_alarms(name, config, alarms):
+            errors.append((path, f"'{name}': an alarm uses it, or an output in this group, and nothing else may turn it "
+                                 "off: choose another output"))
         elif outputs.get_output(name) is None:
             group = outputs.get_output_group(name) is not None
             if kind == "output" and group:
@@ -255,7 +424,9 @@ def entry_errors(section: str, entry: dict, old: dict | None, names: Iterable[st
                 what = "output or output group" if kind == "any_output" else "output"
                 errors.append((path, f"no {what} '{name}'; boneio_list_outputs lists them, and one on another device "
                                      "needs a remote_outputs entry first"))
-    return errors
+    if platform == "irrigation":
+        warnings += _short_runs(entry, names)
+    return errors, warnings
 
 
 # ---------------------------------------------------------- what an agent reads

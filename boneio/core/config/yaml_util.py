@@ -1696,6 +1696,33 @@ def _keep_secret_refs(config_file: str, section: str, data: Any, refs: dict[str,
             _LOGGER.error("%s.%s saved in the config instead of secrets.yaml: %s", section, key, err)
 
 
+class _NumericSecret:
+    """A number that came from ``!secret``, and which secret it was; a string has :class:`SecretStr`."""
+
+    __slots__ = ("secret_name", "value")
+
+    def __init__(self, value: Any, name: str) -> None:
+        self.value, self.secret_name = value, name
+
+
+class _AsReferences(FastSafeLoader):
+    """Reads a file with each ``!secret name`` as a :class:`_SecretRef`, and anything else tagged as None."""
+
+
+_AsReferences.add_multi_constructor("!", lambda loader, tag, node: _SecretRef(node.value) if tag == "secret" else None)
+
+
+def _with_numeric_secrets(loaded: Any, written: Any) -> Any:
+    """``loaded`` with the numbers marked that ``written``, the same file, has as references."""
+    if isinstance(written, _SecretRef):
+        return loaded if isinstance(loaded, str) else _NumericSecret(loaded, written.name)
+    if isinstance(loaded, dict) and isinstance(written, dict):
+        return {key: _with_numeric_secrets(value, written.get(key)) for key, value in loaded.items()}
+    if isinstance(loaded, list) and isinstance(written, list) and len(loaded) == len(written):
+        return [_with_numeric_secrets(*pair) for pair in zip(loaded, written, strict=True)]
+    return loaded
+
+
 def _list_secret_refs(holder: Path, section: str | None, data: list) -> list:
     """A copy of a list section to dump, with each field that was ``!secret name`` a reference again.
 
@@ -1718,16 +1745,16 @@ def _list_secret_refs(holder: Path, section: str | None, data: list) -> list:
     from boneio.core.config.secret_masking import pair_entries
     from boneio.core.config.yaml_patch import set_secret
 
-    loaded = load_yaml_file(str(holder))
+    loaded = _with_numeric_secrets(load_yaml_file(str(holder)), load(text, Loader=_AsReferences))
     secrets_file = holder.parent / SECRET_YAML
 
     def walk(new: Any, old: Any, by_id: bool) -> Any:
-        if isinstance(old, SecretStr) and isinstance(new, str) and new:
+        if isinstance(old, SecretStr | _NumericSecret) and new not in (None, "") and not isinstance(new, dict | list):
             name = old.secret_name
-            if new == str(old):
+            if new == (old.value if isinstance(old, _NumericSecret) else str(old)):
                 return _SecretRef(name)
             if by_id and len(re.findall(rf"!secret\s+{re.escape(name)}(?!\S)", text)) == 1:
-                set_secret(secrets_file, name, new)
+                set_secret(secrets_file, name, str(new))
                 return _SecretRef(name)
             return new
         if isinstance(new, dict) and isinstance(old, dict):

@@ -183,8 +183,8 @@ All notable changes to boneIO Black are documented in this file.
   depending on its key. It reads which fields each kind has and which
   temperature sensors there are, and is told before the save when something is
   missing or an output, sensor or input does not exist. An alarm stays yours
-  alone: no key and no proposal can add, change or remove one or touch its
-  codes, and an armed or triggered alarm goes on while something beside it is
+  alone: no key and no proposal can add, change or remove one, touch its codes
+  or give its siren to something else, and an armed or triggered alarm goes on while something beside it is
   saved.
 - **A PIN or password written in config.yaml without quotes is hidden too** from
   read-only accounts, API keys and, for passwords, in the panel.

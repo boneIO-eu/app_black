@@ -106,6 +106,7 @@ class Edit:
     gone: list[tuple[dict, tuple[str | None, str | None]]] = field(default_factory=list)
     still_used_by: list[dict] = field(default_factory=list)
     unknown_fields: list[dict] = field(default_factory=list)
+    warnings: list[dict] = field(default_factory=list)
     #: By index in ``stored``, the fields whose value in the file is not told to everybody who asks.
     hidden: dict[int | None, Container[str]] = field(default_factory=dict)
 
@@ -148,10 +149,11 @@ class Edit:
         return not (self.added or self.removed or self.fields())
 
     def answer(self) -> dict:
-        """What an answer says of it: the ids of what was added, what still names what was removed, fields ignored."""
+        """What an answer says of it: the ids of what was added, what still names what was removed, fields ignored, warnings."""
         return {**({"ids": self.ids} if self.ids else {}),
                 **({"still_used_by": self.still_used_by} if self.removed else {}),
-                **({"unknown_fields": self.unknown_fields} if self.unknown_fields else {})}
+                **({"unknown_fields": self.unknown_fields} if self.unknown_fields else {}),
+                **({"warnings": self.warnings} if self.warnings else {})}
 
 
 def _same(one: Any, other: Any) -> bool:
@@ -227,6 +229,11 @@ def find(section: str, entries: list, wanted: list[str]) -> set[int]:
     return {index for indexes in found.values() for index in indexes}
 
 
+def _or_data(section: str) -> str:
+    """The other way than by entry, to go before what a person can do; none where the whole section is refused."""
+    return "" if section in AGENT_ENTRY_PLATFORMS else "send the whole section in 'data', or "
+
+
 def _claims(section: str, entry: dict, names: tuple[str | None, str | None]) -> set[tuple[str, str]]:
     """What no other entry of the section may be called; the controller compares without accents and spaces."""
     scope = remote_devices.entry_scope(section, entry)
@@ -243,8 +250,9 @@ def _no_such_entry(section: str, ids: list[tuple[str | None, str | None]], wante
         more = f" and {len(named) - _LISTED_IDS} more" if len(named) > _LISTED_IDS else ""
         text += f"Its ids: {', '.join(named[:_LISTED_IDS])}{more}. "
     if len(named) < len(known):
-        text += (f"{len(known) - len(named)} of its entries have no id and cannot be named: to change those, send "
-                 "the whole section in 'data', each with an 'id'. ")
+        text += (f"{len(known) - len(named)} of its entries have no id and cannot be named: to change those, "
+                 + ("have the person give each an 'id' in the panel. " if section in AGENT_ENTRY_PLATFORMS
+                    else "send the whole section in 'data', each with an 'id'. "))
     return (text + 'A new entry is sent as {"add": {…}}.' if add else text).strip()
 
 
@@ -497,7 +505,7 @@ def apply_ops(
             continue
         if len(found) > 1:
             note(number, op, f"{len(found)} entries of '{section}' have the id {wanted!r}, so it does not say which: "
-                             "send the whole section in 'data', or have the person give one of them another id.")
+                             f"{_or_data(section)}have the person give one of them another id.")
             continue
         (index,) = found
         if index in removed or index in named_by:
@@ -628,7 +636,7 @@ def _unknown_fields(section: str, entry: str, fields: dict, names: Iterable[str]
         for path in _unread(top, [schema], definitions):
             if _FLAT_ACTIONS.fullmatch(path):
                 continue
-            parent = name.split(".")[0]
+            parent = re.split(r"[.\[]", name)[0]
             if path == name and parent != name:
                 hint = f"a name with a dot is no path: set the whole '{parent}'"
             else:
@@ -826,16 +834,19 @@ def _with_runtime_ids(section: str, value: Any) -> Any:
     return [{**entry, "id": known} if (known := runtime_id(section, entry)) else entry for entry in value]
 
 
-def _running_errors(section: str, edit: Edit) -> list[str]:
-    """Why a changed or new template could not run, as ``section[index].path: message``."""
+def _check_running(section: str, edit: Edit, config: dict) -> list[str]:
+    """Why a changed or new template could not run, as ``section[index].path: message``; warnings go into ``edit``."""
     manager = config_core._get_app_state().manager
     before = [(old, edit.named.get(index)) for index, old in enumerate(edit.stored or []) if index not in edit.removed]
-    return [
-        f"{section}[{position}].{path}: {what}"
-        for position, (old, names) in enumerate([*before, *((None, entry) for entry in edit.new())])
-        if names is not None
-        for path, what in template_entries.entry_errors(section, edit.data[position], old, names, manager)
-    ]
+    out = []
+    for position, (old, names) in enumerate([*before, *((None, entry) for entry in edit.new())]):
+        if names is None:
+            continue
+        entry = edit.data[position]
+        errors, warnings = template_entries.entry_errors(section, entry, old, names, manager, {**config, section: edit.data})
+        out += [f"{section}[{position}].{path}: {what}" for path, what in errors]
+        edit.warnings += [{"entry": str(entry.get("id")), "field": path, "warning": what} for path, what in warnings]
+    return out
 
 
 async def prepare(section: str, ops: Any, key: Any = None, filed: bool = False) -> Edit:
@@ -874,7 +885,7 @@ async def _prepared(section: str, ops: Any, key: Any, filed: bool = False) -> tu
     edit.data = copy.deepcopy(edit.data)
     errors = await config_core.check_section(section, edit.data)
     if section in ("template", "irrigation"):
-        errors += _running_errors(section, edit)
+        errors += _check_running(section, edit, served)
     if errors:
         errors = _explained(section, errors, edit)
         if has_legacy_actions({section: edit.stored}):
@@ -897,8 +908,8 @@ async def _prepared(section: str, ops: Any, key: Any, filed: bool = False) -> tu
 def _not_by_entry(section: str, err: YamlPatchError) -> HTTPException:
     """The refusal of a change to a section whose text cannot be changed entry by entry."""
     _LOGGER.warning("Could not change single entries of %s: %s", section, err)
-    return _refused(section, [f"the file cannot be changed entry by entry here: {err}; send the whole section in "
-                              "'data', or have the person change it in the panel."])
+    return _refused(section, [f"the file cannot be changed entry by entry here: {err}; {_or_data(section)}have the "
+                              "person change it in the panel."])
 
 
 async def validate_entries(section: str, ops: Any) -> dict:
@@ -980,7 +991,8 @@ async def change_entries(section: str, body: Entries, request: Request = None): 
     The answer is that of a save, with ``applied`` and ``not_applied`` (see
     :func:`config_core.outcome`), the ``ids`` of the entries added,
     ``still_used_by``: where the configuration still names an entry removed,
-    and ``unknown_fields``: what was sent and the controller ignores.
+    ``unknown_fields``: what was sent and the controller ignores, and
+    ``warnings``: what works, but maybe not as meant.
     """
     saved = await save_entries(section, body.changes, request)
     return saved | await config_core.apply_saved(section, saved, request)

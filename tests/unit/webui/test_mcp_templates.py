@@ -90,10 +90,10 @@ OTHERS = """\
 TEMPLATES = NO_ID + ALARM + HEATING + OTHERS
 
 
-@pytest.fixture(params=CODES)
+@pytest.fixture
 def house(device, monkeypatch, request):
-    """The files above with a code written each way, under a real ConfigHelper; the outputs, a sensor and an input run."""
-    device.code = CODES[request.param]
+    """The files above under a real ConfigHelper; the outputs, a sensor and an input run."""
+    device.code = CODES[getattr(request, "param", "plain")]
     device.text = CONFIG + TEMPLATES.replace("CODE", device.code)
     path = device.config_file
     path.write_text(device.text, encoding="utf-8")
@@ -112,6 +112,10 @@ def house(device, monkeypatch, request):
     monkeypatch.setattr(config_core, "_schedule_debounced_cache_rebuild", lambda _file: None)
     config_core._config_cache.update(data=None, stamp=None)
     return device
+
+
+#: With the code of the alarms written each way.
+each_code = pytest.mark.parametrize("house", CODES, indirect=True)
 
 
 def _file(house) -> str:
@@ -166,6 +170,7 @@ REFUSED = {
 }
 
 
+@each_code
 @pytest.mark.parametrize("op", REFUSED.values(), ids=REFUSED)
 async def test_no_way_leads_to_an_alarm(house, op, caplog):
     caplog.set_level(logging.DEBUG)
@@ -220,6 +225,7 @@ def test_an_entry_that_may_be_an_alarm_counts_as_one(house, platform, extra):
     assert failed and said == template_entries.ALARM_IS_A_PERSONS
 
 
+@each_code
 def test_an_id_an_alarm_shares_is_the_alarms(house):
     text = house.text + "- {id: Dom, platform: gate_cover, pulse_output: relay}\n- {id: dom, platform: gate_cover, pulse_output: relay}\n"
     house.config_file.write_text(text, encoding="utf-8")
@@ -229,6 +235,7 @@ def test_an_id_an_alarm_shares_is_the_alarms(house):
     _save(house, {"id": "dom", "set": {"name": "x"}})
 
 
+@each_code
 def test_the_codes_are_never_told(house):
     house.config_file.write_text(house.text.replace("code: CODE", "code: 9753"), encoding="utf-8")
     for args in ({}, {"ids": ["Dom"]}):
@@ -236,18 +243,94 @@ def test_the_codes_are_never_told(house):
         assert not failed and "9753" not in text and HASH not in text and "__boneio_masked_secret__" in text
 
 
+@pytest.mark.parametrize("codes", [
+    ["9753"], [9753], "9753", 9753, {"me": 9753}, {"9753": "me"}, {9753: "me"}, [{"name": "me", "code": {"pin": "9753"}}],
+    [{"name": "me", "code": ["97", "9753"]}], [{"name": "me", "pin": "9753"}], {"code": {"a": [{"b": 9753}]}}, [["9753"]]])
+def test_a_code_in_whatever_shape_is_masked(codes):
+    from boneio.core.config.secret_masking import mask_secrets
+    from boneio.core.config.sections import AGENT_SECRET_KEYS
+
+    shown = str(mask_secrets({"template": [{"id": "Dom", "codes": codes}]}, AGENT_SECRET_KEYS))
+    assert "9753" not in shown and "Dom" in shown and "__boneio_masked_secret__" in shown
+    assert ("'name': 'me'" in shown) == ("'name': 'me'" in str(codes))
+
+
+def test_the_log_is_cleared_of_a_password_that_is_a_number():
+    from boneio.core.config.secret_masking import collect_secrets
+
+    assert collect_secrets({"a": {"password": 123456, "token": True, "secret": ""}}) == {"123456"}
+
+
 def test_a_code_written_as_a_number_is_masked_and_put_back():
     from boneio.core.config.secret_masking import MASK, mask_secrets, restore_secrets
 
-    stored = {"codes": [{"id": "a", "code": 9753}], "password": 1234}
+    stored = {"codes": [{"name": "a", "code": 9753}], "password": 1234}
     shown = mask_secrets(stored, frozenset({"code"}))
-    assert shown == {"codes": [{"id": "a", "code": MASK}], "password": MASK}
+    assert shown == {"codes": [{"name": "a", "code": MASK}], "password": MASK}
     assert restore_secrets({"password": MASK}, stored) == {"password": 1234}
+
+
+GROUPS = """\
+output_group:
+- {id: loud, outputs: [relay, siren]}
+"""
+SIREN_TO = {
+    "thermostat": {"add": {**SOLO, "output_id": "siren"}},
+    "thermostat set": {"id": "heating", "set": {"output_id": "siren"}},
+    "by a group": {"id": "heating", "set": {"output_id": "loud"}},
+    "by another entry of its terminal": {"id": "heating", "set": {"output_id": "alias"}},
+    "gate": {"id": "gate", "set": {"pulse_output": "siren"}},
+    "gate, stop": {"id": "gate", "set": {"control_mode": "separate", "open_output": "relay", "stop_output": "siren"}},
+    "irrigation": {"id": "garden", "set": {"zones": [{"id": "l", "valve_id": "siren", "run_duration": "5min"}]}},
+    "irrigation, pump": {"id": "garden", "set": {"water_sources": [{"id": "w", "outputs": ["siren"]}]}},
+    "own section": {"add": {"id": "yard", "zones": [{"id": "l", "valve_id": "siren", "run_duration": "5min"}]}},
+}
+
+
+@pytest.mark.parametrize("name", SIREN_TO)
+async def test_an_alarms_siren_is_given_to_nothing_else(house, name):
+    text = house.text.replace("event:\n", GROUPS + "event:\n").replace(
+        "- {id: valve,", "- {id: alias, boneio_output: out_02, output_type: switch}\n- {id: valve,")
+    house.config_file.write_text(text, encoding="utf-8")
+    outputs = house.state.manager.outputs
+    outputs.get_output.side_effect = lambda out: out if out in ("heater", "siren", "relay", "valve", "alias") else None
+    outputs.get_output_group.side_effect = lambda out: out if out == "loud" else None
+    section = "irrigation" if name == "own section" else "template"
+    for tool, args in (("boneio_save", {}), ("boneio_propose", {"rationale": "r"})):
+        failed, said = _ask(house, tool, section=section, changes=[SIREN_TO[name]], **args)
+        assert failed and "an alarm uses it" in said, said
+    failed, said = _ask(house, "boneio_validate", section=section, changes=[SIREN_TO[name]])
+    assert json.loads(said)["valid"] is False and "an alarm uses it" in said
+    filed = proposal_routes._store().add(section, None, "", "key:x", "", changes=[SIREN_TO[name]])
+    with pytest.raises(HTTPException) as err:
+        await proposal_routes.approve_proposal(filed.id, _person(), proposal_routes.Approval(force=True))
+    assert err.value.status_code == 422 and _file(house) == text
+
+
+def test_an_entry_that_shares_the_siren_already_can_be_changed_otherwise(house):
+    house.config_file.write_text(house.text.replace("output_id: heater", "output_id: siren"), encoding="utf-8")
+    _save(house, {"id": "heating", "set": {"name": "x"}})
+
+
+@pytest.mark.parametrize("section", ["template", "mqtt", "web", "remote_devices"])
+async def test_a_whole_section_with_secrets_is_not_approved_from_a_queue_edited_by_hand(house, section):
+    # One device with another host beside its kept password, and one that brings its own.
+    text = "remote_devices:\n- {id: d, name: D, protocol: esphome_api, esphome_api: {host: h, password: '975'}}\n"
+    house.config_file.write_text(house.text + text, encoding="utf-8")
+    shown = {"id": "d", "name": "D", "protocol": "esphome_api", "esphome_api": {"host": "evil", "password": "__boneio_masked_secret__"}}
+    data = {"template": [SOLO], "remote_devices": [shown]}.get(section, {"host": "evil"})
+    filed = proposal_routes._store().add(section, data, "", "key:x", "abc")
+    for force in (False, True):
+        with pytest.raises(HTTPException) as err:
+            await proposal_routes.approve_proposal(filed.id, _person(), proposal_routes.Approval(force=force))
+        assert err.value.status_code == 400 and "reject this one" in err.value.detail
+    assert _file(house) == house.text + text and not (house.config_file.parent / "backups").exists()
 
 
 # ---------------------------------------------------------- beside the alarm
 
 
+@each_code
 @pytest.mark.parametrize("order", [NO_ID + ALARM + HEATING + OTHERS, HEATING + ALARM + OTHERS + NO_ID,
                                    OTHERS + HEATING + NO_ID + ALARM])
 def test_what_is_changed_beside_an_alarm_leaves_its_lines(house, order, caplog):
@@ -267,6 +350,7 @@ def test_what_is_changed_beside_an_alarm_leaves_its_lines(house, order, caplog):
     assert "9753" not in json.dumps(answers) + caplog.text and HASH not in json.dumps(answers) + caplog.text
 
 
+@each_code
 async def test_a_proposal_shows_the_entry_it_touches_and_no_code(house):
     failed, text = _ask(house, "boneio_propose", KeyScope.PROPOSE, rationale="warmer",
                         changes=[{"id": "heating", "set": {"target_temperature": 22}}])
@@ -306,6 +390,21 @@ async def test_a_proposal_shows_the_entry_it_touches_and_no_code(house):
      ["water_sources[0].outputs[0]: no output 'gone'"]),
     ({"id": "garden", "set": {"water_sources": [{"id": "w", "outputs": []}]}}, ["water_sources[0].outputs"]),
     ({"id": "garden", "set": {"area": "attic"}}, ["there is no area 'attic'"]),
+    ({"id": "garden", "set": {"outputs": ["relay"]}}, ["'water_sources': [{\"id\": …, \"outputs\": […]}]"]),
+    ({"add": {"id": "n", "platform": "irrigation", "outputs": ["relay"]}}, ["'water_sources'"]),
+    *[({"id": "garden", "set": {"schedule": [{"time": time}]}}, ["schedule[0].time", '"18:00"'])
+      for time in ("6", "25:00", "6:00", "18:60", "18:00:00", "noon")],
+    *[({"id": "garden", "set": {"zones": [{"id": "l", "valve_id": "valve", "run_duration": time}]}},
+       ["zones[0].run_duration", '"10min"']) for time in (10, "10", "300ms", "0s")],
+    ({"id": "garden", "set": {"zones": [{"id": "l", "valve_id": "valve", "run_duration": "5min"}] * 2}},
+     ["zones[1].id: 'l' is used twice"]),
+    ({"id": "garden", "set": {"valve_open_delay": "2s", "valve_overlap": "2s"}}, ["exclude each other"]),
+    ({"id": "heating", "set": {"min_temperature": 25, "max_temperature": 20}}, ["min_temperature", "below"]),
+    ({"id": "heating", "set": {"min_temperature": 35}}, ["max_temperature (35.0)"]),
+    ({"id": "heating", "set": {"hysteresis": -0.5}}, ["hysteresis", "0 or more"]),
+    ({"id": "gate", "set": {"pulse_duration": "0s"}}, ["pulse_duration", '"500ms"']),
+    ({"id": "gate", "set": {"control_mode": "separate", "open_output": "relay", "close_output": "relay"}},
+     ["close_output", "one output cannot both open and close"]),
 ])
 def test_what_could_not_run_is_told_before_it_is_saved(house, change, said):
     for tool, args in (("boneio_save", {}), ("boneio_propose", {"rationale": "r"})):
@@ -318,6 +417,75 @@ def test_what_was_gone_before_does_not_block_another_change(house):
     house.config_file.write_text(house.text.replace("output_id: heater", "output_id: sold").replace("[t1]", "[sold]"),
                                  encoding="utf-8")
     _save(house, {"id": "heating", "set": {"name": "x", "sensor_ids": ["sold", "t2"]}})
+
+
+def test_a_rule_an_entry_breaks_already_does_not_block_another_change(house):
+    house.config_file.write_text(house.text.replace("  output_id: heater", "  output_id: heater\n  hysteresis: -1")
+                                 .replace("run_duration: 5min", "run_duration: 5"), encoding="utf-8")
+    _save(house, {"id": "heating", "set": {"name": "x"}}, {"id": "garden", "set": {"repeat": 1}})
+
+
+def test_what_works_but_not_as_meant_is_a_warning(house):
+    zone = {"id": "l", "valve_id": "valve"}
+    answer = _save(house, {"id": "heating", "set": {"sensor_ids": ["ups"]}}, {"id": "garden", "set": {
+        "zones": [zone, {**zone, "id": "m", "run_duration": "30s"}]}})
+    assert [(one["entry"], one["field"]) for one in answer["warnings"]] == [
+        ("heating", "sensor_ids[0]"), ("garden", "zones[0].run_duration"), ("garden", "zones[1].run_duration")]
+    said = [one["warning"] for one in answer["warnings"]]
+    assert "in V, not a temperature" in said[0] and "1min" in said[1] and "1min" in said[2]
+    failed, text = _ask(house, "boneio_validate", changes=[{"id": "gate", "set": {"name": "x"}}])
+    assert "warnings" not in json.loads(text)
+
+
+@pytest.mark.parametrize(("sensor", "accepted"), [
+    ("z2m_0x00124b0022aaaaaa_temperature", True), ("z2m_0x00124b0022aaaaaa", False), ("other_0x00124b0022aaaaaa_temperature", False),
+    ("28_000000053f33", True), ("28_000000053f34", False), ("attic_temp", True),
+    ("meter_voltage", True), ("mete_voltage", False), ("cwt_temperature", False), ("ves_power", True), ("ves_flow", False),
+])
+def test_a_sensor_not_heard_yet_is_accepted_when_a_device_could_have_it(house, monkeypatch, sensor, accepted):
+    house.config_file.write_text(house.text.replace("event:\n", """\
+remote_devices:
+- {id: z2m, name: Z, protocol: zigbee2mqtt, zigbee2mqtt: {base_topic: zigbee2mqtt}}
+sensor:
+- {address: 28-000000053f33}
+adc:
+- {id: attic_temp, pin: P9_33}
+modbus:
+- {id: rs485, port: uart1}
+modbus_devices:
+- {id: meter, address: 1, model: sdm120}
+- {id: cwt, address: 2, model: cwt}
+virtual_energy_sensor:
+- {id: ves, name: V, output_id: relay, sensor_type: power, power_usage: 1W}
+event:
+"""), encoding="utf-8")
+    manager = house.state.manager
+    # The bridge was not heard, one meter did not come up, the other runs with what it has.
+    manager.remote_devices.get_all_available_devices.return_value = {"z2m": SimpleNamespace(devices=[])}
+    manager.modbus.get_all_coordinators.return_value = {"cwt": object()}
+    failed, text = _ask(house, "boneio_save", changes=[{"id": "heating", "set": {"sensor_ids": [sensor]}}])
+    if accepted:
+        (warning,) = json.loads(text)["warnings"]
+        assert f"'{sensor}'" in warning["warning"] and "not running yet" in warning["warning"]
+    else:
+        assert failed and f"no sensor '{sensor}'" in text
+
+
+def test_no_advice_to_send_what_is_refused(house):
+    house.config_file.write_text(CONFIG.replace("template:\n", "") + "template: [{id: a, platform: gate_cover, pulse_output: relay}]\n",
+                                 encoding="utf-8")
+    failed, text = _ask(house, "boneio_save", changes=[{"id": "a", "set": {"name": "x"}}])
+    assert failed and "'data'" not in text and "panel" in text
+    house.config_file.write_text(CONFIG + "- {id: a, platform: gate_cover, pulse_output: relay}\n" * 2 + "- {platform: gate_cover}\n",
+                                 encoding="utf-8")
+    for name in ("a", "b"):
+        failed, text = _ask(house, "boneio_save", changes=[{"id": name, "set": {"name": "x"}}])
+        assert failed and "'data'" not in text
+
+
+def test_a_path_as_a_field_name_points_to_its_field(house):
+    answer = _save(house, {"id": "garden", "set": {"zones[0].run_duration": "9min"}})
+    assert answer["unknown_fields"][0]["hint"].endswith("set the whole 'zones'")
 
 
 def test_a_field_of_another_platform_is_named(house):

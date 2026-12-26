@@ -103,6 +103,19 @@ def _diff(section: str, current: Any, proposed: Any, whole: bool = False) -> str
     ))
 
 
+def _adds_only(current: Any, proposed: Any) -> bool:
+    """Whether a list is what is there, as the panel is shown it, with entries after it that bring no secret.
+
+    What adding a discovered device files: the one proposal of a section with
+    secrets the controller makes itself.
+    """
+    have = current or []
+    if not isinstance(have, list) or not isinstance(proposed, list) or len(proposed) <= len(have):
+        return False
+    new = proposed[len(have):]
+    return _digest(proposed[: len(have)]) == _digest(have) and mask_secrets(new, AGENT_SECRET_KEYS) == new
+
+
 async def file_proposal(section: str, data, rationale: str, request: Request) -> dict:
     """Queue a checked section for approval, and tell Home Assistant it waits."""
     try:
@@ -248,6 +261,14 @@ async def approve_proposal(proposal_id: str, request: Request, body: Approval | 
         raise HTTPException(
             status_code=400,
             detail=f"{_where_a_person_sets(proposal.section)} It is not approved from a proposal: reject this one.",
+        )
+    if proposal.changes is None and proposal.section in secret_sections() and not (
+        proposal.section == "remote_devices" and _adds_only(await _current(proposal.section), proposal.data)
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=f"'{proposal.section}' holds secrets, so the section as a whole is not approved from a proposal: "
+                   "reject this one, and have it proposed again or make the change in the panel.",
         )
     forced = bool(body and body.force)
     if proposal.changes is not None:
