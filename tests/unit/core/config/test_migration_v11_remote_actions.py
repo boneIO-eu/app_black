@@ -509,7 +509,7 @@ FLOW = BONEIO + "remote_devices:\n  - id: esp\n    name: ESP\n    protocol: esph
 def _stamped(text: str) -> str:
     """``text`` with the current version, and v11 still to be written."""
     return text.replace("  name: test\n  config_version: 10\n",
-                        f"  migrations_left: [11]\n  name: test\n  config_version: {CURRENT_SCHEMA_VERSION}\n")
+                        f"  name: test\n  config_version: {CURRENT_SCHEMA_VERSION}\n  migrations_left: [11]\n")
 
 
 def test_v11_that_cannot_edit_the_file_migrates_in_memory_at_every_start(tmp_path, caplog):

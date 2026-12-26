@@ -57,6 +57,7 @@ EMPTY = {
     "none, no final newline": REST.rstrip("\n"),
     "none, document marks": "---\n" + REST + "...\n",
     "none, a comment last": REST + "# koniec",
+    "none, all on one line": "{output: [{id: lamp, boneio_output: out_01, output_type: light}]}",
     "all on one line": "{output: [{id: lamp, boneio_output: out_01, output_type: light}], boneio: {name: x}}",
 }
 
@@ -85,7 +86,7 @@ def test_the_version_is_stamped_whatever_the_form(tmp_path, form):
     assert after == {**before, "boneio": {**BONEIO, "config_version": NOW}}
     assert load_config_from_file(path)["boneio"]["name"] == "czarny"  # the next start
     now = (tmp_path / "config.yaml").read_bytes().decode()
-    assert _untouched(now.replace(f"config_version: {NOW}, ", "")) == _untouched(text)
+    assert _untouched(now.replace(f", config_version: {NOW}", "")) == _untouched(text)
     assert ("\r\n" in now) is ("\r\n" in text) and now.count("\r\n") in (0, now.count("\n"))
 
 

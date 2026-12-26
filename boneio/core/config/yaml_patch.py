@@ -56,11 +56,11 @@ def _locked(func: Callable[_P, _R]) -> Callable[_P, _R]:
     return wrapper
 
 
-def read_plain(text: str, secrets: dict[str, str] | None = None) -> Any:
+def read_plain(text: str | yaml.Node, secrets: dict[str, str] | None = None) -> Any:
     """What one YAML file says by itself: a tag it has, such as ``!include``, reads as ``(tag, value)``.
 
     Args:
-        text: The file's text.
+        text: The file's text, or what it was composed to.
         secrets: Values to read in place of a ``!secret`` of that name.
     """
 
@@ -79,6 +79,8 @@ def read_plain(text: str, secrets: dict[str, str] | None = None) -> Any:
         return f"!{suffix}", value
 
     Loader.add_multi_constructor("!", tagged)
+    if isinstance(text, yaml.Node):
+        return Loader("").construct_document(text)
     return yaml.load(text, Loader=Loader)  # noqa: S506 - a safe loader
 
 
@@ -92,114 +94,40 @@ def with_mark_of(path: str | Path, text: str) -> str:
     return "\ufeff" + text if marked and not text.startswith("\ufeff") else text
 
 
-def checked_text(path: str | Path, text: str, same: Callable[[Any, Any], bool]) -> str:
-    """The new text of a YAML file as it is to be written, once it was read back.
+def read_back(name: str, text: str | yaml.Node, new: str, same: Callable[[Any, Any], bool]) -> None:
+    """Raise unless a YAML file's new text says what it should; for before it is written.
 
     Args:
-        path: The file.
-        text: Its new text.
-        same: Whether the new content is what it should be; gets the file's
-            content (see :func:`read_plain`) as it is and as it would be.
+        name: The file's name.
+        text: Its text now, or what that was composed to.
+        new: The new text.
+        same: Whether the new content is what it should be; gets the content
+            (see :func:`read_plain`) as it is and as it would be.
 
     Raises:
         YamlPatchError: The new text does not load, or says something else.
-            The file is as it was.
     """
-    path = Path(path)
     try:
-        right = same(read_plain(path.read_bytes().decode("utf-8")), read_plain(text))
+        right = same(read_plain(text), read_plain(new))
     except (yaml.YAMLError, ValueError) as err:
-        raise YamlPatchError(f"{path.name} would not load after the change; it is as it was") from err
+        raise YamlPatchError(f"{name} would not load after the change; it is as it was") from err
     if not right:
-        raise YamlPatchError(f"{path.name} would not say the same after the change; it is as it was")
-    return with_mark_of(path, text)
+        raise YamlPatchError(f"{name} would not say the same after the change; it is as it was")
 
 
 def replace_text(path: str | Path, text: str, same: Callable[[Any, Any], bool]) -> None:
-    """Write a YAML file anew, after reading the new text back; see :func:`checked_text`."""
-    write_atomically(path, checked_text(path, text, same))
+    """Write a YAML file anew, after :func:`read_back`; it keeps its byte order mark."""
+    path = Path(path)
+    read_back(path.name, _read_exactly(path), text, same)
+    write_atomically(path, with_mark_of(path, text))
 
 
 def set_mapping_values(config_file: str | Path, section: str, values: dict[str, int | list[int]]) -> None:
-    """Set numbers in a top-level section that is a mapping, whatever form it is written in, in one write.
+    """Set numbers in a section that is a single block, made when it is not there; see :func:`edit_entries`."""
+    from boneio.core.config.yaml_util import OnOneLine
 
-    A section kept in a file of its own is changed in that file; one that is
-    empty or not there is made. Every other byte stays as it is.
-
-    Raises:
-        YamlPatchError: The section cannot be changed in place, as when it is
-            an alias. The files are as they were.
-    """
-    path = Path(config_file)
-    text = path.read_bytes().decode("utf-8-sig")
-    root = node = yaml.compose(text, Loader=FastSafeLoader)
-    inner = False  # whether the file is the section itself
-    if isinstance(root, yaml.MappingNode):
-        node = _node_at(root, section)
-        if node is not None and node.tag == "!include":
-            path = path.parent / node.value
-            text = path.read_bytes().decode("utf-8-sig")
-            root = node = yaml.compose(text, Loader=FastSafeLoader)
-            inner = True
-    newline = "\r\n" if "\r\n" in text else "\n"
-    entries = [f"{key}: {value}" for key, value in values.items()]
-    edits: list[tuple[int, int, str]] = []
-
-    if root is None or (node is None and not root.flow_style):
-        # Nothing there: at the end of the file, before the mark of its end.
-        end = root.end_mark.index if root is not None else len(text)
-        end = max(end, len(text)) if not re.search(r"^\.\.\.", text[end:], re.MULTILINE) else end
-        lead = newline if text[:end] and not text[:end].endswith("\n") else ""
-        lines = entries if inner else [f"{section}:", *(f"  {entry}" for entry in entries)]
-        edits.append((end, end, lead + newline.join(lines) + newline))
-    elif node is None:
-        first = root.value[0][0].start_mark.index if root.value else root.start_mark.index + 1
-        edits.append((first, first, f"{section}: {{{', '.join(entries)}}}" + (", " if root.value else "")))
-    elif isinstance(node, yaml.MappingNode) and node.value:
-        first = node.value[0][0].start_mark
-        if first.index < node.start_mark.index or (not inner and node.start_mark.index < _key_end(root, section)):
-            raise YamlPatchError(f"'{section}' in {path.name} stands for something written elsewhere")
-        added = ""
-        for (key, value), entry in zip(values.items(), entries):
-            old = _node_at(node, key)
-            if isinstance(old, yaml.SequenceNode) and not old.flow_style:
-                # Items on lines of their own, as a save writes them: they go, and the new value is beside the key.
-                name = next(name for name, _ in node.value if name.value == key)
-                colon = text.index(":", name.end_mark.index) + 1
-                start = text.rfind("\n", 0, old.start_mark.index) + 1
-                end = re.compile(r"[ \t]*(\r?\n)?").match(text, old.value[-1].end_mark.index).end()
-                edits += [(colon, colon, f" {value}"), (start, end, "")]
-            elif old is not None:
-                start, end = old.start_mark.index, old.end_mark.index
-                edits.append((start, end, str(value) if start < end else f" {value}"))
-            elif node.flow_style:
-                added += f"{entry}, "
-            else:
-                added += f"{entry}{newline}{' ' * first.column}"
-        edits.append((first.index, first.index, added))
-    elif node.start_mark.index == node.end_mark.index and not root.flow_style:
-        # Nothing after the colon: lines of its own below it, past a comment.
-        column = next(name.start_mark.column for name, _ in root.value if name.value == section)
-        end = re.compile(r"\r?\n|\Z").search(text, node.start_mark.index).start()
-        edits.append((end, end, "".join(f"{newline}{' ' * column}  {entry}" for entry in entries)))
-    else:
-        flow = f" {{{', '.join(entries)}}}"
-        edits.append((node.start_mark.index, node.end_mark.index, flow[text[node.start_mark.index - 1].isspace():]))
-
-    def same(before: Any, after: Any) -> bool:
-        held = before if inner else (before or {}).get(section)
-        wanted = {**(held or {}), **values}
-        return after == (wanted if inner else {**(before or {}), section: wanted})
-
-    # From the end, and at one place an insertion after what it stands before.
-    for start, end, new in sorted(edits, key=lambda e: e[:2], reverse=True):
-        text = text[:start] + new + text[end:]
-    replace_text(path, text, same)
-
-
-def _key_end(root: yaml.MappingNode, key: str) -> int:
-    """Where the last ``key`` of a mapping ends."""
-    return max((name.end_mark.index for name, _ in root.value if name.value == key), default=0)
+    on_one_line = {key: OnOneLine(value) if isinstance(value, list) else value for key, value in values.items()}
+    edit_entries(config_file, section, {None: on_one_line}, set(), [])
 
 
 def quote_scalar(value: str) -> str:
@@ -736,14 +664,6 @@ def set_entry_scalars(
     write_atomically(file_path, text)
 
 
-class _AsWritten(FastSafeLoader):
-    """Reads a file without following ``!include`` or ``!secret``: a tagged value is its tag and its text."""
-
-
-_AsWritten.add_multi_constructor(
-    "!", lambda loader, tag, node: (tag, node.value if isinstance(node.value, str) else None)
-)
-
 _LINE_END = re.compile(r"\r?\n|\Z")
 
 
@@ -754,12 +674,11 @@ class SectionText:
     path: Path
     #: The section's name; None when the file is the section itself.
     name: str | None
+    #: Without the byte order mark the file may begin with.
     text: str
     root: yaml.Node | None
     #: config.yaml, when the section is in a file of its own.
     named_in: tuple[Path, str] | None = None
-    #: What the file begins with and ``text`` leaves out: a byte order mark, or nothing.
-    mark: str = ""
 
     @property
     def called(self) -> str:
@@ -778,14 +697,13 @@ class SectionText:
     def is_current(self) -> bool:
         """Whether the files still hold what was read."""
         both = [(self.path, self.text)] + ([self.named_in] if self.named_in else [])
-        return all(_read_exactly(path)[1] == text for path, text in both)
+        return all(_read_exactly(path) == text for path, text in both)
 
 
-def _read_exactly(path: Path) -> tuple[str, str]:
-    """A file's byte order mark, if it has one, and its text with the line breaks it has."""
+def _read_exactly(path: Path) -> str:
+    """A file's text with the line breaks it has, without a byte order mark."""
     # Bytes, as reading text would turn \r\n into \n.
-    text = path.read_bytes().decode("utf-8")
-    return ("\ufeff", text[1:]) if text.startswith("\ufeff") else ("", text)
+    return path.read_bytes().decode("utf-8-sig")
 
 
 def read_section_text(config_file: str | Path, section: str) -> SectionText:
@@ -796,8 +714,8 @@ def read_section_text(config_file: str | Path, section: str) -> SectionText:
         yaml.YAMLError: It does not read as YAML.
     """
     path = Path(config_file)
-    mark, text = _read_exactly(path)
-    found = SectionText(path, section, text, yaml.compose(text, Loader=FastSafeLoader), mark=mark)
+    text = _read_exactly(path)
+    found = SectionText(path, section, text, yaml.compose(text, Loader=FastSafeLoader))
     held = found.nodes[1]
     if held is None or held.tag != "!include":
         return found
@@ -805,8 +723,8 @@ def read_section_text(config_file: str | Path, section: str) -> SectionText:
 
     named_in, path = (path, text), path.parent / held.value
     _refuse_protected(str(path), held)
-    mark, text = _read_exactly(path)
-    return SectionText(path, None, text, yaml.compose(text, Loader=FastSafeLoader), named_in, mark)
+    text = _read_exactly(path)
+    return SectionText(path, None, text, yaml.compose(text, Loader=FastSafeLoader), named_in)
 
 
 def _line_start(text: str, index: int) -> int:
@@ -837,10 +755,17 @@ def _own_end(text: str, node: yaml.Node) -> int:
     return end
 
 
+def _is_aliased(text: str, node: yaml.Node) -> bool:
+    """Whether the node has an anchor that another place in the file uses."""
+    anchor = re.compile(r"&([^\s,\[\]{}]+)").match(text, node.start_mark.index)
+    return anchor is not None and re.search(rf"\*{re.escape(anchor.group(1))}(?![^\s,\[\]{{}}:])", text) is not None
+
+
 def _is_text_block(node: yaml.Node) -> bool:
     return isinstance(node, yaml.ScalarNode) and node.style in ("|", ">")
 
 
+_BEFORE_DASH = re.compile(r"(?:&\S+(?:\s|#[^\n]*)*)?")
 _KEEPS_BREAKS = re.compile(r"[^\n#]*?[|>]\d?\+")
 
 
@@ -872,7 +797,7 @@ def _edited_mapping(text: str, node: yaml.MappingNode, fields: dict, newline: st
     """The part of ``text`` to replace, and by what, to give the mapping these fields; None takes a field out."""
     fields = dict(fields)
     first = node.value[0][0].start_mark
-    if text[node.start_mark.index] == "&":
+    if _is_aliased(text, node):
         raise YamlPatchError("the entry has a YAML anchor, and what its aliases stand for would change")
     if node.flow_style:
         return _edited_braces(text, node, fields, newline)
@@ -974,7 +899,7 @@ def _edited(held: SectionText, fields: dict, removed: set[int], added: list[dict
         raise YamlPatchError(f"{called} is put together from several files")
     if key is not None and value.start_mark.index < key.start_mark.index:
         raise YamlPatchError(f"{called} is a YAML alias")
-    if value is not None and value.value and text[value.start_mark.index] == "&":
+    if value is not None and value.value and _is_aliased(text, value):
         raise YamlPatchError(f"{called} has a YAML anchor, and what its aliases stand for would change")
 
     # A last line without a line break gets one while lines are moved about.
@@ -988,6 +913,12 @@ def _edited(held: SectionText, fields: dict, removed: set[int], added: list[dict
         block = _dumped({k: v for k, v in fields[None].items() if v is not None}) if None in fields else block
         column = 2 if None in fields and section is not None else 0
         lines = _indented(block, column, newline)
+        if section is not None and key is None and isinstance(held.root, yaml.MappingNode) and held.root.flow_style:
+            # The whole file is one pair of braces.
+            at = text.index("{", held.root.start_mark.index) + 1
+            content = {k: v for k, v in fields[None].items() if v is not None} if None in fields else added
+            new = _dumped({section: content}, flow=True)[1:-1] + (", " if held.root.value else "")
+            return text[:at] + new + text[at:]
         if section is not None and key is None:
             ended = re.compile(r"^\.\.\.\s*$", re.MULTILINE).search(text)
             at = ended.start() if ended else len(text)
@@ -1008,7 +939,9 @@ def _edited(held: SectionText, fields: dict, removed: set[int], added: list[dict
     else:
         if not isinstance(value, yaml.SequenceNode) or value.flow_style:
             raise YamlPatchError(f"{called} is not a list with each entry on its own lines")
-        column = value.start_mark.column
+        # The first dash; before it an anchor nobody uses may stand.
+        dash = _BEFORE_DASH.match(text, value.start_mark.index).end()
+        column = dash - _line_start(text, dash)
         end = key.end_mark.index if key is not None else 0
         for index, item in enumerate(value.value):
             if item.start_mark.index < end:
@@ -1042,51 +975,31 @@ def _emptied(key: yaml.Node | None, start: int, end: int, empty: str, newline: s
 
 
 def _with_fields(entry: dict, fields: dict) -> dict:
-    """``entry``, read by :class:`_AsWritten`, with these fields; None takes one out."""
-    kept = {name: value for name, value in entry.items() if name not in fields}
-    return kept | {name: _as_read(value) for name, value in fields.items() if value is not None}
+    """``entry``, as :func:`read_plain` reads it, with these fields; None takes one out."""
+    entry = dict(entry)
+    for name, value in fields.items():
+        if value is None:
+            entry.pop(name, None)
+        else:
+            entry[name] = read_plain(_dumped(value))
+    return entry
 
 
-def _as_read(value: object) -> object:
-    return yaml.load(_dumped(value), Loader=_AsWritten)
+def _holds(held: SectionText, fields: dict, removed: set[int], added: list[dict]) -> Callable[[Any, Any], bool]:
+    """Whether a file says what it said before with exactly these changes, for :func:`read_back`."""
 
+    def same(before: Any, after: Any) -> bool:
+        section = before if held.name is None else (before or {}).get(held.name)
+        if None in fields:
+            section = _with_fields(section or {}, fields[None])
+        else:
+            section = [_with_fields(entry, fields[index]) if index in fields else entry
+                       for index, entry in enumerate(section or []) if index not in removed]
+            section += [read_plain(_dumped(entry)) for entry in added]
+        wanted = section if held.name is None else {**(before or {}), held.name: section}
+        return after == wanted or repr(after) == repr(wanted)  # .nan is not equal to itself
 
-def _check(held: SectionText, new: str, fields: dict, removed: set[int], added: list[dict]) -> None:
-    """Raise unless ``new`` is the old file with exactly these changes.
-
-    What is named holds what was asked, and the text of the rest is the same.
-    """
-    after = SectionText(held.path, held.name, new, yaml.compose(new, Loader=FastSafeLoader))
-    plain = _AsWritten("")
-
-    def others(of: SectionText) -> list:
-        pairs = of.root.value if of.name is not None and isinstance(of.root, yaml.MappingNode) else []
-        return [(key.value, of.text[value.start_mark.index : value.end_mark.index].rstrip(), _last_leaf(value).value)
-                for key, value in pairs if key.value != of.name]
-
-    def entry(of: SectionText, node: yaml.Node) -> tuple:
-        return of.text[node.start_mark.index : _own_end(of.text, node)], _last_leaf(node).value
-
-    old_value, new_value = held.nodes[1], after.nodes[1]
-    good = others(held) == others(after)
-    if None in fields:
-        before = plain.construct_document(old_value) if old_value is not None else None
-        good = good and plain.construct_document(new_value) == _with_fields(before or {}, fields[None])
-    elif good := good and isinstance(new_value, yaml.SequenceNode):
-        items = old_value.value if isinstance(old_value, yaml.SequenceNode) else []
-        kept = [(index, item) for index, item in enumerate(items) if index not in removed]
-        good = len(new_value.value) == len(kept) + len(added)
-        for (index, item), now in zip(kept, new_value.value, strict=False):
-            if index in fields:
-                wanted = _with_fields(plain.construct_document(item), fields[index])
-                good = good and plain.construct_document(now) == wanted
-            else:
-                good = good and entry(held, item) == entry(after, now)
-        fresh = new_value.value[len(kept):]
-        good = good and [plain.construct_document(node) for node in fresh] == [_as_read(value) for value in added]
-    if not good:
-        raise YamlPatchError(f"{held.called} would not hold exactly what was asked (a YAML anchor or alias, or a text "
-                             "block that would gain or lose an empty line)")
+    return same
 
 
 #: What may read otherwise once the text around it changed: an anchor, an
@@ -1114,11 +1027,14 @@ def edited_text(held: SectionText, fields: dict, removed: set[int], added: list[
     Raises:
         YamlPatchError: As :func:`edit_entries`.
     """
+    if not (fields or removed or added):
+        return held.text
+    new = _edited(held, fields, removed, added)
     try:
-        new = _edited(held, fields, removed, added)
-        _check(held, new, fields, removed, added)
-    except yaml.YAMLError as err:
-        raise YamlPatchError(f"{held.called} would not read after it (a YAML anchor or alias)") from err
+        read_back(held.path.name, held.root or held.text, new, _holds(held, fields, removed, added))
+    except YamlPatchError as err:
+        raise YamlPatchError(f"{held.called} would not hold exactly what was asked (a YAML anchor or alias, or a text "
+                             "block that would gain or lose an empty line)") from err
     return new
 
 
@@ -1159,7 +1075,7 @@ def edit_entries(
     if new is None:
         new = edited_text(held, fields, removed, added)
     if new != held.text:
-        write_atomically(held.path, held.mark + new)
+        write_atomically(held.path, with_mark_of(held.path, new))
 
 
 def _strip_comment(rest: str) -> str:
@@ -1287,7 +1203,7 @@ def set_secrets(secrets_file: str | Path, values: dict[str, str | int | float]) 
             as it was then.
     """
     file_path = Path(secrets_file)
-    write_atomically(file_path, secrets_text(file_path, values))
+    write_atomically(file_path, with_mark_of(file_path, secrets_text(file_path, values)))
     _LOGGER.info("Wrote the secrets %s", ", ".join(values))
 
 
@@ -1296,7 +1212,8 @@ def secrets_text(file_path: Path, values: dict[str, str | int | float]) -> str:
     if not file_path.is_file():
         raise SecretsPatchError(f"{file_path} does not exist.")
 
-    lines = file_path.read_text(encoding="utf-8-sig").splitlines(keepends=True)
+    text = _read_exactly(file_path)
+    lines = text.splitlines(keepends=True)
     for name, value in values.items():
         line = f"{name}: {quote_scalar(value) if isinstance(value, str) else _dumped(value).splitlines()[0]}\n"
         for index, existing in enumerate(lines):
@@ -1316,11 +1233,12 @@ def secrets_text(file_path: Path, values: dict[str, str | int | float]) -> str:
         return repr(sorted(after.items(), key=repr)) == repr(sorted({**(before or {}), **values}.items(), key=repr))
 
     try:
-        return checked_text(file_path, "".join(lines), same)
+        read_back(file_path.name, text, new := "".join(lines), same)
     except YamlPatchError as err:
         raise SecretsPatchError(
             f"{file_path.name} would not read with {', '.join(values)} changed; change it there"
         ) from err
+    return new
 
 
 @_locked

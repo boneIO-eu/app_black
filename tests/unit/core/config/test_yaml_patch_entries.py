@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from boneio.core.config.yaml_patch import YamlPatchError, edit_entries
+from boneio.core.config.yaml_patch import YamlPatchError, edit_entries, set_mapping_values
 from boneio.core.config.yaml_util import edit_section_entries, load_yaml_file, read_section
 
 FILE = """\
@@ -262,6 +262,25 @@ def test_what_cannot_be_changed_safely_is_refused_and_left(tmp_path, output):
     with pytest.raises(YamlPatchError):
         edit_entries(path, "output", {0: {"name": "B"}}, set(), [])
     assert _read(path) == output
+
+
+@pytest.mark.parametrize("output", [
+    "output: &all  # lamps\n  # first\n  - id: a\n    name: A\n  - id: b\n",
+    "output: &all\n- &one\n  id: a\n  name: A\n- id: b\n",
+])
+def test_an_anchor_nobody_uses_is_in_nobodys_way(tmp_path, output):
+    path = tmp_path / "config.yaml"
+    path.write_text(output + "x: 2 * all\n", encoding="utf-8")
+    edit_entries(path, "output", {0: {"name": "B"}}, {1}, [{"id": "c"}])
+    dash = "  - " if "  - " in output else "- "
+    assert _read(path) == output.replace("name: A", "name: B").replace(f"{dash}id: b", f"{dash}id: c") + "x: 2 * all\n"
+
+
+def test_numbers_beside_each_other_stay_on_one_line(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text("\ufeffboneio: &b\n  name: x  # dom\n  migrations_left:\n  - 8\n  - 9\noutput: []\n", encoding="utf-8")
+    set_mapping_values(path, "boneio", {"config_version": 12, "migrations_left": [9, 10]})
+    assert _read(path) == "\ufeffboneio: &b\n  name: x  # dom\n  migrations_left: [9, 10]\n  config_version: 12\noutput: []\n"
 
 
 def test_an_edit_of_something_else_than_what_was_read_is_not_made(config):

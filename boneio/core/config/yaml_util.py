@@ -159,6 +159,15 @@ def represent_time_period(dumper, data):
 TimePeriodDumper.add_representer(TimePeriod, represent_time_period)
 
 
+class OnOneLine(list):
+    """A list written as ``[1, 2]``, whatever is around it."""
+
+
+TimePeriodDumper.add_representer(
+    OnOneLine, lambda dumper, data: dumper.represent_sequence("tag:yaml.org,2002:seq", data, flow_style=True)
+)
+
+
 def _represent_secret_str(dumper, data):
     # Written as the plain string it always was: a SecretStr only exists so the
     # config cache can keep secrets out of .cache.pkl, and must not change what
