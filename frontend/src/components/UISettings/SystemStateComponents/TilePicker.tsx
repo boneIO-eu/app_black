@@ -167,6 +167,8 @@ export default function TilePicker({
   }, [centre, onPick]);
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    // Captured by the box, the pointer would never click what lies on the map.
+    if ((event.target as Element).closest('button, a')) return;
     dragging.current = true;
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
@@ -198,6 +200,23 @@ export default function TilePicker({
   const changeZoom = (delta: number) => {
     setZoom((current) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, current + delta)));
   };
+
+  // Not React's onWheel, which is passive: the page would scroll along. A
+  // touchpad sends many small steps, so they are added up to one level.
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    let turned = 0;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      turned += event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? event.deltaY : event.deltaY * 33;
+      if (Math.abs(turned) < 80) return;
+      changeZoom(turned > 0 ? -1 : 1);
+      turned = 0;
+    };
+    box.addEventListener('wheel', onWheel, { passive: false });
+    return () => box.removeEventListener('wheel', onWheel);
+  }, []);
 
   // Every tile failing means no route to the tile server from this browser.
   const offline = tiles.length > 0 && loaded === 0 && failed >= tiles.length;
