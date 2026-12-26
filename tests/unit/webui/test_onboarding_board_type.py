@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException
 
+from boneio.components.output.buzzer import BuzzerOutput
+from boneio.const import MELODIES
 from boneio.core.auth.models import Role
 from boneio.webui.routes import onboarding
 
@@ -87,3 +92,21 @@ async def test_a_type_the_image_has_no_config_for_is_refused(device):
 def test_a_marker_that_is_not_a_revision_is_ignored(device):
     (device / onboarding.BOARD_TYPE_PENDING).write_text("../../etc\n")
     assert onboarding.pending_board_revision() is None
+
+
+async def test_a_melody_ends_with_the_restart(tmp_path, monkeypatch):
+    """``os._exit`` runs no exit hooks: the buzzer would sound until the next start."""
+    class Exited(BaseException):
+        pass
+
+    pin = tmp_path / "brightness"
+    buzzer = BuzzerOutput(sysfs_path=str(pin), id="b", event_bus=MagicMock(), topic_prefix="b", message_bus=MagicMock())
+    monkeypatch.setitem(MELODIES, "error", ((5000, 0),))
+    buzzer.play_melody("error")
+    while pin.read_text() != "1":
+        await asyncio.sleep(0.001)
+    monkeypatch.setattr(onboarding, "CONFIG_WRITE_LOCK", threading.RLock())
+    monkeypatch.setattr(onboarding.os, "_exit", MagicMock(side_effect=Exited))
+    with pytest.raises(Exited):
+        await onboarding._restart()
+    assert pin.read_text() == "0"

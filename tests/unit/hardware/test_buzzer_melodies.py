@@ -194,8 +194,30 @@ async def test_a_buzzer_that_is_not_there_ends_the_melody_at_its_first_sound(tmp
     caplog.clear()
     buzzer.play_melody("sos")
     await until(lambda: not melodies_running(), 0.5)
-    assert len([r for r in caplog.records if r.levelname == "ERROR"]) == 1
+    assert len([r for r in caplog.records if r.levelname == "ERROR"]) == 2  # the sound, and the silence after it
     assert buzzer.is_active is False
+
+
+@pytest.mark.parametrize("fails", [1, 0])
+async def test_a_step_that_cannot_be_written_leaves_the_pin_as_the_state_says(pin, monkeypatch, fails):
+    """One failed write: the sound may have come through, and the silence did not."""
+    write = buzzer_module._Pin._write
+    failed: list[int] = []
+
+    def once(self, value):
+        if value == fails and not failed:
+            failed.append(value)
+            if value:
+                write(self, value)
+            return False
+        return write(self, value)
+
+    buzzer = make(pin)
+    monkeypatch.setattr(buzzer_module._Pin, "_write", once)
+    buzzer.play_melody("error")
+    await until(lambda: failed and not melodies_running())
+    assert not sounding(pin) and not buzzer.is_active and buzzer.state == OFF
+    assert buzzer.play_melody("click") is None
 
 
 async def test_another_output_on_the_same_buzzer_is_heard_too(pin):

@@ -89,7 +89,9 @@ class _Pin:
                     if self._playing is not ended:
                         return
                     if not self._write(level):
+                        # The melody is over; once more, or a sound would stay with the state off.
                         self._playing = None
+                        self._write(int(self._on))
                         return
                 if ended.wait(length / 1000):
                     return
@@ -177,6 +179,14 @@ class BuzzerOutput(BasicOutput):
         if not timestamp:
             self._execute_momentary_turn(momentary_type=OFF)
 
+    def refuses_melody(self) -> str | None:
+        """Why it would play no melody now, as :meth:`play_melody` says it; None when it would."""
+        if self.gone is not None:
+            return "gone"
+        if not self.check_interlock():
+            return "interlock"
+        return "on" if self.is_active else None
+
     def play_melody(self, name: str) -> str | None:
         """Play a melody once: no state, no event and no timed turn comes of it.
 
@@ -188,11 +198,7 @@ class BuzzerOutput(BasicOutput):
             this id any more; ``interlock``, it could not be turned on either;
             ``on``, the buzzer sounds already.
         """
-        if self.gone is not None:
-            return "gone"
-        if not self.check_interlock():
-            return "interlock"
-        return None if self._pin.play(MELODIES[name]) else "on"
+        return self.refuses_melody() or (None if self._pin.play(MELODIES[name]) else "on")
 
     def stop_melody(self) -> None:
         """End the melody that plays, with the pin as the state says."""

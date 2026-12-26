@@ -8,26 +8,21 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import axios from '@/api/axios';
-import { MELODIES, formatActionLabel } from './helpers';
+import { MELODIES, formatActionLabel, melodyRefusedKey } from './helpers';
 import type { ActionUpdate } from './types';
 
 interface MelodyFieldProps {
   /** The buzzer the action drives. */
   output: string;
   melody?: string;
+  /** Whether the action turns the buzzer on: without a melody it then sounds until something turns it off. */
+  turnsOn: boolean;
   onUpdate: ActionUpdate;
   t: (key: string) => string;
 }
 
-/** The text for a melody the controller did not play. */
-const refusedKey = (err: unknown): string => {
-  const { status, data } = (err as { response?: { status?: number; data?: { detail?: { code?: string } } } })?.response ?? {};
-  const code = status === 404 ? 'gone' : data?.detail?.code;
-  return code && ['on', 'interlock', 'gone'].includes(code) ? `actions.melody_refused_${code}` : 'actions.melody_failed';
-};
-
 /** What a buzzer plays instead of being turned on, with a button that plays it now. */
-const MelodyField: React.FC<MelodyFieldProps> = ({ output, melody, onUpdate, t }) => {
+const MelodyField: React.FC<MelodyFieldProps> = ({ output, melody, turnsOn, onUpdate, t }) => {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState('');
 
@@ -37,7 +32,7 @@ const MelodyField: React.FC<MelodyFieldProps> = ({ output, melody, onUpdate, t }
     try {
       await axios.post(`/api/outputs/${encodeURIComponent(output)}/melody`, { melody });
     } catch (err) {
-      setRefused(refusedKey(err));
+      setRefused(melodyRefusedKey(err));
     } finally {
       setBusy(false);
     }
@@ -54,14 +49,14 @@ const MelodyField: React.FC<MelodyFieldProps> = ({ output, melody, onUpdate, t }
             value={melody ?? 'none'}
             onValueChange={(value) => {
               setRefused('');
-              onUpdate('__batch', value === 'none' ? { melody: undefined } : { melody: value, action_output: 'ON' });
+              onUpdate('__batch', { melody: value === 'none' ? undefined : value, action_output: 'ON' });
             }}
           >
             <SelectTrigger className="w-full" aria-label={t('actions.melody')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="none">{t('actions.melody_none')}</SelectItem>
+              <SelectItem value="none">{t(turnsOn ? 'actions.melody_none_on' : 'actions.melody_none')}</SelectItem>
               {MELODIES.map((name) => (
                 <SelectItem key={name} value={name}>{formatActionLabel(`melody_${name}`, t)}</SelectItem>
               ))}

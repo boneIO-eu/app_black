@@ -68,8 +68,8 @@ def test_every_melody_is_read_and_means_on(section, name):
 
 @everywhere
 @pytest.mark.parametrize("wrong", [
-    {"melody": "tada"}, {"melody": 5}, {"melody": ["sos"]}, {"melody": None},
-    {"action_output": "OFF"}, {"action_output": "TOGGLE"}])
+    {"melody": "tada"}, {"melody": 5}, {"melody": ["sos"]}, {"melody": None}, {"melody": ""},
+    {"action_output": "ON", "melody": ""}, {"action_output": "OFF"}, {"action_output": "TOGGLE"}])
 def test_a_save_refuses_it_and_a_start_goes_on_without_the_action(tmp_path, section, wrong):
     """Without the melody alone the action would leave the buzzer on."""
     good = {"action": "output", "boneio_output": "lamp", "action_output": "OFF"}

@@ -54,6 +54,8 @@ const OutputAction: React.FC<OutputActionProps> = ({
 
   const plays = !!action.melody || allOutputs.some((o) => isBuzzer(o) && outputId(o) === target);
 
+  const command = action.action_output || (action.melody ? 'ON' : 'TOGGLE');
+
   /** A new target: drop the deprecated 'pin' and what only the old target took. */
   const selectTarget = (picked: string) => {
     const value = picker.pick(picked, allOutputGroups.filter(isOutputGroup).map((g) => g.id));
@@ -156,7 +158,7 @@ const OutputAction: React.FC<OutputActionProps> = ({
             <span className="label-text font-medium">{t('event_form.action_output')}</span>
           </label>
           <Select
-            value={action.action_output || (action.melody ? 'ON' : 'TOGGLE')}
+            value={command}
             onValueChange={(value) => onUpdate('__batch', { action_output: value, ...(value !== 'ON' && { melody: undefined }) })}
           >
             <SelectTrigger className="w-full">
@@ -172,7 +174,7 @@ const OutputAction: React.FC<OutputActionProps> = ({
           </Select>
         </div>
       )}
-      {plays && <MelodyField output={target} melody={action.melody} onUpdate={onUpdate} t={t} />}
+      {plays && <MelodyField output={target} melody={action.melody} turnsOn={command === 'ON'} onUpdate={onUpdate} t={t} />}
     </>
   );
 };

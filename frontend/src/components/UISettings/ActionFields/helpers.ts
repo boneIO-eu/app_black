@@ -22,6 +22,13 @@ export const isBuzzer = (output: OutputEntity): boolean =>
 export const melodyLabel = (melody: string, t: (key: string) => string): string =>
   `${t('actions.melody')} ${formatActionLabel(`melody_${melody}`, t)}`;
 
+/** The text for a melody the controller did not play. */
+export const melodyRefusedKey = (err: unknown): string => {
+  const { status, data } = (err as { response?: { status?: number; data?: { detail?: { code?: string } } } })?.response ?? {};
+  const code = status === 404 ? 'gone' : data?.detail?.code;
+  return code && ['on', 'interlock', 'gone'].includes(code) ? `actions.melody_refused_${code}` : 'actions.melody_failed';
+};
+
 /**
  * The id the controller registers a remote_outputs entry under: its own, or
  * the device and its output joined, as boneio/core/manager/manager.py builds it.

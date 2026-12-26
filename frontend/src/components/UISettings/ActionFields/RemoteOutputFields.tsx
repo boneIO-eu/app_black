@@ -69,8 +69,8 @@ const RemoteOutputFields: React.FC<RemoteOutputFieldsProps> = ({
     return onOffOnly ? actionOutputOptions.filter((o: string) => ON_OFF_ACTIONS.includes(o)) : actionOutputOptions;
   })();
 
-  // Default action is TOGGLE
-  const effectiveAction = action.action_output || 'TOGGLE';
+  // Default action is TOGGLE, but for a melody left from a buzzer
+  const effectiveAction = action.action_output || (action.melody ? 'ON' : 'TOGGLE');
 
   return (
     <>
@@ -80,8 +80,8 @@ const RemoteOutputFields: React.FC<RemoteOutputFieldsProps> = ({
           <span className="label-text font-medium">{t('event_form.output_action')}</span>
         </label>
         <Select
-          value={action.action_output || 'TOGGLE'}
-          onValueChange={(value) => onUpdate('action_output', value)}
+          value={effectiveAction}
+          onValueChange={(value) => onUpdate('__batch', { action_output: value, ...(value !== 'ON' && { melody: undefined }) })}
         >
           <SelectTrigger className="w-full">
             <SelectValue placeholder="Select action..." />

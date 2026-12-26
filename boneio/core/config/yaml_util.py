@@ -673,12 +673,14 @@ def _strip_empty_strings_deep(obj: Any) -> Any:
     (e.g. ``bounce_time: ''``), which no coercion can read, so we strip them
     before validation.  Only *empty* strings are removed – non-empty strings
     and other falsy values (``0``, ``False``, ``None``) are preserved.
+    So is an empty ``melody``, for the model to refuse: an action without its
+    melody would turn the buzzer on and leave it on.
     """
     if isinstance(obj, dict):
         return {
             k: _strip_empty_strings_deep(v)
             for k, v in obj.items()
-            if v != ""
+            if v != "" or k == "melody"
         }
     if isinstance(obj, list):
         return [
@@ -1595,7 +1597,8 @@ def strip_default_values(data: Any, schema: dict | None = None, section: str | N
         cleaned = {}
         for key, value in obj.items():
             # Skip empty strings and None values — they are never valid config
-            if value is None or value == "":
+            # - but a melody, which the model refuses so
+            if (value is None or value == "") and key != "melody":
                 continue
             # Special handling for nested structures
             if key == "actions" and isinstance(value, dict):

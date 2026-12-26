@@ -12,8 +12,10 @@ from fastapi.testclient import TestClient
 
 from boneio.components.output.buzzer import BuzzerOutput
 from boneio.const import MELODIES, ON
+from boneio.core.config.yaml_util import validate_section
+from boneio.core.manager.manager import Manager
 from boneio.integration.interlock import SoftwareInterlockManager
-from boneio.webui.routes import config_core, mcp, outputs
+from boneio.webui.routes import config_core, config_entries, mcp, outputs, tools
 from tests.unit.webui.test_config_yaml_import import config_file, no_cache_rebuild  # noqa: F401 - fixtures
 from tests.unit.webui.test_config_yaml_import import _load, _preview
 from tests.unit.webui.test_quick_action_routes import _entry, config_actions, run, store  # noqa: F401 - a fixture
@@ -73,6 +75,26 @@ def test_the_button_says_why_it_does_not_play_now(client, house):
     assert (answer.status_code, answer.json()["detail"]["code"]) == (409, "interlock")
 
 
+@pytest.mark.parametrize("why", ["on", "interlock", None])
+async def test_the_test_of_an_action_says_so_too(house, why):
+    manager = Manager.__new__(Manager)
+    manager._pending_delayed_actions, manager.sun, manager.outputs = {}, None, house.manager.outputs
+    if why == "on":
+        house.buzzer.turn_on(1.0)
+    elif why:
+        house.interlock.register(house.lamp, ["g"])
+    asked = tools.TestActionRequest(action=PLAY)
+    if why is None:
+        assert await tools.test_action(asked, manager=manager) == {"status": "success"}
+        return
+    with pytest.raises(HTTPException) as err:
+        await tools.test_action(asked, manager=manager)
+    with pytest.raises(HTTPException) as played:
+        await outputs.play_melody("buzzer", outputs.Melody(melody="sos"), manager=manager)
+    assert (err.value.status_code, err.value.detail) == (played.value.status_code, played.value.detail)
+    assert err.value.detail["code"] == why
+
+
 # --------------------------------------------------------------------- the saves
 
 
@@ -113,6 +135,24 @@ def test_a_quick_action_keeps_the_melody_and_is_refused_for_a_lamp(store, house)
     with pytest.raises(HTTPException) as err:
         run(config_actions.add_quick_action({**add, "action_def": ON_A_LAMP}))
     assert err.value.status_code == 422 and "only a buzzer" in str(err.value.detail)
+
+
+@pytest.mark.parametrize("empty", ["", None])
+def test_a_quick_action_with_an_empty_melody_does_not_turn_the_buzzer_on(store, house, empty):  # noqa: F811
+    store["app_state"].manager.outputs = house.manager.outputs
+    with pytest.raises(HTTPException) as err:
+        run(config_actions.add_quick_action({"entity_id": "in_01", "click_type": "double",
+                                             "action_def": {**PLAY, "action_output": "ON", "melody": empty}}))
+    assert err.value.status_code == 422 and "melody" in str(err.value.detail)
+
+
+@pytest.mark.parametrize("empty", ["", None])
+def test_a_change_of_one_entry_keeps_an_empty_melody_for_the_checks_to_refuse(empty):
+    action = {**PLAY, "action_output": "ON", "melody": empty}
+    stored = [{"id": "e", "boneio_input": "in_01"}]
+    edit = config_entries.apply_ops("event", stored, [{"id": "e", "set": {"actions": {"single": [action]}}}], {})
+    (error,) = validate_section("event", edit.data, {"name": "x", "device_type": "32x10a", "version": "1.1"})
+    assert "melody" in error
 
 
 async def test_entries_added_at_the_end_are_checked_too(config_file, house, monkeypatch):  # noqa: F811

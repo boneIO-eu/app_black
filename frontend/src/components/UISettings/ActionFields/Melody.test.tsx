@@ -5,6 +5,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import axios from '@/api/axios';
+import ActionFields from '../ActionFields';
 import OutputAction from './OutputAction';
 import { MELODIES, applyActionUpdate, cleanActionFields } from './helpers';
 import { actionSummary } from '../helpers/actionSummary';
@@ -18,7 +19,9 @@ import type { OutputEntity } from '@/types/config';
 
 const t = (key: string) => key;
 vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('@/api/axios', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('@/api/axios', () => ({ default: { get: vi.fn(() => new Promise(() => {})), post: vi.fn() } }));
+// Conditions read the config context; nothing here depends on them.
+vi.mock('./ActionConditions', () => ({ default: () => null }));
 // The select does not open in jsdom: a native one with the same props.
 vi.mock('@/components/ui/select', () => ({
   Select: ({ value, onValueChange, children }: { value: string; onValueChange: (v: string) => void; children: React.ReactNode }) => (
@@ -27,7 +30,7 @@ vi.mock('@/components/ui/select', () => ({
   SelectTrigger: () => null,
   SelectValue: () => null,
   SelectContent: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  SelectItem: ({ value }: { value: string }) => <option value={value}>{value}</option>,
+  SelectItem: ({ value, children }: { value: string; children: React.ReactNode }) => <option value={value}>{children}</option>,
 }));
 vi.mock('../SearchableEntityPicker', () => ({
   default: ({ onChange }: { onChange: (id: string) => void }) => <button onClick={() => onChange('lamp')}>pick the lamp</button>,
@@ -95,6 +98,36 @@ describe('melody in the action editor', () => {
     render(<Editor action={{ ...PLAY, boneio_output: 'lamp' }} />);
     await userEvent.selectOptions(melody(), 'none');
     expect(current.melody).toBeUndefined();
+  });
+
+  it('stays turning on when the melody of an action without a command is taken off', async () => {
+    render(<Editor action={{ action: 'output', boneio_output: 'siren', melody: 'sos' }} />);
+    await userEvent.selectOptions(melody(), 'none');
+    expect(current).toEqual({ action: 'output', boneio_output: 'siren', action_output: 'ON' });
+  });
+
+  it('says that turning on without a melody goes on', async () => {
+    render(<Editor action={PLAY} />);
+    expect(screen.getByText('actions.melody_none_on')).toBeTruthy();
+    await userEvent.selectOptions(command(), 'OFF');
+    expect(screen.queryByText('actions.melody_none_on')).toBeNull();
+    expect(screen.getByText('actions.melody_none')).toBeTruthy();
+  });
+
+  it('goes from a remote output with another command', async () => {
+    render(<Editor action={{ ...PLAY, boneio_output: 'far' }} />);
+    await userEvent.selectOptions(command(), 'OFF');
+    expect(current).toEqual({ action: 'output', boneio_output: 'far', action_output: 'OFF' });
+  });
+
+  it('is refused by the test of the action in words', async () => {
+    vi.mocked(axios.post).mockRejectedValueOnce({ response: { status: 409, data: { detail: { code: 'on', message: 'x' } } } });
+    render(
+      <ActionFields action={PLAY} index={0} onUpdate={vi.fn()} allOutputs={OUTPUTS} allOutputGroups={[]} allCovers={[]} allAreas={[]}
+        actionTypeOptions={['output']} actionOutputOptions={['ON']} actionCoverOptions={[]} />,
+    );
+    await userEvent.click(screen.getByTitle('event_form.test_action'));
+    expect((await screen.findByText('event_form.test_action_error')).title).toBe('actions.melody_refused_on');
   });
 
   it('plays now', async () => {

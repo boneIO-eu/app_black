@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from boneio.core.cause import caused
 from boneio.core.manager import Manager
+from boneio.webui.routes.outputs import refuse_melody
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -51,7 +52,8 @@ async def test_action(
         Status response with success or error detail.
 
     Raises:
-        HTTPException: 400 if action is invalid, 500 if execution fails.
+        HTTPException: 400 if action is invalid, 409 if a buzzer does not
+            play its melody now, 500 if execution fails.
     """
     action_def = request.action
     action_type = action_def.get("action")
@@ -77,6 +79,9 @@ async def test_action(
             status_code=400,
             detail="Action could not be resolved. Check that the target entity exists and is saved.",
         )
+
+    if actions_list[0].get("melody"):
+        refuse_melody(manager.outputs.get_output(actions_list[0]["pin"]).refuses_melody())
 
     try:
         with caused("panel"):

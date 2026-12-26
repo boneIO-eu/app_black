@@ -275,7 +275,8 @@ def _strip_empty(value):
     """Drop ``None`` and empty-string values, recursively.
 
     The editor leaves a cleared field as ``""`` and the YAML should not carry
-    it — the section save strips the same way before validating.
+    it — the section save strips the same way before validating. An empty
+    ``melody`` stays, as there, and is refused.
 
     Args:
         value: Any JSON value.
@@ -284,7 +285,7 @@ def _strip_empty(value):
         The value without empty leaves.
     """
     if isinstance(value, dict):
-        return {k: _strip_empty(v) for k, v in value.items() if v is not None and v != ""}
+        return {k: _strip_empty(v) for k, v in value.items() if v is not None and v != "" or k == "melody"}
     if isinstance(value, list):
         return [_strip_empty(v) for v in value if v is not None and v != ""]
     return value

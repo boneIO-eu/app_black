@@ -129,6 +129,12 @@ async def turn_off_output(output_id: str, manager: Manager = Depends(get_manager
     return {"status": "ok"}
 
 
+def refuse_melody(refused: str | None) -> None:
+    """409 with the ``code`` ``BuzzerOutput.play_melody`` gives when it plays none; nothing when it plays."""
+    if refused:
+        raise HTTPException(status_code=409, detail={"code": refused, "message": _NOT_PLAYED[refused]})
+
+
 class Melody(BaseModel):
     melody: str
 
@@ -158,8 +164,7 @@ async def play_melody(output_id: str, body: Melody, manager: Manager = Depends(g
         raise HTTPException(status_code=422, detail="Only a buzzer plays a melody")
     if body.melody not in MELODIES:
         raise HTTPException(status_code=422, detail=f"No such melody. Use one of {', '.join(MELODIES)}")
-    if refused := output.play_melody(body.melody):
-        raise HTTPException(status_code=409, detail={"code": refused, "message": _NOT_PLAYED[refused]})
+    refuse_melody(output.play_melody(body.melody))
     return {"status": "ok"}
 
 

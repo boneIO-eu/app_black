@@ -13,7 +13,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 import axios from '@/api/axios';
 import type { CoverEntity, OutputEntity, BinarySensorEntity } from '@/types/config';
 import ActionConditions from './ActionFields/ActionConditions';
-import { remoteCoverEntities, remoteOutputId } from './ActionFields/helpers';
+import { melodyRefusedKey, remoteCoverEntities, remoteOutputId } from './ActionFields/helpers';
 import { useZigbeeBridges } from '@/api/zigbee';
 import { COVER_KINDS, outputCandidates } from './helpers/zigbeeEntries';
 import { deviceOutputCandidates } from './helpers/deviceEntries';
@@ -197,7 +197,7 @@ const ActionFields: React.FC<ActionFieldsProps> = ({
         || fieldOf(err, 'message')
         || 'Unknown error';
       // Only ever shown as a title attribute, which stringifies it anyway.
-      setTestError(String(detail));
+      setTestError(fieldOf(detail, 'code') ? t(melodyRefusedKey(err)) : String(detail));
       setTestStatus('error');
       setTimeout(() => { setTestStatus('idle'); setTestError(null); }, 4000);
     }
