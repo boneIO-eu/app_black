@@ -2242,6 +2242,32 @@ def read_section(config_file: str, section: str) -> "tuple[Any, SectionText]":
         raise _unreadable(err, where) from err
 
 
+def as_upgraded(config_file: str, text: str, section: str, stored: Any) -> Any:
+    """The section as the application runs it when an upgrade could not write its change of it into the files yet.
+
+    Args:
+        text: The text of config.yaml.
+        stored: The section as the files hold it; given back when nothing of it is still to be written.
+    """
+    from boneio.core.config.migrations import CURRENT_SCHEMA_VERSION
+    from boneio.core.config.migrations.v8_dead_entries import has_pins
+    from boneio.core.config.migrations.v11_remote_actions import has_legacy_actions
+
+    if section == "boneio":
+        return stored  # what an upgrade writes there is how far it got
+    version = re.search(r"^[^#\n]*\bconfig_version['\"]?\s*:\s*(\d+)", text, re.MULTILINE)
+    if (
+        version is not None and int(version.group(1)) >= CURRENT_SCHEMA_VERSION
+        and re.search(r"\bmigrations_left['\"]?\s*:(?!\s*\[\s*\])", text) is None
+        # What is read so whatever the version says (see _run_config_migrations).
+        and not (section == "modbus" and isinstance(stored, dict))
+        and not has_pins({section: stored}) and not has_legacy_actions({section: stored})
+    ):
+        return stored  # as nearly always, and without reading the rest
+    doc, _ = _run_config_migrations(load_yaml_file(config_file))
+    return doc.get(section)
+
+
 def with_secret_refs(
     seen: Any, held: "SectionText", fields: dict[int | None, dict], store: bool = True
 ) -> dict[int | None, dict]:
@@ -2276,7 +2302,8 @@ def edit_section_entries(
 
     See :func:`boneio.core.config.yaml_patch.edit_entries` for ``fields``,
     ``removed`` and ``added``, and for what stays as it is. A field that was
-    ``!secret name`` stays a reference, as :func:`_list_secret_refs` says.
+    ``!secret name`` stays a reference, as :func:`_list_secret_refs` says. It
+    was decided on what the application runs: see ``SETTLED_BY_SAVE``.
 
     Args:
         config_file: Path to the main config.yaml file.
@@ -2293,6 +2320,7 @@ def edit_section_entries(
         YamlPatchError: The section cannot be changed entry by entry.
         ConfigurationException: The files do not load.
     """
+    from boneio.core.config.migrations import SETTLED_BY_SAVE, settle
     from boneio.core.config.yaml_patch import edit_entries, edited_text
 
     with _yaml_write_lock:
@@ -2309,6 +2337,8 @@ def edit_section_entries(
             fields = with_secret_refs(seen, held, fields)
         named = _in_memory_v11_entries(config_file, [*fields.values(), *added])
         edit_entries(config_file, section, fields, removed, added, held, new)
+        if section in SETTLED_BY_SAVE:
+            settle(config_file, SETTLED_BY_SAVE[section])
         _write_missing_entries(config_file, named)
         return True
 

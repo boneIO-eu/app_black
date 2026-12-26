@@ -36,7 +36,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel
 
 from boneio.core.config import models as config_models
-from boneio.core.config.migrations.v11_remote_actions import has_legacy_actions
+from boneio.core.config.migrations import LEFT
 from boneio.core.config.modbus_buses import device_id
 from boneio.core.config.models import remote_devices
 from boneio.core.config.onewire_address import loaded_address
@@ -52,6 +52,7 @@ from boneio.core.config.sections import (
 from boneio.core.config.yaml_patch import SecretsPatchError, SectionText, YamlPatchError, check_editable, edited_text
 from boneio.core.config.yaml_util import (
     _strip_empty_strings_deep,
+    as_upgraded,
     edit_section_entries,
     read_section,
     strip_default_values,
@@ -80,6 +81,8 @@ _TERMINALS = {
     "event": ("boneio_input", ("pin", "gpiochip", "line")),
     "binary_sensor": ("boneio_input", ("pin", "gpiochip", "line")),
 }
+#: What the application writes of itself into a section: how far an upgrade got.
+_KEPT_BY_THE_CONTROLLER = {"boneio": ("config_version", LEFT)}
 #: Keys an older file may spell a click's actions by; served, they are in ``actions``.
 _FLAT_ACTIONS = re.compile(r"actions_\w+")
 
@@ -108,8 +111,15 @@ class Edit:
     still_used_by: list[dict] = field(default_factory=list)
     unknown_fields: list[dict] = field(default_factory=list)
     warnings: list[dict] = field(default_factory=list)
+    #: Entries that run and the file lacks, see :class:`Stored`: written with the changes unless one removes them.
+    unwritten: list[dict] = field(default_factory=list)
     #: By index in ``stored``, the fields whose value in the file is not told to everybody who asks.
     hidden: dict[int | None, Container[str]] = field(default_factory=dict)
+
+    @property
+    def shown(self) -> Any:
+        """The section as it was served before the changes."""
+        return _shown(self.stored, self.unwritten)
 
     def pairs(self) -> list[tuple[Any, Any]]:
         """Each entry changed, removed or added: as stored and as it will be, None where there is none."""
@@ -122,7 +132,8 @@ class Edit:
                 out.append((old, None))
             elif (entry := next(new)) is not None and index in self.named:
                 out.append((old, entry))
-        return out + [(None, entry) for entry in new]
+        dropped = [(entry, None) for entry, _ in self.gone if any(entry is one for one in self.unwritten)]
+        return out + dropped + [(None, entry) for entry in new]
 
     def fields(self) -> dict[int | None, dict]:
         """The fields to write, by entry; None takes one out.
@@ -147,14 +158,18 @@ class Edit:
 
     def changes_nothing(self) -> bool:
         """Whether the file holds all of it already."""
-        return not (self.added or self.removed or self.fields())
+        return not (self.added or self.removed or self.fields() or self.unwritten)
 
     def answer(self) -> dict:
         """What an answer says of it: the ids of what was added, what still names what was removed, fields ignored, warnings."""
         return {**({"ids": self.ids} if self.ids else {}),
-                **({"still_used_by": self.still_used_by} if self.removed else {}),
+                **({"still_used_by": self.still_used_by} if self.gone else {}),
                 **({"unknown_fields": self.unknown_fields} if self.unknown_fields else {}),
                 **({"warnings": self.warnings} if self.warnings else {})}
+
+
+def _shown(stored: Any, unwritten: list[dict]) -> Any:
+    return [*stored, *unwritten] if unwritten else stored
 
 
 def _same(one: Any, other: Any) -> bool:
@@ -409,7 +424,8 @@ def _shape_errors(op: Any, single: bool) -> list[str]:
 
 
 def apply_ops(
-    section: str, stored: Any, ops: Any, hidden: dict[int | None, Container[str]] | None = None, filed: bool = False
+    section: str, stored: Any, ops: Any, hidden: dict[int | None, Container[str]] | None = None, filed: bool = False,
+    unwritten: list[dict] | None = None,
 ) -> Edit:
     """The section with the changes made, in order; ``stored`` is it as the file holds it, None without one.
 
@@ -417,6 +433,7 @@ def apply_ops(
         hidden: See :attr:`Edit.hidden`.
         filed: The changes were checked when they were proposed: an entry to
             remove that is gone was removed since, and is no mistake.
+        unwritten: See :attr:`Edit.unwritten`.
 
     Raises:
         HTTPException: 403 or 404 from :func:`_guard`; 422 naming every
@@ -446,6 +463,9 @@ def apply_ops(
             names = dict.fromkeys([*op.get("set", {}), *op.get("unset", [])])
             if twice := sorted(names.keys() & named.keys()):
                 note(number, op, f"{', '.join(map(repr, twice))} is in an earlier change too: name each field once.")
+            if kept := [name for name in _KEPT_BY_THE_CONTROLLER.get(section, ())
+                        if name in names and not _same(op.get("set", {}).get(name), (stored or {}).get(name))]:
+                note(number, op, f"{', '.join(map(repr, kept))}: the controller keeps it by itself, leave it as it is.")
             named |= names
             _set(block, _cleaned(op.get("set", {})), names)
         if errors:
@@ -454,7 +474,7 @@ def apply_ops(
         edit.unknown_fields = _unknown_fields(section, section, block, named, stored or {})
         return edit
 
-    before = list(stored or [])
+    before = [*(stored or []), *(unwritten or [])]
     ids = _ids(section, before)
     entries: list[dict] = list(before)
     named_by: dict[int | None, dict[str, None]] = {}
@@ -545,8 +565,11 @@ def apply_ops(
 
     kept = [index for index in range(len(entries)) if index not in removed]
     data = [entries[index] for index in kept] + [entry for entry, _, _ in fresh]
-    edit = Edit(stored, data, named_by, set(removed), len(fresh),
-                ids=there + [name for _, name, _ in fresh], unknown_fields=unknown, hidden=hidden or {})
+    in_file = len(stored or [])
+    edit = Edit(stored, data, {index: names for index, names in named_by.items() if index < in_file},
+                {index for index in removed if index < in_file}, len(fresh) + sum(index >= in_file for index in kept),
+                ids=there + [name for _, name, _ in fresh], unknown_fields=unknown, unwritten=unwritten or [],
+                hidden=hidden or {})
     for position, index in enumerate(kept):
         edit.labels[position] = labels.get(index) or (
             f"entry {ids[index][0] or ids[index][1] or position + 1!r}, which you did not change"
@@ -776,6 +799,13 @@ class Stored:
     value: Any
     text: SectionText
     hidden: dict[int | None, Container[str]]
+    #: Entries an upgrade added and could not write yet: they run, and whoever asks is served them.
+    unwritten: list[dict]
+
+    @property
+    def shown(self) -> Any:
+        """The section as it is served."""
+        return _shown(self.value, self.unwritten)
 
 
 def read_stored(section: str) -> Stored:
@@ -783,12 +813,24 @@ def read_stored(section: str) -> Stored:
 
     Raises:
         ReasonError: It does not load.
+        HTTPException: 422 when the file still has an older shape of it than
+            what is served: changes decided on the one do not fit the other.
     """
+    config_file = config_core._get_app_state().yaml_config_file
     try:
-        value, held = read_section(config_core._get_app_state().yaml_config_file, section)
+        value, held = read_section(config_file, section)
+        runs = as_upgraded(config_file, (held.named_in or (None, held.text))[1], section, value)
     except Exception as err:
         raise config_core.ReasonError("Error loading configuration", err) from err
-    return Stored(value, held, _secret_fields(value, held))
+    unwritten = []
+    # Of a section nobody changes by entry the guard says that.
+    if not _same(runs, value) and (section in AGENT_ENTRY_PLATFORMS or section not in secret_sections()):
+        if section != "output" or not isinstance(value, list) or not _same(runs[: len(value)], value):
+            raise _refused(section, [
+                f"an upgrade could not change '{section}' in the file yet, and boneio_get_config shows it as it runs: "
+                f"{_or_data(section)}have the person save it once in the panel. After that single entries can be changed."])
+        unwritten = runs[len(value):]
+    return Stored(value, held, _secret_fields(value, held), unwritten)
 
 
 def preview(section: str, ops: Any, stored: Stored) -> Edit:
@@ -800,7 +842,7 @@ def preview(section: str, ops: Any, stored: Stored) -> Edit:
     Raises:
         HTTPException: As :func:`apply_ops`, or the file cannot be changed so.
     """
-    edit = apply_ops(section, stored.value, ops, stored.hidden, filed=True)
+    edit = apply_ops(section, stored.value, ops, stored.hidden, filed=True, unwritten=stored.unwritten)
     if edit.changes_nothing():
         return edit
     if section in ("event", "binary_sensor", "threshold"):
@@ -815,15 +857,17 @@ def preview(section: str, ops: Any, stored: Stored) -> Edit:
 
 
 def _explained(section: str, errors: list[str], edit: Edit) -> list[str]:
-    """Each error with the change it is about in front, by the index in its path or the terminal it quotes."""
+    """Each error with the change it is about in front, by the index in its path or the terminal or name it quotes."""
     terminal = _TERMINALS.get(section, ("",))[0]
     out = []
     for error in errors:
         if found := re.match(rf"{section}\[(\d+)\]", error):
             label = edit.labels.get(int(found.group(1)))
         else:
-            label = next((name for index, name in edit.labels.items()
-                          if (at := edit.data[index].get(terminal)) and f"'{at}' not found" in error), None)
+            about = [name for index, name in edit.labels.items() if (at := edit.data[index].get(terminal)) and (
+                f"'{at}' not found" in error or error.startswith(f"Entity '{edit.data[index].get('name', at)}', "))]
+            # Two entries may have one name: better none said than the wrong one.
+            label = about[0] if len(about) == 1 or (about and "not found" in error) else None
         out.append(f"{label}: {error}" if label else error)
     return out
 
@@ -872,7 +916,7 @@ async def _prepared(section: str, ops: Any, key: Any, filed: bool = False) -> tu
     served = await config_core.current_config()
     stored = await asyncio.to_thread(read_stored, section)
     held = stored.text
-    edit = await asyncio.to_thread(apply_ops, section, stored.value, ops, stored.hidden, filed)
+    edit = await asyncio.to_thread(apply_ops, section, stored.value, ops, stored.hidden, filed, stored.unwritten)
     if edit.changes_nothing():
         return edit, held, None
     if section == "output" and edit.stored is None and served.get(section):
@@ -881,20 +925,15 @@ async def _prepared(section: str, ops: Any, key: Any, filed: bool = False) -> tu
                                  "'data' once, then change single entries."])
     if key is not None:
         config_core.refuse_changes(
-            key, section, _with_runtime_ids(section, edit.stored), _with_runtime_ids(section, edit.data))
+            key, section, _with_runtime_ids(section, edit.shown), _with_runtime_ids(section, edit.data))
     # It takes stale fields out of the actions, in every entry; of those only what was named is written.
     edit.data = copy.deepcopy(edit.data)
     errors = await config_core.check_section(section, edit.data)
     if section in ("template", "irrigation"):
         errors += _check_running(section, edit, served)
     if errors:
-        errors = _explained(section, errors, edit)
-        if has_legacy_actions({section: edit.stored}):
-            errors.append("the file still spells actions on other devices the old way, which boneio_get_config shows "
-                          "converted: send the whole section in 'data', as it is shown.")
-        raise HTTPException(
-            status_code=422, detail={"message": f"Invalid {section} configuration", "errors": errors}
-        )
+        raise HTTPException(status_code=422, detail={
+            "message": f"Invalid {section} configuration", "errors": _explained(section, errors, edit)})
     try:
         new = await asyncio.to_thread(edited_text, held, edit.fields(), edit.removed, edit.new())
         await asyncio.to_thread(with_secret_refs, edit.stored, held, edit.fields(), store=False)
@@ -963,7 +1002,7 @@ async def save_entries(
         if back_up is not None:
             await back_up()
             back_up = None
-        previous = config_core.running_section(section, {section: edit.stored})
+        previous = config_core.running_section(section, {section: edit.shown})
         try:
             written = await asyncio.to_thread(
                 edit_section_entries, config_file, section, edit.stored, held, edit.fields(), edit.removed,

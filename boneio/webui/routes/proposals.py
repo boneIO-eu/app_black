@@ -169,7 +169,7 @@ async def propose_section(section: str, body: NewProposal, request: Request):
         )
     if body.changes is not None:
         edit = await config_entries.prepare(section, body.changes)
-        base = _digest(config_entries.touched(section, edit.stored, body.changes))
+        base = _digest(config_entries.touched(section, edit.shown, body.changes))
         made = await _file(section, body.rationale, request, base, changes=body.changes)
         return {"proposal": made | edit.answer()}
     data = _strip_empty_strings_deep(plain_time_periods(body.data))
@@ -220,10 +220,11 @@ async def list_proposals():
 
 def _entries_view(proposal: Proposal, read: dict[str, config_entries.Stored]) -> dict:
     """What a proposal of changes to entries would write, or why it cannot; ``read`` keeps the sections read for it."""
-    if (stored := read.get(proposal.section)) is None:
-        stored = read[proposal.section] = config_entries.read_stored(proposal.section)
-    stale = _entries_stale(proposal, stored)
+    stale = True
     try:
+        if (stored := read.get(proposal.section)) is None:
+            stored = read[proposal.section] = config_entries.read_stored(proposal.section)
+        stale = _entries_stale(proposal, stored)
         edit = config_entries.preview(proposal.section, proposal.changes, stored)
     except HTTPException as err:
         said = err.detail if isinstance(err.detail, str) else "\n".join(err.detail["errors"])
@@ -241,7 +242,7 @@ def _entries_view(proposal: Proposal, read: dict[str, config_entries.Stored]) ->
 
 def _entries_stale(proposal: Proposal, stored: config_entries.Stored) -> bool:
     """Whether an entry the proposal changes is not as it was when it was filed, or one it adds is there."""
-    held = config_entries.touched(proposal.section, stored.value, proposal.changes or [])
+    held = config_entries.touched(proposal.section, stored.shown, proposal.changes or [])
     return _digest(held) != proposal.base
 
 

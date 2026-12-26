@@ -137,8 +137,8 @@ class Model(BaseModel):
 def unique_explicit_ids(entries: list) -> list:
     """Refuse two entries with the same explicit ``id``; entries without one pass."""
     ids = [e.id for e in entries if e.id]
-    if len(ids) != len(set(ids)):
-        raise refusal("ids_not_unique", "Output IDs are not unique.")
+    if twice := [name for name in dict.fromkeys(ids) if ids.count(name) > 1]:
+        raise refusal("ids_not_unique", f"Output IDs are not unique: {', '.join(twice)}.")
     return entries
 
 

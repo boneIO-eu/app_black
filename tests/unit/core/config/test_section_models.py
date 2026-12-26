@@ -425,7 +425,7 @@ def test_each_base_entry_as_get_serves_it_is_accepted(section, base):
 def test_duplicate_output_ids_are_refused():
     entries = [{"id": "lamp", "kind": "gpio", "pin": 5, "output_type": "light"},
                {"id": "lamp", "kind": "gpio", "pin": 6, "output_type": "switch"}]
-    assert validate_section("output", entries, BONEIO) == ["output: Output IDs are not unique."]
+    assert validate_section("output", entries, BONEIO) == ["output: Output IDs are not unique: lamp."]
 
 
 def test_remote_input_actions_are_checked():
@@ -528,7 +528,7 @@ def test_a_protocol_block_on_another_protocol_is_refused():
 
 def test_duplicate_output_group_ids_are_refused():
     groups = [{"id": "all", "outputs": ["OUT_01"]}, {"id": "all", "outputs": ["OUT_02"]}]
-    assert validate_section("output_group", groups, BONEIO) == ["output_group: Output IDs are not unique."]
+    assert validate_section("output_group", groups, BONEIO) == ["output_group: Output IDs are not unique: all."]
 
 
 def test_an_output_group_keeps_its_area():

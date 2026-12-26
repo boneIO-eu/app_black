@@ -676,6 +676,158 @@ def test_not_applied_is_saved_all_the_same(house):
     assert "name: L\n" in _file(house)
 
 
+# ------------------------------------------- an upgrade not all in the files yet
+
+
+REMOTE = "remote_devices:\n- {id: blk_abc, name: Garage, protocol: mqtt}\n"
+BUZZER = {"name": "Buzzer", "boneio_output": "buzzer", "output_type": "switch", "restore_state": False}
+
+
+def _left(house, *versions, text=None, config=CONFIG):
+    """The file with these migrations still to be written, ``text`` at its end, as a start would leave it."""
+    path = house.config_file
+    path.write_text(config.replace("config_version: 12\n", f"config_version: 12\n  migrations_left: {[*versions]}\n")
+                    + (text or ""), encoding="utf-8")
+    helper = house.state.manager.config_helper = ConfigHelper(config_file_path=str(path))
+    helper.reload_config()
+    config_core._config_cache.update(data=None, stamp=None)
+    return path
+
+
+def _config(house, name="output"):
+    return load_yaml_file(str(house.config_file))[name]
+
+
+def _served(house, section="output"):
+    return json.loads(_text(_call(house, _key(house, KeyScope.READ), "boneio_get_config", section=section)))
+
+
+@pytest.mark.parametrize("apart", [False, True], ids=["in config.yaml", "in a file"])
+def test_an_edit_of_outputs_decides_about_the_buzzer_an_upgrade_could_not_write(house, apart):
+    """The agent was shown it: what it leaves is written, and the next start adds none again."""
+    config = CONFIG
+    if apart:
+        start, end = CONFIG.index("output:\n") + len("output:\n"), CONFIG.index("output_group:")
+        (house.config_file.parent / "outputs.yaml").write_text(CONFIG[start:end], encoding="utf-8")
+        config = CONFIG[:start].replace("output:\n", "output: !include outputs.yaml\n") + CONFIG[end:]
+    path = _left(house, 10, config=config)
+    assert _served(house)[-1]["boneio_output"] == "buzzer" and len(_config(house)) == 3
+
+    before = _file(house)
+    checked = json.loads(_text(_call(house, _key(house, KeyScope.PROPOSE), "boneio_validate", section="output",
+                                     changes=[{"id": "lamp", "set": {"name": "L"}}])))
+    assert checked["valid"] is True and _file(house) == before
+
+    assert "ids" not in _save(house, "output", {"id": "lamp", "set": {"name": "L"}})
+    assert _config(house)[-1] == BUZZER and _config(house)[0]["name"] == "L" and len(_config(house)) == 4
+    assert _config(house, "boneio")["migrations_left"] == []
+    assert [o["boneio_output"] for o in load_config_from_file(str(path))["output"]].count("buzzer") == 1
+
+
+@pytest.mark.parametrize("change", [{"remove": True}, {"set": {"name": "Dzwonek"}}])
+def test_the_buzzer_that_is_only_in_memory_is_changed_and_removed_as_any_other(house, change):
+    path = _left(house, 10)
+    name = _served(house)[-1]["id"]
+    _save(house, "output", {"id": name, **change})
+    assert _config(house, "boneio")["migrations_left"] == []
+    now = [o for o in load_config_from_file(str(path))["output"] if o["boneio_output"] == "buzzer"]
+    assert [o["name"] for o in now] == ([] if "remove" in change else ["Dzwonek"])
+
+
+def test_a_buzzer_in_the_file_removed_by_entry_does_not_come_back(house):
+    path = _left(house, 10, config=CONFIG.replace("output_group:", "  - {id: buzzer, boneio_output: buzzer, output_type: switch}\noutput_group:"))
+    _save(house, "output", {"id": "buzzer", "remove": True})
+    assert _config(house, "boneio")["migrations_left"] == [] and len(load_config_from_file(str(path))["output"]) == 3
+
+
+@pytest.mark.parametrize(("change", "shown"), [
+    ({"id": "lamp", "set": {"name": "L"}}, ["+  name: L", "+- name: Buzzer"]),
+    ({"id": "buzzer", "remove": True}, ["-- name: Buzzer"]),
+])
+async def test_whoever_approves_a_change_of_outputs_sees_what_becomes_of_the_buzzer(house, change, shown):
+    path = _left(house, 10)
+    reply = _call(house, _key(house, KeyScope.PROPOSE), "boneio_propose", section="output", rationale="x", changes=[change])
+    assert reply["result"]["isError"] is False, _text(reply)
+
+    (proposal,) = (await proposal_routes.list_proposals())["proposals"]
+    assert proposal["stale"] is False and not proposal.get("problem")
+    assert all(line in proposal["diff"].splitlines() for line in shown), proposal["diff"]
+    await proposal_routes.approve_proposal(proposal["id"], _person(), None)
+
+    assert _config(house, "boneio")["migrations_left"] == []
+    kept = [o["boneio_output"] for o in load_config_from_file(str(path))["output"]].count("buzzer")
+    assert kept == ("remove" not in change)
+
+
+def test_outputs_in_a_form_no_entry_is_changed_in_keep_what_is_left(house):
+    _left(house, 10, config=CONFIG.replace(CONFIG[CONFIG.index("output:\n"):CONFIG.index("output_group:")],
+                                          "output: [{id: lamp, boneio_output: OUT_01, output_type: light}]\n"))
+    assert "whole section in 'data'" in _refusal(house, "output", {"id": "lamp", "set": {"name": "L"}})
+    assert _config(house, "boneio")["migrations_left"] == [10]
+    _save(house, "output", {"id": _served(house)[-1]["id"], "remove": True})  # nothing to write but that
+    assert _config(house, "boneio")["migrations_left"] == [] and len(_config(house)) == 1
+
+
+def test_an_edit_of_another_section_leaves_what_is_left(house):
+    _left(house, 10, 12)
+    _save(house, "cover", {"id": "blind", "set": {"open_time": "30s"}})
+    assert _config(house, "boneio")["migrations_left"] == [10, 12] and len(_config(house)) == 3
+
+
+@pytest.mark.parametrize(("version", "section", "text"), [
+    (8, "virtual_switch", "virtual_switch:\n- id: vs\n  name: Vs\n- id: other\n  name: O\n  actions:\n    on_turn_on:\n    - action: output\n"),
+    (8, "modbus_devices", "modbus_devices:\n- {id: meter, address: 1, model: sdm120, update_interval: 500ms}\n"
+                          "- {id: vs, address: 2, model: sdm120}\n"),
+    (11, "schedule", "schedule:\n- id: vs\n  name: Vs\n  trigger: {event: sunset}\n  actions:\n"
+                     "  - {action: output_over_mqtt, boneio_id: boneio/blk_abc, boneio_output: out_01}\n"),
+    (1102, "remote_inputs", "remote_inputs:\n- {id: vs, name: Vs, remote_source: mqtt, device_id: blk_abc, input_id: in_01}\n"
+                            "- id: other\n  name: O\n  remote_source: mqtt\n  device_id: blk_abc\n  input_id: in_02\n"
+                            "  actions:\n    single:\n    - {action: output, boneio_output: lamp, delay: 120}\n"),
+    (None, "schedule", "schedule:\n- id: vs\n  name: Vs\n  trigger: {event: sunset}\n  actions:\n"
+                       "  - {action: output, pin: lamp}\n"),
+])
+def test_a_section_an_upgrade_could_not_write_is_not_changed_by_entry(house, version, section, text):
+    """The file has the old shape and the agent was shown the new one: the two are not mixed."""
+    path = _left(house, *([version] if version else []), text=REMOTE + text)
+    said = _refusal(house, section, {"id": "vs", "set": {"name": "New"}})
+    assert "an upgrade" in said and "send the whole section in 'data'" in said and "boneio_get_config" in said
+    for tool in ("boneio_validate", "boneio_propose"):
+        reply = _call(house, _key(house, KeyScope.PROPOSE), tool, section=section,
+                      changes=[{"id": "vs", "set": {"name": "New"}}])
+        assert "an upgrade" in _text(reply), tool
+    assert f"migrations_left: [{version or ''}]" in _file(house)
+
+    shown = [{**entry, "name": "New"} if entry["id"] == "vs" else entry for entry in _served(house, section)]
+    reply = _call(house, _key(house, KeyScope.WRITE), "boneio_save", section=section, data=shown)
+    assert reply["result"]["isError"] is False, _text(reply)
+    assert next(e for e in load_config_from_file(str(path))[section] if e["id"] == "vs")["name"] == "New"
+    _save(house, section, {"id": "vs", "set": {"name": "Newer"}})  # by entry from here on
+
+
+def test_a_delay_an_agent_gives_a_remote_input_is_not_taken_for_one_of_1_6(house):
+    """A bare number was seconds there; written now it is milliseconds, and no later start makes it seconds."""
+    path = _left(house, 1102, text=REMOTE + "remote_inputs:\n- {id: far, name: Far, remote_source: mqtt, device_id: blk_abc, "
+                                            "input_id: in_01}\n")
+    _save(house, "remote_inputs", {"id": "far", "set": {
+        "actions": {"single": [{"action": "output", "boneio_output": "lamp", "delay": 1500}]}}})
+    assert _config(house, "boneio")["migrations_left"] == []
+    (entry,) = load_config_from_file(str(path))["remote_inputs"]
+    assert entry["actions"]["single"][0]["delay"].total_in_seconds == 1.5
+
+
+def test_how_far_an_upgrade_got_is_not_set_by_a_change(house):
+    _left(house, 9)
+    stored = _config(house, "boneio")
+    for fields in ({"set": {"config_version": 3}}, {"unset": ["migrations_left"]}, {"set": {"migrations_left": []}}):
+        with pytest.raises(HTTPException) as err:
+            config_entries.apply_ops("boneio", stored, [fields])
+        assert "the controller keeps it by itself" in err.value.detail["errors"][0]
+    edit = config_entries.apply_ops("boneio", stored, [{"set": {"name": "n", "config_version": 12}}])
+    assert edit.fields() == {None: {"name": "n"}}
+    house.config_file.write_text(_file(house).replace("config_version: 12", "config_version: 7"), encoding="utf-8")
+    assert config_entries.read_stored("boneio").value["config_version"] == 7
+
+
 # --------------------------------------------------------- somebody else saves
 
 

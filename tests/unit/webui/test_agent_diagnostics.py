@@ -284,6 +284,112 @@ async def test_what_a_start_goes_on_without_is_named_until_a_reload_brings_it_up
         assert (await ctl.ask())["parts"]["configuration"] == "ok"
 
 
+async def test_an_agent_corrects_what_a_start_left_out_entry_by_entry(home, monkeypatch, tmp_path):
+    """Each answer of a save says of its section what boneio_diagnose says after it."""
+    import yaml
+
+    from boneio.webui.routes import config_entries
+
+    good = yaml.safe_load(application.CONFIG)
+    lamp = {"action": "output", "boneio_output": "lamp"}
+    good["event"] = [{"id": "btn", "boneio_input": "in_01", "actions": {"single": [lamp, {"acton": "output"}]}},
+                     {"id": "btn2", "boneio_input": "in_03"}]
+    garden = next(entry for entry in good["template"] if entry["id"] == "garden")
+    garden["schedule"] = [{"time": "noon"}, {"time": "18:00"}]
+    monkeypatch.setattr(application, "CONFIG", yaml.safe_dump(good, sort_keys=False))
+    monkeypatch.setattr(config_core, "_schedule_debounced_cache_rebuild", lambda _file: None)
+    config_core._config_cache.update(data=None, stamp=None)
+
+    async for ctl in home():
+        manager = ctl.manager
+        path = tmp_path / "config" / "config.yaml"
+        monkeypatch.setattr(config_core, "_app_state", SimpleNamespace(manager=manager, yaml_config_file=str(path)))
+
+        async def save(section: str, *changes: dict) -> dict:
+            return await config_entries.change_entries(section, config_entries.Entries(changes=list(changes)))
+
+        async def said() -> str:
+            answer = await ctl.ask()
+            assert (answer["parts"]["configuration"] == "ok") is not bool(answer["problems"])
+            return " ".join(problem["what"] for problem in answer["problems"])
+
+        told = await said()
+        assert "event 'btn', actions.single[1]: the action is left out, it has no 'action'" in told
+        assert "irrigation 'garden': schedule 1: its time is not HH:MM" in told and "noon" not in told
+        assert {error["type"] for error in manager.shown_errors} == {"config"}
+
+        # Another entry of the section is not changed while the file does not read; it is said which one that is.
+        with pytest.raises(config_entries.HTTPException) as err:
+            await save("event", {"id": "btn2", "set": {"name": "Second"}})
+        for why in err.value.detail["errors"]:
+            assert why.startswith("entry 'btn', which you did not change: ") and "single[1]" in why
+        # A template that has nothing to do with the watering is saved, and the answer names what still is not right.
+        answer = await save("template", {"id": "heating", "set": {"name": "Heat"}})
+        assert answer["applied"] is False and "schedule 1" in str(answer["not_applied"])
+        # Sent again: nothing to write, and still not all of it runs.
+        assert (await save("template", {"id": "heating", "set": {"name": "Heat"}}))["applied"] is False
+        assert "schedule 1" in await said()
+
+        answer = await save("event", {"id": "btn", "set": {"actions": {"single": [lamp, {**lamp, "action_output": "off"}]}}})
+        assert answer["applied"] is True
+        assert "btn" not in await said()
+        answer = await save("template", {"id": "garden", "set": {"schedule": [{"time": "06:00"}, {"time": "18:00"}]}})
+        assert answer["applied"] is True and await said() == ""
+        assert manager.failed_reloads == {} and manager.shown_errors == []
+
+
+#: Section -> an entry with a part no start reads, one beside it, and what puts the first right.
+FAULTY = {
+    "schedule": ({"id": "dusk", "name": "Dusk", "trigger": {"type": "time", "at": "20:00"},
+                  "actions": [{"action": "output", "boneio_ouput": "fan"}]},
+                 "night", {"set": {"actions": [{"action": "output", "boneio_output": "fan"}]}}),
+    "cover": ({"id": "dusk", "open_relay": "fan", "close_relay": "lamp", "open_time": "1s", "close_time": "1s",
+               "facade_azimuth": "north"}, "blind", {"unset": ["facade_azimuth"]}),
+    "remote_inputs": ({"id": "dusk", "name": "Far", "remote_source": "mqtt", "device_id": "blk00000a", "input_id": "in_09",
+                       "actions": {"single": [{"action": "output", "boneio_output": "lamp", "delay": "soon"}]}},
+                      "garage_btn", {"set": {"actions": {}}}),
+}
+
+
+async def test_an_entry_with_a_part_left_out_is_named_and_put_right_by_entry(home, monkeypatch, tmp_path):
+    import yaml
+
+    from boneio.webui.routes import config_entries
+
+    good = yaml.safe_load(application.CONFIG)
+    for section, (entry, _, _) in FAULTY.items():
+        good[section].append(entry)
+    good["output_group"] += [{"id": "two", "outputs": ["lamp"]}, {"id": "two", "outputs": ["fan"]}]
+    monkeypatch.setattr(application, "CONFIG", yaml.safe_dump(good, sort_keys=False))
+    monkeypatch.setattr(config_core, "_schedule_debounced_cache_rebuild", lambda _file: None)
+    config_core._config_cache.update(data=None, stamp=None)
+
+    async for ctl in home():
+        path = tmp_path / "config" / "config.yaml"
+        monkeypatch.setattr(config_core, "_app_state", SimpleNamespace(manager=ctl.manager, yaml_config_file=str(path)))
+
+        async def save(section: str, change: dict) -> dict:
+            return await config_entries.change_entries(section, config_entries.Entries(changes=[change]))
+
+        async def said() -> list[str]:
+            return [problem["what"] for problem in (await ctl.ask())["problems"]]
+
+        assert len(await said()) == len(FAULTY) + 1
+        for section, (_, beside, right) in FAULTY.items():
+            assert [what for what in await said() if what.startswith(f"{section} 'dusk'")], section
+            with pytest.raises(config_entries.HTTPException) as err:
+                await save(section, {"id": beside, "set": {"name": "New"}})
+            assert all(why.startswith("entry 'dusk', which you did not change: ") for why in err.value.detail["errors"])
+            assert (await save(section, {"id": "dusk", **right}))["applied"] is True
+            assert not [what for what in await said() if what.startswith(f"{section} 'dusk'")], section
+            assert (await save(section, {"id": beside, "set": {"name": "New"}}))["applied"] is True
+        # Two with one id: neither can be named, and an error about both says which id.
+        with pytest.raises(config_entries.HTTPException) as err:
+            await save("output_group", {"id": "both", "set": {"name": "New"}})
+        assert err.value.detail["errors"] == ["output_group: Output IDs are not unique: two."]
+        assert len(await said()) == 1 and "'two'" in (await said())[0]
+
+
 async def test_a_dead_expander_is_one_cause_and_what_follows_from_it(home, monkeypatch):
     from boneio.core.manager import outputs
 

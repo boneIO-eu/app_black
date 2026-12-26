@@ -111,7 +111,7 @@ INSTRUCTIONS = (
     "(narrowed by area or platform) and boneio_get_state reads them: the same entities and "
     "states Home Assistant gets over the native API. "
     "When the person says that something does not work, call boneio_diagnose first: it names what is wrong now "
-    "and what to do about it."
+    "and what to do about it; an entry of the configuration it names is corrected by 'changes'."
 )
 
 
