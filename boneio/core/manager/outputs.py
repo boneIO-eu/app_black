@@ -1041,6 +1041,8 @@ class OutputManager:
         for output_id, old in replaced.items():
             if output_id not in self._outputs and not getattr(old, "is_remote", False):
                 old.gone = functools.partial(self._gone_is_switched, output_id, old)
+            if self._outputs.get(output_id) is not old and hasattr(old, "stop_melody"):
+                old.stop_melody()
         
         # FOURTH: Reload output groups with new output references
         self._outputs_group = output_groups

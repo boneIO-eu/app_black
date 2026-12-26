@@ -409,6 +409,7 @@ class TestStore:
         (KeyScope.WRITE, "POST", "/api/api-keys", False),
         (KeyScope.WRITE, "PUT", "/api/config/quick-action", False),
         (KeyScope.WRITE, "POST", "/api/outputs/out_01/toggle", False),
+        (KeyScope.WRITE, "POST", "/api/outputs/out_01/melody", False),
         # An integration key is for the controller's own API and nothing else.
         (KeyScope.INTEGRATION, "GET", "/api/config", False),
         (KeyScope.INTEGRATION, "POST", "/api/mcp", False),

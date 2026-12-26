@@ -5,13 +5,23 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 
+from boneio.components.output.buzzer import BuzzerOutput
+from boneio.const import MELODIES
 from boneio.core.cause import caused
 from boneio.core.manager import Manager
 
 _LOGGER = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["outputs"])
+
+#: Why a melody does not play, by what ``BuzzerOutput.play_melody`` says.
+_NOT_PLAYED = {
+    "on": "The buzzer is on, so it plays no melody",
+    "interlock": "An output of its interlock group is on",
+    "gone": "The buzzer is not in the configuration any more",
+}
 
 
 def get_manager():
@@ -116,6 +126,40 @@ async def turn_off_output(output_id: str, manager: Manager = Depends(get_manager
         raise HTTPException(status_code=404, detail="Output not found")
     with caused("panel"):
         await output.async_turn_off()
+    return {"status": "ok"}
+
+
+class Melody(BaseModel):
+    melody: str
+
+
+@router.post("/outputs/{output_id}/melody")
+async def play_melody(output_id: str, body: Melody, manager: Manager = Depends(get_manager)):
+    """
+    Play a melody of a buzzer once; the output stays off.
+
+    Args:
+        output_id: ID of the buzzer.
+        body: Which melody.
+        manager: Manager instance.
+
+    Returns:
+        Status response.
+
+    Raises:
+        HTTPException: 404 if output not found, 422 if it is no buzzer or
+            there is no such melody, 409 with a ``code`` if it does not play
+            now: ``on``, ``interlock`` or ``gone``.
+    """
+    output = manager.outputs.get_output(output_id)
+    if not output:
+        raise HTTPException(status_code=404, detail="Output not found")
+    if not isinstance(output, BuzzerOutput):
+        raise HTTPException(status_code=422, detail="Only a buzzer plays a melody")
+    if body.melody not in MELODIES:
+        raise HTTPException(status_code=422, detail=f"No such melody. Use one of {', '.join(MELODIES)}")
+    if refused := output.play_melody(body.melody):
+        raise HTTPException(status_code=409, detail={"code": refused, "message": _NOT_PLAYED[refused]})
     return {"status": "ok"}
 
 

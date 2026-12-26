@@ -504,6 +504,41 @@ async def test_a_buzzer_needs_no_pin(controller, monkeypatch):
     assert str(err.value) == "output 'far': no such led"
 
 
+def buzzer(tmp_path, name: str = "led", **extra) -> dict:
+    return {"id": "bell", "kind": "buzzer", "output_type": "switch", "sysfs_path": str(tmp_path / name), **extra}
+
+
+@pytest.mark.parametrize("after", ["same", "another pin", "gone", "a relay"])
+async def test_a_reload_ends_a_melody_with_the_pin_off(controller, tmp_path, after):
+    controller.start(buzzer(tmp_path))
+    bell = controller.outputs.get_output("bell")
+    assert bell.play_melody("error") is None
+    led = tmp_path / "led"
+    await until(lambda: led.read_text() == "1")
+
+    entries = {"same": [buzzer(tmp_path)], "another pin": [buzzer(tmp_path, "led2")], "gone": [entry()],
+               "a relay": [entry("bell")]}[after]
+    await controller.reload(*entries)
+
+    assert led.read_text() == "0"
+    await asyncio.sleep(0.6)  # past what the melody would have written
+    assert led.read_text() == "0"
+    if after == "gone":
+        assert bell.play_melody("click") == "gone"
+    now = controller.outputs.get_output("bell")
+    assert now is None or (now.state == "OFF" and not now.is_active)
+
+
+async def test_a_reload_leaves_a_melody_of_a_buzzer_that_stays_as_it_was(controller, tmp_path):
+    bell = controller.start(buzzer(tmp_path))
+    bell.play_melody("error")
+    with pytest.raises(RuntimeError):
+        await controller.reload(buzzer(tmp_path, momentary_turn_on="soon"))
+    assert controller.outputs.get_output("bell") is bell
+    assert bell._pin._playing is not None
+    bell.stop_melody()
+
+
 async def test_an_output_on_a_terminal_in_use_says_whose_it_is(controller, monkeypatch):
     """When the driver refuses it; an agent reads why, and not the driver's own words."""
     controller.start(entry())

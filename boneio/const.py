@@ -64,6 +64,19 @@ LIGHT_FIELDS = (
     "colors", "presets",
 )
 
+#: What a buzzer plays once, by the name an output action gives: (sound, silence)
+#: in milliseconds. It has one pitch, so a melody is a rhythm.
+MELODIES: dict[str, tuple[tuple[int, int], ...]] = {
+    "click": ((30, 0),),
+    "confirm": ((60, 60), (60, 0)),
+    "error": ((400, 120), (400, 0)),
+    "doorbell": ((120, 80), (120, 80), (350, 0)),
+    "entry": ((40, 460),) * 6,
+    "warning": ((150, 100),) * 3 + ((0, 600),) + ((150, 100),) * 3,
+    "fanfare": ((90, 60), (90, 60), (90, 60), (280, 80), (90, 60), (450, 0)),
+    "sos": ((80, 80),) * 3 + ((240, 80),) * 3 + ((80, 80),) * 3,
+}
+
 # HA CONSTS
 HOMEASSISTANT = "homeassistant"
 HA_DISCOVERY = "ha_discovery"

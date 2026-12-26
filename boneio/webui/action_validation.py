@@ -16,7 +16,7 @@ _LOGGER = logging.getLogger(__name__)
 # Fields allowed per action type. When an action is saved, only these fields
 # (plus SHARED_FIELDS) are valid. Mirrors frontend ActionFields/helpers.ts.
 ACTION_ALLOWED_FIELDS: dict[str, set[str]] = {
-    "output": {"boneio_output", "action_output"} | set(LIGHT_FIELDS),
+    "output": {"boneio_output", "action_output", "melody"} | set(LIGHT_FIELDS),
     "cover": {"boneio_cover", "action_cover", "data", "restore_tilt"},
     "mqtt": {"topic", "action_mqtt_msg"},
     # Sets a flag that conditions read. Offered by the input editor since
@@ -392,6 +392,62 @@ def hold_limit_errors(section: str, data: object, stored: object) -> list[str]:
             errors.append(f"{where}: min_duration ({shortest:g} ms) has to be below max_duration ({longest:g} ms), "
                           "or the action never runs")
     return errors
+
+
+def is_buzzer_entry(entry: dict) -> bool:
+    """Whether an entry of the ``output`` section, as written, is a buzzer: by its kind or by its terminal."""
+    return "buzzer" in (str(entry.get("kind")).lower(), str(entry.get("boneio_output")).lower())
+
+
+def melody_errors(section: str, data: object, stored: object, is_buzzer: Callable[[str], bool | None]) -> list[str]:
+    """Melodies on an output that is no buzzer, brought in by this save.
+
+    One stored as it is passes, as in :func:`unknown_targets`: its output may
+    have been made another one since.
+
+    Args:
+        section: Section name, for the error paths.
+        data: The section being saved.
+        stored: The section as stored.
+        is_buzzer: Whether an output is a buzzer, by the id an action names it
+            with; None when there is no such output, which others tell of.
+
+    Returns:
+        One ``path: message`` line per such action.
+    """
+
+    def melodies(entries: object):
+        for index, entry in enumerate(entries if isinstance(entries, list) else []):
+            actions = entry.get("actions") if isinstance(entry, dict) else None
+            # A schedule has one list of them, everything else one for each click.
+            lists = actions.items() if isinstance(actions, dict) else [("", actions)]
+            for click, items in lists:
+                for position, action in enumerate(items if isinstance(items, list) else []):
+                    if (isinstance(action, dict) and str(action.get("action")).lower() == "output"
+                            and action.get("melody") and action.get("boneio_output")):
+                        where = f"{section}[{index}].actions{click and f'.{click}'}[{position}].melody"
+                        yield where, (str(action["boneio_output"]), str(action["melody"]))
+
+    known = {pair for _, pair in melodies(stored)}
+    return [
+        f"{where}: only a buzzer plays a melody, '{output}' is another output"
+        for where, (output, melody) in melodies(data)
+        if (output, melody) not in known and is_buzzer(output) is False
+    ]
+
+
+def buzzer_check(manager) -> Callable[[str], bool | None]:
+    """``is_buzzer`` for :func:`melody_errors`, asking the running manager."""
+    from boneio.components.output.buzzer import BuzzerOutput
+    from boneio.core.utils import strip_accents
+
+    def is_buzzer(output_id: str) -> bool | None:
+        # As actions find them: by the id as written, else without accents and spaces.
+        found = [output for key in (output_id, strip_accents(output_id))
+                 if (output := manager.outputs.get_output(key) or manager.outputs.get_output_group(key))]
+        return isinstance(found[0], BuzzerOutput) if found else None
+
+    return is_buzzer
 
 
 def target_check(manager) -> Callable[[tuple[str, ...]], bool]:

@@ -115,7 +115,7 @@ _VIEWER_WRITES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (method, re.compile(pattern))
     for method, pattern in (
         # Outputs and groups
-        ("POST", r"^/api/outputs/[^/]+/(toggle|turn_on|turn_off|set_duration|set_brightness)$"),
+        ("POST", r"^/api/outputs/[^/]+/(toggle|turn_on|turn_off|melody|set_duration|set_brightness)$"),
         ("POST", r"^/api/groups/[^/]+/toggle$"),
         # Covers
         ("POST", r"^/api/covers/[^/]+/(action|set_position|set_tilt)$"),

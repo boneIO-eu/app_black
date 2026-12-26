@@ -54,12 +54,15 @@ from boneio.core.config.yaml_util import (
 from boneio.core.utils import strip_accents
 from boneio.core.utils.timeperiod import plain_time_periods
 from boneio.webui.action_validation import (
+    is_buzzer_entry,
+    melody_errors,
     unknown_cover_group_members,
     unknown_targets,
     validate_section_actions,
 )
 from boneio.webui.input_validation import validate_bounce_times
 from boneio.webui.routes import config_backups, config_core
+from boneio.webui.routes.config_entries import runtime_id
 from boneio.webui.routes.proposals import _diff
 
 _LOGGER = logging.getLogger(__name__)
@@ -205,6 +208,17 @@ def _dangling(config: dict) -> list[str]:
     return lines + unknown_cover_group_members(config.get("cover_group"), [], manager)
 
 
+def _plays_melodies(config: dict, output_id: str) -> bool | None:
+    """Whether the output of this id is a buzzer in this configuration; None when it has no such output."""
+    ids = {output_id, strip_accents(output_id)}
+    for section in ("output", "output_group", "remote_outputs"):
+        for entry in config[section] if isinstance(config.get(section), list) else []:
+            own = str(runtime_id(section, entry) or "") if isinstance(entry, dict) else ""
+            if own and ids & {own, strip_accents(own)}:
+                return section == "output" and is_buzzer_entry(entry)
+    return None
+
+
 def _section_errors(section: str, data: Any, merged: dict, boneio: dict) -> list[str]:
     """Why this section cannot be saved; its actions are cleaned in place, as a save does."""
     errors = validate_section(section, data, boneio)
@@ -282,6 +296,8 @@ def _plan(text: str, chosen: list[str] | None, config_file: str) -> tuple[dict[s
         if name in ENTRY_ID_SECTIONS and isinstance(data, list):
             # As a save: what this controller already holds twice may come back twice.
             errors += duplicate_entry_errors(name, data, stored.get(name) or [])
+        # By the buzzer of the merged configuration: it may come with the text.
+        errors += melody_errors(name, data, stored.get(name), lambda output: _plays_melodies(merged, output))
         diff = ""
         if not errors:
             diff = _diff(name, _shown(name, stored[name]) if stored.get(name) else None, _shown(name, data) or None)

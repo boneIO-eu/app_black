@@ -139,6 +139,7 @@ def test_viewer_may_not_read_diagnostics(path):
         "/api/outputs/relay_01/toggle",
         "/api/outputs/relay_01/turn_on",
         "/api/outputs/relay_01/turn_off",
+        "/api/outputs/relay_01/melody",
         "/api/outputs/relay_01/set_duration",
         "/api/outputs/relay_01/set_brightness",
         "/api/groups/lights/toggle",

@@ -22,6 +22,7 @@ from pydantic import (
     model_validator,
 )
 
+from boneio.const import MELODIES
 from boneio.core.config.coerce import condition_shape_errors
 from boneio.core.config.models.base import (
     NULL,
@@ -247,6 +248,17 @@ class OutputAction(_Action):
     forbidden = frozenset({"topic", "action_cover", "action_mqtt_msg"})
     action: Literal["output"]
     boneio_output: str
+    melody: Literal[tuple(MELODIES)] | None = Field(None, description="Melody of the buzzer")  # type: ignore[valid-type]
+
+    @model_validator(mode="after")
+    def _melody_is_on(self) -> OutputAction:
+        """A melody goes with ON, which it means where no command is given."""
+        if self.melody is not None and self.action_output != "ON":
+            if "action_output" in self.model_fields_set:
+                raise refusal("not_allowed_here", f"melody goes with action_output ON only, not {self.action_output}",
+                              fields=["melody"])
+            self.action_output = "ON"
+        return self
 
 
 class CoverAction(_Action):

@@ -44,7 +44,7 @@ from boneio.webui.action_validation import (
     clean_action_fields,
     validate_action_fields,
 )
-from boneio.webui.action_validation import hold_limit_errors, target_check, unknown_targets
+from boneio.webui.action_validation import buzzer_check, hold_limit_errors, melody_errors, target_check, unknown_targets
 from boneio.webui.action_validation import validate_section_actions as _validate_section_actions
 from boneio.webui.routes.config_core import (
     _get_app_state,
@@ -650,6 +650,7 @@ async def _edit_input(
             for e in validate_section(section, [entry], config.get("boneio"))
             + unknown_targets(section, [entry], [before], target_check(app_state.manager))
             + hold_limit_errors(section, [entry], [before])
+            + melody_errors(section, [entry], [before], buzzer_check(app_state.manager))
         ]
         if errors:
             raise HTTPException(

@@ -243,6 +243,8 @@ def _mend(section: str, data: Any, path: list, error: Any) -> list[tuple[list, t
     value = error["input"]
 
     if kind == "null_not_allowed":
+        if "melody" in context["fields"]:  # as with one that does not read
+            return [(path, ("wrong_action", ("melody",)))]
         # Nothing is written there, which is what it says without it.
         ops = [([*path, name], ("", None)) for name in context["fields"]]
         new = section in _NEW_SECTIONS and section != "client_permissions"
@@ -284,6 +286,8 @@ def _field_mended(section: str, path: list, error: Any) -> tuple[list, tuple[str
     """:func:`_mend` for a field 1.6 did not look at."""
     in_action = "actions" in path[:2]
     if in_action:
+        if path[-1] == "melody":  # without it the action would leave the buzzer on
+            return path[:-1], ("wrong_action", ("melody",))
         new = next((n for n, part in enumerate(path) if part in _NEW_IN_ACTIONS), None)
         if new is not None:
             return path[: new + 1], ("value", None)

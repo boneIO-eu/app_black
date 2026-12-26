@@ -6,6 +6,7 @@ which runs none of the runner's shutdown.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from pathlib import Path
@@ -16,6 +17,7 @@ import pytest
 from fastapi import BackgroundTasks
 
 from boneio import runner
+from boneio.components.output.buzzer import BuzzerOutput
 from boneio.core.manager import update as update_manager
 from boneio.core.manager.manager import Manager
 from boneio.core.state.manager import StateManager
@@ -98,6 +100,17 @@ async def test_totals_that_cannot_be_counted_do_not_keep_the_states_from_disk(ma
     manager.sensors.store_energy_totals = MagicMock(side_effect=RuntimeError("no sensors"))
     manager.save_before_exit()
     assert json.loads((tmp_path / "state.json").read_text(encoding="utf-8")) == {"output": {"lamp": True}}
+
+
+async def test_a_melody_ends_with_the_process(manager, tmp_path):
+    """``os._exit`` runs no exit hooks, and the buzzer would sound until the next start."""
+    pin = tmp_path / "brightness"
+    buzzer = BuzzerOutput(sysfs_path=str(pin), id="b", event_bus=MagicMock(), topic_prefix="b", message_bus=MagicMock())
+    buzzer.play_melody("error")
+    while pin.read_text() != "1":
+        await asyncio.sleep(0.001)
+    manager.save_before_exit()
+    assert pin.read_text() == "0"
 
 
 def test_the_runner_saves_before_it_takes_anything_down():

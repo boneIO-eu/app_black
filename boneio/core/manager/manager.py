@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from boneio.components.cover.remote import RemoteCoverOutput
 from boneio.components.input.remote.base import RemoteInputBase
+from boneio.components.output.buzzer import BuzzerOutput, end_melodies
 from boneio.components.output.remote import RemoteOutputBase
 from boneio.const import (
     BINARY_SENSOR,
@@ -29,6 +30,7 @@ from boneio.const import (
     EVENT_ENTITY,
     GROUP,
     LIGHT_FIELDS,
+    MELODIES,
     MQTT,
     NONE,
     OFF,
@@ -498,7 +500,7 @@ class Manager:
                 self.canopen = None
 
     def save_before_exit(self) -> None:
-        """Write the energy totals, counted up to now, and every state to disk. No save follows.
+        """Write the energy totals, counted up to now, and every state to disk, and silence a melody. No save follows.
 
         Called wherever the process is about to end, ``os._exit`` included,
         which runs no shutdown of its own.
@@ -511,6 +513,7 @@ class Manager:
             self._state_manager.cancel_pending_and_save()
         except Exception as e:
             _LOGGER.error("Error saving states before exit: %s", e)
+        end_melodies()
 
     async def _turn_off_leftovers(self) -> None:
         """Turn off what belongs to something that is not running after a restart. Never raises."""
@@ -981,6 +984,20 @@ class Manager:
                     output = self.outputs.get_output(stripped_entity_id) or self.outputs.get_output_group(
                         stripped_entity_id
                     )
+                    melody = action_definition.get("melody")
+                    if output and melody is not None:
+                        # Never without its melody: that would leave the buzzer on.
+                        if (not isinstance(output, BuzzerOutput) or melody not in MELODIES
+                                or str(action_definition.get("action_output") or ON).upper() != ON):
+                            _LOGGER.warning(
+                                "Melody %s in %s is left out: a buzzer plays one of %s, with action_output ON. "
+                                "%s is not turned on.", melody, pin, ", ".join(MELODIES), entity_id,
+                            )
+                            continue
+                        parsed_action = {"action": action, "pin": stripped_entity_id, "melody": melody}
+                        _copy_long_press_meta(parsed_action, action_definition)
+                        parsed_actions[click_type].append(parsed_action)
+                        continue
                     action_to_execute = output_actions.get(action_output)
                     if isinstance(output, RemoteOutputBase):
                         # Anything beyond a plain on/off/toggle goes to the device
@@ -1307,6 +1324,13 @@ class Manager:
                 await self._run_remote_output(
                     output.device_id, output.output_id_on_device, action_definition, idx
                 )
+                return
+            if melody := action_definition.get("melody"):
+                buzzer = self.outputs.get_output(entity_id) if entity_id else None
+                if not isinstance(buzzer, BuzzerOutput):
+                    _LOGGER.warning("Buzzer %s not found for melody %s", entity_id, melody)
+                elif refused := buzzer.play_melody(melody):
+                    _LOGGER.info("Buzzer %s does not play %s: %s", entity_id, melody, refused)
                 return
             if not entity_id or not action_to_execute:
                 _LOGGER.warning(

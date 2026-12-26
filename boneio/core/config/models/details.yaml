@@ -453,6 +453,12 @@ fields:
     Optional friendly name shown in Home Assistant. If not set, uses effective_id.
   OutputAction.boneio_output: |
     ID of the output to control. This should match the id/boneio_output defined in your output configuration.
+  OutputAction.melody: |
+    Only for the buzzer: the output with boneio_output: buzzer. It plays this
+    rhythm once, and the output stays OFF: no state is sent and nothing timed
+    starts. While the buzzer is ON it does not play; turning the buzzer ON or
+    OFF ends it. Use it with action_output ON or with none.
+    click, confirm, error, doorbell, entry (someone comes in), warning, fanfare, sos.
   OutputGroup.id: |
     Technical identifier for this group, used in MQTT topics and actions.
   OutputGroup.name: |

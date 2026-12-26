@@ -53,7 +53,9 @@ from boneio.core.utils.timeperiod import plain_time_periods
 from boneio.exceptions import HIDDEN, NEEDS_RESTART, ConfigurationException, Reason, as_reason, reason_of
 from boneio.webui import security_events
 from boneio.webui.action_validation import (
+    buzzer_check,
     hold_limit_errors,
+    melody_errors,
     target_check,
     unknown_cover_group_members,
     unknown_targets,
@@ -948,6 +950,14 @@ async def _section_errors(section: str, data: dict | list) -> list[str]:
         errors += unknown_targets(section, data, stored, target_check(_get_app_state().manager))
         errors += hold_limit_errors(section, data, stored)
 
+    def is_buzzer(output_id: str) -> bool | None:
+        return buzzer_check(_get_app_state().manager)(output_id)
+
+    if melody_errors(section, data, [], is_buzzer):
+        # As with targets: one stored already passes, an unreadable stored section is no reason to be stricter.
+        before = await _stored_section(section) if stored is None else stored
+        errors += [] if before is None else melody_errors(section, data, before, is_buzzer)
+
     if section in ENTRY_ID_SECTIONS and isinstance(data, list):
         # As with targets: unreadable stored section, no check rather than a stricter one.
         current = await _stored_section(section) if stored is None else stored
@@ -1327,7 +1337,8 @@ async def append_section_entries(
         if not fresh:
             return None, None
         appended = [*(config.get(section) or []), *fresh]
-        errors = validate_section(section, appended, boneio) + hold_limit_errors(section, appended, current)
+        errors = (validate_section(section, appended, boneio) + hold_limit_errors(section, appended, current)
+                  + melody_errors(section, appended, current, buzzer_check(_get_app_state().manager)))
         if errors:
             raise _EntriesRefused(errors)
         config[section] = appended

@@ -16,6 +16,15 @@ All notable changes to boneIO Black are documented in this file.
 - **The map on the Location page zooms again**: with its + and − buttons, which did
   nothing, and now with the mouse wheel too.
 
+### 🔔 Buzzer
+
+- **A button, sensor or schedule can play a melody on the buzzer of a boneIO Black
+  1.1.** In an action that turns on the buzzer choose one of eight: Click,
+  Confirmation, Error, Doorbell, Entry, Warning, Fanfare or SOS; "Play" next to it lets
+  you hear it. In config.yaml it is `melody: doorbell` beside `action_output: "ON"`. The
+  melody plays once, the output stays off, and it never disturbs the buzzer when that
+  is on, for example as an alarm siren.
+
 ## v1.7.0.dev8 (2026-12-26) — 1.7 development line
 
 Eighth build of the 1.7 line, cut from `dev-1.7`: another boneIO Black can be
@@ -2761,7 +2770,6 @@ which is truthy and had been going out as `https://none:8443`. And the old path
 read the network screen's data, so enabling the web screen on a device without
 it raised `KeyError`.
 
-
 ### 🔑 Changing the broker password no longer takes the device offline
 
 The account the broker-password panel changes is the account boneIO itself
@@ -3641,7 +3649,6 @@ HA Dashboard export wizard, LoxUDP improvements, disk sensor discovery, WLED rem
 **Full Changelog**: https://github.com/boneIO-eu/app_black/compare/v1.4.4dev1...v1.5.0dev1
 
 ---
-
 
 ## v1.4.3 (2026-06-04)
 

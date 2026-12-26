@@ -474,6 +474,22 @@
                         "Output",
                         "output"
                       ]
+                    },
+                    "melody": {
+                      "enum": [
+                        "click",
+                        "confirm",
+                        "error",
+                        "doorbell",
+                        "entry",
+                        "warning",
+                        "fanfare",
+                        "sos"
+                      ],
+                      "type": "string",
+                      "description": "Melody of the buzzer",
+                      "markdownDescription": "Melody of the buzzer\n\nOnly for the buzzer: the output with boneio_output: buzzer. It plays this\nrhythm once, and the output stays OFF: no state is sent and nothing timed\nstarts. While the buzzer is ON it does not play; turning the buzzer ON or\nOFF ends it. Use it with action_output ON or with none.\nclick, confirm, error, doorbell, entry (someone comes in), warning, fanfare, sos.",
+                      "title": "Melody"
                     }
                   },
                   "propertyNames": {

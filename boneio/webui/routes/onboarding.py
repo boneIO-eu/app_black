@@ -25,6 +25,7 @@ from typing import Literal
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from boneio.components.output.buzzer import end_melodies
 from boneio.core.auth.models import Role
 from boneio.core import system_ops
 from boneio.core.auth.store import UserStore, UserStoreError
@@ -320,6 +321,7 @@ async def _restart() -> None:
     await asyncio.sleep(0.1)
     # Held, never released, as in /api/restart: no save starts after this.
     await asyncio.to_thread(CONFIG_WRITE_LOCK.acquire)
+    end_melodies()
     os._exit(0)
 
 
