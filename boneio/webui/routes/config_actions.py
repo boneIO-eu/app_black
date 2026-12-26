@@ -53,6 +53,7 @@ from boneio.webui.routes.config_core import (
     reload_after_save,
     router,
     tell_stored,
+    with_commands,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -503,6 +504,7 @@ def _describe_action(act: dict) -> dict:
     Returns:
         Dict with action_type, target, action and the raw action payload.
     """
+    act = with_commands(act)
     return {
         "action_type": act.get("action", "?"),
         "target": (
@@ -533,7 +535,7 @@ def _as_stored(action: dict) -> dict:
     The file drops ``action_output: TOGGLE`` and the like on save, so the
     same action read back and sent again would otherwise not compare equal.
     """
-    return strip_default_values({"actions": {"_": [action]}})["actions"]["_"][0]
+    return strip_default_values({"actions": {"_": [with_commands(action)]}})["actions"]["_"][0]
 
 
 def _assert_no_duplicate(

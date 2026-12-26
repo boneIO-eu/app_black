@@ -413,3 +413,16 @@ class TestEditsStartFromTheFile:
         on_disk = yaml.safe_load(open(store["file"], encoding="utf-8"))["event"][0]["actions"]
         assert set(on_disk) == {"single", "double"}
         assert store["config"]["event"][0]["actions"] == on_disk
+
+
+@pytest.mark.parametrize("command", ["on", "off"])
+def test_an_unquoted_command_in_the_file_is_the_command_it_is(store, command):
+    """YAML reads it as true or false; the editor of Teach Mode would show a toggle."""
+    with open(store["file"], "w") as f:
+        f.write("event: [{id: IN_01, boneio_input: in_01, actions: {single: "
+                f"[{{action: output, boneio_output: out_01, action_output: {command}}}]}}}}]\n")
+    listed = run(config_actions.get_input_actions("IN_01"))["actions"][0]
+    assert (listed["action"], listed["raw"]["action_output"]) == (command.upper(), command.upper())
+    with pytest.raises(HTTPException) as refused:
+        run(config_actions.add_quick_action({"entity_id": "IN_01", "click_type": "single", "action_def": listed["raw"]}))
+    assert refused.value.status_code == 409

@@ -367,16 +367,16 @@ def api_shape(source_config: dict) -> dict:
                         existing = entry["actions"].get(act_type, [])
                         entry["actions"][act_type] = existing + entry.pop(flat_key)
     for section_key in config_models.WITH_ACTIONS.intersection(config_data):
-        config_data[section_key] = _with_commands(config_data[section_key])
+        config_data[section_key] = with_commands(config_data[section_key])
     return config_data
 
 
-def _with_commands(value: Any) -> Any:
+def with_commands(value: Any) -> Any:
     """The entries with an ``action_output`` YAML read as true or false as the command it is."""
     if isinstance(value, dict):
-        return {k: output_command(v) if k == "action_output" and isinstance(v, bool) else _with_commands(v)
+        return {k: output_command(v) if k == "action_output" and isinstance(v, bool) else with_commands(v)
                 for k, v in value.items()}
-    return [_with_commands(v) for v in value] if isinstance(value, list) else value
+    return [with_commands(v) for v in value] if isinstance(value, list) else value
 
 
 def reads_only(request: Request | None) -> bool:
