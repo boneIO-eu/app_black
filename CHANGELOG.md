@@ -208,6 +208,9 @@ All notable changes to boneIO Black are documented in this file.
   saved.
 - **A PIN or password written in config.yaml without quotes is hidden too** from
   read-only accounts, API keys and, for passwords, in the panel.
+- **An output that cannot be set up says what to correct, to an AI agent too**: a pin
+  that is out of range, an expander that is not there and which ones are, or another
+  output on the same terminal. It read only that an administrator is shown the reason.
 - **An AI agent is told when its save is stored but not applied.** The MCP tools
   that save, and the approval of a proposal, answer with `applied` and, when it
   is false, with the reason for each section - a restart it waits for, too. A

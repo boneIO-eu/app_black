@@ -490,6 +490,22 @@ class OutputManager:
         relay.terminal = (expander_id, relay.pin_id)
         return relay
 
+    def _expanders(self, kind: str | None) -> dict[str, Any]:
+        """The expanders of a kind that work, by id."""
+        return {MCP: self._mcp, PCF: self._pcf, PCA: self._pca}.get(kind, {})
+
+    def _known_fault(self, config: dict) -> str | None:
+        """Why the driver refused an output, in words of ours that say what to correct; None when it is something else."""
+        kind, pin = config.get(KIND), config.get(PIN)
+        expander_id = config.get(f"{kind}_id") if kind in (MCP, PCF, PCA) else kind
+        if pin is None:
+            return "it has no pin"
+        if kind in (MCP, PCF, PCA) and str(pin) not in map(str, range(16)):
+            return "its pin is out of range: on an expander it is a number from 0 to 15"
+        holder = next((output.id for output in self._outputs.values()
+                       if getattr(output, "terminal", None) == (expander_id, str(pin))), None)
+        return f"output '{holder}' is on this terminal already" if holder else None
+
     async def _delayed_send_state(self, output: BasicOutput) -> None:
         """Send output state after a delay, caused by nothing."""
         await asyncio.sleep(0.5)
@@ -737,12 +753,17 @@ class OutputManager:
             else:
                 effective_restore_state = restore_state
             
-            out = self._configure_relay(
-                entity_id=_id,
-                name=_name,
-                config=config_copy,
-                restore_state=effective_restore_state,
-            )
+            try:
+                out = self._configure_relay(
+                    entity_id=_id,
+                    name=_name,
+                    config=config_copy,
+                    restore_state=effective_restore_state,
+                )
+            except Exception as err:
+                if why := self._known_fault(_config):
+                    raise NotApplied(why) from err
+                raise
             
             # Check if output was successfully configured
             if out is None:
@@ -757,7 +778,9 @@ class OutputManager:
                 })
                 if errors is not None:
                     kind = _config.get(KIND)
-                    raise NotApplied(f"its expander is not available: {kind} '{_config.get(f'{kind}_id')}'")
+                    there = ", ".join(f"'{name}'" for name in self._expanders(kind))
+                    raise NotApplied(f"its expander is not available: {kind} '{_config.get(f'{kind}_id')}'"
+                                     + (f"; there are: {there}" if there else ""))
                 return
             
             # Store area on output object for later use
