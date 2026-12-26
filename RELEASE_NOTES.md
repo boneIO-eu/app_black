@@ -1,13 +1,13 @@
 # ⛔ DO NOT INSTALL THIS VERSION ⛔
 
-**This is a beta. Please do not use this version.**
+## **BETA. NOT FOR A CONTROLLER YOU DEPEND ON.**
+## **WITHOUT A BACKUP THERE IS NO WAY BACK TO 1.6.**
 
-`1.7.0.dev8` is the eighth build of the 1.7 line. It exists so that we can
-test the native Home Assistant API, per-key permissions, the Pydantic-checked
-configuration and the new Modbus, CAN and Zigbee2MQTT work on development
-controllers. It has not been run for long on any controller, and several
-parts (the heat pumps, the Deye inverters, the Zigbee2MQTT bridge) have not
-been tried on real hardware at all.
+`1.7.0.dev9` is the ninth build of the 1.7 line, for tests on development
+controllers: the native Home Assistant API, per-key permissions, the
+Pydantic-checked configuration and the new Modbus, CAN and Zigbee2MQTT work. It
+has not been run for long, and several parts (the heat pumps, the Deye
+inverters, the Zigbee2MQTT bridge) have not been tried on real hardware at all.
 
 > **There is no way back to 1.6 without a backup.** On the first start 1.7
 > converts the configuration (schema versions 8 to 12, see below), and 1.6
@@ -17,7 +17,6 @@ been tried on real hardware at all.
 > restore that backup. A backup made on 1.7 cannot be restored on 1.6; one
 > made on 1.6 restores on 1.7 and is converted on the way.
 
-- **Do not install it on a controller you depend on.**
 - **Do not install it on a device you cannot reach with a console or an SD card
   reader.**
 - If your panel offers it as an update, **skip it.** It is marked as a
@@ -26,6 +25,54 @@ been tried on real hardware at all.
 
 Stay on the latest stable release. A version of this work that is meant for you
 will be announced as such, and it will not look like this notice.
+
+---
+
+# v1.7.0.dev9 — internal test build
+
+## Since dev8
+
+**After the update:**
+
+- A command to a cover of another controller over MQTT is refused without a
+  connection to the broker, instead of moving the cover when the broker is back.
+- An action under `remote_inputs` with `action_output: on` or `off` without
+  quotes did nothing until now. It starts to work.
+- API keys can no longer change or use an output that an alarm uses, also when it
+  is a lamp. You still can in the panel, and Home Assistant switches it as before.
+- There is a new overheating alarm, with the sensor "Overheating" in Home
+  Assistant.
+
+**When boneIO does not start**, the panel's address and the display say why. A
+panel that fails is started again by itself and no longer takes the outputs down.
+
+**Overheating and supply.** After an hour above 74 °C the controller warns: a red
+banner in the panel, the display, the hardware errors and Home Assistant. The
+supply alarm is now shown in the panel and on the display too.
+
+**Covers of other controllers.** Covers of another boneIO Black over MQTT follow
+it instead of being unavailable, and their buttons and sliders work in the panel.
+One that has not told its position is "unknown", not closed.
+
+**Buzzer.** On a boneIO Black 1.1 an action can play one of eight melodies.
+
+> **⚠️ NOT TRIED ON REAL HARDWARE**
+>
+> - Covers of another controller over MQTT with two real controllers: tried with
+>   one controller and a simulated second one on a real broker. Over CAN they
+>   were tried with two controllers.
+> - Keeping API keys away from the outputs of an alarm.
+> - Outputs on a PCF8575 or PCA9685.
+> - Pairing two real controllers over the API.
+> - The entry in Home Assistant's "Repairs" for overheating and for a supply that
+>   is too low. It needs a version of the integration that is not released yet.
+
+Tried on a boneIO Black 1.1: the overheating and supply alarms with lowered
+thresholds, the display, the buzzer melodies, and the page with the reason of a
+failure in three kinds of failure.
+
+No system migration and no plan changed since dev8; only the manifest, which
+names the release, is re-signed.
 
 ---
 

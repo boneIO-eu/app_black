@@ -6,6 +6,27 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+## v1.7.0.dev9 (2026-12-26) — 1.7 development line
+
+Ninth build of the 1.7 line, cut from `dev-1.7`: the controller says why it did
+not start and warns when it overheats, covers of other controllers work over MQTT
+and in the panel, a buzzer can play melodies, and what an alarm turns on is
+closed to API keys. Still a beta. See RELEASE_NOTES.md before installing anything.
+
+### ⚠️ After the update
+
+- **A command to a cover of another controller over MQTT is refused without a
+  connection to the broker.** It used to wait, and moved the cover when the broker
+  was back.
+- **An action under `remote_inputs` with `action_output: on` or `off` without quotes
+  starts to work.** Until now it did nothing, so check that you want what it does.
+- **API keys can no longer change or use an output that an alarm uses**, also when it
+  is a lamp. You still can in the panel, and Home Assistant switches it as before.
+- **A remote cover that has not told its position is "unknown", no longer closed**,
+  also for Home Assistant where a cover group has only such covers.
+- **There is a new overheating alarm**, with the diagnostic sensor "Overheating" in
+  Home Assistant.
+
 ### 🛟 When boneIO does not start
 
 - **The panel's address says why**, and so does the display: an error in the configuration
@@ -19,22 +40,19 @@ All notable changes to boneIO Black are documented in this file.
 - **An error in the panel itself shows a message** and a Reload button instead of an empty
   page, and the other pages keep working. An address the panel does not know leads to its
   first page.
+- **A controller without inputs and without a working display starts.**
 
-### 🔌 Modbus
+### 🌡️ Temperature and supply
 
-- **A changed or damaged Modbus definition file is named**, with what helps: installing
-  this version of the application again.
-
-### 🖥️ Panel
-
-- **The map on the Location page zooms again**: with its + and − buttons, which did
-  nothing, and now with the mouse wheel too.
-- **The "Quick Action" window fits its texts again** and no longer scrolls sideways.
-- **Covers on other devices have a panel of their own**, "Remote covers", as remote
-  outputs do. Grouped by area, one that has an area stays in it.
-- **The buttons of a cover with slats stay inside its card.**
-- **A group shows its members that no longer exist**, marked, so that they can be taken
-  out: covers, outputs of a device that was removed, sensors of a thermostat.
+- **The controller warns when it overheats**: after an hour above 74 °C, until it is
+  back at 72 °C. It is in the log, in Settings → Maintenance → Hardware errors, in
+  what an agent finds with `boneio_diagnose`, and in Home Assistant as the diagnostic
+  sensor "Overheating". Only the controller's own temperature sensor counts.
+- **A red banner on every page of the panel** while the controller overheats or its
+  supply is too low, with the value and what to do. It folds, and goes by itself. The
+  controller's temperature is red on the Sensors page.
+- **Both alarms are on the display (OLED)**, with the value, for as long as they last.
+  The button still shows the other screens. Only the notice of an update goes first.
 
 ### 📡 Remote devices
 
@@ -49,8 +67,6 @@ All notable changes to boneIO Black are documented in this file.
   can always be pressed, as not every device tells that its cover moves; from a cover
   group it goes to every cover, reachable or not. When the device does not take a
   command, the panel says so.
-- **A cover over MQTT never moves late.** Without a connection to the broker a command
-  is refused; it used to wait and move the cover when the broker was back.
 - **Covers of a boneIO Black on CAN that is not added in Settings can be used as remote
   covers**. They, and its outputs, also stay usable after a save of the remote devices.
   A cover's position is known once the controller is added.
@@ -64,6 +80,18 @@ All notable changes to boneIO Black are documented in this file.
 - **The form of a remote input says whose actions it sets**: those of this controller, in
   addition to what the input does on the other one.
 
+### 🤖 AI agents (MCP)
+
+- **What an alarm turns on, such as its siren, is yours alone.** An API key can no
+  longer change, remove or switch an output that an alarm uses, or give it to a
+  button, schedule, group, cover, thermostat or anything else; not as a proposal
+  either. A button, schedule or threshold that switches it already keeps the input,
+  time or value you set, and no key can make an action send a command to an alarm.
+  You change all of it in the panel as before, and Home Assistant switches the
+  output as before. While an alarm uses an output of an ESPHome or WLED device, a key
+  cannot add another device of that kind; you add it in the panel. The same goes for a
+  boneIO Black that may be the same one by its other link.
+
 ### 🔔 Buzzer
 
 - **A button, sensor or schedule can play a melody on the buzzer of a boneIO Black
@@ -73,34 +101,30 @@ All notable changes to boneIO Black are documented in this file.
   melody plays once, the output stays off, and it never disturbs the buzzer when that
   is on, for example as an alarm siren.
 
+### 🖥️ Panel
+
+- **The map on the Location page zooms again**: with its + and − buttons, which did
+  nothing, and now with the mouse wheel too.
+- **The "Quick Action" window fits its texts again** and no longer scrolls sideways.
+- **Covers on other devices have a panel of their own**, "Remote covers", as remote
+  outputs do. Grouped by area, one that has an area stays in it.
+- **The buttons of a cover with slats stay inside its card.**
+- **A group shows its members that no longer exist**, marked, so that they can be taken
+  out: covers, outputs of a device that was removed, sensors of a thermostat.
+
 ### 🐛 Fixes
 
 - **`action_output: on` or `off` without quotes in config.yaml no longer stops the
   start.** YAML reads it as true or false; it now means ON or OFF, in the actions of
-  outputs and of virtual switches. 1.6 did not start with it either, except in
-  `remote_inputs`, where such an action did nothing: it works now.
+  outputs and of virtual switches.
+- **With MQTT off, automations that fail to start are tried again**, as with a broker.
+  A template that does not start no longer keeps the others, or irrigation, from
+  starting.
 
-### 🤖 AI agents (MCP)
+### 🔌 Modbus
 
-- **What an alarm turns on, such as its siren, is yours alone.** An API key can no
-  longer change, remove or switch an output that an alarm uses, or give it to a
-  button, schedule, group, cover, thermostat or anything else; not as a proposal
-  either. A button, schedule or threshold that switches it already keeps the input,
-  time or value you set, and no key can make an action send a command to an alarm.
-  You change all of it in the panel as before, and Home Assistant switches the
-  output as before.
-
-### 🌡️ Temperature and supply
-
-- **The controller warns when it overheats**: after an hour above 74 °C, until it is
-  back at 72 °C. It is in the log, in Settings → Maintenance → Hardware errors, in
-  what an agent finds with `boneio_diagnose`, and in Home Assistant as the diagnostic
-  sensor "Overheating". Only the controller's own temperature sensor counts.
-- **A red banner on every page of the panel** while the controller overheats or its
-  supply is too low, with the value and what to do. It folds, and goes by itself. The
-  controller's temperature is red on the Sensors page.
-- **Both alarms are on the display (OLED)**, with the value, for as long as they last.
-  The button still shows the other screens. Only the notice of an update goes first.
+- **A changed or damaged Modbus definition file is named**, with what helps: installing
+  this version of the application again.
 
 ## v1.7.0.dev8 (2026-12-26) — 1.7 development line
 
