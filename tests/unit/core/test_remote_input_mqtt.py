@@ -740,6 +740,26 @@ async def test_a_button_held_during_a_reload_is_not_held_after_it():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("presses, told", [(1, "single"), (2, "double")])
+async def test_a_click_made_right_before_a_reload_is_told(presses, told):
+    """It only waits whether another one follows."""
+    button = {"id": "zone", "remote_source": "mqtt", "device_id": "peer", "input_id": "in_01",
+              "topic": "peer/input/in_01", "mode": "event"}
+    registrar, inputs = make_registrar([button])
+    seen: list = []
+    clicked = inputs["zone"]
+    clicked.press_callback = lambda **press: seen.append(press["click_type"])
+    for _ in range(presses):
+        await clicked.on_mqtt_message("peer/input/in_01", "pressed")
+        await asyncio.sleep(0.03)
+        await clicked.on_mqtt_message("peer/input/in_01", "released")
+        await asyncio.sleep(0.03)
+    await reload(registrar, inputs, [button])
+    await asyncio.sleep(0.4)
+    assert seen == [told]
+
+
+@pytest.mark.asyncio
 async def test_taking_over_the_state_publishes_and_runs_nothing():
     registrar, inputs = make_registrar([ZONE])
     record(inputs["zone"])

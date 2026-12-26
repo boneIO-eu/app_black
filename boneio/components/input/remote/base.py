@@ -170,6 +170,11 @@ class RemoteInputBase:
         if self._detector is not None:
             self._detector.handle_raw_state(is_pressed=is_pressed)
 
+    def let_go(self) -> None:
+        """Forget a press that is not released yet; a click that only waits whether another follows is still told."""
+        if self._detector is not None and self._detector.is_held:
+            self._detector.abort()
+
     def abort(self) -> bool:
         """Forget a press being detected here, without telling it; whether there was one."""
         return self._detector is not None and self._detector.abort()

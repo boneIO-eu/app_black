@@ -148,6 +148,11 @@ class MultiClickDetector:
         """Loop time the last press began: the same for every report of one hold."""
         return self._state.last_press_loop_ts
 
+    @property
+    def is_held(self) -> bool:
+        """Whether the input is down, as far as was heard."""
+        return self._state.last_press_loop_ts is not None and self._state.last_release_ts is None
+
     def abort(self) -> bool:
         """Forget the press, the clicks counted and any pending sequence; tells nothing, and the next press starts clean.
 

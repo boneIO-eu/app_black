@@ -497,6 +497,6 @@ class RemoteInputRegistrar:
         for key in to_remove:
             # Its timers would press the input registered next under the same id,
             # which alone hears the release.
-            inputs_dict.pop(key).abort()
+            inputs_dict.pop(key).let_go()
         if to_remove:
             _LOGGER.info("Unregistered %d remote input(s)", len(to_remove))
