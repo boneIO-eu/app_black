@@ -14,6 +14,7 @@ import {
   FaTimes,
   FaExternalLinkAlt,
   FaServer,
+  FaPlay,
 } from 'react-icons/fa';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useConfirm } from '@/components/ui/confirm-dialog';
@@ -32,6 +33,11 @@ async function computeFileSha256(file: File): Promise<string> {
   const hashArray = Array.from(new Uint8Array(hashBuffer));
   return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
 }
+
+/** A log opens at its end, where the reason of a failed start is. */
+const showEnd = (element: HTMLElement | null) => {
+  if (element) element.scrollTop = element.scrollHeight;
+};
 
 export default function NodeRedManagement() {
   const { t } = useTranslation();
@@ -58,6 +64,12 @@ export default function NodeRedManagement() {
     uploadRestore,
     checkUpdates,
     performUpdate,
+    isStarting,
+    startProblem,
+    start,
+    log,
+    isLoadingLog,
+    fetchLog,
   } = useNodeRedManagement();
 
   const [showBackupsList, setShowBackupsList] = useState(false);
@@ -206,6 +218,8 @@ export default function NodeRedManagement() {
     );
   }
 
+  const problem = startProblem ?? status?.problem;
+
   return (
     <SettingsPage width="wide">
       {confirmDialog}
@@ -216,13 +230,13 @@ export default function NodeRedManagement() {
         value={
           !status
             ? t('nodered_management.status_unknown')
-            : status.running ? t('nodered_management.status_running') : t('nodered_management.status_stopped')
+            : t(`nodered_management.status_${status.state}`)
         }
         badge={
           status ? (
             <span
               className={`badge ${
-                status.running ? 'badge-success' : 'badge-error'
+                status.state === 'running' ? 'badge-success' : status.state === 'starting' ? 'badge-info' : 'badge-error'
               } badge-sm font-semibold`}
             >
               {status.version ? `v${status.version}` : (status.running ? 'Online' : 'Offline')}
@@ -240,9 +254,49 @@ export default function NodeRedManagement() {
               <FaExternalLinkAlt className="w-3 h-3" />
               {t('nodered_management.open_nodered') || 'Otwórz Node-RED'}
             </a>
+          ) : status?.compose_exists && status.state !== 'restarting' ? (
+            <button
+              className="btn btn-sm btn-primary gap-2"
+              onClick={start}
+              disabled={isStarting || isUpdating || isRestoringBackup || isUploadingRestore}
+            >
+              {isStarting ? <FaSpinner className="animate-spin" /> : <FaPlay className="w-3 h-3" />}
+              {t('nodered_management.start')}
+            </button>
           ) : undefined
         }
       />
+
+      {problem && (
+        <NoticeCallout
+          variant="error"
+          title={t(startProblem ? 'nodered_management.start_failed' : 'nodered_management.state_unreadable')}
+          message={
+            <div className="space-y-2">
+              {problem.code !== 'other' && <p>{t(`nodered_management.problem_${problem.code}`)}</p>}
+              <p className="font-mono text-xs whitespace-pre-wrap break-words">{problem.message}</p>
+            </div>
+          }
+        />
+      )}
+
+      {status?.state === 'restarting' && (
+        <NoticeCallout variant="error" message={t('nodered_management.keeps_ending')} />
+      )}
+
+      {status && status.state !== 'running' && (
+        <div>
+          <button className="btn btn-outline btn-sm gap-2" onClick={fetchLog} disabled={isLoadingLog}>
+            {isLoadingLog && <FaSpinner className="animate-spin" />}
+            {t('nodered_management.show_log')}
+          </button>
+          {log !== null && (
+            <pre key={log} ref={showEnd} className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-base-200 p-2 text-xs">
+              {log || t('nodered_management.log_empty')}
+            </pre>
+          )}
+        </div>
+      )}
 
       {error && (
         <NoticeCallout

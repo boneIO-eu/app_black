@@ -284,10 +284,6 @@ def status(timeout: int = 30) -> Result:
 def service_status(service: str, timeout: int = 30) -> dict | None:
     """One compose service's status.
 
-    The helper reports the whole project rather than taking a service name, so
-    the filtering happens here. That is deliberate: a service name from the
-    caller is one more string that would otherwise reach Docker.
-
     Args:
         service: Compose service name.
         timeout: Seconds to allow.
@@ -295,7 +291,25 @@ def service_status(service: str, timeout: int = 30) -> dict | None:
     Returns:
         The service's entry, or None when it is not running or cannot be read.
     """
-    parsed = status(timeout=timeout).json()
+    return service_entry(status(timeout=timeout), service)
+
+
+def service_entry(result: Result, service: str) -> dict | None:
+    """One compose service's entry in an answer to :func:`status`.
+
+    The helper reports the whole project rather than taking a service name, so
+    the filtering happens here. That is deliberate: a service name from the
+    caller is one more string that would otherwise reach Docker.
+
+    Args:
+        result: What :func:`status` returned.
+        service: Compose service name.
+
+    Returns:
+        The service's entry, or None when it has no container up or the answer
+        cannot be read.
+    """
+    parsed = result.json()
     if parsed is None:
         return None
     if isinstance(parsed, dict):
@@ -306,6 +320,35 @@ def service_status(service: str, timeout: int = 30) -> dict | None:
         if item.get("Service") == service or item.get("Name", "").endswith(service):
             return item
     return None
+
+
+#: How the helper starts a line of its own on stderr.
+_HELPER_LINE = re.compile(r"^\d{4}-\d\d-\d\d \S+ \[(?P<level>[A-Z]+)\] (?P<message>.*)$")
+_HELPER_PREFIX = re.compile(r"^(?:REFUSED|rc=-?\d+): *")
+
+
+def reason(result: Result) -> str:
+    """Why an operation failed, for a person to read.
+
+    The helper's stderr is its log: the command it ran, then the error, which
+    it passes on a second time as Docker wrote it. Only the error is kept, once.
+
+    Args:
+        result: A failed operation.
+
+    Returns:
+        A line or a few, or an empty string when nothing was said.
+    """
+    lines: list[str] = []
+    for line in result.stderr.splitlines():
+        if match := _HELPER_LINE.match(line):
+            if match["level"] in ("DEBUG", "INFO"):
+                continue
+            line = _HELPER_PREFIX.sub("", match["message"])
+        line = line.strip()
+        if line and line not in lines:
+            lines.append(line)
+    return "\n".join(lines[-5:])
 
 
 def containers(timeout: int = 30) -> Result:

@@ -8,6 +8,7 @@ while the editor, still on the old container, said 4.1.
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -90,17 +91,17 @@ class TestTheInstalledVersion:
     def test_the_running_container_wins_over_the_compose_file(self, monkeypatch):
         monkeypatch.setattr(nodered, "_get_current_image_version", lambda: "5.0.7-minimal")
         monkeypatch.setattr(
-            containers, "service_status",
-            lambda service, timeout=30: {
-                "State": "running", "Image": "nodered/node-red:4.1.2-22-minimal",
-            },
+            containers, "status",
+            lambda timeout=30: containers.Result(0, json.dumps({
+                "Service": "node-red", "State": "running", "Image": "nodered/node-red:4.1.2-22-minimal",
+            }), "", True),
         )
         monkeypatch.setitem(nodered._STATUS_CACHE, "checked_at", 0.0)
         assert nodered._get_installed_version() == "4.1.2-22-minimal"
 
     def test_a_stopped_container_falls_back_to_the_compose_file(self, monkeypatch):
         monkeypatch.setattr(nodered, "_get_current_image_version", lambda: "4.1.2-22-minimal")
-        monkeypatch.setattr(containers, "service_status", lambda service, timeout=30: None)
+        monkeypatch.setattr(containers, "status", lambda timeout=30: containers.Result(0, "", "", True))
         monkeypatch.setitem(nodered._STATUS_CACHE, "checked_at", 0.0)
         assert nodered._get_installed_version() == "4.1.2-22-minimal"
 

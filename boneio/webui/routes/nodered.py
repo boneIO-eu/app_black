@@ -16,7 +16,7 @@ import tarfile
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
@@ -77,9 +77,20 @@ def _update_progress(progress: int, step: str, log_msg: str | None = None) -> No
         _LOGGER.info("Node-RED Update: %s", log_msg)
 
 
+class NodeRedProblem(BaseModel):
+    """Why Node-RED could not be started, or its container not be read."""
+    #: What the panel has words of its own for; ``other`` has only ``message``.
+    code: Literal["daemon", "compose", "other"]
+    message: str
+
+
 class NodeRedStatusResponse(BaseModel):
     """Status details for Node-RED container."""
     running: bool
+    #: ``starting`` until the container's own health check passes, ``restarting``
+    #: between two attempts of one that keeps ending, ``unknown`` with a ``problem``.
+    state: Literal["running", "starting", "restarting", "stopped", "unknown"] = "stopped"
+    problem: NodeRedProblem | None = None
     version: str
     data_dir_exists: bool
     compose_exists: bool
@@ -145,55 +156,60 @@ def _get_installed_version() -> str:
         A tag such as ``'4.1.2-22-minimal'``, or ``'unknown'``.
     """
     if _check_container_running():
-        image = _STATUS_CACHE["image"]
-        match = _IMAGE_TAG_RE.search(image) if isinstance(image, str) else None
+        match = _IMAGE_TAG_RE.search(_STATUS_CACHE["image"])
         if match:
             return match.group("tag")
     return _get_current_image_version()
 
 
-# Cache for container running status (subprocess is expensive)
-_STATUS_CACHE: dict[str, float | bool | str] = {
-    "running": False,
-    "image": "",
-    "checked_at": 0.0,
-}
-_STATUS_CACHE_TTL = 30.0  # 30 seconds
+class _StatusCache(TypedDict):
+    state: str
+    problem: NodeRedProblem | None
+    image: str
+    checked_at: float
 
 
-def _check_container_running(force: bool = False) -> bool:
-    """
-    Check if the Node-RED container is currently running.
-    
-    Uses a 30-second cache to avoid expensive subprocess calls on every request.
-    
-    Args:
-        force: If True, bypass cache and check live status.
-    
+# Cache for container status (subprocess is expensive)
+_STATUS_CACHE: _StatusCache = {"state": "stopped", "problem": None, "image": "", "checked_at": 0.0}
+_STATUS_CACHE_TTL = 30.0
+#: While Node-RED is on its way up or down, so the panel can follow it.
+_UNSETTLED_CACHE_TTL = 3.0
+
+
+def _problem(result: containers.Result) -> NodeRedProblem:
+    """What a failed container operation says, with the causes the panel explains picked out."""
+    message = containers.reason(result) or f"exit code {result.returncode}"
+    if "docker daemon" in message.lower():
+        return NodeRedProblem(code="daemon", message=message)
+    if "not owned by root" in message:
+        return NodeRedProblem(code="compose", message=message)
+    return NodeRedProblem(code="other", message=message)
+
+
+def _state_of(entry: dict | None) -> str:
+    """The state in compose's entry for Node-RED; one with no entry is stopped."""
+    state = entry.get("State") if entry else None
+    if state == "running":
+        return "starting" if entry.get("Health") == "starting" else "running"
+    return "restarting" if state == "restarting" else "stopped"
+
+
+def _check_container_running() -> bool:
+    """Check whether the Node-RED container is up, keeping its state in the cache.
+
     Returns:
-        True if running, False otherwise.
+        True if it is up, also while Node-RED in it is still starting.
     """
-    now = time.monotonic()
-    checked_at = _STATUS_CACHE["checked_at"]
-    
-    if not force and isinstance(checked_at, float) and (now - checked_at) < _STATUS_CACHE_TTL:
-        assert isinstance(_STATUS_CACHE["running"], bool)
-        return _STATUS_CACHE["running"]
-    
-    running = False
-    image = ""
-    try:
-        info = containers.service_status("node-red", timeout=10)
-        if info is not None:
-            running = info.get("State", "unknown") == "running"
-            image = str(info.get("Image") or "")
-    except Exception as e:
-        _LOGGER.error("Failed to check Node-RED container status: %s", e)
-    
-    _STATUS_CACHE["running"] = running
-    _STATUS_CACHE["image"] = image
-    _STATUS_CACHE["checked_at"] = now
-    return running
+    ttl = _STATUS_CACHE_TTL if _STATUS_CACHE["state"] == "running" else _UNSETTLED_CACHE_TTL
+    if time.monotonic() - _STATUS_CACHE["checked_at"] >= ttl:
+        # Seconds on an idle BeagleBone, and longer on a busy one.
+        result = containers.status(timeout=25)
+        entry = containers.service_entry(result, containers.NODERED_SERVICE)
+        _STATUS_CACHE["state"] = _state_of(entry) if result.ok else "unknown"
+        _STATUS_CACHE["problem"] = None if result.ok else _problem(result)
+        _STATUS_CACHE["image"] = str((entry or {}).get("Image") or "")
+        _STATUS_CACHE["checked_at"] = time.monotonic()
+    return _STATUS_CACHE["state"] in ("running", "starting")
 
 
 class NodeRedAvailableResponse(BaseModel):
@@ -225,10 +241,43 @@ async def get_nodered_status() -> NodeRedStatusResponse:
     running = await asyncio.to_thread(_check_container_running)
     return NodeRedStatusResponse(
         running=running,
+        state=_STATUS_CACHE["state"],
+        problem=_STATUS_CACHE["problem"],
         version=await asyncio.to_thread(_get_installed_version),
         data_dir_exists=os.path.exists(DATA_DIR),
         compose_exists=os.path.exists(COMPOSE_FILE_PATH),
     )
+
+
+@router.post("/start", status_code=204)
+async def start_nodered() -> None:
+    """Start Node-RED's container.
+
+    Done once the container is up. Node-RED in it needs a minute or two more,
+    and one that cannot run ends in that time: ``/status`` tells which.
+    """
+    if _update_status["status"] == "running":
+        raise HTTPException(status_code=409, detail={"code": "updating", "message": "Node-RED is being updated."})
+    # Longer than the helper gives Docker, so its own message is the one shown.
+    result = await asyncio.to_thread(containers.start_nodered, 150)
+    _STATUS_CACHE["checked_at"] = 0.0
+    if not result.ok:
+        problem = _problem(result)
+        _LOGGER.error("Could not start Node-RED: %s", problem.message)
+        raise HTTPException(status_code=502, detail=problem.model_dump())
+
+
+#: What compose puts before each line of a container's log.
+_LOG_PREFIX = re.compile(r"^(?:\x1b\[[0-9;]*[A-Za-z])*[\w.-]+-\d+ +\| ?", re.MULTILINE)
+
+
+@router.get("/log")
+async def get_nodered_log() -> dict[str, str]:
+    """The end of Node-RED's log, where one that does not start says why."""
+    result = await asyncio.to_thread(containers.logs, containers.NODERED_SERVICE, 80, 25)
+    if not result.ok:
+        raise HTTPException(status_code=502, detail=_problem(result).model_dump())
+    return {"log": _LOG_PREFIX.sub("", result.stdout).strip()}
 
 
 @router.get("/backup/list", response_model=BackupListResponse)

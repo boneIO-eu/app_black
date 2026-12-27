@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import axios from '@/api/axios';
 
 export interface NodeRedBackup {
@@ -10,8 +10,16 @@ export interface NodeRedBackup {
   sha256: string | null;
 }
 
+/** Why Node-RED did not start; `code` is what the panel has its own words for. */
+export interface NodeRedProblem {
+  code: 'daemon' | 'compose' | 'other';
+  message: string;
+}
+
 export interface NodeRedStatus {
   running: boolean;
+  state: 'running' | 'starting' | 'restarting' | 'stopped' | 'unknown';
+  problem: NodeRedProblem | null;
   version: string;
   data_dir_exists: boolean;
   compose_exists: boolean;
@@ -31,6 +39,17 @@ export interface NodeRedUpdateProgress {
   error: string | null;
 }
 
+/** How long the card follows Node-RED after a start, and how often it looks. */
+const FOLLOW_MS = 180_000;
+const FOLLOW_EVERY_MS = 5_000;
+
+function problemOf(err: unknown): NodeRedProblem {
+  const response = (err as { response?: { data?: { detail?: NodeRedProblem | string } } })?.response;
+  const detail = response?.data?.detail;
+  if (detail && typeof detail === 'object') return detail;
+  return { code: 'other', message: detail || (err instanceof Error ? err.message : String(err)) };
+}
+
 export const useNodeRedManagement = () => {
   const [status, setStatus] = useState<NodeRedStatus | null>(null);
   const [backups, setBackups] = useState<NodeRedBackup[]>([]);
@@ -46,6 +65,11 @@ export const useNodeRedManagement = () => {
   const [isUpdating, setIsUpdating] = useState(false);
   const [updateSucceeded, setUpdateSucceeded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isStarting, setIsStarting] = useState(false);
+  const [startProblem, setStartProblem] = useState<NodeRedProblem | null>(null);
+  const [log, setLog] = useState<string | null>(null);
+  const [isLoadingLog, setIsLoadingLog] = useState(false);
+  const followUntil = useRef(0);
 
   const fetchStatus = useCallback(async () => {
     setIsLoadingStatus(true);
@@ -58,6 +82,39 @@ export const useNodeRedManagement = () => {
       console.error('Failed to fetch Node-RED status:', err);
     } finally {
       setIsLoadingStatus(false);
+    }
+  }, []);
+
+  const start = useCallback(async () => {
+    setIsStarting(true);
+    setStartProblem(null);
+    setLog(null);
+    try {
+      await axios.post('/api/nodered/start', null, { timeout: 160_000 });
+      followUntil.current = Date.now() + FOLLOW_MS;
+    } catch (err) {
+      setStartProblem(problemOf(err));
+    }
+    await fetchStatus();
+    setIsStarting(false);
+  }, [fetchStatus]);
+
+  // Up is not yet working: one that cannot run ends within the first minutes.
+  useEffect(() => {
+    if (!status || status.state === 'running' || Date.now() > followUntil.current) return;
+    const timer = setTimeout(fetchStatus, FOLLOW_EVERY_MS);
+    return () => clearTimeout(timer);
+  }, [status, fetchStatus]);
+
+  const fetchLog = useCallback(async () => {
+    setIsLoadingLog(true);
+    try {
+      const { data } = await axios.get<{ log: string }>('/api/nodered/log', { timeout: 30_000 });
+      setLog(data.log);
+    } catch (err) {
+      setLog(problemOf(err).message);
+    } finally {
+      setIsLoadingLog(false);
     }
   }, []);
 
@@ -301,6 +358,12 @@ export const useNodeRedManagement = () => {
     updateSucceeded,
     error,
     setError,
+    isStarting,
+    startProblem,
+    start,
+    log,
+    isLoadingLog,
+    fetchLog,
     fetchStatus,
     fetchBackups,
     createBackup,
