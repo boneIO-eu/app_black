@@ -6,6 +6,12 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+## v1.7.0.dev10 (2026-12-27) — 1.7 development line
+
+Tenth build of the 1.7 line, cut from `dev-1.7`: the Node-RED tab opens again, and
+a stopped Node-RED can be started from the panel. Everything else is as in dev9.
+Still a beta. See RELEASE_NOTES.md before installing anything.
+
 ### 🔴 Node-RED
 
 - **The Node-RED tab opens the editor again.** Since 1.7.0.dev6 the browser refused

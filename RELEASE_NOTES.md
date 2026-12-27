@@ -3,7 +3,7 @@
 ## **BETA. NOT FOR A CONTROLLER YOU DEPEND ON.**
 ## **WITHOUT A BACKUP THERE IS NO WAY BACK TO 1.6.**
 
-`1.7.0.dev9` is the ninth build of the 1.7 line, for tests on development
+`1.7.0.dev10` is the tenth build of the 1.7 line, for tests on development
 controllers: the native Home Assistant API, per-key permissions, the
 Pydantic-checked configuration and the new Modbus, CAN and Zigbee2MQTT work. It
 has not been run for long, and several parts (the heat pumps, the Deye
@@ -25,6 +25,30 @@ inverters, the Zigbee2MQTT bridge) have not been tried on real hardware at all.
 
 Stay on the latest stable release. A version of this work that is meant for you
 will be announced as such, and it will not look like this notice.
+
+---
+
+# v1.7.0.dev10 — internal test build
+
+## Since dev9
+
+This build is about Node-RED only; everything else is as in dev9 (below).
+
+- **The Node-RED tab opens the editor again.** From dev6 to dev9 it stayed empty
+  although Node-RED was running: the panel's security policy blocked the frame.
+- **A stopped Node-RED can be started from the panel**, in Settings → Services on
+  this controller → Node-RED. One that does not start says why, and shows the end
+  of its log.
+
+Tried on a boneIO Black 1.1: the tab in a browser up to the editor's sign-in, a
+start, a `docker-compose.yaml` that does not belong to root, and an error in
+`settings.js`. Docker that does not work at all was not tried on a controller.
+
+What dev9 lists as not tried on real hardware still is not. The two issues in Home
+Assistant's "Repairs" now have a version of the integration, 0.8.0 (a pre-release).
+
+No system migration and no plan changed since dev9; only the manifest, which
+names the release, is re-signed.
 
 ---
 
