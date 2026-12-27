@@ -275,6 +275,13 @@ describe('HomeAssistantView', () => {
     expect(screen.queryByText('home_assistant.duplicates')).toBeNull();
   });
 
+  it('does not warn about duplicates while MQTT itself is off', async () => {
+    serve({ config: { native_api: { enabled: true }, mqtt: { ...MQTT, enabled: false } } });
+    show();
+    await screen.findByText('home_assistant.discovery_toggle');
+    expect(screen.queryByText('home_assistant.duplicates')).toBeNull();
+  });
+
   it('has no discovery switch without an mqtt section', async () => {
     serve({ config: { native_api: { enabled: true } } });
     show();

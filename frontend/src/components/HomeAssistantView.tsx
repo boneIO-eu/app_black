@@ -238,7 +238,7 @@ export default function HomeAssistantView({ onRestartRequired, onSectionSaved }:
         />
       )}
       {notice && <NoticeCallout variant="success" message={notice} />}
-      {nativeOn && discoveryOn && <NoticeCallout variant="warning" message={t('home_assistant.duplicates')} />}
+      {nativeOn && discoveryOn && mqtt?.enabled !== false && <NoticeCallout variant="warning" message={t('home_assistant.duplicates')} />}
 
       <SettingsCard icon={<FaHome />} title={t('home_assistant.native_title')} description={t('home_assistant.native_description')}>
         <ToggleRow
