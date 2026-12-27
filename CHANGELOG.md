@@ -6,6 +6,48 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+## v1.7.0 (2026-12-27)
+
+The first stable release of the 1.7 line. It gathers what the ten development
+builds below brought, each described in full under its own heading, and two fixes
+of its own. See RELEASE_NOTES.md for what to do before and after the update.
+
+**One way only:** the configuration is converted on the first start (schema 8 to
+12) and 1.6 may not read it. Download a backup before updating; going back means
+installing 1.6 and restoring that backup.
+
+### 🛠️ New since 1.7.0.dev10
+
+Both were already in 1.6.6 and were missing from the development builds of 1.7.
+
+- **"Apply pending migrations" in the panel works.** It answered that the migration
+  helper is not installed on every controller that has only the current one.
+- **A controller that once ran 1.6.0.dev2 no longer stops at migration 1.6.11.** Its
+  old helper is replaced before the migrations that need a newer one.
+
+### ✨ Since 1.6.7, in short
+
+- **Home Assistant over a native, encrypted API**, without an MQTT broker, paired
+  with a one-time code (dev1). `mqtt.publish_own: false` then keeps the controller's
+  own entities off the broker (dev8).
+- **Permissions for every API key**, and an MCP server for AI agents with proposals,
+  learning mode and diagnostics (dev1, dev3, dev8). What an alarm turns on is closed
+  to API keys (dev9).
+- **Another boneIO Black** over CAN (dev1), over MQTT (dev4, dev9) and over the native
+  API (dev8). Zigbee2MQTT and one Remote devices screen (dev1).
+- **Outputs, covers and inputs of other devices** in actions (dev4), in templates and
+  energy sensors (dev6) and in groups (dev7). Inputs from a Ropam alarm panel (dev3).
+- **Cover groups** (dev3), slat steps, schedules by the sun at a window, thresholds
+  (dev1), delayed actions (dev5), buzzer melodies (dev9).
+- **Several Modbus buses**, heat pumps, Deye inverters and more register types (dev1).
+- **Alarms for a low supply voltage** (dev6) **and for overheating** (dev9).
+- **The controller says why it does not start** (dev9), starts on whatever 1.6 started
+  with, and names what it could not use (dev8).
+- **A faster start** (dev3, dev8), documentation next to the settings (dev6), Node-RED
+  started from the panel (dev10).
+- **System migrations 1.6.47, 1.7.0–1.7.4, 1.7.9 and 1.7.10**, signed. Config migrations
+  v8–v12.
+
 ## v1.7.0.dev10 (2026-12-27) — 1.7 development line
 
 Tenth build of the 1.7 line, cut from `dev-1.7`: the Node-RED tab opens again, and
@@ -933,10 +975,140 @@ backup.
 - **System migrations 1.6.1–1.6.46**, signed; no new system migration in this
   release. Config migrations v8–v12 are listed above.
 
-## v1.6.4 (2026-10-16) — 1.6.x security series
+## v1.6.7 (2026-12-01) — 1.6.x security series
 
-A fix for settings dialogs that could not be confirmed. See RELEASE_NOTES.md
-before updating.
+Modbus device definitions are corrected (Thessla AirPack4 gets real control
+from Home Assistant, Wanas 415 selects write again), and the CAN routes in
+the panel answer instead of failing. See RELEASE_NOTES.md before updating.
+
+### 🌬️ Thessla AirPack4
+
+- **The AirPack4 can be controlled from Home Assistant.** The definition is
+  rebuilt from the manufacturer's register table. None of the four additional
+  entities were ever created before. Now there are the special mode
+  (fireplace, airing, open windows, empty house), the operating mode,
+  summer/winter, EKO/KOMFORT and bypass selects, an ON/OFF switch, bypass and
+  comfort status, the stop alarm code and the supply/exhaust intensity.
+- **The default Modbus address is now 10.**
+- Temperatures that were read unsigned now show negative values, "no sensor"
+  readings (0x8000) are filtered out, and binary sensors report correctly.
+  Existing register names are kept, so existing entity IDs do not change.
+  Temporary mode (one three-register write) is not included.
+
+### 🔁 Wanas 415 — visible change for Home Assistant
+
+- **The raw registers "Dzień tygodnia" and "Bieg strefy 1–5" are now named
+  "Dzień tygodnia nr" and "Bieg strefy 1–5 nr".** Their sensors in Home
+  Assistant get new entity IDs: automations, dashboards and history that use
+  the old sensors need to be pointed at the new ones.
+- **The weekday and zone selects keep their names and entity IDs, and writing
+  from them works.** It used to fail, because the select shared a name with
+  the register it writes and its label overwrote the register value.
+- **"Temperatura zewnętrzna" and the weekday entities finally appear in Home
+  Assistant.** Entity IDs containing Polish letters were dropped as illegal
+  discovery topics. IDs are now folded to ASCII (ń→n, ę→e, ł→l); display
+  names and MQTT payload keys keep the diacritics. This applies to every
+  Modbus device with Polish letters in a name.
+
+### 📟 Other Modbus definitions
+
+- **sdm630:** the second `Power_VA_Phase2` is now Phase3, and the duplicated
+  `Sum_Current` is gone.
+- **socomec_e23:** the register block now covers `Active_Power_Phase2/3`
+  (50546–50549).
+
+### 🛠️ Panel
+
+- **The CAN pages no longer answer with a bare 500 error.** /api/can/nodes
+  and the node assign/config routes now return the node list, or "CANopen is
+  disabled" when it is off. Present since 1.3.0.
+- **The first-run wizard says what the password does to SSH before it is
+  sent**, and no longer claims the login stays closed after a failure.
+
+## v1.6.6 (2026-11-25) — 1.6.x security series
+
+A backup from another controller version restores without breaking the
+hardware settings, and system updates finish on every controller, including
+those with an old helper. See RELEASE_NOTES.md before updating.
+
+### 💾 Backup and restore
+
+- **Restoring a backup made on boneIO Black 0.8 onto a 1.0 or 1.1 controller
+  keeps this controller's hardware.** The whole `config.yaml` used to be
+  written back, so the controller came up with the 0.8 revision (the 0.8
+  input/output pin map), the old INA219 instead of INA226 and the 0.8 ADC
+  pins, and a leaked `mcp23017` section with `inverted: false` would have
+  driven the 1.x relays inverted. After a restore the controller keeps its own
+  revision, power and temperature sensor, Modbus UART, ADC pins and board
+  expander polarity.
+- **The restore dialog shows the version difference and asks.** A "keep this
+  controller's hardware settings" checkbox is ticked by default. Onboarding
+  and the recovery page always fit the hardware, without asking.
+- **ADC voltage range is yours to check.** The 0.8 range (0-1.8 V) differs
+  from 1.0 and later (0-13.8 V with a buffer); the panel says so after the
+  restore, and sensor scaling that depends on it has to be verified by hand.
+- An empty `ina226: []` left in old backups is dropped instead of duplicating
+  the key. The restore result shows the path of the backup it made first.
+
+### 🔐 MQTT over TLS
+
+- **The OpenSSL recipe in the panel makes a CA that Home Assistant accepts
+  with OpenSSL 4.** OpenSSL 4 no longer adds the key identifiers by default,
+  and Python 3.13's default context rejects such certificates. The recipe now
+  adds them explicitly (same output on OpenSSL 3.x). A CA and certificates
+  made with the 1.6.0-1.6.5 recipe under OpenSSL 4 should be made again.
+
+### 🛟 System migrations
+
+- **"Apply pending migrations" works once only the v2 helper is left.** The
+  button in the panel (and the bootstrap step) checked only for the legacy
+  helper, which the system migrations retire, so on every controller past that
+  point it answered "helper not installed. Complete bootstrap first."
+  Both now check for the v2 helper.
+- **A stale v2 helper is replaced before it blocks the queue.** Controllers
+  that once ran 1.6.0.dev2 keep a v2 helper without `remove_from_group`.
+  Migration 1.6.11 was rejected at every start ("disallowed action type"), and
+  the migrations that reinstall the helper waited behind it. Every pending
+  migration whose signed plan installs `boneio-migrate-v2` now runs right
+  after 1.6.5 and 1.6.6, so such a controller repairs itself after updating,
+  without SSH.
+- **System migrations 1.6.1–1.6.46**, signed; no new migration since 1.6.4.
+
+## v1.6.5 (2026-11-03) — 1.6.x security series
+
+Modbus coil devices work, and the Wanas 415 ventilation unit reads real values.
+See RELEASE_NOTES.md before updating.
+
+### 🔌 Modbus
+
+- **Coil blocks now work, and relay modules that only accept coil commands can
+  be driven.** A block of type `coil` returned no value at all, so the two coil
+  sensors of the Thessla Green definition never updated. Coils are now read
+  with FC01 and appear as 0/1. Entities of a coil block are written with FC05
+  (write single coil); everything else is still written with FC06. Relay
+  modules such as the Waveshare Modbus RTU Relay 16CH accept only FC01/FC05 for
+  their relays.
+- **New device: Waveshare Modbus RTU Relay 16CH** (16 relay switches; the slave
+  address and baud rate can be changed from the device), contributed by a user
+  in #73. `coil` can also be chosen in the device creator, and the Modbus
+  helper reads, searches and writes coils.
+- **Wanas 415 now shows values.** The definition followed the register numbers
+  of the ST-340 V2 manual (4001 and up) literally, but on the wire the first
+  register is address 0, so the unit refused the read and no entity ever got a
+  value. Addresses now start at 0, and the scaling follows the manual: air
+  flows are in whole m³/h and zone temperatures in whole °C, no longer
+  multiplied. The exhaust and room temperatures, which were swapped, are
+  back in place, and "Temperatura wywrzutowa" is now "Temperatura wyrzutowa".
+  The zone entities that were named "Błąd strefy N" hold the zone fan speed
+  and are now "Bieg strefy N". **Renamed entities get new entity IDs in Home
+  Assistant**, and the slave address of your own unit still has to be set in
+  the device.
+- **System migrations 1.6.1–1.6.46**, signed; no new migration since 1.6.4.
+
+## v1.6.4 (2026-10-28) — 1.6.x security series
+
+Lost button presses in event mode, and settings dialogs that open over the
+whole screen again. See RELEASE_NOTES.md before updating.
 
 ### ⚙️ Settings
 
@@ -950,6 +1122,38 @@ before updating.
   once it finishes, and the staggered entrance stays. The same fix covers the
   other dialogs embedded in settings cards (for example Web server and
   Self-test).
+
+### 🔘 Inputs
+
+- **A press is no longer lost to a glitch just before it.** On some wiring the
+  first sub-millisecond bounce of a press is reported as a rising edge while
+  the button is still released. In event mode the detector took it as a release
+  and then dropped the real press a moment later, so up to two thirds of the
+  clicks of bell push buttons disappeared. A rising edge with no press in
+  progress is now ignored. Inputs used as binary sensors were never affected.
+- **The "release not seen" warning no longer blames boot.** When a press
+  outlives `max_long_press_duration` without a release, the log said "Likely
+  phantom press from boot" even on a controller that had been running for days.
+  It now names both possible causes: a press left over from start-up, or a
+  release edge missed while running.
+
+### 📡 Network
+
+- **The panel announces itself on the LAN over mDNS as `_boneio._tcp`.** Home
+  Assistant and anything else on the network can find a controller without
+  being told its address. It goes through the `avahi-daemon` that already runs
+  in the image, as the `boneio` user; the instance name is the MAC serial and
+  the TXT record carries serial, name, device type, board and protocol version.
+
+### 📦 Dependencies
+
+- **PyJWT 2.15.1 and a `multidict` floor of 6.9.1.** Both close upstream issues
+  that do not reach the panel as configured, but the pin was what kept devices
+  on the affected versions.
+
+### 🧭 First-run wizard
+
+- **The wizard says "controller", not "board".** English and Polish texts.
 
 - **System migrations 1.6.1–1.6.46**, signed; no new migration in this release.
 
