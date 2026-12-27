@@ -6,6 +6,12 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+### 🔴 Node-RED
+
+- **The Node-RED tab opens the editor again.** Since 1.7.0.dev6 the browser refused
+  the frame: the panel's security policy allowed only pages of boneio.eu in it. Until
+  the update, the button that opens Node-RED in a new tab works.
+
 ## v1.7.0.dev9 (2026-12-26) — 1.7 development line
 
 Ninth build of the 1.7 line, cut from `dev-1.7`: the controller says why it did

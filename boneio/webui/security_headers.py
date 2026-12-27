@@ -32,9 +32,11 @@ a real certificate, and if that is later switched off the same hostname falls
 back to self-signed, which the browser would then refuse with no way to click
 through. A day is long enough to matter and short enough to recover from.
 
-**frame-src names one host.** ``default-src 'self'`` would block every frame, and
-the settings documentation dock embeds pages from ``https://boneio.eu``. That
-host is the whole allowance; it is a constant, not configuration.
+**frame-src names the panel itself and one host.** The Node-RED tab frames
+``/nodered/`` on the panel's own origin, and the settings documentation dock
+embeds pages from ``https://boneio.eu``. A ``frame-src`` replaces
+``default-src`` for frames instead of adding to it, so ``'self'`` has to be
+said here again. The host is a constant, not configuration.
 """
 
 from __future__ import annotations
@@ -66,10 +68,11 @@ _CSP_DIRECTIVES = (
     "font-src 'self' data:",
     "connect-src 'self' ws: wss:",
     "worker-src 'self' blob:",
+    # 'self' is the Node-RED tab, which frames /nodered/.
     # The settings "How it works" dock frames the docs. One fixed host: the
     # frame is created only when the user opens the dock, and it is not a
     # config option so that no setting can point a frame anywhere else.
-    "frame-src https://boneio.eu",
+    "frame-src 'self' https://boneio.eu",
     # Real wins with no compatibility cost: nothing here embeds plugins,
     # rewrites its own base URI, or posts a form off-site.
     "object-src 'none'",
