@@ -11,6 +11,8 @@ All notable changes to boneIO Black are documented in this file.
 - **Panel.** The Home Assistant page no longer warns that every entity will show
   twice while MQTT itself is turned off.
 - **Panel.** Outputs of other devices show the name of their area, not its ID.
+- **Panel.** The charts on the Sensors page keep their history when the page is
+  refreshed.
 
 ## v1.7.0 (2026-12-27)
 

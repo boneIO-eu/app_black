@@ -121,11 +121,8 @@ export function useSensorHistory(
 
   return useMemo(() => {
     const next = new Map(historyRef.current);
-    const activeIds = new Set<string>();
 
     for (const sensor of sensors) {
-      activeIds.add(sensor.id);
-
       if (!sensor.timestamp || !isNumericState(sensor.state)) {
         continue;
       }
@@ -147,11 +144,11 @@ export function useSensorHistory(
       next.set(sensor.id, bounded);
     }
 
-    // Remove sensors that are no longer active
-    for (const key of next.keys()) {
-      if (!activeIds.has(key)) {
-        next.delete(key);
-      }
+    // A sensor that is not here may only not have come yet: after a page load
+    // the states arrive one by one. Its history goes once it is too old.
+    const newest = Math.max(...sensors.map((sensor) => sensor.timestamp ?? 0));
+    for (const [key, points] of next) {
+      if (points[points.length - 1].timestamp < newest - maxAgeSeconds) next.delete(key);
     }
 
     historyRef.current = next;
