@@ -140,10 +140,10 @@ def _edge_input4_entry(body: NewDevice) -> dict:
         node.kind == "edge_input4" and node.serial == serial for node in canopen.nodes.values()
     )
     if not found:
-        raise HTTPException(status_code=404, detail="No Edge Input 4 with that serial is on the CAN bus.")
+        raise HTTPException(status_code=404, detail="No CAN input controller with that serial is on the CAN bus.")
     return {
         "id": f"ein4_{serial}",
-        "name": body.name or f"Edge Input 4 {serial}",
+        "name": body.name or f"CAN input controller {serial}",
         "protocol": "can",
         "device_type": "edge_input4",
         "can": {"serial": serial},

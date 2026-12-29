@@ -7,7 +7,7 @@ boneIO Black talks CANopen at 125 kbit/s on `can0`. On one bus there is one
   their inputs. A slave with `own_network: true` keeps its own MQTT and Home
   Assistant; without it (the default) it has no MQTT and routes messages on
   the controller,
-- **boneIO Edge Input 4** modules: four isolated inputs that detect clicks
+- **CAN input controllers**: four isolated inputs that detect clicks
   themselves,
 - other CANopen devices, which the master sees but leaves alone.
 
@@ -26,7 +26,7 @@ before anything it sends is interpreted:
 | Identity (vendor / product) | Is       | What the master does                                  |
 | --------------------------- | -------- | ----------------------------------------------------- |
 | 0 / `BLK1`                  | Black    | available in actions as `can_<node-id>`               |
-| 0 / `EIN4`                  | Edge Input 4 | inputs, availability, node-id assignment          |
+| 0 / `EIN4`                  | CAN input controller | inputs, availability, node-id assignment          |
 | anything else, or no 0x1018 | other device | listed in Diagnostics, its frames ignored         |
 
 The CAN panel in **Diagnostics** lists the nodes, what each is, and the
@@ -35,7 +35,7 @@ controllers both in `mode: master` - is noticed from its LSS requests: the
 panel shows a warning and the log says to set one of them to slave. **Scan bus** asks every node-id who is
 there and numbers waiting modules at once.
 
-## Edge Input 4
+## CAN input controller
 
 A new module has no node-id and stays silent. The master looks for modules
 waiting for one every 10 s (LSS fastscan, CiA 305) and gives each the lowest
@@ -54,7 +54,7 @@ device and its four inputs (click events, shown in Home Assistant). By hand:
 ```yaml
 remote_devices:
   - id: ein4_hall
-    name: Edge Input 4 hall
+    name: Hall inputs
     protocol: can
     device_type: edge_input4
     can:
@@ -87,7 +87,7 @@ What differs, because the module detects clicks itself:
 A module is unavailable in Home Assistant while its heartbeat is missing (three
 heartbeat periods, at least 5 s). Lost click frames are counted in Diagnostics.
 
-Only the master looks after modules; a slave with an Edge Input 4 input skips
+Only the master looks after modules; a slave with an input of one skips
 it with a warning.
 
 ## Slaves and output commands
@@ -125,7 +125,7 @@ network has them in Home Assistant through the master - see below.
 A slave sends the master what its inputs do: the click events of an event
 input (single, double, triple, long) and the state of a binary sensor, by IN
 number. Sequences (`double_then_long` …) stay on the slave. On the master they
-are remote inputs, like an Edge Input 4's - actions, conditions, Home
+are remote inputs, like a CAN input controller's - actions, conditions, Home
 Assistant if `show_in_ha` is on (off by default: a slave with its own MQTT
 shows them itself).
 
@@ -171,7 +171,7 @@ this has no description and works as before.
 ## A slave Black as a device of the master
 
 **Settings → Remote devices → Scan CAN → Add** lists a slave Black next to
-Edge Input 4 modules and adds it with its inputs, named and in the mode the
+CAN input controllers and adds it with its inputs, named and in the mode the
 slave describes (shown in Home Assistant unless the slave has its own
 network). By hand, a slave is one device on the master, by its serial:
 
@@ -258,6 +258,6 @@ configuration, credentials included.
 
 ## Vendor-ID
 
-Blacks and Edge Input 4 modules use vendor-ID 0 ("no CiA vendor-ID") until
+Blacks and CAN input controllers use vendor-ID 0 ("no CiA vendor-ID") until
 boneIO has one from CiA; the product code tells them apart. Conformance to CiA
 301 needs a registered vendor-ID.

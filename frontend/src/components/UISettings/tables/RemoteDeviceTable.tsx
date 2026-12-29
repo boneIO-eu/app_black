@@ -552,7 +552,7 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
                   <div className="card-body p-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <div className="font-medium text-sm truncate">{node.kind === 'black' ? 'boneIO Black' : 'Edge Input 4'}</div>
+                        <div className="font-medium text-sm truncate">{node.kind === 'black' ? 'boneIO Black' : t('can.kind_edge_input4')}</div>
                         <div className="text-xs text-base-content/60 font-mono truncate">
                           S/N: {node.serial} | Node {node.node_id}
                         </div>
@@ -722,7 +722,7 @@ const RemoteDeviceTable: React.FC<RemoteDeviceTableProps> = ({ items, onEdit, on
                           <span className="text-xs opacity-50">Node {node.node_id}</span>
                         </div>
                       </Td>
-                      <Td>{node.kind === 'black' ? 'boneIO Black' : 'Edge Input 4'}</Td>
+                      <Td>{node.kind === 'black' ? 'boneIO Black' : t('can.kind_edge_input4')}</Td>
                       <Td>
                         <div className="flex items-center gap-1">
                           <span className="badge badge-warning badge-sm">CAN</span>

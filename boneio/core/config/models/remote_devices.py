@@ -312,7 +312,7 @@ class RemoteDevice(Model):
             if self.can is None:
                 raise ValueError("can: required with protocol can (the module's serial)")
             if self.device_type not in ("edge_input4", "boneio_black"):
-                raise ValueError("device_type: protocol can is an Edge Input 4 (edge_input4) or a Black (boneio_black)")
+                raise ValueError("device_type: protocol can is a CAN input controller (edge_input4) or a Black (boneio_black)")
             self.can.serial = self.can.serial.lower()
         if self.protocol == "boneio_api":
             if self.boneio_api is None:

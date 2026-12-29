@@ -614,7 +614,7 @@ class CANopenManager:
             # The module gives the number up as soon as it hears our heartbeat
             # (firmware rule) and waits for a new one from the LSS master.
             _LOGGER.info(
-                "An Edge Input 4 module is on node_id %d; starting anyway - it gives the number up "
+                "A CAN input controller is on node_id %d; starting anyway - it gives the number up "
                 "when it hears this controller and gets a new one by LSS",
                 own_id,
             )
@@ -1297,13 +1297,13 @@ class CANopenManager:
         entry = {"time": time.time(), "event": event, "serial": serial, "node_id": node_id}
         self.lss_history.append(entry)
         if event == "assigned":
-            _LOGGER.info("Edge Input 4 %s got node-id %d", serial, node_id)
+            _LOGGER.info("CAN input controller %s got node-id %d", serial, node_id)
         elif event == "no_free_id":
-            _LOGGER.error("Edge Input 4 %s is waiting for a node-id, but none is free (2-127)", serial)
+            _LOGGER.error("CAN input controller %s is waiting for a node-id, but none is free (2-127)", serial)
         elif event == "foreign_waiting":
             _LOGGER.info("A device that is not a boneIO module waits for a node-id on CAN; it gets none from here")
         else:
-            _LOGGER.error("Giving Edge Input 4 %s a node-id failed", serial)
+            _LOGGER.error("Giving CAN input controller %s a node-id failed", serial)
         return entry
 
     @staticmethod
@@ -1554,7 +1554,7 @@ class CANopenManager:
         if not self._attach(node):
             if node.kind is NodeKind.EDGE_INPUT4:
                 _LOGGER.info(
-                    "Edge Input 4 %s on node %d is not in remote_devices (yet); add it to use its inputs",
+                    "CAN input controller %s on node %d is not in remote_devices (yet); add it to use its inputs",
                     node.serial,
                     node.node_id,
                 )
@@ -1685,13 +1685,13 @@ class CANopenManager:
                         node.node_id, STORE_PARAMETERS, 1, b"save", timeout=self.CLASSIFY_SDO_TIMEOUT
                     )
                 _LOGGER.info(
-                    "Edge Input 4 %s: input mode set (%s) and saved",
+                    "CAN input controller %s: input mode set (%s) and saved",
                     node.serial,
                     ", ".join(f"{n}: {'button' if m else 'sensor'}" for n, m in sorted(changes.items())),
                 )
             except (TimeoutError, canopen.SdoAbortedError, canopen.SdoCommunicationError, ConnectionError,
                 RuntimeError) as err:
-                _LOGGER.warning("Could not set the input mode of Edge Input 4 %s: %s", node.serial, err)
+                _LOGGER.warning("Could not set the input mode of CAN input controller %s: %s", node.serial, err)
 
     @staticmethod
     def _mismatch(node: BoneIOCANNode) -> str | None:

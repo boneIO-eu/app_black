@@ -728,7 +728,7 @@ TOOLS = (
          "(boneio_over_api: the link, and their outputs, covers and inputs by the id an entry names them "
          "with; not 'connected', those are as last known), boneIO controllers announced over MQTT (with their "
          "outputs and covers, and whether they are configured here yet), controllers that manage this "
-         "one, Edge Input 4 modules and slave boneIO Black controllers on CAN (on a CAN master), "
+         "one, CAN input controllers and slave boneIO Black controllers on CAN (on a CAN master), "
          "Zigbee2MQTT bridges on the broker not configured yet, the devices and entities of the "
          "configured bridges (by IEEE address, with the remote_outputs/remote_inputs entry on each), "
          "and with scan_network also boneIO controllers not added yet, ESPHome and WLED devices found on the local network.",

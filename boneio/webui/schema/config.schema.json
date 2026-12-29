@@ -3636,7 +3636,7 @@
             "master",
             "slave"
           ],
-          "markdownDescription": "CAN bus mode\n\nmaster: looks after the bus - numbers and reads Edge Input 4 modules,\nsends output commands to slaves. One per bus.\nslave: runs output commands from its master and sends it its inputs.\nWithout own_network it has no MQTT and routes messages locally.",
+          "markdownDescription": "CAN bus mode\n\nmaster: looks after the bus - numbers and reads CAN input controllers,\nsends output commands to slaves. One per bus.\nslave: runs output commands from its master and sends it its inputs.\nWithout own_network it has no MQTT and routes messages locally.",
           "type": "string",
           "title": "Mode"
         },

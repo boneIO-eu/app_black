@@ -61,7 +61,7 @@ async def test_module_on_own_id_does_not_block_start(channel, mode, caplog):
     mgr = make_manager(channel, mode)
     try:
         assert await heartbeat_while(mgr.start, fake.send_heartbeat)
-        assert "Edge Input 4" in caplog.text
+        assert "CAN input controller" in caplog.text
     finally:
         await mgr.stop()
         fake.stop()

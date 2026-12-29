@@ -73,13 +73,13 @@ remote_outputs:
     device_id: can_5
     output_id: "1"
 
-# Moduł boneIO Edge Input 4 na tej samej magistrali. Master sam nadaje mu
-# numer węzła (LSS); moduł jest rozpoznawany po serialu, nie po numerze.
+# Sterownik wejść po CAN na tej samej magistrali. Master sam nadaje mu
+# numer węzła (LSS); sterownik jest rozpoznawany po serialu, nie po numerze.
 # Najprościej dodać go w panelu: Ustawienia -> Urządzenia zdalne -> Skanuj CAN
 # -> Dodaj (zapisuje urządzenie i jego 4 wejścia).
 remote_devices:
   - id: ein4_korytarz
-    name: Edge Input 4 korytarz
+    name: Wejścia korytarz
     protocol: can
     device_type: edge_input4
     can:

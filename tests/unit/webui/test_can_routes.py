@@ -140,7 +140,7 @@ def test_add_found_module_creates_device_and_four_inputs(saved, monkeypatch):
     result = add({"kind": "edge_input4", "serial": "a83c6b64"}, monkeypatch, manager)
     assert result["saved"] is True
     (device,) = saved["remote_devices"]
-    assert device == {"id": "ein4_a83c6b64", "name": "Edge Input 4 a83c6b64", "protocol": "can",
+    assert device == {"id": "ein4_a83c6b64", "name": "CAN input controller a83c6b64", "protocol": "can",
                       "device_type": "edge_input4", "can": {"serial": "a83c6b64"}}
     assert [(i["id"], i["input_id"], i["mode"], i["show_in_ha"], i["remote_source"], i["device_id"])
             for i in saved["remote_inputs"]] == [

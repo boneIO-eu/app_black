@@ -338,7 +338,7 @@ const RemoteDeviceForm: React.FC<RemoteDeviceFormProps> = ({ data, onChange }) =
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="edge_input4">boneIO Edge Input 4</SelectItem>
+              <SelectItem value="edge_input4">{t('can.kind_edge_input4')}</SelectItem>
               <SelectItem value="boneio_black">{t('remote_devices.can_black')}</SelectItem>
             </SelectContent>
           </Select>

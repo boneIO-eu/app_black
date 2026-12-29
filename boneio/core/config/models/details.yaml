@@ -231,7 +231,7 @@ fields:
     runs no commands at all. CAN has no authentication: this guards against a
     mistaken sender, not an attacker - keep the bus inside the cabinet.
   Can.mode: |
-    master: looks after the bus - numbers and reads Edge Input 4 modules,
+    master: looks after the bus - numbers and reads CAN input controllers,
     sends output commands to slaves. One per bus.
     slave: runs output commands from its master and sends it its inputs.
     Without own_network it has no MQTT and routes messages locally.
