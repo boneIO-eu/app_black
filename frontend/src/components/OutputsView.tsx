@@ -760,6 +760,8 @@ export default function OutputsView({error}: {error: string | null}) {
                     error={error}
                     isHighlighted={recentlyChanged.has(output.id)}
                     onLongPress={handleRemoteOutputLongPress}
+                    // Named grouped by area too: this panel is not one of the rooms.
+                    areaLabel={areaNames.get(output.area ?? '')}
                   />
                 ))}
               </EntityGrid>

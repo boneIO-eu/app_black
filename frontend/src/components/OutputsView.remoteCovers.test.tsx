@@ -103,3 +103,19 @@ it('shows the slats in the long-press card too', async () => {
   press('covers.tilt_up', dialog);
   await waitFor(() => expect(posted()).toEqual([['/api/covers/there/set_tilt', { tilt: 100 }]]));
 });
+
+it('names the area of a remote output, grouped by area or not', async () => {
+  for (const on of [false, true]) {
+    grouped.on = on;
+    const output = { event_type: 'output', entity_id: 'lamp', state: { id: 'lamp', name: 'lamp', state: 'OFF', type: 'light', remote: true, area: 'salon', timestamp: 1, pin: 0, expander_id: null, interlock_groups: [] } };
+    render(
+      <MemoryRouter>
+        <WebSocketContext.Provider value={{ outputs: [output], groups: [], inputs: [], sensors: [], covers: [] } as never}>
+          <OutputsView error={null} />
+        </WebSocketContext.Provider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('outputs.area_short: Salon')).toBeTruthy();
+    cleanup();
+  }
+});
