@@ -45,7 +45,7 @@ interface SectionContentProps {
   /** A device to open, filled in, for adding (a link from the MCP add tool). */
   addDevice?: AutodiscoveredDevice;
   onSectionChange: (sectionName: string, data: unknown) => void;
-  onSaveSection: (sectionName: string, data?: unknown) => Promise<void>;
+  onSaveSection: (sectionName: string, data?: unknown) => Promise<boolean>;
   onLoxValidationChange?: (isValid: boolean) => void;
 }
 

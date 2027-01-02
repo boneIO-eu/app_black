@@ -1122,8 +1122,9 @@ export default function UISettings() {
     },
   };
 
-  const saveSection = async (sectionName: string, dataOverride?: unknown) => {
-    if (!formReady) return;
+  /** Save a section and reload it; whether it was stored, which a failed reload does not change. */
+  const saveSection = async (sectionName: string, dataOverride?: unknown): Promise<boolean> => {
+    if (!formReady) return false;
     const savedFrom = formData[sectionName];
     // Given what to save: the form was changed in the same step, and is not rendered yet.
     const overridden = dataOverride !== undefined;
@@ -1147,7 +1148,7 @@ export default function UISettings() {
     // Allow saving empty arrays (e.g., when user deletes all items)
     if (dataToUse === undefined || dataToUse === null) {
       console.log('❌ data is undefined/null, returning early');
-      return;
+      return false;
     }
 
     // Validate boneio section - name is required if any other field is set
@@ -1166,7 +1167,7 @@ export default function UISettings() {
         setTimeout(() => {
           setSaveStatus(prev => ({ ...prev, [sectionName]: 'idle' }));
         }, 3000);
-        return;
+        return false;
       }
     }
 
@@ -1203,7 +1204,7 @@ export default function UISettings() {
         setTimeout(() => {
           setSaveStatus(prev => ({ ...prev, [sectionName]: 'idle' }));
         }, 3000);
-        return;
+        return false;
       }
     }
 
@@ -1224,7 +1225,7 @@ export default function UISettings() {
         setSaveStatus(prev => ({ ...prev, [sectionName]: 'error' }));
         alert(`${t('outputs.new_area_save_failed')}\n${describeSaveError(error, t)}`);
         setTimeout(() => setSaveStatus(prev => ({ ...prev, [sectionName]: 'idle' })), 5000);
-        return;
+        return false;
       }
     }
 
@@ -1240,7 +1241,7 @@ export default function UISettings() {
       setSaveStatus(prev => ({ ...prev, [sectionName]: 'error' }));
       alert(`${t('zigbee.entry_save_failed')}\n${describeSaveError(error, t)}`);
       setTimeout(() => setSaveStatus(prev => ({ ...prev, [sectionName]: 'idle' })), 5000);
-      return;
+      return false;
     }
 
     const save = { asked: false };
@@ -1373,7 +1374,7 @@ export default function UISettings() {
         setTimeout(() => {
           setSaveStatus(prev => ({ ...prev, [sectionName]: 'idle' }));
         }, 3000);
-        return;
+        return true;
       }
 
       const bodyData = JSON.stringify(minimalConfig);
@@ -1434,6 +1435,7 @@ export default function UISettings() {
         setTimeout(() => {
           setSaveStatus(prev => ({ ...prev, [sectionName]: 'idle' }));
         }, 3000);
+        return true;
       } else {
         throw new Error(`Server returned ${response.status}`);
       }
@@ -1441,17 +1443,15 @@ export default function UISettings() {
       console.error('Error saving section:', error);
       setSaveStatus(prev => ({ ...prev, [sectionName]: 'error' }));
       // A refused save names each problem and where it is (422 detail.errors);
-      // the error badge alone gives no way to find the entry to fix.
-      const detail = (error as { response?: { data?: { detail?: { errors?: unknown } } } })
-        ?.response?.data?.detail;
-      if (detail && Array.isArray(detail.errors) && detail.errors.length > 0) {
-        alert(`${t('validation.errors')} (${detail.errors.length}):\n${detail.errors.join('\n')}`);
-      }
+      // the error badge alone gives no way to find the entry to fix, and is
+      // behind the dialog an entry was saved from.
+      alert(`${t('settings.section_save_failed')}\n${describeSaveError(error, t)}`);
 
       // Clear error status after 5 seconds
       setTimeout(() => {
         setSaveStatus(prev => ({ ...prev, [sectionName]: 'idle' }));
       }, 5000);
+      return false;
     } finally {
       // What is unsaved is only up to date once this is rendered: nothing is told before the read.
       if (ended() && save.asked) void followStoredSections([sectionName], new Set([sectionName]));

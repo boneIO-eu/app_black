@@ -82,8 +82,9 @@ export interface ArrayTableWidgetProps {
   onUpdateBinarySensors?: (newBinarySensors: BinarySensorEntity[]) => void;
   /** Callback to save a section after orphaned actions are removed.
    * If data is provided, it will be saved directly instead of using formData.
+   * Answers whether it was stored.
    */
-  onSaveSection?: (sectionName: string, data?: unknown[]) => Promise<void>;
+  onSaveSection?: (sectionName: string, data?: unknown[]) => Promise<boolean>;
   /** Name of item to auto-open for editing (from URL query param) */
   editItemName?: string;
   /** Callback when edit item has been opened (to clear URL query param) */
@@ -97,6 +98,9 @@ export interface ArrayTableWidgetProps {
 /** Check if section is an input-type (binary_sensor, event, or merged local_inputs). */
 const isInputSection = (s: string) => s === 'binary_sensor' || s === 'event' || s === 'local_inputs';
 
+/** Whether the dialog's Save writes the section to the device, with no second Save on the section bar. */
+const savesFromDialog = (s: string) => isInputSection(s) || s === 'output' || s === 'cover';
+
 /**
  * Custom table widget for array sections (e.g. event, binary_sensor) with modal editing.
  * Uses regular table with Edit buttons, @rjsf form only appears in modal.
@@ -108,8 +112,8 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editingItem, setEditingItem] = useState<ConfigRecord | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  // Set while an input committed from the modal is on its way to the device.
-  const [inputSaving, setInputSaving] = useState(false);
+  // Set while an entry committed from the modal is on its way to the device.
+  const [itemSaving, setItemSaving] = useState(false);
   const [hasValidationErrors, setHasValidationErrors] = useState(false);
   const [attemptedSubmit, setAttemptedSubmit] = useState(false);
   const [interlockGroups, setInterlockGroups] = useState<string[]>([]);
@@ -386,14 +390,14 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
 
   const handleCancel = () => {
     // Closing mid-save would let another edit start on the list it replaces.
-    if (inputSaving) return;
+    if (itemSaving) return;
     setIsModalOpen(false);
     setEditingItem(null);
     setEditingIndex(null);
   };
 
   const handleSave = async (e?: { formData?: ConfigRecord }) => {
-    if (inputSaving) return;
+    if (itemSaving) return;
     setAttemptedSubmit(true);
     if (hasValidationErrors) {
       alert(t('array_table_widget.fix_validation_errors_before_saving'));
@@ -445,21 +449,25 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
     } else {
       newValue.push(cleanedData);
     }
-    onChange(newValue);
 
-    // An input is committed by its own Save: the device applies it in place,
-    // so making the user confirm it again on the section bar bought nothing.
+    // Such an entry is committed by its own Save: the device applies it in
+    // place, so making the user confirm it again on the section bar bought
+    // nothing, and whoever left the page without that lost every edit.
     // The modal stays open until it lands, which keeps the next edit from
-    // starting on a list the finishing save is about to replace.
-    if (isInputSection(sectionType) && onSaveSection) {
-      setInputSaving(true);
+    // starting on a list the finishing save is about to replace. Refused, it
+    // stays with what was typed, and the form holds nothing of it.
+    if (savesFromDialog(sectionType) && onSaveSection) {
+      setItemSaving(true);
       try {
-        await onSaveSection(sectionType, newValue);
+        if (!await onSaveSection(sectionType, newValue)) return;
       } catch (err) {
-        console.warn('Saving input section failed:', err);
+        console.warn('Saving the section failed:', err);
+        return;
       } finally {
-        setInputSaving(false);
+        setItemSaving(false);
       }
+    } else {
+      onChange(newValue);
     }
 
     setIsModalOpen(false);
@@ -695,7 +703,7 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
       {/* Edit Modal */}
       <EditItemDialog
         open={isModalOpen}
-        onOpenChange={(open) => { if (!inputSaving) setIsModalOpen(open); }}
+        onOpenChange={(open) => { if (!itemSaving) setIsModalOpen(open); }}
         editingItem={editingItem}
         editingIndex={editingIndex}
         sectionType={sectionType}
@@ -723,7 +731,7 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
         availableDallasSensors={availableDallasSensors}
         onChange={setEditingItem}
         onSave={handleSave}
-        isSaving={inputSaving}
+        isSaving={itemSaving}
         onCancel={handleCancel}
         onValidationChange={setHasValidationErrors}
         onInterlockGroupCreated={handleInterlockGroupCreated}

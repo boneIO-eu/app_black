@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 /**
- * Saving an input in its dialog commits the section: the user used to have to
- * press Save a second time on the section bar before the device saw anything.
+ * Saving an input, output or cover in its dialog commits the section: the user
+ * used to have to press Save a second time on the section bar before the device
+ * saw anything, and lost every edit by leaving the page without it.
  * The dialog stays open, and cannot be closed, until that save lands, so the
- * next edit cannot start on a list the finishing save is about to replace.
+ * next edit cannot start on a list the finishing save is about to replace. A
+ * save that is refused leaves it open with what was typed.
  */
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -48,17 +50,21 @@ vi.mock('../components/EditItemDialog', () => ({
 
 const { default: ArrayTableWidget } = await import('../ArrayTableWidget');
 
-const ITEMS: ConfigRecord[] = [{ name: 'IN_01', boneio_input: 'in_01', boneio_output: 'out_01', _type: 'event' }];
+const ITEMS: ConfigRecord[] = [{
+  id: 'one', name: 'IN_01', boneio_input: 'in_01', boneio_output: 'out_01', _type: 'event',
+  open_relay: 'up', close_relay: 'down', open_time: '30s', close_time: '30s', outputs: ['out_01'],
+}];
 
-function Host({ sectionType, onSaveSection }: {
-  sectionType: 'local_inputs' | 'output';
-  onSaveSection: (section: string, data?: unknown[]) => Promise<void>;
+function Host({ sectionType, onSaveSection, onChange }: {
+  sectionType: 'local_inputs' | 'output' | 'cover' | 'output_group';
+  onSaveSection: (section: string, data?: unknown[]) => Promise<boolean>;
+  onChange?: (value: ConfigRecord[]) => void;
 }) {
   const [value, setValue] = useState<ConfigRecord[]>(ITEMS);
   return (
     <ArrayTableWidget
       value={value}
-      onChange={setValue}
+      onChange={(next: ConfigRecord[]) => { onChange?.(next); setValue(next); }}
       schema={{}}
       sectionType={sectionType}
       onSaveSection={onSaveSection}
@@ -66,20 +72,23 @@ function Host({ sectionType, onSaveSection }: {
   );
 }
 
-describe('ArrayTableWidget input save', () => {
+describe('ArrayTableWidget dialog save', () => {
   afterEach(cleanup);
 
-  it('commits the section from the dialog and holds the dialog until it lands', async () => {
-    let finish: () => void = () => {};
-    const onSaveSection = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+  it.each(['local_inputs', 'output', 'cover'] as const)('commits %s from the dialog and holds the dialog until it lands', async (sectionType) => {
+    let finish: (stored: boolean) => void = () => {};
+    const onSaveSection = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; }));
     const user = userEvent.setup();
-    render(<Host sectionType="local_inputs" onSaveSection={onSaveSection} />);
+    render(<Host sectionType={sectionType} onSaveSection={onSaveSection} />);
 
     await user.click(screen.getByText('edit first'));
     await user.click(screen.getByText('save item'));
 
     expect(onSaveSection).toHaveBeenCalledTimes(1);
-    expect(onSaveSection).toHaveBeenCalledWith('local_inputs', [{ ...ITEMS[0], name: 'Hall' }]);
+    const { id, ...rest } = ITEMS[0];
+    // An input goes by its name alone.
+    const saved = { ...(sectionType === 'local_inputs' ? rest : { id, ...rest }), name: 'Hall' };
+    expect(onSaveSection).toHaveBeenCalledWith(sectionType, [saved]);
     expect(screen.getByText('saving')).toBeTruthy();
 
     await user.click(screen.getByText('close dialog'));
@@ -87,22 +96,37 @@ describe('ArrayTableWidget input save', () => {
     expect(screen.getByText('saving')).toBeTruthy();
     expect(onSaveSection).toHaveBeenCalledTimes(1);
 
-    finish();
+    finish(true);
     await waitFor(() => expect(screen.queryByText('save item')).toBeNull());
   });
 
   it('says an unchanged item has nothing to save, not that it has errors', async () => {
     const user = userEvent.setup();
-    render(<Host sectionType="output" onSaveSection={vi.fn(() => Promise.resolve())} />);
+    render(<Host sectionType="output" onSaveSection={vi.fn(() => Promise.resolve(true))} />);
 
     await user.click(screen.getByText('edit first'));
     expect(screen.getByTestId('why-off').textContent).toBe('settings.no_changes_to_save');
   });
 
-  it('leaves other sections to the section bar', async () => {
-    const onSaveSection = vi.fn(() => Promise.resolve());
+  it.each(['local_inputs', 'output', 'cover'] as const)('keeps the %s dialog open when the save is refused', async (sectionType) => {
+    const onSaveSection = vi.fn(() => Promise.resolve(false));
+    const onChange = vi.fn();
     const user = userEvent.setup();
-    render(<Host sectionType="output" onSaveSection={onSaveSection} />);
+    render(<Host sectionType={sectionType} onSaveSection={onSaveSection} onChange={onChange} />);
+
+    await user.click(screen.getByText('edit first'));
+    await user.click(screen.getByText('save item'));
+
+    await waitFor(() => expect(screen.getByText('idle')).toBeTruthy());
+    expect(screen.getByText('save item')).toBeTruthy();
+    // Cancelling now leaves nothing of the refused edit behind in the form.
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('leaves other sections to the section bar', async () => {
+    const onSaveSection = vi.fn(() => Promise.resolve(true));
+    const user = userEvent.setup();
+    render(<Host sectionType="output_group" onSaveSection={onSaveSection} />);
 
     await user.click(screen.getByText('edit first'));
     await user.click(screen.getByText('save item'));

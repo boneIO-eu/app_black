@@ -387,6 +387,7 @@
     "binary_sensor": "Czujniki Binarne",
     "modbus_devices": "Urządzenia Modbus",
     "save_changes": "Zapisz Zmiany",
+    "section_save_failed": "Nie udało się zapisać zmian.",
     "add_item": "Dodaj Element",
     "fix_validation_errors": "Napraw błędy walidacji przed zapisaniem",
     "no_changes_to_save": "Nie ma zmian do zapisania",

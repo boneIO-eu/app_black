@@ -6,6 +6,12 @@ All notable changes to boneIO Black are documented in this file.
 
 ## Unreleased
 
+### Changed
+
+- **Panel.** Save in the dialog of an output or a cover writes it to the controller at
+  once, as it does for an input. It needed a second Save at the bottom of the page, and
+  leaving the page without it lost every edit.
+
 ### Fixed
 
 - **Panel.** The Home Assistant page no longer warns that every entity will show
@@ -13,6 +19,8 @@ All notable changes to boneIO Black are documented in this file.
 - **Panel.** Outputs of other devices show the name of their area, not its ID.
 - **Panel.** The charts on the Sensors page keep their history when the page is
   refreshed.
+- **Panel.** When a save fails, the panel says why, and the dialog it was made in stays
+  open with what was typed.
 
 ## v1.7.0 (2026-12-27)
 

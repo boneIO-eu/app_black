@@ -34,7 +34,7 @@ const renderSchedules = (isDirty: boolean) =>
       isDirty={isDirty}
       schemaLoaded
       onSectionChange={() => {}}
-      onSaveSection={async () => {}}
+      onSaveSection={async () => true}
     />,
   );
 

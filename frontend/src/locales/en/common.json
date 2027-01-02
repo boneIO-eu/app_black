@@ -387,6 +387,7 @@
     "binary_sensor": "Binary Sensors",
     "modbus_devices": "Modbus Devices",
     "save_changes": "Save Changes",
+    "section_save_failed": "The changes could not be saved.",
     "add_item": "Add Item",
     "fix_validation_errors": "Please fix validation errors before saving",
     "no_changes_to_save": "No changes to save",

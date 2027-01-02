@@ -136,7 +136,8 @@ type TFn = (key: string, opts?: Record<string, string | number>) => string;
 interface BindingMatrixProps {
   formData: BindingFormData;
   sections: ConfigSection[];
-  onSaveSection: (sectionName: string, dataOverride?: ConfigRecord[]) => Promise<void>;
+  /** Answers whether it was stored. */
+  onSaveSection: (sectionName: string, dataOverride?: ConfigRecord[]) => Promise<boolean>;
   onUpdateFormData: (section: string, data: ConfigRecord[]) => void;
 }
 
@@ -1238,7 +1239,7 @@ const BindingMatrix: React.FC<BindingMatrixProps> = ({ formData, sections, onSav
     try {
       // Update formData first, then save
       onUpdateFormData(editingSection, items);
-      await onSaveSection(editingSection, items);
+      if (!await onSaveSection(editingSection, items)) return;
       setEditDialogOpen(false);
       setEditingItem(null);
     } catch (err) {
@@ -1332,7 +1333,7 @@ const BindingMatrix: React.FC<BindingMatrixProps> = ({ formData, sections, onSav
     setIsSavingOutput(true);
     try {
       onUpdateFormData(editingOutputSection, items);
-      await onSaveSection(editingOutputSection, items);
+      if (!await onSaveSection(editingOutputSection, items)) return;
       setOutputDialogOpen(false);
       setEditingOutput(null);
     } catch (err) {

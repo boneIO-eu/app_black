@@ -25,7 +25,7 @@ const show = (activeSection: string) => render(
     <SectionContent
       activeSection={activeSection} formData={formData} originalData={formData} isDirty={false} schemaLoaded
       activeSectionData={{ name: activeSection, schema: {}, normalizedSchema: {}, uiSchema: {}, data: [] } as unknown as ConfigSection}
-      onSectionChange={() => {}} onSaveSection={async () => {}}
+      onSectionChange={() => {}} onSaveSection={async () => true}
     />
   </MemoryRouter>,
 );

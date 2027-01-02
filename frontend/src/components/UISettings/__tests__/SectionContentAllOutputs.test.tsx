@@ -31,7 +31,7 @@ const view = (formData: SettingsFormData) => (
     isDirty={false}
     schemaLoaded
     onSectionChange={() => {}}
-    onSaveSection={async () => {}}
+    onSaveSection={async () => true}
   />
 );
 

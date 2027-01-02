@@ -29,7 +29,7 @@ const formData = {
 };
 
 const view = () => render(
-  <BindingMatrix formData={formData} sections={[]} onSaveSection={async () => {}} onUpdateFormData={() => {}} />,
+  <BindingMatrix formData={formData} sections={[]} onSaveSection={async () => true} onUpdateFormData={() => {}} />,
 );
 
 /** The input editor is the first of the two dialogs; the last render holds its current props. */
