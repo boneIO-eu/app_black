@@ -484,8 +484,8 @@ async def _ropam_plan(content: str) -> tuple[dict, dict[str, list], list[dict], 
             **{k: v for k, v in f.items() if k not in ("kind", "name")},
             "show_in_ha": False,  # Home Assistant has these from the panel's own package
             "kind": f["kind"],
-            # The state alone of an output that cannot be switched is seldom wanted.
-            "selected": f["kind"] != "switch" or "command_topic" in f,
+            # The state alone of an output that cannot be switched is seldom wanted, and a siren only on purpose.
+            "selected": f["kind"] != "switch" or ("command_topic" in f and not ropam_import.sounds(f["name"])),
             "exists": exists,
         })
     return device, have, rows, skipped

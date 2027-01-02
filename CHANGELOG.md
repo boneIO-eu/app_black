@@ -15,7 +15,8 @@ All notable changes to boneIO Black are documented in this file.
 - **Panel.** Leaving Settings with unsaved changes asks first: by a link, by Back, or by
   closing the browser's tab. The pages that are one form, such as MQTT, keep their Save.
 - **The outputs of a Ropam NeoGSM-IP-64 alarm panel can be switched.** The import adds
-  them as remote outputs, ticked to begin with, where it offered their state as an input.
+  them as remote outputs, where it offered their state as an input. All are ticked to
+  begin with but sirens and sounders, known by their name.
   They work in actions, groups and templates, show what the panel says, and get no
   command while it is offline. Inputs imported before stay as they are; importing the
   file again adds the outputs beside them.

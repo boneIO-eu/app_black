@@ -1904,7 +1904,7 @@
     "zigbee_add_failed": "Nie udało się dodać mostu Zigbee2MQTT.",
     "ropam_button": "Importuj z centrali Ropam",
     "ropam_title": "Import z centrali Ropam",
-    "ropam_intro": "W programie konfiguracyjnym centrali NeoGSM-IP-64 wygeneruj plik YAML dla Home Assistanta i wskaż go tutaj. Linie i strefy staną się wejściami zdalnymi sterownika boneIO Black, a wyjścia centrali wyjściami zdalnymi, które możesz włączać i wyłączać. Odznacz te, których sterownik nie ma ruszać, np. syrenę.",
+    "ropam_intro": "W programie konfiguracyjnym centrali NeoGSM-IP-64 wygeneruj plik YAML dla Home Assistanta i wskaż go tutaj. Linie i strefy staną się wejściami zdalnymi sterownika boneIO Black, a wyjścia centrali wyjściami zdalnymi, które możesz włączać i wyłączać. Syreny i sygnalizatory rozpoznane po nazwie nie są zaznaczone. Odznacz też inne wyjścia, których sterownik nie ma ruszać.",
     "ropam_file": "Plik YAML z programu centrali",
     "ropam_device": "Centrala: {{name}} ({{id}})",
     "ropam_outputs": "Wyjścia centrali",

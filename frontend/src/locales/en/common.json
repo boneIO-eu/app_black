@@ -1905,7 +1905,7 @@
     "zigbee_add_failed": "The Zigbee2MQTT bridge could not be added.",
     "ropam_button": "Import from a Ropam panel",
     "ropam_title": "Import from a Ropam panel",
-    "ropam_intro": "In the NeoGSM-IP-64 configuration program, generate the YAML file for Home Assistant and choose it here. Lines and zones become remote inputs of the boneIO Black controller, and the panel's outputs become remote outputs you can switch. Untick those the controller should not touch, such as a siren.",
+    "ropam_intro": "In the NeoGSM-IP-64 configuration program, generate the YAML file for Home Assistant and choose it here. Lines and zones become remote inputs of the boneIO Black controller, and the panel's outputs become remote outputs you can switch. Sirens and sounders recognised by their name are not ticked. Untick any other output the controller should not touch.",
     "ropam_file": "YAML file from the panel's program",
     "ropam_device": "Panel: {{name}} ({{id}})",
     "ropam_outputs": "Panel outputs",

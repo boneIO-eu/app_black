@@ -759,12 +759,12 @@ TOOLS = (
          "Add the inputs and outputs of a Ropam NeoGSM-IP-64 alarm panel from the Home Assistant YAML "
          "file its configuration program writes (the person gives you the file), with the panel as a "
          "generic MQTT device in remote_devices. Lines (in<N>) and zones (part<N>) go to remote_inputs, "
-         "outputs (out<N>), a siren among them, to remote_outputs, where actions switch them. Those "
+         "outputs (out<N>) to remote_outputs, where actions switch them. Those "
          "already configured are skipped. Filed for approval with a propose key, saved at once with a "
          "write key.",
          {"content": {"type": "string", "description": "The whole text of the file."},
           "selected": {"type": "array", "items": {"type": "string"},
-                       "description": "What to add, e.g. in2, out1, part1; default: every line, zone and output."},
+                       "description": "What to add, e.g. in2, out1, part1; default: all but sirens."},
           "rationale": {"type": "string", "description": "Why, for the reviewer."}},
          ("content",), "POST", "/api/remote-devices/import/ropam", _import_ropam,
          title="Import a Ropam alarm panel"),

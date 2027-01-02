@@ -45,6 +45,9 @@ _CLASSES = (
     ("czad", "carbon_monoxide"),
 )
 
+#: Word starts in an output's name that say it sounds the alarm.
+_SOUNDS = ("syren", "siren", "sygnal", "alarm")
+
 
 class RopamFileError(ValueError):
     """The text is not a Ropam package that can be imported; the message says why."""
@@ -53,6 +56,11 @@ class RopamFileError(ValueError):
 def _device_class(name: str) -> str | None:
     words = slugify_id(name).split("_")
     return next((cls for stem, cls in _CLASSES if any(w.startswith(stem) for w in words)), None)
+
+
+def sounds(name: str) -> bool:
+    """Whether an output's name says it is a siren or another sounder of the alarm."""
+    return any(word.startswith(_SOUNDS) for word in slugify_id(name).split("_"))
 
 
 def _value_key(template: str | None) -> str | None:

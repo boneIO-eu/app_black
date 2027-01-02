@@ -24,7 +24,7 @@ interface RopamInput {
   kind: 'binary_sensor' | 'switch' | 'alarm_control_panel';
   /** Only an output that can be switched: where it takes commands. */
   command_topic?: string;
-  /** Ticked at first: all but the state of an output that cannot be switched. */
+  /** Ticked at first: all but a siren and the state of an output that cannot be switched. */
   selected: boolean;
   /** Configured already; never added again. */
   exists: boolean;

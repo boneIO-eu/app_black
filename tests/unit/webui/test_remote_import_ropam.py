@@ -38,7 +38,7 @@ neogsm64ipc4:
         device_class: opening
         value_template: "{TEMPLATE}"
     switch:
-      - name: "Syrena Ogród"
+      - name: "Lampa Ogród"
         state_topic: "n64/c4/out1"
         command_topic: "n64/c4/cmd/out/1"
         payload_on: "1"
@@ -53,7 +53,7 @@ neogsm64ipc4:
       - name: ""
         state_topic: "n64/c4/ai1"
 """
-OUT1 = {"id": "ropam_c4_out1", "name": "Syrena Ogród", "remote_source": "mqtt", "device_id": "ropam_c4",
+OUT1 = {"id": "ropam_c4_out1", "name": "Lampa Ogród", "remote_source": "mqtt", "device_id": "ropam_c4",
         "output_id": "out1", "topic": "n64/c4/out1", "command_topic": "n64/c4/cmd/out/1", "payload_on": "1",
         "payload_off": "0", "availability_topic": "n64/c4/stat", "show_in_ha": False}
 BASE = "/api/remote-devices/import/ropam"
@@ -91,6 +91,17 @@ def test_the_preview_lists_everything_ticked_and_saves_nothing(panel):
         ("binary_sensor", True, False), ("binary_sensor", True, False), ("switch", True, False)]
     assert rows["in2"]["id"] == "ropam_c4_in2" and rows["in2"]["device_class"] == "motion"
     assert panel.config_file.read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize("name", ["Syrena Ogród", "Sygnalizator zewn.", "SSWiN alarm", "Siren"])
+def test_an_output_that_sounds_is_added_only_when_chosen(panel, name):
+    file = FILE.replace("Lampa Ogród", name)
+    rows = {r["input_id"]: r for r in panel.post(f"{BASE}/preview", json={"content": file}).json()["inputs"]}
+    assert rows["out1"]["selected"] is False and rows["in2"]["selected"] is True
+    assert panel.post(BASE, json={"content": file}).status_code == 200
+    assert "remote_outputs" not in _stored(panel)
+    assert panel.post(BASE, json={"content": file, "selected": ["out1"]}).status_code == 200
+    assert _stored(panel)["remote_outputs"] == [{**OUT1, "name": name}]
 
 
 def test_what_is_ticked_and_the_device_are_saved_and_the_neighbour_keeps_its_password(panel):
