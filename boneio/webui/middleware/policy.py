@@ -339,7 +339,7 @@ _KEY_PROPOSE = _KEY_READ + (
     # One discovered device, the entry built by the controller and holding no
     # secret: proposed for a propose key, saved for a write key.
     ("POST", re.compile(r"^/api/remote-devices/add-discovered$")),
-    # The same for a Ropam alarm panel and its inputs, built from the file its
+    # The same for a Ropam alarm panel, its inputs and outputs, built from the file its
     # program writes; the preview only reads.
     ("POST", re.compile(r"^/api/remote-devices/import/ropam(/preview)?$")),
     ("GET", re.compile(r"^/api/usage-summary$")),

@@ -13,13 +13,14 @@ import random
 import re
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
 from boneio.components.cover.remote import RemoteCoverOutput
 from boneio.components.input.remote.base import RemoteInputBase
 from boneio.components.output.buzzer import BuzzerOutput, end_melodies
+from boneio.components.output.mqtt_topics import MqttOutputTopics
 from boneio.components.output.remote import RemoteOutputBase
 from boneio.const import (
     BINARY_SENSOR,
@@ -206,6 +207,9 @@ class Manager:
 
     #: What an update took out of config.yaml, as the panel shows it until the next restart.
     _taken_out: list[dict[str, str]] = []
+
+    #: The topics of remote outputs listened on now.
+    _followed_topics: Sequence[MqttOutputTopics] = ()
 
     def __init__(
         self,
@@ -1029,7 +1033,7 @@ class Manager:
                         parsed_actions[click_type].append(parsed_action)
                         continue
                     action_to_execute = output_actions.get(action_output)
-                    if isinstance(output, RemoteOutputBase):
+                    if isinstance(output, RemoteOutputBase) and output.topics is None:
                         # Anything beyond a plain on/off/toggle goes to the device
                         # as a command; a plain one through the object, so its
                         # interlock and momentary apply.
@@ -1912,6 +1916,7 @@ class Manager:
                 if section not in self._reloaded
             })
         await self.remote_devices.follow_covers()
+        await self._follow_output_topics()
         if remaining:
             return  # only ESPHome/WLED left, CAN and MQTT are already listening
         if self.canopen is not None:
@@ -2128,6 +2133,10 @@ class Manager:
                     config, device_id, output_id, self.remote_devices.controllers
                 )
 
+            previous = replaced.get(entity_id)
+            # An output with topics of its own needs no device to talk to.
+            topics = MqttOutputTopics.of(out_cfg, getattr(previous, "topics", None)) if remote_source == "mqtt" else None
+
             remote_output = RemoteOutputBase(
                 id=entity_id,
                 name=name,
@@ -2152,9 +2161,9 @@ class Manager:
                 duration_max=dur_max,
                 duration_unit=dur_unit,
                 supports_brightness=sup_brightness,
+                topics=topics,
             )
 
-            previous = replaced.get(entity_id)
             if previous is not None:
                 remote_output._state = previous.state
                 remote_output._brightness = previous._brightness
@@ -2174,7 +2183,7 @@ class Manager:
             # ESPHome devices may not be in _devices yet (loaded in background),
             # so _device_manager may remain None — resolved lazily in
             # RemoteOutputBase.control_output() or when the device connects.
-            device = self.remote_devices.get_device(device_id)
+            device = topics or self.remote_devices.get_device(device_id)
             if device is not None:
                 remote_output._device_manager = device
                 if (
@@ -2249,6 +2258,20 @@ class Manager:
             _LOGGER.debug("Unregistered remote cover: %s", cid)
         return removed
 
+    async def _follow_output_topics(self) -> None:
+        """Listen on the topics of the remote outputs registered now, and no more on those of the ones before."""
+        wanted = [
+            output.topics for output in self.outputs._outputs.values()
+            if isinstance(output, RemoteOutputBase) and output.topics is not None
+        ]
+        before, self._followed_topics = self._followed_topics, wanted
+        for topics in wanted:
+            if topics not in before:
+                await topics.follow(self._message_bus)
+        for topics in before:
+            if topics not in wanted:
+                await topics.leave(self._message_bus)
+
     async def _reload_remote_outputs(self) -> None:
         """Reload only the remote_outputs section.
 
@@ -2263,6 +2286,7 @@ class Manager:
         errors += self.outputs.rebind_dependents()
         without = self.covers.refresh_cover_groups()
         await self.remote_devices.follow_covers()  # it may wait for the broker: once all is in place
+        await self._follow_output_topics()
         raise_failed({("remote_outputs", "remote_outputs"): errors, ("cover_group", "group_members"): without})
 
     async def _reload_templates_and_irrigation(self) -> None:

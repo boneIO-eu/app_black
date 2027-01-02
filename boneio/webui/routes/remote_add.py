@@ -50,6 +50,7 @@ router = APIRouter(prefix="/api/remote-devices", tags=["remote_devices"])
 
 SECTION = "remote_devices"
 INPUTS_SECTION = "remote_inputs"
+OUTPUTS_SECTION = "remote_outputs"
 
 
 class NewDevice(BaseModel):
@@ -436,7 +437,7 @@ class RopamFile(BaseModel):
 
 
 class RopamImport(RopamFile):
-    #: input_ids to add, as the preview lists them; none given, the ones it ticks.
+    #: input_ids of the inputs and outputs to add, as the preview lists them; none given, the ones it ticks.
     selected: list[str] | None = Field(None, max_length=ropam_import.MAX_ENTRIES * len(ropam_import.IMPORTED))
     rationale: str = ""
 
@@ -445,11 +446,12 @@ def _value_key(value) -> str | None:
     return None if value in (None, "") else str(value)
 
 
-async def _ropam_plan(content: str) -> tuple[dict, list, list, list[dict], dict]:
-    """The panel's device entry, both sections as they are, every input the file has, and what it skipped.
+async def _ropam_plan(content: str) -> tuple[dict, dict[str, list], list[dict], dict]:
+    """The panel's device entry, the sections as they are, every input and output the file has, and what it skipped.
 
-    An input marked ``exists`` is configured already (same topic and value_key)
-    and is never added again; a new one gets an id no input has.
+    One marked ``exists`` is configured already (an input with the same topic
+    and value_key, an output with the same command topic) and is never added
+    again; a new one gets an id no remote input or output has.
     """
     try:
         # Pure-Python YAML: off the event loop, which a large file would hold up.
@@ -458,15 +460,17 @@ async def _ropam_plan(content: str) -> tuple[dict, list, list, list[dict], dict]
         raise HTTPException(status_code=422, detail=str(err)) from err
     device = {"id": _slug(f"ropam_{panel}"), "name": f"Ropam {panel}", "protocol": "mqtt", "device_type": "generic"}
     # The sections as the panel is shown them, for the checks and a proposal; never written.
-    devices = copy.deepcopy(await proposal_routes._current(SECTION) or [])
-    inputs = copy.deepcopy(await proposal_routes._current(INPUTS_SECTION) or [])
-    have = {(i.get("topic"), _value_key(i.get("value_key"))) for i in inputs if isinstance(i, dict)}
-    taken = {i.get("id") for i in inputs if isinstance(i, dict)}
+    have = {section: copy.deepcopy(await proposal_routes._current(section) or [])
+            for section in (SECTION, OUTPUTS_SECTION, INPUTS_SECTION)}
+    inputs, outputs = ([e for e in have[section] if isinstance(e, dict)] for section in (INPUTS_SECTION, OUTPUTS_SECTION))
+    known = {(i.get("topic"), _value_key(i.get("value_key"))) for i in inputs}
+    known |= {o["command_topic"] for o in outputs if o.get("command_topic")}
+    taken = {e.get("id") for e in (*inputs, *outputs)}
     rows = []
     for f in found:
-        reading = (f["topic"], f.get("value_key"))
-        exists = reading in have
-        have.add(reading)
+        what = f.get("command_topic") or (f["topic"], f.get("value_key"))
+        exists = what in known
+        known.add(what)
         new_id = None
         if not exists:
             base = _slug(f"{device['id']}_{f['input_id']}")
@@ -480,42 +484,55 @@ async def _ropam_plan(content: str) -> tuple[dict, list, list, list[dict], dict]
             **{k: v for k, v in f.items() if k not in ("kind", "name")},
             "show_in_ha": False,  # Home Assistant has these from the panel's own package
             "kind": f["kind"],
-            "selected": f["kind"] != "switch",
+            # The state alone of an output that cannot be switched is seldom wanted.
+            "selected": f["kind"] != "switch" or "command_topic" in f,
             "exists": exists,
         })
-    return device, devices, inputs, rows, skipped
+    return device, have, rows, skipped
+
+
+def _ropam_entry(row: dict) -> dict:
+    """A row of the plan as the entry its section gets."""
+    entry = {k: v for k, v in row.items() if k not in ("kind", "selected", "exists")}
+    if "command_topic" not in entry:
+        return entry
+    return {("output_id" if k == "input_id" else k): v for k, v in entry.items()}
 
 
 @router.post("/import/ropam/preview")
 async def preview_ropam_import(body: RopamFile):
     """What importing a Ropam panel's file would add; saves nothing."""
-    device, devices, _, rows, skipped = await _ropam_plan(body.content)
-    exists = any(d.get("id") == device["id"] for d in devices if isinstance(d, dict))
+    device, have, rows, skipped = await _ropam_plan(body.content)
+    exists = any(d.get("id") == device["id"] for d in have[SECTION] if isinstance(d, dict))
     return {"device": device, "device_exists": exists, "inputs": rows, "skipped": skipped}
 
 
 @router.post("/import/ropam")
 async def import_ropam(body: RopamImport, request: Request):
-    """Add the chosen inputs of a Ropam panel's file, and the panel as a device if it is not there.
+    """Add the chosen inputs and outputs of a Ropam panel's file, and the panel as a device if it is not there.
 
-    Existing entries are kept as they are; an input already configured is
+    Existing entries are kept as they are; one already configured is
     skipped, so importing the same file twice adds nothing the second time.
     Proposed instead of saved for a key that may only propose.
     """
-    device, devices, inputs, rows, _ = await _ropam_plan(body.content)
+    device, have, rows, _ = await _ropam_plan(body.content)
     if body.selected is None:
         wanted = {r["input_id"] for r in rows if r["selected"]}
     else:
         wanted = set(body.selected)
         if unknown := wanted - {r["input_id"] for r in rows}:
-            raise HTTPException(status_code=422, detail=f"The file has no input {', '.join(sorted(unknown))}.")
-    view = ("kind", "selected", "exists")
-    new = [{k: v for k, v in r.items() if k not in view} for r in rows if r["input_id"] in wanted and not r["exists"]]
-    if not new:
+            raise HTTPException(status_code=422, detail=f"The file has no input or output {', '.join(sorted(unknown))}.")
+    chosen = [r for r in rows if r["input_id"] in wanted and not r["exists"]]
+    new = {
+        SECTION: [] if any(d.get("id") == device["id"] for d in have[SECTION] if isinstance(d, dict)) else [device],
+        OUTPUTS_SECTION: [_ropam_entry(r) for r in chosen if "command_topic" in r],
+        INPUTS_SECTION: [_ropam_entry(r) for r in chosen if "command_topic" not in r],
+    }
+    added = [*new[INPUTS_SECTION], *new[OUTPUTS_SECTION]]
+    if not added:
         return {"device": device, "added": []}
-    changes = {}
-    if not any(d.get("id") == device["id"] for d in devices if isinstance(d, dict)):
-        changes[SECTION] = (devices, [device])
-    changes[INPUTS_SECTION] = (inputs, new)
-    rationale = body.rationale or f"Import {len(new)} inputs of the Ropam panel {device['id']}."
-    return {"device": device, "added": new, **await _save_or_propose(changes, rationale, request, "The inputs would not save")}
+    changes = {section: (have[section], entries) for section, entries in new.items() if entries}
+    rationale = body.rationale or (
+        f"Import {len(new[INPUTS_SECTION])} inputs and {len(new[OUTPUTS_SECTION])} outputs of the Ropam panel {device['id']}.")
+    return {"device": device, "added": added,
+            **await _save_or_propose(changes, rationale, request, "The inputs and outputs would not save")}

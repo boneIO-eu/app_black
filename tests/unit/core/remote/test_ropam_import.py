@@ -72,9 +72,36 @@ def test_lines_outputs_and_skipped_sensors_are_read():
         "value_key": "val", "payload_on": "1", "payload_off": "0", "device_class": "motion",
     }
     assert found[-1] == {
-        "kind": "switch", "input_id": "out1", "name": "Syrena Ogród (out1)", "topic": "n64/c4/out1",
-        "payload_on": "1", "payload_off": "0",
+        "kind": "switch", "input_id": "out1", "name": "Syrena Ogród", "topic": "n64/c4/out1",
+        "command_topic": "n64/c4/cmd/out/1", "payload_on": "1", "payload_off": "0", "availability_topic": "n64/c4/stat",
     }
+
+
+def _switch(**fields) -> dict:
+    lines = "".join(f"      {key}: {value}\n" for key, value in {
+        "name": "Syrena", "state_topic": "n64/c4/out1", "payload_on": '"1"', "payload_off": '"0"', **fields}.items())
+    (one,) = parse(f"mqtt:\n  switch:\n    -\n{lines}")[1]
+    return one
+
+
+@pytest.mark.parametrize("fields", [
+    {},
+    {"command_topic": "n64/d5/cmd/out/1"},
+    {"command_topic": "n64/c4/cmd/part/1"},
+    {"command_topic": "boneio/blk123456/cmd/output/siren/set"},
+    {"command_topic": "n64/c4/cmd/out/1/#"},
+    {"command_topic": "n64/c4/cmd/out/1", "state_on": '"on"'},
+])
+def test_an_output_without_a_command_topic_of_this_panel_is_its_state_only(fields):
+    one = _switch(**fields)
+    assert "command_topic" not in one and one["topic"] == "n64/c4/out1"
+
+
+@pytest.mark.parametrize("available", [
+    "{topic: n64/d5/stat}", "{topic: 5}", "[n64/c4/stat]", "{topic: n64/c4/stat, payload_available: up}"])
+def test_an_availability_that_cannot_be_used_is_left_out(available):
+    one = _switch(command_topic="n64/c4/cmd/out/1", availability=available)
+    assert one["command_topic"] == "n64/c4/cmd/out/1" and "availability_topic" not in one
 
 
 def test_the_class_is_guessed_from_the_start_of_a_word_in_the_name():

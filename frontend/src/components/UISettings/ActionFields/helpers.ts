@@ -432,11 +432,20 @@ export const getDeviceCovers = (device: RemoteDevice | undefined): RemoteCoverEn
 };
 
 /**
- * A device the remote output form offers: one with outputs to pick from. A
+ * An MQTT device that is neither a boneIO Black nor ESPHome, with no outputs
+ * listed in its entry: each output names the topics it is switched on.
+ */
+export const hasOwnTopics = (device: RemoteDevice): boolean =>
+  device.protocol === 'mqtt' && device.device_type === 'generic' && !device.mqtt?.outputs?.length;
+
+/**
+ * A device the remote output form offers: one with outputs to pick from, or
+ * with MQTT topics of its own, where the output is typed in. A
  * Zigbee bridge and another controller over its API list their own live, the
  * latter perhaps nothing until it connects, which the form says.
  */
 export const remoteDeviceHasOutputs = (device: RemoteDevice): boolean => {
+  if (hasOwnTopics(device)) return true;
   // WLED devices always have at least "main" output
   if (device.protocol === 'wled' || device.protocol === 'zigbee2mqtt' || device.protocol === 'boneio_api') return true;
   // A CAN slave: what was read from it.

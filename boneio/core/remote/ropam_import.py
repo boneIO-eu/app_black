@@ -2,10 +2,11 @@
 
 The panel announces nothing over MQTT, but its configuration program writes a
 Home Assistant package listing every line, output and zone with its topic,
-``n64/<panel id>/<what>``. This reads that file into remote input proposals:
-a line is read from its JSON ``val`` field, an output's state is a plain 1/0,
-a zone is on unless ``disarmed``. Sensors and the other platforms carry
-numbers or controls, not two states, so they are only counted.
+``n64/<panel id>/<what>``. This reads that file into remote inputs and
+outputs: a line is read from its JSON ``val`` field, a zone is on unless
+``disarmed``, an output is switched with a plain 1/0 on its command topic and
+tells its state on another. Sensors and the other platforms carry numbers or
+controls, not two states, so they are only counted.
 
 The text comes from an upload: it is read with ``yaml.safe_load`` only, never
 evaluated as a template, and anything not of the expected shape raises
@@ -28,6 +29,7 @@ MAX_ENTRIES = 256
 IMPORTED = ("binary_sensor", "switch", "alarm_control_panel")
 
 _TOPIC = re.compile(r"^n64/([^/#+]+)/([^/#+]+)$")
+_COMMAND_TOPIC = re.compile(r"^n64/([^/#+]+)/cmd/out/\d+$")
 _VALUE_KEY = re.compile(r"value_json\.(\w+)")
 
 #: Word starts in a line's name and the class they suggest; checked in order.
@@ -86,11 +88,13 @@ def _package(text: str) -> dict:
 
 
 def parse(text: str) -> tuple[str, list[dict], dict[str, int]]:
-    """The panel's id, the inputs the file describes, and how many entries of each other platform it skipped.
+    """The panel's id, what the file describes, and how many entries of each other platform it skipped.
 
-    Each input is ``{kind, input_id, name, topic}`` with ``value_key``,
+    Each one is ``{kind, input_id, name, topic}`` with ``value_key``,
     ``payload_on``, ``payload_off`` and ``device_class`` where they apply;
     ``input_id`` is the last part of the topic (``in2``, ``out1``, ``part1``).
+    One with a ``command_topic`` is an output that can be switched; an output
+    without one, or with one that is not the panel's, is its state only.
     """
     mqtt = _package(text)
     found: list[dict] = []
@@ -130,6 +134,20 @@ def parse(text: str) -> tuple[str, list[dict], dict[str, int]]:
     return panels.pop(), found, skipped
 
 
+def _availability(item: dict, panel: str) -> str | None:
+    """Where the panel says ``online`` and ``offline``, when the file says so of an output."""
+    told = item.get("availability")
+    for one in told if isinstance(told, list) else [told]:
+        topic = one.get("topic") if isinstance(one, dict) else None
+        if (
+            isinstance(topic, str) and (match := _TOPIC.match(topic)) and match[1] == panel
+            and one.get("payload_available", "online") == "online"
+            and one.get("payload_not_available", "offline") == "offline"
+        ):
+            return topic
+    return None
+
+
 def _input(platform: str, item: dict, where: str, input_id: str, name: str, topic: str) -> dict:
     entry = {"kind": platform, "input_id": input_id, "topic": topic}
     if platform == "alarm_control_panel":
@@ -139,8 +157,16 @@ def _input(platform: str, item: dict, where: str, input_id: str, name: str, topi
     if template is not None and not isinstance(template, str):
         raise RopamFileError(f"{where}: value_template is not text.")
     # A switch's state words are state_on/state_off; payload_on/off are what it is sent.
-    on = _scalar(item, "state_on", where) or _scalar(item, "payload_on", where)
-    off = _scalar(item, "state_off", where) or _scalar(item, "payload_off", where)
+    sent = _scalar(item, "payload_on", where), _scalar(item, "payload_off", where)
+    on = _scalar(item, "state_on", where) or sent[0]
+    off = _scalar(item, "state_off", where) or sent[1]
+    command = _COMMAND_TOPIC.match(_scalar(item, "command_topic", where) or "") if platform == "switch" else None
+    if command and command[1] == _TOPIC.match(topic)[1] and None not in sent and sent == (on, off):
+        available = _availability(item, command[1])
+        return {
+            **entry, "name": name, "command_topic": command[0], "payload_on": on, "payload_off": off,
+            **({"availability_topic": available} if available else {}),
+        }
     value_key = _value_key(template)
     device_class = _device_class(name) if platform == "binary_sensor" else None
     return {

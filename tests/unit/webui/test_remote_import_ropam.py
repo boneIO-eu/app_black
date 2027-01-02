@@ -1,4 +1,4 @@
-"""Importing a Ropam panel's Home Assistant file as remote inputs.
+"""Importing a Ropam panel's Home Assistant file as remote inputs and outputs.
 
 The fixtures of test_mcp.py - the routes behind the real auth middleware, a
 config file on disk holding a device with a password, a mocked manager - with
@@ -41,12 +41,21 @@ neogsm64ipc4:
       - name: "Syrena Ogród"
         state_topic: "n64/c4/out1"
         command_topic: "n64/c4/cmd/out/1"
+        payload_on: "1"
+        payload_off: "0"
         state_on: "1"
         state_off: "0"
+        availability:
+          - topic: "n64/c4/stat"
+            payload_available: "online"
+            payload_not_available: "offline"
     sensor:
       - name: ""
         state_topic: "n64/c4/ai1"
 """
+OUT1 = {"id": "ropam_c4_out1", "name": "Syrena Ogród", "remote_source": "mqtt", "device_id": "ropam_c4",
+        "output_id": "out1", "topic": "n64/c4/out1", "command_topic": "n64/c4/cmd/out/1", "payload_on": "1",
+        "payload_off": "0", "availability_topic": "n64/c4/stat", "show_in_ha": False}
 BASE = "/api/remote-devices/import/ropam"
 
 
@@ -69,7 +78,7 @@ def _with_inputs(panel, inputs: list[dict]) -> None:
     config_core._config_cache["data"]["remote_inputs"] = inputs
 
 
-def test_the_preview_lists_lines_ticked_and_outputs_unticked_and_saves_nothing(panel):
+def test_the_preview_lists_everything_ticked_and_saves_nothing(panel):
     before = panel.config_file.read_text(encoding="utf-8")
     reply = panel.post(f"{BASE}/preview", json={"content": FILE})
     assert reply.status_code == 200, reply.text
@@ -79,12 +88,12 @@ def test_the_preview_lists_lines_ticked_and_outputs_unticked_and_saves_nothing(p
     assert body["skipped"] == {"sensor": 1}
     rows = {r["input_id"]: r for r in body["inputs"]}
     assert [(r["kind"], r["selected"], r["exists"]) for r in rows.values()] == [
-        ("binary_sensor", True, False), ("binary_sensor", True, False), ("switch", False, False)]
+        ("binary_sensor", True, False), ("binary_sensor", True, False), ("switch", True, False)]
     assert rows["in2"]["id"] == "ropam_c4_in2" and rows["in2"]["device_class"] == "motion"
     assert panel.config_file.read_text(encoding="utf-8") == before
 
 
-def test_the_ticked_inputs_and_the_device_are_saved_and_the_neighbour_keeps_its_password(panel):
+def test_what_is_ticked_and_the_device_are_saved_and_the_neighbour_keeps_its_password(panel):
     reply = panel.post(BASE, json={"content": FILE, "selected": ["in2", "out1"]})
     assert reply.status_code == 200, reply.text
     assert reply.json()["saved"] is True
@@ -96,9 +105,8 @@ def test_the_ticked_inputs_and_the_device_are_saved_and_the_neighbour_keeps_its_
         {"id": "ropam_c4_in2", "name": "PIR Pracownia", "remote_source": "mqtt", "device_id": "ropam_c4",
          "input_id": "in2", "topic": "n64/c4/in2", "value_key": "val", "payload_on": "1", "payload_off": "0",
          "device_class": "motion", "show_in_ha": False},
-        {"id": "ropam_c4_out1", "name": "Syrena Ogród (out1)", "remote_source": "mqtt", "device_id": "ropam_c4",
-         "input_id": "out1", "topic": "n64/c4/out1", "payload_on": "1", "payload_off": "0", "show_in_ha": False},
     ]
+    assert stored["remote_outputs"] == [OUT1]
     panel.state.manager.reload_config.assert_awaited()
 
 
@@ -110,11 +118,28 @@ def test_importing_the_same_file_again_adds_nothing(panel):
 
     preview = panel.post(f"{BASE}/preview", json={"content": FILE}).json()
     assert preview["device_exists"] is True
-    assert [r["exists"] for r in preview["inputs"]] == [True, True, False]
-    reply = panel.post(BASE, json={"content": FILE, "selected": ["in2", "in3"]})
+    assert [r["exists"] for r in preview["inputs"]] == [True, True, True]
+    reply = panel.post(BASE, json={"content": FILE, "selected": ["in2", "in3", "out1"]})
     assert reply.status_code == 200 and reply.json()["added"] == []
     assert panel.config_file.read_text(encoding="utf-8") == saved
     panel.state.manager.reload_config.assert_not_awaited()
+
+
+def test_an_output_imported_as_an_input_before_gets_its_output_beside_it(panel):
+    # As 1.7.0 did it: the panel is there already, and the state of its output is an input with actions.
+    stored = _stored(panel)
+    stored["remote_devices"].append({"id": "ropam_c4", "name": "Alarm", "protocol": "mqtt", "device_type": "generic"})
+    panel.config_file.write_text(yaml.safe_dump(stored, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    config_core._config_cache["data"]["remote_devices"] = stored["remote_devices"]
+    before = {"id": "ropam_c4_out1", "name": "Syrena", "remote_source": "mqtt", "device_id": "ropam_c4",
+              "input_id": "out1", "topic": "n64/c4/out1",
+              "actions": {"pressed": [{"action": "mqtt", "topic": "dom/alarm", "action_mqtt_msg": "wyje"}]}}
+    _with_inputs(panel, [before])
+    reply = panel.post(BASE, json={"content": FILE, "selected": ["out1"]})
+    assert reply.status_code == 200, reply.text
+    after = _stored(panel)
+    assert after["remote_devices"] == stored["remote_devices"] and after["remote_inputs"] == [before]
+    assert after["remote_outputs"] == [{**OUT1, "id": "ropam_c4_out1_2"}]
 
 
 def test_an_input_already_there_is_left_as_it_is_and_a_taken_id_gets_a_suffix(panel):
@@ -163,7 +188,8 @@ def test_a_propose_key_files_the_import_for_approval(panel):
                        headers={"Authorization": f"Bearer {token}"})
     assert reply.status_code == 200, reply.text
     filed = {p.section: p for p in proposal_routes._store().list()}
-    assert set(filed) == {"remote_devices", "remote_inputs"}
+    assert set(filed) == {"remote_devices", "remote_outputs", "remote_inputs"}
+    assert [o["command_topic"] for o in filed["remote_outputs"].data] == ["n64/c4/cmd/out/1"]
     assert filed["remote_devices"].data[-1]["id"] == "ropam_c4"
     assert [i["input_id"] for i in filed["remote_inputs"].data] == ["in2", "in3"]
     assert filed["remote_inputs"].rationale == "Czujki z centrali"
@@ -184,5 +210,6 @@ def test_an_agent_imports_the_file_through_mcp(panel):
     assert [i["id"] for i in _stored(panel)["remote_inputs"]] == ["ropam_c4_in3"]
     filed = _call(panel, _key(panel, KeyScope.PROPOSE), "boneio_import_ropam", content=FILE)
     assert filed["result"]["isError"] is False, _text(filed)
-    (pending,) = proposal_routes._store().list()  # the device is there already
-    assert [i["input_id"] for i in pending.data] == ["in3", "in2"]
+    pending = {p.section: p.data for p in proposal_routes._store().list()}  # the device is there already
+    assert set(pending) == {"remote_inputs", "remote_outputs"}
+    assert [i["input_id"] for i in pending["remote_inputs"]] == ["in3", "in2"]

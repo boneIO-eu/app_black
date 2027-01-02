@@ -21,7 +21,8 @@ import { sanitizeId } from './helpers/idValidation';
 import { TabsBox } from '@/components/ui/tabs-box';
 import { useZigbeeBridges } from '@/api/zigbee';
 import {
-  coverSupportsTilt, getDeviceCovers, getDeviceEntities, listNoteKey, missingThere, nameAfterPick, remoteDeviceHasOutputs,
+  coverSupportsTilt, getDeviceCovers, getDeviceEntities, listNoteKey, hasOwnTopics, missingThere, nameAfterPick,
+  remoteDeviceHasOutputs,
 } from './ActionFields/helpers';
 import { protocolLabel } from './helpers/remoteProtocols';
 import { coverTypeBadge } from './helpers/outputPicker';
@@ -45,6 +46,12 @@ import type {
 /** Output type variants supported by remote outputs. */
 type RemoteOutputType = 'switch' | 'light' | 'valve' | 'cover';
 
+/** What an output on a device with MQTT topics of its own is switched and read with. */
+const TOPIC_FIELDS = ['command_topic', 'topic', 'payload_on', 'payload_off', 'availability_topic'] as const;
+const TOPIC_EXAMPLES: Record<typeof TOPIC_FIELDS[number], string> = {
+  command_topic: 'n64/c4/cmd/out/1', topic: 'n64/c4/out1', payload_on: 'ON', payload_off: 'OFF', availability_topic: 'n64/c4/stat',
+};
+
 /** Data shape for a single remote_outputs[] entry. */
 interface RemoteOutputFormData {
   /** Custom entity ID (optional — auto-generated if absent). */
@@ -59,6 +66,16 @@ interface RemoteOutputFormData {
   output_type?: RemoteOutputType;
   /** Protocol of the remote source (esphome_api, wled, mqtt). */
   remote_source?: string;
+  /** Where the output takes commands, for a device with MQTT topics of its own. */
+  command_topic?: string;
+  /** Where that device tells the output's state. */
+  topic?: string;
+  /** The device's word for on, sent and read. */
+  payload_on?: string;
+  /** The device's word for off, sent and read. */
+  payload_off?: string;
+  /** Where the device says online and offline. */
+  availability_topic?: string;
   /** What to do when the remote device disconnects. */
   on_disconnect?: 'ignore' | 'turn_off';
   /** Area assignment. */
@@ -169,6 +186,9 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
     const errors: string[] = [];
     if (!data.device_id) errors.push(t('validation.required') + ': ' + t('remote_devices.device'));
     if (!data.output_id) errors.push(t('validation.required') + ': ' + t('remote_outputs.output_entity'));
+    if (!data.command_topic && (data.topic || data.payload_on || data.payload_off || data.availability_topic)) {
+      errors.push(t('validation.required') + ': ' + t('remote_outputs.command_topic'));
+    }
     return errors;
   };
 
@@ -291,7 +311,9 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
   const outputTypeLocked = (isLightEntity && supportsBrightness) || isWledDevice;
 
   /* ---------- devices with outputs ---------- */
-  const devicesWithOutputs = allRemoteDevices.filter(remoteDeviceHasOutputs);
+  const devicesWithOutputs = allRemoteDevices.filter((d) => remoteDeviceHasOutputs(d) || d.id === data.device_id);
+  // A device with topics of its own lists nothing to pick from: its output and topics are typed in.
+  const typesTopics = !!data.command_topic || (!!selectedDevice && hasOwnTopics(selectedDevice));
 
   return (
     <div className="space-y-4">
@@ -365,7 +387,10 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
                         const device = allRemoteDevices.find(d => d.id === deviceId);
                         // Auto-set remote_source from device protocol
                         const protocol = device?.protocol || 'esphome_api';
-                        onChange({ ...data, device_id: deviceId, output_id: '', remote_source: protocol });
+                        const next = { ...data, device_id: deviceId, output_id: '', remote_source: protocol };
+                        // Topics are those of the device before.
+                        TOPIC_FIELDS.forEach((field) => delete next[field]);
+                        onChange(next);
                       }}
                     >
                       <SelectTrigger className="w-full">
@@ -394,97 +419,109 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
                     <label className="label">
                       <span className="label-text font-medium">{t('remote_outputs.output_entity')}</span>
                     </label>
-                    <Select
-                      value={data.output_id ? optionValue(data.output_id, selectedOutput?._type === 'cover') : '_none_'}
-                      onValueChange={(v) => {
-                        // Auto-detect output type from source
-                        const found = allAvailableOutputs.find(o => optionValue(o.id, o._type === 'cover') === v);
-                        const outputId = v === '_none_' ? '' : found?.id ?? v;
-                        const autoType = found?._type === 'cover'
-                          ? 'cover'
-                          : found?._type === 'light'
-                            ? 'light'
-                            // Another controller over its API says what each of its outputs is; over
-                            // MQTT or CAN a valve it reports makes a new entry one, and no other changes.
-                            : found && (isController || (isNew && (isValve(found) || isValve(selectedOutput))))
-                              ? (isValve(found) ? 'valve' : 'switch')
-                            : data.output_type && data.output_type !== 'cover'
-                              ? data.output_type
-                              : 'switch';
-                        onChange({
-                          ...data,
-                          output_id: outputId,
-                          output_type: autoType,
-                          ...(isController && { name: nameAfterPick(data.name, selectedOutput, found) }),
-                        });
-                      }}
-                      disabled={!data.device_id}
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue placeholder={
-                          data.device_id
-                            ? t('remote_outputs.select_output')
-                            : t('remote_devices.select_device')
-                        } />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="_none_">{t('remote_outputs.select_output')}</SelectItem>
-                        {/* The saved one stays, whatever the other controller says now. */}
-                        {isController && data.output_id && !selectedOutput && (
-                          <SelectItem value={data.output_id}>
-                            {isMissing ? t('remote_devices.item_missing', { id: data.output_id }) : data.output_id}
-                          </SelectItem>
-                        )}
-                        {availableSwitches.length > 0 && (
-                          <>
-                            <SelectItem value="_header_switches" disabled>
-                              ⚡ {t('remote_outputs.switches_header')}
+                    {typesTopics ? (
+                      <input
+                        type="text"
+                        aria-label={t('remote_outputs.output_entity')}
+                        className="input w-full font-mono"
+                        placeholder="out1"
+                        value={data.output_id || ''}
+                        onChange={(e) => updateField('output_id', e.target.value)}
+                        spellCheck={false}
+                      />
+                    ) : (
+                      <Select
+                        value={data.output_id ? optionValue(data.output_id, selectedOutput?._type === 'cover') : '_none_'}
+                        onValueChange={(v) => {
+                          // Auto-detect output type from source
+                          const found = allAvailableOutputs.find(o => optionValue(o.id, o._type === 'cover') === v);
+                          const outputId = v === '_none_' ? '' : found?.id ?? v;
+                          const autoType = found?._type === 'cover'
+                            ? 'cover'
+                            : found?._type === 'light'
+                              ? 'light'
+                              // Another controller over its API says what each of its outputs is; over
+                              // MQTT or CAN a valve it reports makes a new entry one, and no other changes.
+                              : found && (isController || (isNew && (isValve(found) || isValve(selectedOutput))))
+                                ? (isValve(found) ? 'valve' : 'switch')
+                              : data.output_type && data.output_type !== 'cover'
+                                ? data.output_type
+                                : 'switch';
+                          onChange({
+                            ...data,
+                            output_id: outputId,
+                            output_type: autoType,
+                            ...(isController && { name: nameAfterPick(data.name, selectedOutput, found) }),
+                          });
+                        }}
+                        disabled={!data.device_id}
+                      >
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder={
+                            data.device_id
+                              ? t('remote_outputs.select_output')
+                              : t('remote_devices.select_device')
+                          } />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="_none_">{t('remote_outputs.select_output')}</SelectItem>
+                          {/* The saved one stays, whatever the other controller says now. */}
+                          {isController && data.output_id && !selectedOutput && (
+                            <SelectItem value={data.output_id}>
+                              {isMissing ? t('remote_devices.item_missing', { id: data.output_id }) : data.output_id}
                             </SelectItem>
-                            {availableSwitches.map((sw) => (
-                              <SelectItem key={`sw_${sw.id}`} value={sw.id}>
-                                🔌 {sw.name ? `${sw.name} (${sw.id})` : sw.id}
+                          )}
+                          {availableSwitches.length > 0 && (
+                            <>
+                              <SelectItem value="_header_switches" disabled>
+                                ⚡ {t('remote_outputs.switches_header')}
                               </SelectItem>
-                            ))}
-                          </>
-                        )}
-                        {availableLights.length > 0 && (
-                          <>
-                            <SelectItem value="_header_lights" disabled>
-                              💡 {t('remote_outputs.lights_header')}
-                            </SelectItem>
-                            {availableLights.map((li) => (
-                              <SelectItem key={`li_${li.id}`} value={li.id}>
-                                💡 {li.name ? `${li.name} (${li.id})` : li.id}
+                              {availableSwitches.map((sw) => (
+                                <SelectItem key={`sw_${sw.id}`} value={sw.id}>
+                                  🔌 {sw.name ? `${sw.name} (${sw.id})` : sw.id}
+                                </SelectItem>
+                              ))}
+                            </>
+                          )}
+                          {availableLights.length > 0 && (
+                            <>
+                              <SelectItem value="_header_lights" disabled>
+                                💡 {t('remote_outputs.lights_header')}
                               </SelectItem>
-                            ))}
-                          </>
-                        )}
-                        {availableCovers.length > 0 && (
-                          <>
-                            <SelectItem value="_header_covers" disabled>
-                              🪟 {t('outputs.categories.covers')}
-                            </SelectItem>
-                            {availableCovers.map((cv) => (
-                              <SelectItem key={`cv_${cv.id}`} value={optionValue(cv.id, true)}>
-                                🪟 {cv.name ? `${cv.name} (${cv.id})` : cv.id} · {coverTypeBadge(t, coverSupportsTilt(cv)).badge}
+                              {availableLights.map((li) => (
+                                <SelectItem key={`li_${li.id}`} value={li.id}>
+                                  💡 {li.name ? `${li.name} (${li.id})` : li.id}
+                                </SelectItem>
+                              ))}
+                            </>
+                          )}
+                          {availableCovers.length > 0 && (
+                            <>
+                              <SelectItem value="_header_covers" disabled>
+                                🪟 {t('outputs.categories.covers')}
                               </SelectItem>
-                            ))}
-                          </>
-                        )}
-                        {wledSegments.length > 0 && (
-                          <>
-                            <SelectItem value="_header_wled" disabled>
-                              🌈 {t('remote_outputs.wled_segments_header')}
-                            </SelectItem>
-                            {wledSegments.map((seg) => (
-                              <SelectItem key={`wled_${seg.id}`} value={seg.id}>
-                                {seg.id === 'main' ? '🎨' : '🌈'} {seg.name}
+                              {availableCovers.map((cv) => (
+                                <SelectItem key={`cv_${cv.id}`} value={optionValue(cv.id, true)}>
+                                  🪟 {cv.name ? `${cv.name} (${cv.id})` : cv.id} · {coverTypeBadge(t, coverSupportsTilt(cv)).badge}
+                                </SelectItem>
+                              ))}
+                            </>
+                          )}
+                          {wledSegments.length > 0 && (
+                            <>
+                              <SelectItem value="_header_wled" disabled>
+                                🌈 {t('remote_outputs.wled_segments_header')}
                               </SelectItem>
-                            ))}
-                          </>
-                        )}
-                      </SelectContent>
-                    </Select>
+                              {wledSegments.map((seg) => (
+                                <SelectItem key={`wled_${seg.id}`} value={seg.id}>
+                                  {seg.id === 'main' ? '🎨' : '🌈'} {seg.name}
+                                </SelectItem>
+                              ))}
+                            </>
+                          )}
+                        </SelectContent>
+                      </Select>
+                    )}
                     {(listNote || isMissing) && (
                       <NoticeCallout
                         variant={isMissing ? 'warning' : 'info'}
@@ -503,6 +540,30 @@ const RemoteOutputForm: React.FC<RemoteOutputFormProps> = ({
                       </label>
                     )}
                   </div>
+
+                  {typesTopics && (
+                    <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {TOPIC_FIELDS.map((field) => (
+                        <div key={field} className={`form-control ${field === 'availability_topic' ? 'md:col-span-2' : ''}`}>
+                          <label className="label" htmlFor={`remote-output-${field}`}>
+                            <span className="label-text font-medium">{t(`remote_outputs.${field}`)}</span>
+                          </label>
+                          <input
+                            id={`remote-output-${field}`}
+                            type="text"
+                            className="input w-full font-mono"
+                            placeholder={TOPIC_EXAMPLES[field]}
+                            value={data[field] ?? ''}
+                            onChange={(e) => updateField(field, e.target.value || undefined)}
+                            spellCheck={false}
+                          />
+                          <label className="label">
+                            <span className="label-text-alt">{t(`remote_outputs.${field}_hint`)}</span>
+                          </label>
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   {/* Output Type */}
                   <div className="form-control">

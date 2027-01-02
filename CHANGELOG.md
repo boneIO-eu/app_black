@@ -11,6 +11,16 @@ All notable changes to boneIO Black are documented in this file.
 - **Panel.** Save in the dialog of an output or a cover writes it to the controller at
   once, as it does for an input. It needed a second Save at the bottom of the page, and
   leaving the page without it lost every edit.
+- **The outputs of a Ropam NeoGSM-IP-64 alarm panel can be switched.** The import adds
+  them as remote outputs, ticked to begin with, where it offered their state as an input.
+  They work in actions, groups and templates, show what the panel says, and get no
+  command while it is offline. Inputs imported before stay as they are; importing the
+  file again adds the outputs beside them.
+- **A remote output over MQTT can have topics of its own**, for a device that is neither
+  a boneIO Black nor ESPHome: `command_topic`, `topic`, `payload_on`, `payload_off` and
+  `availability_topic`, in the panel as well. A command the device does not confirm
+  within 5 seconds is taken back on screen. An API key reaches no alarm's output by
+  such a topic.
 
 ### Fixed
 

@@ -2708,6 +2708,34 @@
             "description": "Enforce Interlock on External Changes",
             "markdownDescription": "Enforce Interlock on External Changes\n\nWhen true, if this remote output is turned ON externally (not via\nboneIO) and it violates an interlock, boneIO will immediately send\na turn-off command to the remote device.",
             "title": "Enforce interlock"
+          },
+          "command_topic": {
+            "pattern": "^[^#+]+$",
+            "type": "string",
+            "description": "MQTT topic the output takes commands on, when the device has its own (mqtt source only)",
+            "title": "Command topic"
+          },
+          "topic": {
+            "pattern": "^[^#+]+$",
+            "type": "string",
+            "description": "MQTT topic the device tells the state on (with command_topic)",
+            "title": "Topic"
+          },
+          "payload_on": {
+            "type": "string",
+            "description": "Payload meaning on, sent and read (with command_topic)",
+            "title": "Payload on"
+          },
+          "payload_off": {
+            "type": "string",
+            "description": "Payload meaning off, sent and read (with command_topic)",
+            "title": "Payload off"
+          },
+          "availability_topic": {
+            "pattern": "^[^#+]+$",
+            "type": "string",
+            "description": "MQTT topic the device says online and offline on (with command_topic)",
+            "title": "Availability topic"
           }
         },
         "required": [

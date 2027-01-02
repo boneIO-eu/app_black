@@ -3,11 +3,16 @@
 
 from __future__ import annotations
 
-from typing import Literal, Union
+from typing import Annotated, Literal, Union
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
-from boneio.core.config.models.base import Model, Str, StrPeriod, section
+from boneio.core.config.models.base import Model, Str, StrPeriod, refusal, section
+
+#: One MQTT topic, no filter.
+Topic = Annotated[str, Field(pattern=r"^[^#+]+$")]
+#: What an output with topics of its own has; each of the others needs the first.
+TOPIC_FIELDS = ("command_topic", "topic", "payload_on", "payload_off", "availability_topic")
 
 
 class RemoteOutput(Model):
@@ -34,6 +39,29 @@ class RemoteOutput(Model):
     duration_unit: Literal["s", "min"] = Field("s", description="Unit displayed on Home Assistant duration slider.")
     interlock_group: Union[str, list[str]] = Field(default_factory=list, description="Interlock Groups")
     enforce_interlock: bool = Field(False, description="Enforce Interlock on External Changes")
+    command_topic: Topic | None = Field(
+        None, description="MQTT topic the output takes commands on, when the device has its own (mqtt source only)"
+    )
+    topic: Topic | None = Field(None, description="MQTT topic the device tells the state on (with command_topic)")
+    payload_on: Str | None = Field(None, description="Payload meaning on, sent and read (with command_topic)")
+    payload_off: Str | None = Field(None, description="Payload meaning off, sent and read (with command_topic)")
+    availability_topic: Topic | None = Field(
+        None, description="MQTT topic the device says online and offline on (with command_topic)"
+    )
+
+    @model_validator(mode="after")
+    def _topics_fit_source(self) -> RemoteOutput:
+        given = [name for name in TOPIC_FIELDS if getattr(self, name) is not None]
+        if given and (self.remote_source != "mqtt" or self.output_type == "cover"):
+            raise refusal(
+                "not_allowed_here", f"{', '.join(given)}: only allowed with remote_source mqtt, and not on a cover",
+                fields=given,
+            )
+        if given and self.command_topic is None:
+            raise ValueError(f"command_topic: required with {', '.join(given)}")
+        if given and (self.payload_on or "ON").strip().lower() == (self.payload_off or "OFF").strip().lower():
+            raise ValueError("payload_off: must differ from payload_on")
+        return self
 
 
 SECTION_ADAPTERS = {

@@ -659,7 +659,7 @@ async def test_registering_after_the_broker_connected_still_subscribes():
         """Nothing to follow."""
 
     manager = MagicMock()
-    manager.remote_devices.follow_covers = no_covers
+    manager.remote_devices.follow_covers = manager._follow_output_topics = no_covers
     manager._config_helper.get_config.return_value = {"remote_inputs": [
         {"id": "peer_in01", "remote_source": "mqtt", "device_id": "blk_peer", "input_id": "in_01"}
     ]}

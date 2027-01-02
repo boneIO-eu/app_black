@@ -317,6 +317,36 @@ def test_an_output_on_can_is_the_same_by_its_number_its_id_and_over_mqtt(house, 
                                          for source, device, n in (("can", "slave", "4"), ("mqtt", "blk3361e9", "out_05"))))
 
 
+def test_an_output_with_a_topic_of_its_own_is_known_by_that_topic(house):
+    panel = "- {id: panel, name: P, protocol: mqtt, device_type: generic}\n"
+    topic = "n64/c4/cmd/out/1"
+    _remote_siren(house, panel, remote_source="mqtt", device_id="panel", output_id="out1", command_topic=topic, payload_on="1")
+
+    def press(to):
+        action = {"action": "mqtt", "topic": to, "action_mqtt_msg": "1"}
+        return {"id": "other", "set": {"actions": {"single": [action]}}}
+
+    def twin(name, to):
+        return {"add": {"id": name, "remote_source": "mqtt", "device_id": "panel", "output_id": name, "command_topic": to}}
+
+    _refused(house, "event", changes=[press(topic)])
+    _refused(house, "remote_outputs", changes=[twin("out2", topic)])
+    _refused(house, "remote_outputs", changes=[{"id": "far_siren", "set": {"command_topic": "n64/c4/cmd/out/2"}}])
+    # Another output of the panel, whose topic begins the same.
+    _save(house, "event", press(f"{topic}0"))
+    _save(house, "remote_outputs", twin("out10", f"{topic}0"))
+
+
+@pytest.mark.parametrize("topic", [
+    "{own}/cmd/output/siren/set", "{own}/cmd/group/both/set", "boneio/blkfar/cmd/output/out_07/set", "{own}/cmd/alarm/house/set"])
+def test_no_output_is_given_a_topic_that_switches_an_alarms(house, topic):
+    to = topic.format(own=house.state.manager.config_helper.topic_prefix)
+    house.config_file.write_text(CONFIG.replace("remote_outputs:\n", (
+        "- {id: panel, name: P, protocol: mqtt, device_type: generic}\nremote_outputs:\n")), encoding="utf-8")
+    _refused(house, "remote_outputs", changes=[{"add": {
+        "id": "twin", "remote_source": "mqtt", "device_id": "panel", "output_id": "x", "command_topic": to}}])
+
+
 @pytest.mark.parametrize("named", ["0", "main"])
 def test_the_whole_of_a_wled_is_each_of_its_segments(house, named):
     devices = ("- {id: w, name: W, protocol: wled, device_type: wled, wled: {host: 10.0.0.5}}\n"

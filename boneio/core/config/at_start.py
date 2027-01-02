@@ -30,6 +30,7 @@ _NEW_FIELDS: dict[str, frozenset[str]] = {
     "output_group": frozenset({"area"}),
     "remote_devices": frozenset({"can", "zigbee2mqtt", "boneio_api", "kind", "supports_tilt", "type"}),
     "remote_inputs": frozenset({"value_key", "payload_on", "payload_off"}),
+    "remote_outputs": frozenset({"command_topic", "topic", "payload_on", "payload_off", "availability_topic"}),
     "schedule": frozenset({"cover"}),
 }
 #: The same of an action, in any section.

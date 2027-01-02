@@ -3,9 +3,10 @@
  *
  * A Ropam NeoGSM-IP-64 announces nothing over MQTT, but its configuration
  * program writes a Home Assistant file listing every line and output with its
- * topic. The file is read here and sent to the controller, which previews the
- * inputs it describes; the ones ticked are added to remote_inputs, with the
- * panel as a device, and the page reloads its configuration.
+ * topics. The file is read here and sent to the controller, which previews
+ * what it describes; the lines and zones ticked are added to remote_inputs,
+ * the outputs to remote_outputs, with the panel as a device, and the page
+ * reloads its configuration.
  */
 import { useState } from 'react';
 import axios from '@/api/axios';
@@ -21,7 +22,9 @@ interface RopamInput {
   topic: string;
   device_class?: string;
   kind: 'binary_sensor' | 'switch' | 'alarm_control_panel';
-  /** Ticked at first: lines and zones are, output states are not. */
+  /** Only an output that can be switched: where it takes commands. */
+  command_topic?: string;
+  /** Ticked at first: all but the state of an output that cannot be switched. */
   selected: boolean;
   /** Configured already; never added again. */
   exists: boolean;
@@ -72,7 +75,7 @@ export default function RopamImport() {
     setBusy(true);
     setError(null);
     try {
-      const record = recorder(['remote_inputs']);
+      const record = recorder(['remote_inputs', 'remote_outputs']);
       const { data } = await axios.post('/api/remote-devices/import/ropam', { content, selected: [...ticked] });
       window.dispatchEvent(new Event(CONFIG_SAVED_ELSEWHERE));
       setOpen(false);
@@ -84,6 +87,10 @@ export default function RopamImport() {
     }
   };
 
+  const groups: [string, RopamInput[]][] = [
+    ['remote_devices.ropam_outputs', (preview?.inputs ?? []).filter((i) => i.command_topic)],
+    ['remote_devices.ropam_inputs', (preview?.inputs ?? []).filter((i) => !i.command_topic)],
+  ];
   const skipped = Object.values(preview?.skipped ?? {}).reduce((sum, n) => sum + n, 0);
 
   return (
@@ -113,38 +120,43 @@ export default function RopamImport() {
               <p className="text-sm text-base-content/70">
                 {t('remote_devices.ropam_device', { name: preview.device.name, id: preview.device.id })}
               </p>
-              <ul className="space-y-2">
-                {preview.inputs.map((input) => (
-                  <li key={input.input_id}>
-                    <label className={`flex items-start gap-3 ${input.exists ? 'opacity-60' : 'cursor-pointer'}`}>
-                      <input
-                        type="checkbox"
-                        className="checkbox checkbox-sm mt-0.5"
-                        checked={input.exists || ticked.has(input.input_id)}
-                        disabled={input.exists || busy}
-                        onChange={(e) => {
-                          const next = new Set(ticked);
-                          if (e.target.checked) next.add(input.input_id);
-                          else next.delete(input.input_id);
-                          setTicked(next);
-                        }}
-                      />
-                      <span className="min-w-0">
-                        <span className="block text-sm font-medium">
-                          {input.name}
-                          {input.exists && (
-                            <span className="ml-2 text-xs font-normal text-base-content/60">{t('remote_devices.ropam_exists')}</span>
-                          )}
-                        </span>
-                        <span className="block text-xs font-mono text-base-content/60 break-all">
-                          {input.topic}
-                          {input.device_class && ` · ${input.device_class}`}
-                        </span>
-                      </span>
-                    </label>
-                  </li>
-                ))}
-              </ul>
+              {groups.map(([title, rows]) => rows.length > 0 && (
+                <section key={title}>
+                  <h3 className="text-sm font-semibold mb-2">{t(title)}</h3>
+                  <ul className="space-y-2">
+                    {rows.map((input) => (
+                      <li key={input.input_id}>
+                        <label className={`flex items-start gap-3 ${input.exists ? 'opacity-60' : 'cursor-pointer'}`}>
+                          <input
+                            type="checkbox"
+                            className="checkbox checkbox-sm mt-0.5"
+                            checked={input.exists || ticked.has(input.input_id)}
+                            disabled={input.exists || busy}
+                            onChange={(e) => {
+                              const next = new Set(ticked);
+                              if (e.target.checked) next.add(input.input_id);
+                              else next.delete(input.input_id);
+                              setTicked(next);
+                            }}
+                          />
+                          <span className="min-w-0">
+                            <span className="block text-sm font-medium">
+                              {input.name}
+                              {input.exists && (
+                                <span className="ml-2 text-xs font-normal text-base-content/60">{t('remote_devices.ropam_exists')}</span>
+                              )}
+                            </span>
+                            <span className="block text-xs font-mono text-base-content/60 break-all">
+                              {input.command_topic ?? input.topic}
+                              {input.device_class && ` · ${input.device_class}`}
+                            </span>
+                          </span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
               {skipped > 0 && (
                 <p className="text-xs text-base-content/60">{t('remote_devices.ropam_skipped', { count: skipped })}</p>
               )}

@@ -23,6 +23,7 @@ from boneio.core.utils.timeperiod import TimePeriod, parse_time_to_seconds
 from boneio.models.control import OutputEvent, OutputState
 
 if TYPE_CHECKING:
+    from boneio.components.output.mqtt_topics import MqttOutputTopics
     from boneio.core.messaging import MessageBus
     from boneio.integration.interlock import SoftwareInterlockManager
 
@@ -48,6 +49,7 @@ class RemoteOutputBase:
         area: Optional HA area assignment.
         on_disconnect: Behavior when remote device disconnects
             (``ignore`` or ``turn_off``).
+        topics: The MQTT topics it is switched on, for a device with its own.
     """
 
     # Duck-type compatibility flags
@@ -80,6 +82,7 @@ class RemoteOutputBase:
         duration_max: float = 3600.0,
         duration_unit: str = "s",
         supports_brightness: bool = False,
+        topics: MqttOutputTopics | None = None,
     ) -> None:
         self._id = id
         self._name = name
@@ -151,6 +154,8 @@ class RemoteOutputBase:
         # Reference to remote device manager — set by register_remote_outputs().
         # May be None at startup if ESPHome devices load in background.
         self._device_manager: Any = None
+        #: The topics it is switched on, when they are its own; they stand for the device then.
+        self.topics: MqttOutputTopics | None = topics
         # Fallback reference to resolve device manager lazily.
         self._remote_devices_ref: Any = None
 

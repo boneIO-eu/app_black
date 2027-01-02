@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** Settings → Remote devices: importing the inputs of a Ropam panel from its Home Assistant file. */
+/** Settings → Remote devices: importing the inputs and outputs of a Ropam panel from its Home Assistant file. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import RopamImport from './RopamImport';
@@ -19,7 +19,8 @@ const row = (input_id: string, kind: string, selected: boolean, exists = false) 
 });
 const PREVIEW = {
   device: { id: 'ropam_c4', name: 'Ropam c4' },
-  inputs: [row('in2', 'binary_sensor', true, true), row('in3', 'binary_sensor', true), row('out1', 'switch', false)],
+  inputs: [row('in2', 'binary_sensor', true, true), row('in3', 'binary_sensor', true),
+    { ...row('out1', 'switch', true), command_topic: 'n64/c4/cmd/out/1' }, row('out2', 'switch', false)],
   skipped: { sensor: 1 },
 };
 
@@ -44,16 +45,18 @@ describe('RopamImport', () => {
 
     await screen.findByText('Name in3');
     expect(post).toHaveBeenCalledWith('/api/remote-devices/import/ropam/preview', { content: FILE });
-    const [in2, in3, out1] = screen.getAllByRole('checkbox') as HTMLInputElement[];
+    // The outputs lead, each with the topic it is switched on.
+    expect(screen.getByText('n64/c4/cmd/out/1')).toBeTruthy();
+    const [out1, in2, in3, out2] = screen.getAllByRole('checkbox') as HTMLInputElement[];
     expect([in2.checked, in2.disabled]).toEqual([true, true]);
-    expect([in3.checked, out1.checked]).toEqual([true, false]);
+    expect([out1.checked, in3.checked, out2.checked]).toEqual([true, true, false]);
     expect(screen.getByText('remote_devices.ropam_exists')).toBeTruthy();
     expect(screen.getByText('remote_devices.ropam_skipped 1')).toBeTruthy();
 
-    fireEvent.click(out1);
-    fireEvent.click(screen.getByText('remote_devices.ropam_confirm 2'));
+    fireEvent.click(out2);
+    fireEvent.click(screen.getByText('remote_devices.ropam_confirm 3'));
     await waitFor(() => expect(reloaded).toHaveBeenCalled());
-    expect(post).toHaveBeenLastCalledWith('/api/remote-devices/import/ropam', { content: FILE, selected: ['in3', 'out1'] });
+    expect(post).toHaveBeenLastCalledWith('/api/remote-devices/import/ropam', { content: FILE, selected: ['in3', 'out1', 'out2'] });
     window.removeEventListener(CONFIG_SAVED_ELSEWHERE, reloaded);
   });
 
@@ -64,7 +67,7 @@ describe('RopamImport', () => {
       .mockResolvedValueOnce({ data: { saved: true, applied: false, not_applied: [failed] } });
     choose(FILE);
     await screen.findByText('Name in3');
-    fireEvent.click(screen.getByText('remote_devices.ropam_confirm 1'));
+    fireEvent.click(screen.getByText('remote_devices.ropam_confirm 2'));
     await waitFor(() => expect(notAppliedList()).toHaveLength(2));
     expect(notAppliedList().map((e) => e.section)).toEqual(['remote_devices', 'remote_inputs']);
   });

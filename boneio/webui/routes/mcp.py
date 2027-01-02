@@ -549,7 +549,7 @@ async def _import_ropam(request: Request, args: dict) -> Any:
         body = remote_add.RopamImport(**{k: v for k, v in args.items() if k in remote_add.RopamImport.model_fields})
     except ValueError as err:
         raise _ToolError(str(err)) from err
-    return _told(await remote_add.import_ropam(body, request), "remote_devices", "remote_inputs")
+    return _told(await remote_add.import_ropam(body, request), "remote_devices", "remote_outputs", "remote_inputs")
 
 
 async def _usage_summary(request: Request, args: dict) -> Any:
@@ -756,17 +756,18 @@ TOOLS = (
          ("kind",), "POST", "/api/remote-devices/add-discovered", _add_discovered,
          title="Add a discovered device"),
     Tool("boneio_import_ropam",
-         "Add the inputs of a Ropam NeoGSM-IP-64 alarm panel to remote_inputs from the Home Assistant "
-         "YAML file its configuration program writes (the person gives you the file), with the panel "
-         "as a generic MQTT device in remote_devices. Lines (in<N>) and zones (part<N>) are added by "
-         "default, output states (out<N>) only when listed in 'selected'. Inputs already configured "
-         "are skipped. Filed for approval with a propose key, saved at once with a write key.",
+         "Add the inputs and outputs of a Ropam NeoGSM-IP-64 alarm panel from the Home Assistant YAML "
+         "file its configuration program writes (the person gives you the file), with the panel as a "
+         "generic MQTT device in remote_devices. Lines (in<N>) and zones (part<N>) go to remote_inputs, "
+         "outputs (out<N>), a siren among them, to remote_outputs, where actions switch them. Those "
+         "already configured are skipped. Filed for approval with a propose key, saved at once with a "
+         "write key.",
          {"content": {"type": "string", "description": "The whole text of the file."},
           "selected": {"type": "array", "items": {"type": "string"},
-                       "description": "input_ids to add, e.g. in2, out1, part1; default: every line and zone."},
+                       "description": "What to add, e.g. in2, out1, part1; default: every line, zone and output."},
           "rationale": {"type": "string", "description": "Why, for the reviewer."}},
          ("content",), "POST", "/api/remote-devices/import/ropam", _import_ropam,
-         title="Import a Ropam alarm panel's inputs"),
+         title="Import a Ropam alarm panel"),
     Tool("boneio_usage_summary",
          "How outputs, covers and inputs were used over recent days, by hour (local time), weekdays "
          "and weekends apart: counts, busiest hours, average minutes on. Base automation suggestions "

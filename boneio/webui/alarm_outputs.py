@@ -103,7 +103,7 @@ class _Closed:
     behind: dict[tuple[str, Any], str] = field(default_factory=dict)
     #: By kind, what switches one when it is switched itself: the outputs, groups, covers, thermostats and so on.
     reach: dict[str, dict[str, str]] = field(default_factory=dict)
-    #: The beginnings of the topics of Zigbee devices that switch one.
+    #: The beginnings of the topics of Zigbee devices that switch one, and the command topics of outputs with their own.
     topics: dict[str, str] = field(default_factory=dict)
 
 
@@ -166,6 +166,9 @@ def _black(name: Any) -> str:
 def _remote(entry: dict, config: dict, manager: Any) -> _Remote:
     """Which output of which other device an entry of ``remote_outputs`` is."""
     name, output = str(entry.get("device_id")), str(entry.get("output_id")).strip()
+    if topic := entry.get("command_topic"):
+        # Whatever device and output it is called, the topic is what switches it.
+        return _Remote(str(topic), "topic", str(topic), name=_same_name(str(topic)))
     device = next((one for one in _entries(config, "remote_devices") if str(one.get("id")) == name), {})
     protocol = str(device.get("protocol") or "")
     block = device.get(protocol) if isinstance(device.get(protocol), dict) else {}
@@ -251,6 +254,8 @@ def _closed(config: dict, manager: Any) -> _Closed | None:
         if section == "remote_outputs":
             held.behind["remote_devices", str(entry.get("device_id"))] = found
             held.topics |= dict.fromkeys(_zigbee_topics(_remote(entry, config, manager), manager), found)
+            if topic := entry.get("command_topic"):
+                held.topics[str(topic)] = found
         elif entry.get("kind") in _EXPANDERS:
             by, where = _EXPANDERS[entry["kind"]]
             held.behind[where, str(entry.get(by))] = found
@@ -281,8 +286,11 @@ def _one_of(held: _Closed, section: str, entry: dict, config: dict, manager: Any
     """The alarm's output an entry is, or shares its terminal with."""
     if found := next((held.names[name] for name in _names(section, entry) if name in held.names), None):
         return found
-    return _switched(held, _remote(entry, config, manager), manager) if section == "remote_outputs" else held.places.get(
-        _place(entry) or ())
+    if section != "remote_outputs":
+        return held.places.get(_place(entry) or ())
+    if (topic := entry.get("command_topic")) and (found := _on_topic(held, str(topic), manager)):
+        return found
+    return _switched(held, _remote(entry, config, manager), manager)
 
 
 def _switched(held: _Closed, remote: _Remote, manager: Any) -> str | None:
@@ -324,9 +332,16 @@ def _reached(held: _Closed, path: str, kind: str, name: str, manager: Any) -> st
         return held.reach.get(kind, {}).get(_same_name(name))
     if not _ACTION.match(path):
         return None  # one that is listened to
+    return _on_topic(held, name, manager)
+
+
+def _on_topic(held: _Closed, name: str, manager: Any) -> str | None:
+    """The alarm's output that a message on this topic switches; the topic itself when an alarm takes commands on it."""
     if _ALARM_TOPIC.search(name):
         return name
-    if found := next((found for topic, found in held.topics.items() if name.lower().startswith(topic.lower())), None):
+    asked = name.lower()
+    if found := next((found for topic, found in held.topics.items()
+                      if asked == topic.lower() or topic.endswith("/") and asked.startswith(topic.lower())), None):
         return found
     own = f"{_own_topics(manager)}/cmd/"
     if not name.lower().startswith(own.lower()):
@@ -341,7 +356,7 @@ def _reached(held: _Closed, path: str, kind: str, name: str, manager: Any) -> st
     thing = _same_name(rest.split("/", 1)[0])
     if what.lower() == "can_output":
         return next((found for one, found in held.remotes.items() if _is_can_key(thing, one)), None)
-    return next((held.reach[kind][thing] for kind in _COMMANDS.get(what.lower(), ()) if thing in held.reach[kind]), None)
+    return next((held.reach[kind][thing] for kind in _COMMANDS.get(what.lower(), ()) if thing in held.reach.get(kind, {})), None)
 
 
 def _is_can_key(key: str, remote: _Remote) -> bool:
