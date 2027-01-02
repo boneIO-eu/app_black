@@ -36,6 +36,8 @@ All notable changes to boneIO Black are documented in this file.
   open with what was typed.
 - **Covers.** Saving any output no longer stops a cover that is moving. Its relay was
   turned off while the controller went on counting the position.
+- **Remote inputs over MQTT.** Saving them, or importing a Ropam file, no longer leaves
+  a false `Wrong topic` error in the log.
 
 ## v1.7.0 (2026-12-27)
 

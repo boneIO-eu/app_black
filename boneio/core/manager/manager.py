@@ -2880,11 +2880,10 @@ class Manager:
             self.remote_devices.handle_discovery_message(topic, message)
             return
 
-        # Verify topic starts with command prefix
-        try:
-            assert topic.startswith(self._config_helper.cmd_topic_prefix)
-        except AssertionError as err:
-            _LOGGER.error("Wrong topic %s. Error %s", topic, err)
+        if not topic.startswith(self._config_helper.cmd_topic_prefix):
+            # The broker sends only what was asked for: this came for a
+            # listener that a reload has just let go of, or that is gone.
+            _LOGGER.debug("Nothing listens on %s any more.", topic)
             return
 
         # Parse topic parts

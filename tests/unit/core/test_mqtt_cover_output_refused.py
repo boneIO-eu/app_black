@@ -83,3 +83,14 @@ async def test_http_turn_on_still_switches_a_plain_output():
     manager = SimpleNamespace(outputs=SimpleNamespace(get_output=lambda _id: output))
     assert await output_routes.turn_on_output("out1", manager) == {"status": "ok"}
     output.async_turn_on.assert_awaited_once()
+
+
+async def test_a_message_for_a_listener_just_gone_is_no_error(caplog):
+    """A reload lets go of a topic; what the broker had already sent on it still arrives."""
+    fake = SimpleNamespace(
+        _config_helper=ConfigHelper(name="black", serial_override="blk0001"),
+        remote_devices=SimpleNamespace(is_discovery_topic=lambda _topic: False),
+    )
+    with caplog.at_level("INFO"):
+        await Manager.receive_message(fake, "n64/c4/in2", "1")
+    assert not [r for r in caplog.records if r.name == "boneio.core.manager.manager"]
