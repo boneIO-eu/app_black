@@ -573,3 +573,40 @@ async def test_a_holder_that_could_not_take_the_new_outputs_is_told_of(controlle
     controller.outputs._manager.covers = MagicMock(rebind_outputs=MagicMock(side_effect=ValueError("no relay")))
     with pytest.raises(RuntimeError, match="covers: no relay"):
         await controller.reload(entry())
+
+
+# ── A cover's relays ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("make, pins, on", [(entry, "pins", True), (pcf_entry, "pcf_pins", False)])
+async def test_a_moving_cover_goes_on_when_an_output_is_saved(controller, make, pins, on):
+    up = make("blind_up", 1, output_type="cover")
+    relay = controller.start(up, make("lamp", 0, name="Lamp"))
+    relay.turn_on()
+
+    await controller.reload({**up, "name": "Blind up"}, make("lamp", 0, name="Hall"))
+
+    # The movement holds the relay it started with, and will turn it off.
+    assert controller.outputs.get_output("blind_up") is relay
+    assert getattr(controller, pins)[1] is on
+    assert relay.name == "Blind up"
+    relay.turn_off()
+    assert getattr(controller, pins)[1] is not on
+
+
+async def test_a_cover_relay_takes_its_new_interlock_group(controller):
+    up, down = entry("up", 1, output_type="cover"), entry("down", 2, output_type="cover")
+    controller.start(up, down)
+
+    up_relay = await controller.reload({**up, "interlock_group": "blind"}, {**down, "interlock_group": "blind"})
+
+    assert controller.outputs._interlock_manager.groups["blind"] == {up_relay, controller.outputs.get_output("down")}
+    assert up_relay._interlock_groups == ["blind"]
+
+
+@pytest.mark.parametrize("change", [{"pin": 3}, {"mcp_id": "mcp2"}, {"output_type": "light"}])
+async def test_a_cover_relay_that_is_something_else_now_is_built_anew(controller, change):
+    up = entry("up", 1, output_type="cover")
+    relay = controller.start(up)
+
+    assert await controller.reload({**up, **change}) is not relay

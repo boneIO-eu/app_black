@@ -21,6 +21,8 @@ All notable changes to boneIO Black are documented in this file.
   refreshed.
 - **Panel.** When a save fails, the panel says why, and the dialog it was made in stays
   open with what was typed.
+- **Covers.** Saving any output no longer stops a cover that is moving. Its relay was
+  turned off while the controller went on counting the position.
 
 ## v1.7.0 (2026-12-27)
 

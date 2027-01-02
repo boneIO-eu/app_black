@@ -491,6 +491,30 @@ class OutputManager:
         relay.terminal = (expander_id, relay.pin_id)
         return relay
 
+    def _kept_cover_relay(self, relay: BasicOutput | None, name: str, config: dict) -> BasicOutput | None:
+        """The relay of a cover from before a reload, with its new name and interlock, while it is on the same terminal.
+
+        A new one starts turned off, which would stop a moving cover that goes
+        on counting its position. Nor can it start as the pin is now: the
+        movement ends in a thread of its own, and one ending in between would
+        leave the motor on.
+        """
+        kind = config.get(KIND)
+        expander_id = config.get(f"{kind}_id") if kind in (MCP, PCF, PCA) else kind
+        if (
+            relay is None
+            or getattr(relay, "is_remote", False)
+            or not relay.output_type == config.get(OUTPUT_TYPE) == COVER
+            or relay.terminal != (expander_id, str(config.get(PIN)))
+        ):
+            return None
+        groups = config.get("interlock_group") or []
+        groups = [groups] if isinstance(groups, str) else groups
+        relay._name = name
+        relay.set_interlock(self._interlock_manager, groups)
+        self._interlock_manager.register(relay, groups)
+        return relay
+
     def _expanders(self, kind: str | None) -> dict[str, Any]:
         """The expanders of a kind that work, by id."""
         return {MCP: self._mcp, PCF: self._pcf, PCA: self._pca}.get(kind, {})
@@ -757,7 +781,7 @@ class OutputManager:
                 effective_restore_state = restore_state
             
             try:
-                out = self._configure_relay(
+                out = self._kept_cover_relay(previous.get(_id), _name, config_copy) or self._configure_relay(
                     entity_id=_id,
                     name=_name,
                     config=config_copy,
