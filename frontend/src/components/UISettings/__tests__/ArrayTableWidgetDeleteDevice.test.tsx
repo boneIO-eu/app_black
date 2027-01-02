@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** Deleting a remote device says first which entries use it; they stay. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 vi.mock('@/hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('../../../hooks/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -26,9 +26,9 @@ const devices = [{ id: 'zigbee', name: 'Zigbee', protocol: 'zigbee2mqtt' }, { id
 describe('deleting a remote device', () => {
   afterEach(() => cleanup());
 
-  it('lists the entries on it before deleting, and deletes only the device', () => {
+  it('lists the entries on it before deleting, and deletes only the device', async () => {
     const onChange = vi.fn();
-    const onSaveSection = vi.fn();
+    const onSaveSection = vi.fn(() => Promise.resolve(true));
     render(
       <ArrayTableWidget value={devices as never} onChange={onChange} schema={{}} sectionType="remote_devices"
         allRemoteDevices={devices as never} onSaveSection={onSaveSection}
@@ -41,18 +41,8 @@ describe('deleting a remote device', () => {
     expect(screen.getByText('przycisk')).toBeTruthy();
     expect(screen.queryByText('relay')).toBeNull();
     fireEvent.click(screen.getByText('confirm'));
-    expect(onChange).toHaveBeenCalledWith([devices[1]]);
+    await waitFor(() => expect(screen.queryByText('confirm')).toBeNull());
     expect(onSaveSection).toHaveBeenCalledTimes(1);
     expect(onSaveSection).toHaveBeenCalledWith('remote_devices', [devices[1]]);
-  });
-
-  it('deletes a device no entry uses at once', () => {
-    const onChange = vi.fn();
-    render(
-      <ArrayTableWidget value={devices as never} onChange={onChange} schema={{}} sectionType="remote_devices"
-        allRemoteDevices={devices as never} allOutputs={[]} allRemoteInputs={[]} />,
-    );
-    fireEvent.click(screen.getByText('delete'));
-    expect(onChange).toHaveBeenCalledWith([devices[1]]);
   });
 });

@@ -55,26 +55,23 @@ describe.each([
   ['cover', true, [out, oldOut]],
 ] as const)('deleting the %s of a pair', (_kind, isCover, kept) => {
   const run = () => {
-    const onUpdateEvents = vi.fn();
-    const onUpdateBinarySensors = vi.fn();
     const { result } = renderHook(() => useItemActions({
       allEvents: [{ name: 'e', actions: { single: all, triple: all, double_then_long: all } }] as never,
       allBinarySensors: [{ name: 'b', actions: { pressed: all, released: all } }] as never,
       allOutputs: [], allOutputGroups: [], allCovers: [], allSensors: [], allModbusDevices: [],
-      allVirtualEnergySensors: [], onUpdateEvents, onUpdateBinarySensors,
+      allVirtualEnergySensors: [],
     }));
-    return { result, onUpdateEvents, onUpdateBinarySensors };
+    return result;
   };
 
   it('removes its own actions only, in every press type', () => {
-    const { result, onUpdateEvents, onUpdateBinarySensors } = run();
-    result.current.removeOrphanedActions('gate', isCover);
-    expect(onUpdateEvents.mock.calls[0][0][0].actions).toEqual({ single: kept, triple: kept, double_then_long: kept });
-    expect(onUpdateBinarySensors.mock.calls[0][0][0].actions).toEqual({ pressed: kept, released: kept });
+    const { updatedEvents, updatedSensors } = run().current.removeOrphanedActions('gate', isCover);
+    expect(updatedEvents[0].actions).toEqual({ single: kept, triple: kept, double_then_long: kept });
+    expect(updatedSensors[0].actions).toEqual({ pressed: kept, released: kept });
   });
 
   it('lists its own actions only, in the words of the panel', () => {
-    const listed = run().result.current.findAffectedActions('gate', isCover);
+    const listed = run().current.findAffectedActions('gate', isCover);
     expect(listed).toHaveLength(10);
     const action = isCover ? pl.actions.type_cover : pl.actions.type_output;
     expect(listed[0].actionType).toBe(`${pl.quick_action.click_types.single} → ${action}`);

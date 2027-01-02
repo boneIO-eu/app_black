@@ -45,6 +45,16 @@ vi.mock('@/hooks/useWebSocket', async (importOriginal) => ({
     return () => listeners.delete(listener);
   },
 }));
+// Deleting asks first; the answer here is always yes.
+vi.mock('./components/DeleteConfirmDialog', async () => {
+  const { useEffect } = await import('react');
+  return {
+    default: ({ open, onConfirm }: { open: boolean; onConfirm: () => void }) => {
+      useEffect(() => { if (open) onConfirm(); }, [open]);
+      return null;
+    },
+  };
+});
 window.matchMedia = vi.fn((query: string) => ({
   matches: true, media: query, onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(),
   addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
@@ -118,7 +128,6 @@ it('reads it once for a save of its own', async () => {
     return { status: 200, data: {} };
   });
   fireEvent.click(screen.getAllByTitle('remote_devices.delete')[0]);
-  fireEvent.click(screen.getAllByRole('button', { name: 'settings.save' })[0]);
   await pause(400);
   expect(axios.post).toHaveBeenCalledWith('/api/config/reload', ['remote_devices'], expect.anything());
   expect(screen.queryAllByText('Attic')).toHaveLength(0);

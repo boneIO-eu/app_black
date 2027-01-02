@@ -8,9 +8,12 @@ All notable changes to boneIO Black are documented in this file.
 
 ### Changed
 
-- **Panel.** Save in the dialog of an output or a cover writes it to the controller at
-  once, as it does for an input. It needed a second Save at the bottom of the page, and
-  leaving the page without it lost every edit.
+- **Panel.** Every list in Settings saves at once, as the inputs do: Save in an entry's
+  dialog, a deletion, an import, a new Modbus device. It needed a second Save at the
+  bottom of the page, and leaving the page without it lost every edit. A deletion always
+  asks first, as there is no Restore after it.
+- **Panel.** Leaving Settings with unsaved changes asks first: by a link, by Back, or by
+  closing the browser's tab. The pages that are one form, such as MQTT, keep their Save.
 - **The outputs of a Ropam NeoGSM-IP-64 alarm panel can be switched.** The import adds
   them as remote outputs, ticked to begin with, where it offered their state as an input.
   They work in actions, groups and templates, show what the panel says, and get no

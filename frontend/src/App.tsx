@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider, Routes, Route, Navigate, useRouteError } from 'react-router-dom';
 import { useEffect, useRef, useState, lazy, Suspense, type Dispatch, type SetStateAction } from 'react';
 import { getRouterBasename } from './api/basePath';
 
@@ -67,6 +67,7 @@ import { AppInitProvider, useAppInit } from './contexts/AppInitContext';
 import NotAvailable from './components/NotAvailable';
 import UpdateFailedNotice from './components/UpdateFailedNotice';
 import ReauthDialog from './components/ReauthDialog';
+import LeaveGuard from './components/LeaveGuard';
 import { ConfigProvider } from './contexts/ConfigContext';
 import { forgetConfig } from './api/configCache';
 import { WebSocketContext } from './contexts/WebSocketContext';
@@ -525,21 +526,33 @@ function AppContent() {
   );
 }
 
-export default function App() {
+function Root() {
   return (
-    <Router basename={getRouterBasename()}>
-      <AppInitProvider>
-        <AuthProvider>
-          <ConfigProvider>
-            <TranslationProvider>
-              <AppContent />
-              {/* Outside AppContent so it also answers during the first-run
-                  wizard, which AppContent renders instead of the app. */}
-              <ReauthDialog />
-            </TranslationProvider>
-          </ConfigProvider>
-        </AuthProvider>
-      </AppInitProvider>
-    </Router>
+    <AppInitProvider>
+      <AuthProvider>
+        <ConfigProvider>
+          <TranslationProvider>
+            <AppContent />
+            {/* Outside AppContent so it also answers during the first-run
+                wizard, which AppContent renders instead of the app. */}
+            <ReauthDialog />
+            <LeaveGuard />
+          </TranslationProvider>
+        </ConfigProvider>
+      </AuthProvider>
+    </AppInitProvider>
   );
+}
+
+/** The panel's own error page (ErrorBoundary in main.tsx), not the router's. */
+function PassOn(): never {
+  throw useRouteError();
+}
+
+// One route for the whole panel, whose pages are the Routes above: only such a
+// router can hold a navigation back, which LeaveGuard needs.
+const router = createBrowserRouter([{ path: '*', Component: Root, ErrorBoundary: PassOn }], { basename: getRouterBasename() });
+
+export default function App() {
+  return <RouterProvider router={router} />;
 }

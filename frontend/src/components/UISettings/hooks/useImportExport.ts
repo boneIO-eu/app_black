@@ -9,7 +9,8 @@ import type { ConfigRecord } from '@/types/jsonSchema';
 interface UseImportExportProps {
   sectionType: string;
   value: ConfigRecord[];
-  onChange: (value: ConfigRecord[]) => void;
+  /** Take the imported list; whether it was stored. */
+  onImport: (value: ConfigRecord[]) => Promise<boolean>;
 }
 
 /** What an exported file looks like once parsed; nothing about it is checked but `data`. */
@@ -21,7 +22,7 @@ interface ImportFile {
 /**
  * Hook encapsulating import/export state and handlers for array sections.
  */
-export function useImportExport({ sectionType, value, onChange }: UseImportExportProps) {
+export function useImportExport({ sectionType, value, onImport }: UseImportExportProps) {
   const { t } = useTranslation();
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [importData, setImportData] = useState<ConfigRecord[] | null>(null);
@@ -95,25 +96,25 @@ export function useImportExport({ sectionType, value, onChange }: UseImportExpor
     }
   }, [sectionType, t]);
 
-  /** Confirm import with selected mode. */
-  const confirmImport = useCallback(() => {
+  /** Confirm import with selected mode. The dialog stays open when it was refused. */
+  const confirmImport = useCallback(async () => {
     if (!importData) return;
 
-    if (importMode === 'replace') {
-      onChange(importData);
-    } else {
+    let imported = importData;
+    if (importMode === 'merge') {
       const existingIds = new Set(value.map(item => item.id || item.name || item.boneio_output || item.boneio_input));
       const newItems = importData.filter(item => {
         const itemId = item.id || item.name || item.boneio_output || item.boneio_input;
         return !existingIds.has(itemId);
       });
-      onChange([...value, ...newItems]);
+      imported = [...value, ...newItems];
     }
+    if (!await onImport(imported)) return;
 
     setImportDialogOpen(false);
     setImportData(null);
     setImportMode('merge');
-  }, [importData, importMode, value, onChange]);
+  }, [importData, importMode, value, onImport]);
 
   /** Cancel import. */
   const cancelImport = useCallback(() => {

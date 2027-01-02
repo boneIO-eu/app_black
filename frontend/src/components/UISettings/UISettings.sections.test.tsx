@@ -6,6 +6,7 @@
  * known yet and board version 0, Remote inputs and CAN bus were left out for
  * good, and a link to them bounced to the first section.
  */
+import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
@@ -40,6 +41,23 @@ vi.mock('@/api/schemaCache', () => {
     logger: { type: 'object', properties: { default: { type: 'string', default: 'INFO' } } },
   };
   return { fetchSchema: vi.fn(async () => ({ type: 'object', properties })), prefetchSchema: vi.fn() };
+});
+
+// Deleting asks first; the answer here is always yes.
+vi.mock('./components/DeleteConfirmDialog', async () => {
+  const { useEffect } = await import('react');
+  return {
+    default: ({ open, onConfirm }: { open: boolean; onConfirm: () => void }) => {
+      useEffect(() => { if (open) onConfirm(); }, [open]);
+      return null;
+    },
+  };
+});
+// A list whose changes stay in the form until Save, as those of every other
+// form do: the quickest way here to an unsaved edit.
+vi.mock('./ArrayTableWidget', async (importOriginal) => {
+  const { default: List } = await importOriginal<typeof import('./ArrayTableWidget')>();
+  return { default: (props: ComponentProps<typeof List>) => <List {...props} onSaveSection={undefined} /> };
 });
 
 // The pages that can repair a configuration, which open without it.
@@ -298,7 +316,7 @@ describe('UISettings, unsaved changes and a reload', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'settings.save' })[0]);
     await waitFor(() => expect(axios.put).toHaveBeenCalledWith('/api/config/remote_devices', expect.anything(), expect.anything()));
     // Asked before that, it would open the question about unsaved changes.
-    await waitFor(() => expect((screen.getAllByRole('button', { name: 'settings.save' })[0] as HTMLButtonElement).disabled).toBe(true));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'settings.save' })).toBeNull());
     expect(await mayReloadConfig()).toBe(true);
     read.answer();
     await later();
@@ -654,7 +672,7 @@ describe('UISettings and what is unsaved when a section is saved', () => {
     fireEvent.click(saveButton());
     await waitFor(() => expect(axios.post).toHaveBeenCalledWith('/api/config/reload', ['areas'], expect.anything()));
     await later();
-    expect(saveButton().disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: 'settings.save' })).toBeNull();
     expect(screen.queryAllByText('Hall')).toHaveLength(0);
     await open('remote_devices', 'Attic');
     expect(screen.queryAllByText('Barn')).toHaveLength(0);

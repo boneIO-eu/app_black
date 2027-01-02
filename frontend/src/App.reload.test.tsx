@@ -9,6 +9,7 @@ import { useContext, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { forgetConfig } from './api/configCache';
 import App from './App';
+import ErrorBoundary from './components/ErrorBoundary';
 import { WebSocketContext } from './contexts/WebSocketContext';
 
 const { socket, passThrough } = vi.hoisted(() => ({
@@ -35,12 +36,13 @@ vi.mock('./contexts/AppInitContext', () => ({
 }));
 vi.mock('./contexts/ConfigContext', () => ({ ConfigProvider: passThrough }));
 vi.mock('./contexts/TranslationContext', () => ({ TranslationProvider: passThrough }));
+vi.mock('./components/LeaveGuard', () => ({ default: () => null }));
 vi.mock('./components/Layout', () => ({ default: passThrough }));
 vi.mock('./components/SecurityUpdatePrompt', () => ({ default: () => null }));
 vi.mock('./components/UpdateFailedNotice', () => ({ default: () => null }));
 vi.mock('./components/ReauthDialog', () => ({ default: () => null }));
 vi.mock('./components/OutputsView', () => ({
-  default: () => (
+  default: () => useContext(WebSocketContext)?.outputs.some((o) => o.entity_id === 'broken') ? fail() : (
     <>
       <p data-testid="shown">{useContext(WebSocketContext)?.outputs.map((o) => o.entity_id).join(' ')}</p>
       <p data-testid="alarms">{useContext(WebSocketContext)?.alarms.map((a) => a.id).join(' ')}</p>
@@ -50,6 +52,10 @@ vi.mock('./components/OutputsView', () => ({
 // The other pages are only fetched ahead of time.
 window.requestIdleCallback = (() => 0) as unknown as typeof window.requestIdleCallback;
 window.cancelIdleCallback = () => {};
+
+function fail(): never {
+  throw new Error('a page that cannot be drawn');
+}
 
 const send = (...messages: object[]) => act(() => { for (const message of messages) socket.send(message); });
 const output = (id: string) => ({ event_type: 'output', entity_id: id, state: { id, state: 'ON' } });
@@ -105,8 +111,21 @@ it('takes the alarms of the controller as they are sent, also that there are non
 
 it('leads an address it does not know to the first page', async () => {
   cleanup();
-  window.history.pushState({}, '', '/outputs');
   render(<App />);
+  // The router lives as long as the page does: it hears of an address as of Back.
+  window.history.pushState({}, '', '/outputs');
+  act(() => { window.dispatchEvent(new PopStateEvent('popstate')); });
   expect(await screen.findByTestId('shown')).toBeTruthy();
   expect(window.location.pathname).toBe('/');
+});
+
+it("shows the panel's own error page when one cannot be drawn, not the router's", async () => {
+  cleanup();
+  const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+  render(<ErrorBoundary><App /></ErrorBoundary>);
+  await screen.findByTestId('shown');
+  await send(output('broken'));
+  expect(document.querySelector('button.btn-primary')).toBeTruthy();
+  expect(screen.queryByText(/Unexpected Application Error/)).toBeNull();
+  quiet.mockRestore();
 });

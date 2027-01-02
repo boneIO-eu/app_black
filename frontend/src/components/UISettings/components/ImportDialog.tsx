@@ -19,6 +19,8 @@ interface ImportDialogProps {
   importError: string | null;
   importMode: 'replace' | 'merge';
   onModeChange: (mode: 'replace' | 'merge') => void;
+  /** The import is being written to the controller. */
+  busy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -33,6 +35,7 @@ const ImportDialog: React.FC<ImportDialogProps> = ({
   importError,
   importMode,
   onModeChange,
+  busy = false,
   onConfirm,
   onCancel,
 }) => {
@@ -88,15 +91,17 @@ const ImportDialog: React.FC<ImportDialogProps> = ({
           )}
         </div>
         <DialogFooter>
-          <button type="button" onClick={onCancel} className="btn btn-outline btn-sm">
+          <button type="button" onClick={onCancel} disabled={busy} className="btn btn-outline btn-sm">
             {t('common.cancel')}
           </button>
           {!importError && (
             <button
               type="button"
               onClick={onConfirm}
+              disabled={busy}
               className={`btn btn-sm ${importMode === 'replace' ? 'btn-warning' : 'btn-primary'}`}
             >
+              {busy && <span className="loading loading-spinner loading-xs" />}
               {t('import_export.confirm_import')}
             </button>
           )}

@@ -76,14 +76,7 @@ export interface ArrayTableWidgetProps {
   savedOutputs?: OutputEntity[];
   savedOutputGroups?: OutputGroupRecord[];
   savedCovers?: CoverEntity[];
-  /** Callback to update events when orphaned actions need to be removed */
-  onUpdateEvents?: (newEvents: EventEntity[]) => void;
-  /** Callback to update binary_sensors when orphaned actions need to be removed */
-  onUpdateBinarySensors?: (newBinarySensors: BinarySensorEntity[]) => void;
-  /** Callback to save a section after orphaned actions are removed.
-   * If data is provided, it will be saved directly instead of using formData.
-   * Answers whether it was stored.
-   */
+  /** Write a section to the controller and take it into the form; whether it was stored. */
   onSaveSection?: (sectionName: string, data?: unknown[]) => Promise<boolean>;
   /** Name of item to auto-open for editing (from URL query param) */
   editItemName?: string;
@@ -98,22 +91,20 @@ export interface ArrayTableWidgetProps {
 /** Check if section is an input-type (binary_sensor, event, or merged local_inputs). */
 const isInputSection = (s: string) => s === 'binary_sensor' || s === 'event' || s === 'local_inputs';
 
-/** Whether the dialog's Save writes the section to the device, with no second Save on the section bar. */
-const savesFromDialog = (s: string) => isInputSection(s) || s === 'output' || s === 'cover';
-
 /**
  * Custom table widget for array sections (e.g. event, binary_sensor) with modal editing.
  * Uses regular table with Edit buttons, @rjsf form only appears in modal.
  * This prevents automatic onChange calls during editing.
  */
-const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChange, schema, title: _title, uiSchema, sectionType = 'other', isDirty = false, extraActions, deviceType, allBinarySensors = [], allEvents = [], allOutputs = [], allOutputGroups = [], allCovers = [], expanders = [], allAreas = [], allSensors = [], allModbusDevices = [], modbusBusIds = [], allVirtualEnergySensors = [], allRemoteDevices = [], allRemoteInputs = [], allVirtualSwitches = [], savedOutputs, savedOutputGroups, savedCovers, onUpdateEvents, onUpdateBinarySensors, onSaveSection, editItemName, onEditItemOpened, addItemFor, addDevice }) => {
+const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChange, schema, title: _title, uiSchema, sectionType = 'other', isDirty = false, extraActions, deviceType, allBinarySensors = [], allEvents = [], allOutputs = [], allOutputGroups = [], allCovers = [], expanders = [], allAreas = [], allSensors = [], allModbusDevices = [], modbusBusIds = [], allVirtualEnergySensors = [], allRemoteDevices = [], allRemoteInputs = [], allVirtualSwitches = [], savedOutputs, savedOutputGroups, savedCovers, onSaveSection, editItemName, onEditItemOpened, addItemFor, addDevice }) => {
   const { t } = useTranslation();
 
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editingItem, setEditingItem] = useState<ConfigRecord | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  // Set while an entry committed from the modal is on its way to the device.
+  // Set while the list is on its way to the controller.
   const [itemSaving, setItemSaving] = useState(false);
+  const committing = useRef(false);
   const [hasValidationErrors, setHasValidationErrors] = useState(false);
   const [attemptedSubmit, setAttemptedSubmit] = useState(false);
   const [interlockGroups, setInterlockGroups] = useState<string[]>([]);
@@ -124,6 +115,8 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
   // Delete confirmation state
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleteIndex, setDeleteIndex] = useState<number | null>(null);
+  // Its own copy: the dialog still names it while it closes, when the list has gone on.
+  const [deleteItem, setDeleteItem] = useState<ConfigRecord | null>(null);
   const [affectedActions, setAffectedActions] = useState<AffectedAction[]>([]);
 
   // Template picker & AI wizard
@@ -136,13 +129,38 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
   const { findItemsUsingArea, findAffectedActions, removeOrphanedActions } = useItemActions({
     allEvents, allBinarySensors, allOutputs, allOutputGroups, allCovers,
     allSensors, allModbusDevices, allVirtualEnergySensors,
-    onUpdateEvents, onUpdateBinarySensors,
   });
+
+  /**
+   * Write the changed list to the controller at once, whatever changed it:
+   * there is no second Save on these pages, and whoever left one without it
+   * lost every edit. The form takes the list only once it is stored, so a
+   * refused one leaves nothing behind. One at a time: the next would start
+   * from the list this one is about to replace.
+   */
+  const commit = async (newValue: ConfigRecord[]): Promise<boolean> => {
+    if (!onSaveSection) {
+      onChange(newValue);
+      return true;
+    }
+    if (committing.current) return false;
+    committing.current = true;
+    setItemSaving(true);
+    try {
+      return await onSaveSection(sectionType, newValue);
+    } catch (err) {
+      console.warn('Saving the section failed:', err);
+      return false;
+    } finally {
+      committing.current = false;
+      setItemSaving(false);
+    }
+  };
 
   const {
     fileInputRef, importDialogOpen, importData, importMode, importError,
     setImportMode, handleExport, handleFileSelect, confirmImport, cancelImport,
-  } = useImportExport({ sectionType, value, onChange });
+  } = useImportExport({ sectionType, value, onImport: commit });
 
   // ─── Data Fetching ──────────────────────────────────────────────
 
@@ -450,25 +468,8 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
       newValue.push(cleanedData);
     }
 
-    // Such an entry is committed by its own Save: the device applies it in
-    // place, so making the user confirm it again on the section bar bought
-    // nothing, and whoever left the page without that lost every edit.
-    // The modal stays open until it lands, which keeps the next edit from
-    // starting on a list the finishing save is about to replace. Refused, it
-    // stays with what was typed, and the form holds nothing of it.
-    if (savesFromDialog(sectionType) && onSaveSection) {
-      setItemSaving(true);
-      try {
-        if (!await onSaveSection(sectionType, newValue)) return;
-      } catch (err) {
-        console.warn('Saving the section failed:', err);
-        return;
-      } finally {
-        setItemSaving(false);
-      }
-    } else {
-      onChange(newValue);
-    }
+    // The dialog stays open until it is stored; refused, with what was typed.
+    if (!await commit(newValue)) return;
 
     setIsModalOpen(false);
     setEditingItem(null);
@@ -499,89 +500,55 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
     return id && sectionType === 'remote_outputs' && isCoverItem(item) ? `cover:${id}` : id;
   };
 
-  const handleDelete = (index: number) => {
-    const item = value[index];
-
-
-    if (sectionType === 'areas') {
-      // An area entry always carries its id; nothing else is keyed by it.
-      const affected = findItemsUsingArea(item.id as string);
-      if (affected.length > 0) {
-        setDeleteIndex(index);
-        setAffectedActions(affected);
-        setDeleteConfirmOpen(true);
-        return;
-      }
-    }
-
+  /** What a deletion takes with it or leaves without a target, to show before it. */
+  const affectedByDelete = (item: ConfigRecord): AffectedAction[] => {
+    // An area entry always carries its id; nothing else is keyed by it.
+    if (sectionType === 'areas') return findItemsUsingArea(item.id as string);
     if (sectionType === 'remote_devices') {
       // Its entries stay, listed as without a device until moved or deleted.
       const deviceId = item.id as string;
-      const entries = [
+      return [
         ...allOutputs.filter((o) => o.device_id === deviceId)
           .map((o) => ({ type: t('sections.remote_outputs'), name: String(o.name || remoteOutputId(o)), actionType: '' })),
         ...allRemoteInputs.filter((i) => i.device_id === deviceId)
           .map((i) => ({ type: t('sections.remote_inputs'), name: String(i.name || i.id || ''), actionType: '' })),
       ];
-      if (entries.length > 0) {
-        setDeleteIndex(index);
-        setAffectedActions(entries);
-        setDeleteConfirmOpen(true);
-        return;
-      }
     }
-
     if (['output', 'output_group', 'cover', 'cover_group', 'remote_outputs'].includes(sectionType)) {
-      const itemId = getItemId(item);
-      const affected = findAffectedActions(itemId, isCoverItem(item));
-      if (affected.length > 0) {
-        setDeleteIndex(index);
-        setAffectedActions(affected);
-        setDeleteConfirmOpen(true);
-        return;
-      }
+      return findAffectedActions(getItemId(item), isCoverItem(item));
     }
+    return [];
+  };
 
-    onChange(value.filter((_, i) => i !== index));
+  // Asked every time: it is gone from the controller at once, with no Restore.
+  const handleDelete = (index: number) => {
+    if (committing.current) return;
+    setDeleteIndex(index);
+    setDeleteItem(value[index]);
+    setAffectedActions(affectedByDelete(value[index]));
+    setDeleteConfirmOpen(true);
   };
 
   const confirmDelete = async () => {
     if (deleteIndex === null) return;
     const item = value[deleteIndex];
-
-    if (sectionType === 'areas' || sectionType === 'remote_devices') {
-      const newValue = value.filter((_, i) => i !== deleteIndex);
-      onChange(newValue);
-      setDeleteConfirmOpen(false);
-      setDeleteIndex(null);
-      setAffectedActions([]);
-      if (onSaveSection) await onSaveSection(sectionType, newValue);
-      return;
+    if (await commit(value.filter((_, i) => i !== deleteIndex)) && onSaveSection
+      && sectionType !== 'areas' && sectionType !== 'remote_devices') {
+      const { updatedEvents, updatedSensors } = removeOrphanedActions(getItemId(item), isCoverItem(item));
+      if (affectedActions.some(a => a.type === t('array_table_widget.event'))) await onSaveSection('event', updatedEvents);
+      if (affectedActions.some(a => a.type === t('array_table_widget.binary_sensor'))) await onSaveSection('binary_sensor', updatedSensors);
     }
-
-    const itemId = getItemId(item);
-    const hasEventActions = affectedActions.some(a => a.type === t('array_table_widget.event'));
-    const hasBSActions = affectedActions.some(a => a.type === t('array_table_widget.binary_sensor'));
-    const { updatedEvents, updatedSensors } = removeOrphanedActions(itemId, isCoverItem(item));
-
-    const newValue = value.filter((_, i) => i !== deleteIndex);
-    onChange(newValue);
-    setDeleteConfirmOpen(false);
-    setDeleteIndex(null);
-    setAffectedActions([]);
-
-    if (onSaveSection) {
-      await onSaveSection(sectionType, newValue);
-      if (hasEventActions && updatedEvents) await onSaveSection('event', updatedEvents);
-      if (hasBSActions && updatedSensors) await onSaveSection('binary_sensor', updatedSensors);
-    }
+    cancelDelete();
   };
 
   const cancelDelete = () => {
     setDeleteConfirmOpen(false);
     setDeleteIndex(null);
-    setAffectedActions([]);
   };
+
+  /** What the person knows an entry by. */
+  const labelOf = (item: ItemKeys | null): string =>
+    String((item && (item.name || getItemId(item) || item.id || item.boneio_input || item.model || item.address)) || '');
 
   // ─── AI Wizard ──────────────────────────────────────────────────
 
@@ -743,8 +710,10 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
       {/* Delete Confirmation */}
       <DeleteConfirmDialog
         open={deleteConfirmOpen}
-        onOpenChange={setDeleteConfirmOpen}
+        onOpenChange={(open) => { if (!open && !itemSaving) cancelDelete(); }}
         sectionType={sectionType}
+        itemName={labelOf(deleteItem)}
+        busy={itemSaving}
         affectedActions={affectedActions}
         onConfirm={confirmDelete}
         onCancel={cancelDelete}
@@ -753,7 +722,8 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
       {/* Import Confirmation */}
       <ImportDialog
         open={importDialogOpen}
-        onOpenChange={() => cancelImport()}
+        onOpenChange={() => { if (!itemSaving) cancelImport(); }}
+        busy={itemSaving}
         importData={importData}
         importError={importError}
         importMode={importMode}
@@ -770,10 +740,7 @@ const ArrayTableWidget: React.FC<ArrayTableWidgetProps> = ({ value = [], onChang
           allAreas={allAreas}
           allModbusDevices={value}
           busIds={modbusBusIds}
-          onAdd={(deviceConfig) => {
-            const newValue = [...value, deviceConfig];
-            onChange(newValue);
-          }}
+          onAdd={(deviceConfig) => commit([...value, deviceConfig])}
         />
       )}
     </div>

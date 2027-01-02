@@ -51,8 +51,6 @@ interface UseItemActionsProps {
   allSensors: ConfigRecord[];
   allModbusDevices: ConfigRecord[];
   allVirtualEnergySensors: ConfigRecord[];
-  onUpdateEvents?: (newEvents: EventEntity[]) => void;
-  onUpdateBinarySensors?: (newBinarySensors: BinarySensorEntity[]) => void;
 }
 
 /**
@@ -67,8 +65,6 @@ export function useItemActions({
   allSensors,
   allModbusDevices,
   allVirtualEnergySensors,
-  onUpdateEvents,
-  onUpdateBinarySensors,
 }: UseItemActionsProps) {
   const { t } = useTranslation();
 
@@ -197,32 +193,18 @@ export function useItemActions({
     return affected;
   }, [allEvents, allBinarySensors, t]);
 
-  /**
-   * Remove actions that reference the given item ID from events and binary_sensors.
-   * Returns the updated data for immediate saving.
-   */
-  const removeOrphanedActions = useCallback((itemId: string, isCover: boolean): { updatedEvents: EventEntity[] | null, updatedSensors: BinarySensorEntity[] | null } => {
-    let updatedEvents: EventEntity[] | null = null;
-    let updatedSensors: BinarySensorEntity[] | null = null;
-
+  /** The events and binary_sensors without the actions that reference the given item ID. */
+  const removeOrphanedActions = useCallback((itemId: string, isCover: boolean): { updatedEvents: EventEntity[], updatedSensors: BinarySensorEntity[] } => {
     // Every press type stays, the sequences included.
     const without = <T extends EventActions | BinarySensorActions>(byPress: T | undefined): T =>
       Object.fromEntries(Object.entries(byPress || {}).map(
         ([pressType, actions]) => [pressType, (actions || []).filter((action) => !targets(action, itemId, isCover))],
       )) as T;
-
-    if (onUpdateEvents) {
-      updatedEvents = allEvents.map((event) => ({ ...event, actions: without(event.actions) }));
-      onUpdateEvents(updatedEvents);
-    }
-
-    if (onUpdateBinarySensors) {
-      updatedSensors = allBinarySensors.map((sensor) => ({ ...sensor, actions: without(sensor.actions) }));
-      onUpdateBinarySensors(updatedSensors);
-    }
-
-    return { updatedEvents, updatedSensors };
-  }, [allEvents, allBinarySensors, onUpdateEvents, onUpdateBinarySensors]);
+    return {
+      updatedEvents: allEvents.map((event) => ({ ...event, actions: without(event.actions) })),
+      updatedSensors: allBinarySensors.map((sensor) => ({ ...sensor, actions: without(sensor.actions) })),
+    };
+  }, [allEvents, allBinarySensors]);
 
   return { findItemsUsingArea, findAffectedActions, removeOrphanedActions };
 }

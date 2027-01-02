@@ -40,6 +40,7 @@ import {
   type SettingsPageWidth,
 } from './ui';
 import { cn } from '@/lib/utils';
+import { setUnsaved } from '@/utils/unsavedChanges';
 import { useOverlayCheck } from './hooks/useOverlayCheck';
 import OverlayChangeDialog from './components/OverlayChangeDialog';
 import { busIdsOf, withExplicitBus } from './helpers/modbusBus';
@@ -1649,6 +1650,15 @@ export default function UISettings() {
   );
 
   const sectionDirty = unsavedChanges[activeSection] || false;
+  // A list saves each change by itself. The bar is there only for what is left
+  // in the form, such as an area added in another form that was then closed.
+  const showsActionBar = hasSectionSave && formReady
+    && (sectionDirty || !ARRAY_SECTIONS.includes(activeSection as (typeof ARRAY_SECTIONS)[number]));
+
+  const anyUnsaved = Object.values(unsavedChanges).some(Boolean);
+  const pageUnsaved = standaloneSave?.dirty ?? false;
+  useEffect(() => setUnsaved({ settings: anyUnsaved, page: pageUnsaved }), [anyUnsaved, pageUnsaved]);
+  useEffect(() => () => setUnsaved({ settings: false, page: false }), []);
 
   const saveActiveSection = async () => {
     await saveSection(activeSection);
@@ -1863,7 +1873,10 @@ export default function UISettings() {
              the section is short. Without it the bar landed wherever the
              content happened to end — a full-width rule with a lone button
              floating in the middle of an empty page. */
-          <div className="stg-canvas flex-1 overflow-y-auto flex flex-col px-4 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8">
+          <div className={cn(
+            'stg-canvas flex-1 overflow-y-auto flex flex-col px-4 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8',
+            !showsActionBar && 'sm:pb-1 lg:pb-3',
+          )}>
             {/* Grows to fill a short section, so the bar below stays at the
                 bottom edge; the padding keeps the last card off it. */}
             <div className="flex-1 pb-5">
@@ -1896,8 +1909,8 @@ export default function UISettings() {
               )}
             </div>
 
-            {/* The one place a section is committed from, at every width. */}
-            {hasSectionSave && formReady && (
+            {/* The one place a form is committed from, at every width. */}
+            {showsActionBar && (
               <SettingsActionBar
                 dirty={sectionDirty}
                 saving={saveStatus[activeSection] === 'saving'}

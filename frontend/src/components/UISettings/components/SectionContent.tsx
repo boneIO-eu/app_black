@@ -121,10 +121,7 @@ function ArraySectionContent({
   const areasImport = activeSection === 'areas' ? (
     <HaAreasImport
       value={formData.areas || []}
-      onImport={async (areas) => {
-        onSectionChange('areas', areas);
-        await onSaveSection('areas', areas);
-      }}
+      onImport={async (areas) => { await onSaveSection('areas', areas); }}
     />
   ) : undefined;
   const extraActions = activeSection === 'schedule' ? (
@@ -188,8 +185,6 @@ function ArraySectionContent({
       savedOutputs={[...(originalData.output || []), ...(originalData.remote_outputs || [])]}
       savedOutputGroups={originalData.output_group || []}
       savedCovers={normalizeCovers([...(originalData.cover || []), ...(originalData.cover_group || [])] as CoverEntity[])}
-      onUpdateEvents={(newEvents) => onSectionChange('event', newEvents)}
-      onUpdateBinarySensors={(newSensors) => onSectionChange('binary_sensor', newSensors)}
       onSaveSection={onSaveSection}
       editItemName={editItemName}
       addItemFor={addItemFor}

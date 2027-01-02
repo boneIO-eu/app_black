@@ -75,7 +75,8 @@ interface AddModbusDeviceWizardProps {
   allModbusDevices: ExistingModbusDevice[];
   /** Ids of the saved buses; with more than one the new device names its bus. */
   busIds?: string[];
-  onAdd: (deviceConfig: NewModbusDeviceConfig) => void;
+  /** Save the new device; whether it was stored. Refused, the wizard stays open. */
+  onAdd: (deviceConfig: NewModbusDeviceConfig) => Promise<boolean>;
 }
 
 export const AddModbusDeviceWizard: React.FC<AddModbusDeviceWizardProps> = ({
@@ -88,6 +89,7 @@ export const AddModbusDeviceWizard: React.FC<AddModbusDeviceWizardProps> = ({
 }) => {
   const { t } = useTranslation();
   const [step, setStep] = useState(1);
+  const [saving, setSaving] = useState(false);
 
   /**
    * Get translated device description from i18n.
@@ -314,9 +316,9 @@ export const AddModbusDeviceWizard: React.FC<AddModbusDeviceWizardProps> = ({
 
   const addressConflict = usedOnBus.find(u => u.address === address);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedModel) return;
+    if (!selectedModel || saving) return;
 
     if (addressConflict) {
       alert(t('modbus_wizard.address_conflict_alert') || 'This Modbus address is already in use!');
@@ -343,8 +345,12 @@ export const AddModbusDeviceWizard: React.FC<AddModbusDeviceWizardProps> = ({
       deviceConfig.bus = bus || busIds[0];
     }
 
-    onAdd(deviceConfig);
-    onOpenChange(false);
+    setSaving(true);
+    try {
+      if (await onAdd(deviceConfig)) onOpenChange(false);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const getCategoryIcon = (category: string) => {
@@ -380,7 +386,7 @@ export const AddModbusDeviceWizard: React.FC<AddModbusDeviceWizardProps> = ({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (!saving) onOpenChange(next); }}>
       <DialogContent className="flex flex-col bg-base-100 shadow-2xl p-3.5 sm:p-6 border border-base-300 rounded-lg sm:max-w-xl max-h-[85vh] overflow-hidden text-base-content">
         <DialogHeader className="mb-4">
           <DialogTitle className="flex items-center gap-2 font-bold text-xl">
@@ -740,10 +746,10 @@ export const AddModbusDeviceWizard: React.FC<AddModbusDeviceWizardProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={!!addressConflict}
+                  disabled={!!addressConflict || saving}
                   className="gap-1.5 btn btn-primary btn-sm"
                 >
-                  <FaCheck className="text-xs" />
+                  {saving ? <span className="loading loading-spinner loading-xs" /> : <FaCheck className="text-xs" />}
                   {t('modbus_wizard.add_device') || 'Add Device'}
                 </button>
               </div>
